@@ -1,6 +1,30 @@
 # Importing local snippets and Quicklinks
 
+## Desktop
+
+1. Open **Import from Raycast or Alfred** and paste the full path of a local
+   export file or extracted Alfred collection directory.
+2. Choose **Preview**. Review the counts and scroll through ready entries
+   and skipped rows. Only visible rows are rendered. Each title and keyword
+   is limited to 64 visible characters plus an ellipsis. Use the CLI for
+   untruncated titles. Snippet bodies and destination URLs are omitted.
+3. Select **Append all ready entries**, then **Confirm import**. The launcher
+   reloads the collections immediately. Clear the review or leave this view
+   to discard the preview without importing.
+
+The panel keeps a bounded copy of the source bytes in memory for the review.
+Confirmation checks the source again and repeats the CLI dry run. A changed
+body, URL, collection file, or conflict report requires another preview.
+Keep the export stable until the import finishes. The final CLI call reopens
+the source and performs conflict checks under the collection lock. The source
+itself is outside that lock. In demo mode the panel is disabled and reads
+no exports.
+
+## Command line
+
 Run `silex import FILE` for a read-only preview. Review the accepted titles, keywords, row numbers and rejection categories. Re-run with `--apply` to append the accepted rows. The report omits bodies and URLs. Each target is written atomically under the same lock as interactive edits. A mixed import may update one collection before the second write fails. Preview again before retrying. Repeated unchanged imports skip previous titles and keywords.
+
+## Supported formats
 
 | Source | Accepted fields |
 | --- | --- |

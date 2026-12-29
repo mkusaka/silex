@@ -1,6 +1,8 @@
 use silex::{Launcher, control};
 use std::{env, path::PathBuf};
 #[cfg(feature = "desktop")]
+mod calc_history;
+#[cfg(feature = "desktop")]
 mod countdown;
 #[cfg(feature = "desktop")]
 mod deck;
@@ -13,11 +15,15 @@ mod forecast;
 #[cfg(feature = "hotkeys")]
 mod hotkeys;
 #[cfg(feature = "desktop")]
+mod import_panel;
+#[cfg(feature = "desktop")]
 mod inspector;
 #[cfg(feature = "desktop")]
 mod people;
 #[cfg(feature = "desktop")]
 mod preferences;
+#[cfg(feature = "desktop")]
+mod processes;
 #[cfg(feature = "desktop")]
 mod translate_panel;
 fn run() -> Result<(), String> {

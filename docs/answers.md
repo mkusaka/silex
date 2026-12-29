@@ -17,3 +17,36 @@ The 362 entries in `rows.tsv` came from running `switchblade ctl search QUERY` a
 
 Run `cargo test --no-default-features answers` with the local Ohm toolchain. The fixtures only cover the listed queries. Remaining work includes broader natural-language dates, holiday and working-day rules, live exchange-rate updates and exact handling of every partially entered unit name.
 
+## Calculator History
+
+The desktop saves a calculation when the user explicitly copies its result
+from the launcher or Calculator. Opening a search, typing, browsing results,
+using the CLI and copying from the history panel do not add entries. The
+history code never reads the clipboard.
+
+Silex stores up to 100 expression and answer pairs in
+`share/calc-history.tsv` under the active profile. Repeating a pair moves it
+to the top. The file uses the upstream `SWITCHBLADE_CALC_HISTORY_V1` columns
+for timestamp, category, expression, title and copied answer. Writes use a
+profile lock and atomic replacement with private file permissions on Unix.
+The data is local plaintext. Treat the profile as private.
+
+Silex only records an arithmetic row after checking the expression against
+the offline calculator and comparing both the displayed and copied answer.
+Conversions, color and date answers, snippets and clipboard entries are
+excluded. Expressions longer than 512 UTF-8 bytes, control characters,
+backslashes, hexadecimal literals and runs of seven or more digits, including
+common phone or card number groupings, are skipped. These checks cannot
+identify every sensitive calculation.
+
+Search the panel by expression or result. Every space-separated term must
+match. **Copy result** copies the answer and **Copy equation** includes the
+expression. **Clear all** includes filtered-out entries and requires a
+second confirmation. If another process updates history before confirmation,
+reload the list and review the newer entries before clearing it. Silex leaves
+unreadable files and unsupported history formats untouched.
+
+Demo mode shows six synthetic examples, disables copying and keeps changes
+in memory. **Reload** restores the examples. Tests cover filtering, repeated
+results, limits, demo isolation, private storage, confirmation and concurrent
+changes.

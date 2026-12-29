@@ -86,3 +86,8 @@ See the [command inventory](docs/coverage.md) for missing launcher and MCP
 entries, [test inventory](docs/suites.md) for upstream topics, and
 [media controls](docs/media.md) for platform dependencies.
 The [update rehearsal](docs/updates.md) only stages and verifies local files.
+
+Search for **Welcome Tour** to try four examples in the launcher. Open
+**Calculator History** to review or clear previously copied arithmetic.
+**Processes** shows a read-only snapshot. **Import from Raycast or Alfred**
+previews local export files before any confirmed changes.

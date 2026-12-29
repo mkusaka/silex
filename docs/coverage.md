@@ -58,7 +58,7 @@ None
 
 ### Launcher commands
 
-Of 111 actions, 0 match by identifier, 47 by title and 3 by reviewed alias. 61 have no corresponding row in the demo inventory.
+Of 111 actions, 0 match by identifier, 51 by title and 3 by reviewed alias. 57 have no corresponding row in the demo inventory.
 
 | Reference action | Local key | Local title | Match |
 | --- | --- | --- | --- |
@@ -67,13 +67,17 @@ Of 111 actions, 0 match by identifier, 47 by title and 3 by reviewed alias. 61 h
 | `AudioVolumeUp` | `command:volume-up` | Volume Up | title |
 | `CreateSnippet` | `command:new-snippet` | Create Snippet | title |
 | `EditQuicklinks` | `command:quicklinks` | Quicklinks | title |
+| `ImportLauncher` | `command:import` | Import from Raycast or Alfred | title |
 | `MediaNext` | `command:next-track` | Next Track | title |
 | `MediaPlayPause` | `command:play-pause` | Play / Pause Media | title |
 | `MediaPrev` | `command:previous-track` | Previous Track | title |
+| `OpenCalcHistory` | `command:history` | Calculator History | title |
 | `OpenClipboard` | `command:clipboard` | Clipboard | title |
 | `OpenContacts` | `command:contacts` | Contacts | title |
 | `OpenEmoji` | `command:emoji` | Emoji | title |
+| `OpenOnboarding` | `command:tour` | Welcome Tour | title |
 | `OpenPasteDeck` | `command:deck` | Paste Deck | title |
+| `OpenProcesses` | `command:processes` | Processes | title |
 | `OpenSchedule` | `command:schedule` | Schedule | title |
 | `OpenSettings` | `command:settings` | Preferences | alias |
 | `OpenSnippets` | `command:snippets` | Snippets | title |
@@ -117,14 +121,14 @@ Additional local rows
 
 `command:app`, `command:calculator`
 
-Unmapped actions tagged `All` (33)
+Unmapped actions tagged `All` (30)
 
-`AudioNextInput`, `AudioNextOutput`, `CheckUpdates`, `CopyLatestDownload`, `EditAiModel`, `LockScreen`, `LogOut`, `MediaCopyTrack`, `OpenAudio`, `OpenCalcHistory`, `OpenChat`, `OpenDictionary`, `OpenGif`, `OpenLatestDownload`, `OpenOnboarding`, `OpenProcesses`, `OpenScriptsFolder`, `OpenTrash`, `OpenWidgets`, `PickColor`, `ReloadApps`, `ReloadScripts`, `Restart`, `ScreenOcr`, `SendFeedback`, `ShutDown`, `Sleep`, `ToggleMicMute`, `UnhideItems`, `WindowNextDisplay`, `WindowPreviousDisplay`, `WindowRestore`, `WindowToggleFullscreen`
+`AudioNextInput`, `AudioNextOutput`, `CheckUpdates`, `CopyLatestDownload`, `EditAiModel`, `LockScreen`, `LogOut`, `MediaCopyTrack`, `OpenAudio`, `OpenChat`, `OpenDictionary`, `OpenGif`, `OpenLatestDownload`, `OpenScriptsFolder`, `OpenTrash`, `OpenWidgets`, `PickColor`, `ReloadApps`, `ReloadScripts`, `Restart`, `ScreenOcr`, `SendFeedback`, `ShutDown`, `Sleep`, `ToggleMicMute`, `UnhideItems`, `WindowNextDisplay`, `WindowPreviousDisplay`, `WindowRestore`, `WindowToggleFullscreen`
 
 Unmapped actions tagged `MacAndWindows` (23)
 
 `Confetti`, `CreateEvent`, `EjectAllDisks`, `EmptyTrash`, `HideOtherApps`, `JoinNextMeeting`, `KeepAwake`, `OpenAppIconStudio`, `OpenBluetooth`, `OpenCamera`, `OpenGlassSettings`, `OpenMenuItems`, `OpenTabs`, `OpenWindows`, `RestartFrontmostApp`, `SaveCurrentPage`, `ShowDesktop`, `SleepDisplays`, `StartScreenSaver`, `ToggleDarkMode`, `ToggleHiddenFiles`, `ToggleMenuBarIcon`, `UnhideAllApps`
 
-Unmapped actions tagged `MacOnly` (5)
+Unmapped actions tagged `MacOnly` (4)
 
-`DismissNotifications`, `ImportLauncher`, `RestoreSpotlightHotkey`, `SearchScreenshots`, `ToggleDockIcon`
+`DismissNotifications`, `RestoreSpotlightHotkey`, `SearchScreenshots`, `ToggleDockIcon`

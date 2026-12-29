@@ -3,6 +3,7 @@ pub mod capture;
 mod fonts;
 mod layout;
 mod results;
+mod tour;
 use eframe::egui::{self, Color32, Key, RichText, ViewportCommand};
 use silex::{Action, Launcher, Row};
 
@@ -43,6 +44,10 @@ struct Panel {
     selected: usize,
     actions: bool,
     notice: String,
+    lesson: usize,
+    calc_history: crate::calc_history::CalcHistory,
+    imports: crate::import_panel::ImportPanel,
+    processes: crate::processes::Processes,
     layout: Option<layout::Pending>,
     inspector: crate::inspector::Inspector,
     people: crate::people::People,
@@ -65,6 +70,10 @@ impl Panel {
             selected: 0,
             actions: false,
             notice: String::new(),
+            lesson: 0,
+            calc_history: Default::default(),
+            imports: Default::default(),
+            processes: Default::default(),
             layout: None,
             inspector: Default::default(),
             people: Default::default(),
@@ -184,6 +193,12 @@ impl Panel {
             Action::Copy(s) => {
                 ctx.copy_text(s.clone());
                 self.notice = "Copied".into();
+                if !self.app.demo
+                    && row.kind == "calculator"
+                    && crate::calc_history::record(&self.app, &self.query, &row).is_err()
+                {
+                    self.notice = "Copied, but history could not be saved".into();
+                }
             }
         }
         if let Err(e) = self.app.remember(&row, &self.query) {
@@ -219,6 +234,15 @@ impl Panel {
         if !matches!(self.app.mode.as_str(), "snippets" | "quicklinks") {
             self.editor = Default::default();
         }
+        if self.app.mode != "history" {
+            self.calc_history = Default::default();
+        }
+        if self.app.mode != "import" {
+            self.imports = Default::default();
+        }
+        if self.app.mode != "processes" {
+            self.processes = Default::default();
+        }
         if self.app.mode != "translate" {
             self.translator = Default::default();
         }
@@ -235,6 +259,10 @@ impl Panel {
                 | "timers"
                 | "monitor"
                 | "storage"
+                | "tour"
+                | "import"
+                | "history"
+                | "processes"
                 | "settings"
                 | "contacts"
                 | "schedule"
@@ -247,6 +275,14 @@ impl Panel {
                 }
                 if matches!(self.app.mode.as_str(), "snippets" | "quicklinks") {
                     self.editor.show(ui, &mut self.app);
+                } else if self.app.mode == "tour" {
+                    self.tour(ui);
+                } else if self.app.mode == "import" {
+                    self.imports.show(ui, &mut self.app);
+                } else if self.app.mode == "processes" {
+                    self.processes.show(ui, &self.app);
+                } else if self.app.mode == "history" {
+                    self.calc_history.show(ui, &self.app);
                 } else if self.app.mode == "clipboard" {
                     self.deck.show(ui, &self.app);
                 } else if self.app.mode == "translate" {

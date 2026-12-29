@@ -14,7 +14,7 @@ STRIDE = WIDTH * 4 + 1  # One PNG filter byte per RGBA scanline.
 MODES = (
     "root", "clipboard", "quicklinks", "snippets", "emoji", "file", "app",
     "weather", "translate", "schedule", "timers", "contacts", "monitor",
-    "settings", "storage", "calculator",
+    "settings", "storage", "calculator", "tour", "processes", "import", "history",
 )
 
 

@@ -87,7 +87,7 @@ pub fn private_dir(path: &Path) -> std::io::Result<()> {
     }
     b.recursive(true).create(path)
 }
-fn save(path: &Path, data: &str) -> std::io::Result<()> {
+pub fn save(path: &Path, data: &str) -> std::io::Result<()> {
     use std::io::Write;
     let mut opts = fs::OpenOptions::new();
     #[cfg(unix)]
@@ -179,6 +179,10 @@ impl Launcher {
             ("System Monitor", "monitor"),
             ("Preferences", "settings"),
             ("Storage", "storage"),
+            ("Import from Raycast or Alfred", "import"),
+            ("Calculator History", "history"),
+            ("Processes", "processes"),
+            ("Welcome Tour", "tour"),
         ] {
             s.add("command", title, mode, Action::Mode(mode.into()), "");
         }
@@ -289,6 +293,10 @@ impl Launcher {
                 | "monitor"
                 | "settings"
                 | "storage"
+                | "tour"
+                | "import"
+                | "history"
+                | "processes"
                 | "calculator"
         ) {
             return Err("unsupported mode".into());

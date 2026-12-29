@@ -24,3 +24,11 @@ The Monitor samples while its view is displayed. CPU and memory charts retain up
 Storage waits for an explicit directory and Scan action. The result retains its original directory label even while editing the next path. The size bars compare each top-level entry against the full measured total. Expand a directory to inspect the largest child entries from the same scan.
 
 Each tool owns one background job at a time. Workers return values through a channel and request a repaint when the result is available. The UI never waits for a worker to finish. Leaving a view stops further scheduling while an already-started job can complete.
+
+## Processes
+
+Open Processes for a read-only snapshot of the same 64 highest-resident-memory entries returned by Monitor. Refresh starts one background sample and keeps the last successful result visible while waiting. This panel does not sample periodically. The elapsed time describes the last successful sample.
+
+Filter by name or part of a PID. Choose Resident memory, PID or CPU, then change the sort direction. CPU is shown only when the provider supplies per-process measurements (currently macOS and synthetic demo data). Missing CPU values sort last in both directions. Sorting and filtering apply only to the bounded sample. Processes outside the sample cannot be recovered by sorting.
+
+Select a name to see the full name, PID, memory, available CPU and share of total system memory. A refreshed PID may refer to a new process. Selection never sends signals, starts programs or terminates tasks. Demo displays four fixed examples and does not start the sampling worker.

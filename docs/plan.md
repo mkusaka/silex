@@ -11,16 +11,16 @@ without the corresponding user flow does not close a phase.
 | P1 | Build and test on three systems | CI matrix configured. Verify all three jobs per revision. |
 | P2 | Replay the reference and compare outputs | Seven CLI first rows and five synthetic app queries matched. Full visual comparisons outstanding. |
 | P3 | Deterministic state and replaceable services | Shared launcher state and isolated demo. Finish service abstraction. |
-| P4 | Native shell and GPU proof on each OS | The desktop and demo PNG use wgpu. Linux Mesa rendered 17 captures. Native focus and IME checks remain. |
+| P4 | Native shell and GPU proof on each OS | The desktop and demo PNG use wgpu. Offscreen regression checks use Linux Mesa. Native focus and IME checks remain. |
 | P5 | Search ordering matches fixed catalogs | Synthetic live comparison and generated ranking checks pass. Larger corpus comparison pending. |
 | P6 | Quick answers including error behavior | Arithmetic, color, units, emoji, dates and time have fixtures. Expand live error coverage. |
 | P7 | Reproduce UI primitives and motion | Offscreen 1500 by 920 renders revealed missing glyphs. The lens and return icon now use geometry. Motion comparison remains. |
 | P8 | Summon, select, act, restore focus | Global shortcut and keyboard actions implemented. Verify focus restoration on native desktops. |
 | P9 | Settings and reversible migrations | Preferences UI, usage, shortcut, pins and overrides covered by synthetic UI tests. Full profile migration remains. |
 | P10 | Clipboard and Paste Deck | Text history, retention and Paste Deck implemented. Native monitoring, rich formats, OCR and paste-back outstanding. |
-| P11 | Productivity and imports | Editors, templates, timers, emoji, agenda, contacts and imports available. Missing native account integrations. |
+| P11 | Productivity and imports | Editors, templates, timers, emoji, agenda, contacts, arithmetic history and import review available. Missing native account integrations. |
 | P12 | Window and desktop control | 25 desktop layouts and six media actions wired to platform adapters. Real sessions, browser tabs and menus outstanding. |
-| P13 | System utilities | Monitor and storage available. Devices and confirmed uninstall still outstanding. |
+| P13 | System utilities | Process list, monitor and storage available. Devices and confirmed uninstall still outstanding. |
 | P14 | Online features | Weather, rates and explicit translation covered by offline tests. Live providers and cancellation remain. |
 | P15 | Command packs | Local manifests and URL actions. Complete remaining actions and registry. |
 | P16 | WASM host | Four unchanged guests exercised across seven triggers. Network and OS capabilities are denied in preview. |

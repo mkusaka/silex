@@ -21,7 +21,7 @@ pub fn render_with(
     if !app.demo {
         return Err("capture requires --demo".into());
     }
-    let trace = std::env::var_os("SILEX_CAPTURE_STATS").is_some();
+    let trace = start.perf || std::env::var_os("SILEX_CAPTURE_STATS").is_some();
     let begin = std::time::Instant::now();
     let instance = gpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default()))?;

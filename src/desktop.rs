@@ -5,6 +5,7 @@ pub mod capture;
 pub(crate) mod demo_edit;
 mod fonts;
 mod layout;
+pub mod motion;
 mod native_ui;
 mod results;
 mod script_ui;
@@ -104,6 +105,7 @@ fn run(
 struct Panel {
     session: Option<silex::dev_session::Session>,
     search_view: session::SearchView,
+    motion: motion::State,
     app: Launcher,
     query: String,
     rows: Vec<Row>,
@@ -154,6 +156,7 @@ impl Panel {
             app,
             session: None,
             search_view: Default::default(),
+            motion: Default::default(),
             query: String::new(),
             rows,
             selected: 0,
@@ -191,6 +194,7 @@ impl Panel {
         }
     }
     fn refresh(&mut self) {
+        self.motion.retain_pins(self.app.profile.pins());
         self.inspection = None;
         self.selected = 0;
         self.actions = false;
@@ -776,6 +780,7 @@ impl Panel {
             activate = true;
         }
         let mut pin = None;
+        let mut reorder = None;
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -919,10 +924,15 @@ impl Panel {
                     .size(13.)
                     .color(Color32::from_rgb(154, 166, 188)),
                 );
-                if self.actions
+                let opacity = self.motion.opacity(ctx, self.actions);
+                if opacity > 0.
                     && let Some(row) = self.rows.get(self.selected)
                 {
                     ui.horizontal(|ui| {
+                        ui.set_opacity(opacity);
+                        if !self.actions {
+                            ui.disable();
+                        }
                         ui.add(
                             egui::TextEdit::singleline(&mut self.actions_query)
                                 .hint_text("Filter actions…")
@@ -1018,8 +1028,26 @@ impl Panel {
                                 .options
                                 .get("search.hide_row_types")
                                 .is_some_and(|v| v == false);
-                            let response =
-                                results::row(ui, row, selected, types && !held, &self.query);
+                            let response = results::row(
+                                ui,
+                                row,
+                                selected,
+                                types && !held,
+                                &self.query,
+                                (i < pinned).then_some(&mut self.motion),
+                            );
+                            if i < pinned
+                                && response.drag_stopped()
+                                && let Some(pointer) = response.interact_pointer_pos()
+                            {
+                                let delta = ((pointer.y - response.rect.center().y)
+                                    / response.rect.height())
+                                .round() as isize;
+                                let target = i.saturating_add_signed(delta).min(pinned - 1);
+                                if target != i {
+                                    reorder = Some((i, target));
+                                }
+                            }
                             if held && i < 9 {
                                 ui.painter().text(
                                     response.rect.right_center() - egui::vec2(14., 0.),
@@ -1040,7 +1068,11 @@ impl Panel {
                     });
                 self.search_view.offset(results.state.offset.y);
             });
-        if let Some(flag) = pin
+        if let Some((from, to)) = reorder {
+            if let Err(e) = self.reorder(from, to) {
+                self.notice = e;
+            }
+        } else if let Some(flag) = pin
             && let Some(row) = self.rows.get(self.selected)
         {
             self.notice = match self.app.pin(&row.key, flag) {
@@ -1058,6 +1090,11 @@ impl eframe::App for Panel {
         [0.; 4]
     }
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let trace = self
+            .app
+            .options
+            .contains_key("_perf")
+            .then(std::time::Instant::now);
         if let Some(mut bridge) = self.bridge.take() {
             bridge.poll(ctx, self);
             self.bridge = Some(bridge);
@@ -1065,6 +1102,9 @@ impl eframe::App for Panel {
         self.draw(ctx);
         self.studio.paint(ctx);
         self.tick_session(ctx);
+        if let Some(start) = trace {
+            eprintln!("frame_cpu_us={}", start.elapsed().as_micros());
+        }
     }
 }
 #[cfg(test)]

@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y mold mesa-vulkan-drivers xvfb xauth ffmpeg tesseract-ocr-eng tesseract-ocr
+        run: sudo apt-get update && sudo apt-get install -y mold mesa-vulkan-drivers xvfb xauth x11-utils ffmpeg tesseract-ocr-eng tesseract-ocr
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: cargo +stable fmt --all --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
@@ -37,6 +37,11 @@ jobs:
           python3 tools/offline_mcp.py --binary target/debug/silex
           xvfb-run -a python3 tools/offline_mcp.py --binary target/debug/silex --desktop
           python3 tools/visual_smoke.py --binary target/debug/silex
+          python3 tools/fixture_matrix.py --binary target/debug/silex
+          python3 -B tools/idle_smoke.py
+          python3 -B tools/idle.py target/debug/silex --seconds 3 --settle 2
+          node tools/mock_paste.cjs
+          target/debug/silex --motion-trace all
       - if: runner.os == 'Linux'
         name: Compare search and quick answers against the pinned release
         run: |

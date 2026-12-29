@@ -262,6 +262,7 @@ fn storage_chart(
     total: u64,
     title: &str,
     highlight: Option<usize>,
+    progress: f32,
 ) -> Option<usize> {
     use std::f32::consts::{FRAC_PI_2, TAU};
     let side = ui.available_width().min(ui.available_height()).max(1.);
@@ -287,7 +288,7 @@ fn storage_chart(
         let span = |value: &Value| {
             TAU * (value["bytes"].as_u64().unwrap_or_default() as f64 / total as f64).min(1.) as f32
         };
-        let end = current + span(row);
+        let end = current + span(row) * progress;
         let hovered = hover.is_some_and(|v| {
             let angle = (v.angle() + FRAC_PI_2).rem_euclid(TAU) - FRAC_PI_2;
             (current..end).contains(&angle)
@@ -307,7 +308,7 @@ fn storage_chart(
         );
         let mut angle = current;
         for (n, child) in children.into_iter().flatten().enumerate() {
-            let next = (angle + span(child)).min(end);
+            let next = (angle + span(child) * progress).min(end);
             ring.segment(
                 angle,
                 next,
@@ -361,8 +362,34 @@ pub struct Inspector {
     storage_filter: String,
     path: String,
     scanned: String,
+    scan_started: Option<f64>,
+}
+
+/// Closed form of the zero-bounce spring in storage_motion.blood. Sampling
+/// absolute time avoids frame-count dependence when the scanner stalls.
+fn scan_spring(start: Option<f64>, now: f64, response: f64) -> f32 {
+    let Some(start) = start else { return 1. };
+    if !now.is_finite() {
+        return 1.;
+    }
+    let phase = (now - start).max(0.) * std::f64::consts::TAU / response;
+    if phase > 12. {
+        return 1.;
+    }
+    let remainder = (1. + phase) * (-phase).exp();
+    if remainder < 0.001 {
+        1.
+    } else {
+        (1. - remainder) as f32
+    }
 }
 impl Inspector {
+    pub fn start_scan_animation(&mut self, now: f64) {
+        self.scan_started = now.is_finite().then_some(now);
+    }
+    pub fn scan_progress(&self, now: f64) -> f32 {
+        scan_spring(self.scan_started, now, 0.42)
+    }
     pub fn show(&mut self, ui: &mut egui::Ui, mode: &str, demo: bool, fixture: &str) {
         let mut background = ui.clip_rect();
         background.min.y = ui.cursor().min.y;
@@ -374,6 +401,7 @@ impl Inspector {
             *self = Self {
                 demo,
                 fixture: fixture.to_string(),
+                scan_started: self.scan_started,
                 ..Default::default()
             };
             if demo {
@@ -583,7 +611,15 @@ impl Inspector {
             });
     }
     fn storage(&mut self, ui: &mut egui::Ui) {
-        self.storage.poll();
+        let now = ui.input(|input| input.time);
+        if self.storage.poll() {
+            self.start_scan_animation(now);
+        }
+        let progress = self.scan_progress(now);
+        let opacity = scan_spring(self.scan_started, now, 0.32);
+        if progress < 1. {
+            ui.ctx().request_repaint();
+        }
         let busy = self.storage.pending.is_some();
         let mut start = false;
         if !self.demo {
@@ -661,7 +697,12 @@ impl Inspector {
         let mut click = None;
         let mut hover = None;
         let height = (ui.available_height() - 32.).max(80.);
+        if progress == 0. {
+            return;
+        }
         ui.columns(2, |cols| {
+            cols[0].set_opacity(opacity);
+            cols[1].set_opacity(opacity);
             egui::ScrollArea::vertical()
                 .id_salt(("storage-results", self.expanded))
                 .max_height(height)
@@ -737,7 +778,7 @@ impl Inspector {
                 });
             cols[1].set_max_height(height);
             cols[1].vertical_centered(|ui| {
-                if let Some(index) = storage_chart(ui, rows, total, title, hover) {
+                if let Some(index) = storage_chart(ui, rows, total, title, hover, progress) {
                     click = Some(index)
                 }
             });
@@ -777,6 +818,65 @@ impl Inspector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn storage_reveal_is_frame_independent_and_monotonic() {
+        let mut panel = Inspector::default();
+        assert_eq!(panel.scan_progress(0.), 1.);
+        let start = 5. / 120.;
+        panel.start_scan_animation(start);
+        let mut previous = 0.;
+        let mut largest = 0_f32;
+        for frame in 0..300 {
+            let now = frame as f64 / 120.;
+            let x = panel.scan_progress(now);
+            if frame <= 5 {
+                assert_eq!(x, 0.);
+            }
+            assert!(x >= previous && x <= 1.);
+            largest = largest.max(x - previous);
+            previous = x;
+        }
+        assert_eq!(previous, 1.);
+        assert!((0.01..0.15).contains(&largest));
+        let expected = 1. - 2. / std::f32::consts::E;
+        assert!(
+            (panel.scan_progress(start + 0.42 / std::f64::consts::TAU) - expected).abs() < 0.00001
+        );
+        panel.start_scan_animation(1.);
+        assert_eq!(panel.scan_progress(1.), 0.);
+        assert_eq!(panel.scan_progress(2.), 1.);
+    }
+    #[test]
+    fn storage_reveal_waits_for_real_data_and_keeps_static_demos() {
+        let mut panel = Inspector::default();
+        let ctx = egui::Context::default();
+        let draw = |panel: &mut Inspector, now: f64, demo: bool| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    time: Some(now),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .show(ctx, |ui| panel.show(ui, "storage", demo, ""));
+                },
+            );
+        };
+        draw(&mut panel, 0., true);
+        assert_eq!(panel.scan_progress(0.), 1.);
+        draw(&mut panel, 1., false);
+        let (tx, rx) = mpsc::sync_channel(1);
+        panel.storage.pending = Some(rx);
+        draw(&mut panel, 2., false);
+        assert!(panel.storage.data.is_none() && panel.scan_started.is_none());
+        tx.send(Ok(demo_storage())).unwrap();
+        draw(&mut panel, 3., false);
+        assert_eq!(panel.scan_progress(3.), 0.);
+        draw(&mut panel, 3.15, false);
+        assert!((0.1..0.9).contains(&panel.scan_progress(3.15)));
+        draw(&mut panel, 4., false);
+        assert_eq!(panel.scan_progress(4.), 1.);
+    }
     #[test]
     fn bounded_samples_and_disabled_collection() {
         let mut panel = Inspector {

@@ -47,6 +47,8 @@ pub const SETTINGS_PAGES: &[&str] = &[
 #[derive(Default, Debug)]
 pub struct Start {
     pub roots: Vec<String>,
+    pub perf: bool,
+    lab_gif: bool,
     pub query: String,
     pub render: Option<String>,
     mode: String,
@@ -96,15 +98,20 @@ impl Start {
             "--knobs" => self.mode = "glass".into(),
             "--hotkey" => self.hotkey = Some(value()?),
             "--glass" => {
-                let name = value()?;
-                if !matches!(
-                    name.as_str(),
-                    "mist" | "dusk" | "obsidian" | "carbon" | "solid"
-                ) {
-                    return Err("unknown glass preset".into());
-                }
-                self.glass = Some(name);
+                self.glass = Some(
+                    silex::settings::glass::preset(&value()?)
+                        .ok_or("unknown glass preset")?
+                        .into(),
+                )
             }
+            "--lab-gif" => self.lab_gif = true,
+            "--perf" => self.perf = true,
+            // The v0.1.3 Linux shell consumes both switches and writes only
+            // --headless-render. Never create a second file from --png-main.
+            "--png-main" => {
+                value()?;
+            }
+            "--sheet" => {}
             "--settings-tab" => {
                 let tab = value()?.trim().to_ascii_lowercase();
                 if !SETTINGS_TABS.contains(&tab.as_str()) {
@@ -312,6 +319,12 @@ impl Start {
                 app.options.insert(key.clone(), value.clone());
             }
         }
+        if self.perf {
+            app.options.insert("_perf".into(), true.into());
+        }
+        if app.demo && (self.lab_gif || app.mode == "gif") {
+            app.options.insert("labs.gif_mode".into(), true.into());
+        }
         if app.demo && self.thread {
             app.options.insert("app_icon_thread".into(), true.into());
         }
@@ -424,4 +437,51 @@ fn clipboard_and_combo_proofs_route_even_with_explicit_mode() {
         start.apply(&mut app).unwrap();
         assert_eq!(app.mode, expected);
     }
+}
+
+#[test]
+fn glass_and_diagnostic_flags_are_scoped_to_the_launch() {
+    let mut start = Start::default();
+    let mut args = vec![
+        "--glass".into(),
+        "Custom6".into(),
+        "--lab-gif".into(),
+        "--perf".into(),
+    ];
+    while start.parse(&mut args).unwrap() {}
+    let mut app = Launcher::new(Default::default(), true);
+    app.demo = false;
+    start.apply(&mut app).unwrap();
+    assert_eq!(app.options["glass.preset"], "custom6");
+    assert_eq!(app.options["_perf"], true);
+    assert!(!app.options.contains_key("labs.gif_mode"));
+    app.demo = true;
+    start.apply(&mut app).unwrap();
+    assert_eq!(app.options["labs.gif_mode"], true);
+    assert!(
+        start
+            .parse(&mut vec!["--glass".into(), "custom7".into()])
+            .is_err()
+    );
+}
+
+#[test]
+fn legacy_capture_options_leave_the_single_output_unchanged() {
+    let mut start = Start::default();
+    let mut args = [
+        "--headless-render",
+        "frame.png",
+        "--sheet",
+        "--png-main",
+        "ignored.png",
+        "--headless-mode",
+        "settings",
+    ]
+    .map(String::from)
+    .to_vec();
+    while start.parse(&mut args).unwrap() {}
+    assert!(args.is_empty());
+    assert_eq!(start.render.as_deref(), Some("frame.png"));
+    assert_eq!(start.mode, "settings");
+    assert!(start.parse(&mut vec!["--png-main".into()]).is_err());
 }

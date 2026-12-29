@@ -13,6 +13,12 @@ type Result<T> = std::result::Result<T, String>;
 const FILES: &[&str] = &[
     "config/overrides.tsv",
     "config/glass.tsv",
+    "config/glass-custom-1.tsv",
+    "config/glass-custom-2.tsv",
+    "config/glass-custom-3.tsv",
+    "config/glass-custom-4.tsv",
+    "config/glass-custom-5.tsv",
+    "config/glass-custom-6.tsv",
     "config/widgets.tsv",
     "config/emoji-combos.tsv",
     "config/snippets.tsv",
@@ -144,6 +150,9 @@ fn validate(name: &str, raw: &str) -> Result<()> {
         }
         "config/quicklinks.tsv" => raw.lines().all(quicklink),
         "config/emoji-combos.tsv" => crate::emoji::combos::Store::decode(raw).is_ok(),
+        name if name.starts_with("config/glass-custom-") => {
+            crate::settings::glass::Fill::decode(raw).is_some()
+        }
         "config/widgets.tsv" => crate::widgets::Config::decode(raw).is_some(),
         "config/weather.tsv" => crate::online::weather_cache::preferences(raw).is_some(),
         "share/price-cache.tsv" => raw.len() <= 256 && crate::widgets::quote(raw).is_some(),

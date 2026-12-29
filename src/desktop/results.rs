@@ -148,6 +148,7 @@ pub(super) fn row(
     selected: bool,
     types: bool,
     query: &str,
+    motion: Option<&mut super::motion::State>,
 ) -> egui::Response {
     let equation = row.kind == "calculator" && !query.is_empty() && ui.available_width() > 480.;
     let answer = matches!(row.kind, "calculator" | "convert" | "datetime" | "color");
@@ -162,8 +163,17 @@ pub(super) fn row(
                 40.
             },
         ),
-        egui::Sense::click(),
+        if motion.is_some() {
+            egui::Sense::click_and_drag()
+        } else {
+            egui::Sense::click()
+        },
     );
+    let rect = if let Some(motion) = motion {
+        motion.place(ui.ctx(), &row.key, &response)
+    } else {
+        rect
+    };
     if !ui.is_rect_visible(rect) {
         return response;
     }

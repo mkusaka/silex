@@ -174,3 +174,51 @@ Setup took 569 ms, draw plus readback 115 ms and writing a PNG 1,999 ms.
 This debug build used software Vulkan. These values cannot predict native
 GPU latency. Intermediate passes now skip tessellation while retaining all
 texture changes, and released textures are reclaimed before the next pass.
+
+## Idle desktop and worker sampling
+
+On Linux, use a trusted desktop build, procfs, Xvfb, xwininfo and a working
+Vulkan driver. The Ubuntu package names for the display tools and Mesa
+software renderer are `xvfb`, `x11-utils` and `mesa-vulkan-drivers`.
+The probe starts a new 1280 × 800 virtual display with a temporary authority
+file and TCP disabled. It never attaches to the user's display. It selects
+the installed Mesa software Vulkan manifest when available unless driver
+selection is already explicit. Compare runs with the same renderer, build
+profile and host load.
+
+```sh
+python3 -B tools/idle_smoke.py
+python3 -B tools/idle.py target/release/silex --seconds 10 --settle 3
+python3 -B tools/idle.py target/release/silex --mcp --seconds 10 --settle 3
+```
+
+The default workload opens the root panel in demo mode. It waits for a
+mapped window, allows startup work to settle, samples the launcher process
+four times per second, then checks that the window is still mapped at the
+same size. The X server and sampling process are excluded. The separate
+`--mcp` workload starts a demo stdio server with no X server, checks a ping
+before and after sampling and verifies clean shutdown on EOF. Both use a
+temporary home, suppress hotkeys, check that no launcher profile was created
+and reap the processes they started. Sampling accepts 1–60 seconds and
+settling accepts 0–30 seconds. The startup limits are 15 seconds for the
+display and 45 seconds for the mapped window.
+
+The `silex.idle.v1` JSON report includes the measured duration and scheduler
+tick frequency. CPU time sums user and system ticks across launcher threads.
+One fully busy core is 100%. Zero ticks means no change at this resolution.
+RSS uses Linux VmRSS at the sample times. Its maximum can miss short peaks
+and includes shared resident pages. The report counts context switches on
+the main thread only. Storage byte counters come from procfs I/O accounting
+and can be null if access is restricted. They exclude reads served entirely
+by the page cache. These metrics do not measure compositor cost, exact wakeup
+counts, GPU memory or allocator activity.
+
+A Linux x86-64 Ohm debug run of the 111,760,448-byte build measured the
+**stdio MCP worker** for 5.004 seconds after two seconds settling. Across
+21 readings, median and maximum RSS were both 17,559,552 bytes. The worker
+used one thread, with zero additional 100 Hz CPU ticks, main-thread context
+switches and storage bytes. The local executor lacked Xvfb and disallowed
+the local socket required by a virtual X server. Desktop idle results still
+need a Linux runner with virtual display support. The standalone smoke tests
+cover procfs parsing, virtual display setup, mapped-window validation,
+invalid budgets and child cleanup using synthetic inputs.

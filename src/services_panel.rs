@@ -24,6 +24,7 @@ enum Reply {
     Word(Entry),
     Library(Vec<Gif>),
     Movie(std::path::PathBuf, Vec<u8>),
+    PasteGif(std::path::PathBuf, u64),
     Created(String, Vec<Gif>),
 }
 struct Task {
@@ -121,6 +122,9 @@ impl ServicesPanel {
                     .and_then(|old| items.iter().position(|item| item.path == old.path));
                 self.gifs = items;
                 self.select(selected);
+            }
+            Ok(Reply::PasteGif(path, sequence)) => {
+                self.gallery.copied = Some((path, sequence));
             }
             Ok(Reply::Movie(path, data)) => {
                 if self

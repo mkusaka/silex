@@ -183,3 +183,19 @@ The native clipboard monitor requires consent for the current view even
 when the profile allows recording. Explicitly disabling history prevents
 new copies. Custom ignore lists add to the built-in sensitive-source filters.
 The retention settings apply on read and during locked updates.
+
+## Saved glass slots
+
+Glass Settings supports six local slots. Select a number, set the tint
+and opacity, then choose **Save to slot**. **Load slot** restores the
+preview. **Save** remains the separate action for the default background.
+Slot controls are disabled in demos.
+
+Use `--glass custom1` through `--glass custom6` on a live launch.
+The CLI also accepts numeric preset IDs 1 through 11 and legacy aliases
+such as `soft`, `matte`, `airy` and `opaque`. Missing slots fall back
+to Dusk. Demo runs never load a real slot. The saved
+`config/glass-custom-N.tsv` format preserves unsupported fields during
+a tint edit. The desktop consumes fill RGB and opacity with a minimum
+opacity of 128/255. Native blur, glow and compositor effects still vary
+by platform.

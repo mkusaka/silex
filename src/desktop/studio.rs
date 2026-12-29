@@ -3,7 +3,7 @@ mod combos;
 mod strip;
 use super::{Color32, Panel, egui};
 use serde_json::json;
-use silex::Launcher;
+use silex::{Launcher, settings::glass::Fill};
 use std::time::Duration;
 
 #[derive(Clone)]
@@ -13,6 +13,7 @@ pub(super) struct Studio {
     alpha: u8,
     tint: [u8; 3],
     cards: [bool; 4],
+    slot: u8,
     burst: Option<f64>,
     message: String,
 }
@@ -24,6 +25,7 @@ impl Default for Studio {
             alpha: 255,
             tint: [15, 15, 16],
             cards: [true; 4],
+            slot: 1,
             burst: None,
             message: String::new(),
         }
@@ -49,6 +51,12 @@ impl Studio {
                 "mist" => ([44, 52, 64], 195),
                 "obsidian" => ([8, 8, 9], 235),
                 "carbon" => ([30, 31, 32], 248),
+                "solid" => ([0, 0, 0], 255),
+                custom if custom.starts_with("custom") && !app.demo => {
+                    settings.slot = custom[6..].parse().unwrap_or(1);
+                    Fill::load(&app.home, settings.slot)
+                        .map_or(([15, 15, 16], 255), |fill| (fill.tint, fill.alpha.max(128)))
+                }
                 _ => ([15, 15, 16], 255),
             };
         }
@@ -172,6 +180,31 @@ impl Panel {
                     ui.label("Search apps and commands");
                 });
             ui.weak("Transparency depends on the window compositor.");
+            ui.add_enabled_ui(!self.app.demo, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Custom slot");
+                    for slot in 1..=6 {
+                        ui.selectable_value(&mut style.slot, slot, slot.to_string());
+                    }
+                    if ui.button("Load slot").clicked() {
+                        if let Some(fill) = Fill::load(&self.app.home, style.slot) {
+                            style.tint = fill.tint;
+                            style.alpha = fill.alpha.max(128);
+                            style.message = "Previewing slot".into();
+                        } else {
+                            style.message = "No readable slot".into();
+                        }
+                    }
+                    if ui.button("Save to slot").clicked() {
+                        style.message = Fill {
+                            tint: style.tint,
+                            alpha: style.alpha,
+                        }
+                        .save(&self.app.home, style.slot)
+                        .map_or_else(|e| e, |()| "Saved slot".into());
+                    }
+                });
+            });
             if ui.button("Restore background").clicked() {
                 style.tint = Studio::default().tint;
                 style.alpha = 255;

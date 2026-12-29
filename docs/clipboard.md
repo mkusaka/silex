@@ -39,6 +39,8 @@ This explicit action stops recording, copies the selection and allows three seco
 
 Tests use synthetic sequence changes, rejected sources, missing privacy flags, revocation and timing boundaries. Native permissions, app-specific behavior and clipboard interoperability still require a test machine for each supported OS.
 
+The GIF gallery also offers [Paste GIF in 3s](services.md#paste-a-gif-file). It checks the exact file path and native clipboard sequence for a single file. Leaving GIF mode cancels a pending request. Neither GIF mode nor Ask AI starts clipboard recording.
+
 ### Link cards
 
 Selecting or searching a link is offline. The panel decodes cached LP1 fields
@@ -147,3 +149,5 @@ The delayed paste mechanism also accepts an explicit AI answer action.
 A pending request is tied to its original view. Switching between AI and
 Clipboard cancels it. The AI view cannot inherit or enable clipboard
 monitoring. Disabling Clipboard in preferences blocks both paste paths.
+
+Run `node tools/mock_paste.cjs` to check the embedded macOS file action using synthetic pasteboard and focus objects. It checks a single successful request and rejects changed paths, changed sequence, multiple files, concealed data and secure fields. The test never invokes the system clipboard.

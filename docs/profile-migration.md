@@ -25,6 +25,7 @@ enumerates installed applications or runs a script, extension or provider.
 | config/overrides.tsv | Decode v1 or v2 pins, aliases, hidden entries and settings. Escape legacy fields and normalize pin order. |
 | config/glass.tsv | Preserve the original and translate supported numeric presets and Windows backdrops. |
 | config/emoji-combos.tsv | Preserve named emoji runs and validate the v1 format. |
+| config/glass-custom-1.tsv through config/glass-custom-6.tsv | Preserve saved slots with valid fill channels. Additional fields remain available for round trips. |
 | config/widgets.tsv | Validate v1 widget ordering, enabled slots and price symbol. |
 | config/snippets.tsv | Preserve v1 snippet templates without expanding them. |
 | config/quicklinks.tsv | Preserve HTTP and HTTPS rows and deletion markers. Reject URLs containing inline credentials. |

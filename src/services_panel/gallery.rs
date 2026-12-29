@@ -8,6 +8,8 @@ pub(super) struct State {
     actions: bool,
     reveal: bool,
     scenario: String,
+    pub(super) copied: Option<(std::path::PathBuf, u64)>,
+    paste_deadline: Option<Instant>,
 }
 const COLS: usize = 4;
 const MUTED: Color32 = Color32::from_gray(148);
@@ -48,7 +50,9 @@ fn truncate(text: &str, max: usize) -> String {
 }
 impl ServicesPanel {
     pub fn gif_back(&mut self) -> bool {
-        if self.gallery.actions {
+        if self.gallery.paste_deadline.take().is_some() {
+            self.notice = "Paste cancelled".into();
+        } else if self.gallery.actions {
             self.gallery.actions = false;
         } else if self.task.is_some() {
             self.task = None;
@@ -167,6 +171,8 @@ impl ServicesPanel {
             }
             self.gallery.focused = true;
             if field.changed() {
+                crate::clipboard_os::cancel_gif(ui.ctx());
+                self.gallery.paste_deadline = None;
                 self.select(None);
                 self.gallery.reveal = true;
                 self.notice.clear();
@@ -179,6 +185,7 @@ impl ServicesPanel {
             }
         });
         if back {
+            crate::clipboard_os::cancel_gif(ui.ctx());
             if !self.gif_back() {
                 let _ = app.set_mode("root");
             }
@@ -203,6 +210,43 @@ impl ServicesPanel {
         let converting = self.demo && self.gallery.scenario == "gif-converting";
         let failed = self.demo && self.gallery.scenario == "gif-failed";
         let request = services::Clip::parse(&self.query);
+        if let Some((path, sequence)) = self.gallery.copied.take() {
+            if chosen.as_ref().is_some_and(|g| g.path == path)
+                && crate::clipboard_os::queue_gif(ui.ctx(), app, &path, sequence).is_ok()
+            {
+                self.gallery.paste_deadline = Some(Instant::now() + Duration::from_secs(3));
+                self.notice = "Switch to the target window within 3 seconds".into();
+            } else {
+                self.notice = "Paste cancelled".into();
+            }
+        }
+        if let Some(deadline) = self.gallery.paste_deadline {
+            if Instant::now() >= deadline {
+                self.gallery.paste_deadline = None;
+                self.notice = "GIF copied. Use the system paste shortcut if needed.".into();
+            } else if ui.button("Cancel GIF paste").clicked()
+                || self.gallery.actions
+                || !crate::clipboard_os::gif_allowed(app)
+                || movement.is_some()
+                || submit
+                || refresh
+                || reveal
+                || copy_path
+            {
+                crate::clipboard_os::cancel_gif(ui.ctx());
+                self.gallery.paste_deadline = None;
+                self.notice = "Paste cancelled".into();
+            } else {
+                ui.weak(format!(
+                    "Switch to the destination field. Paste in {:.1}s",
+                    deadline
+                        .saturating_duration_since(Instant::now())
+                        .as_secs_f32()
+                ));
+                return;
+            }
+        }
+        let mut paste_file = false;
         let mut copy_source = false;
         let mut edit = false;
         let mut create = false;
@@ -284,6 +328,12 @@ impl ServicesPanel {
             ui.horizontal_wrapped(|ui| {
                 if let Some(gif) = &chosen {
                     preview = ui.button("Preview").clicked();
+                    paste_file = ui
+                        .add_enabled(
+                            crate::clipboard_os::gif_allowed(app),
+                            egui::Button::new("Paste GIF in 3s"),
+                        )
+                        .clicked();
                     edit = ui.button("Trim or caption").clicked();
                     copy_path |= ui.button("Copy path").clicked();
                     if gif.source.starts_with("https://") {
@@ -445,7 +495,15 @@ impl ServicesPanel {
             self.clip = request.unwrap_or_default();
             self.editing = true;
         } else if let Some(g) = self.selected.and_then(|i| self.gifs.get(i)).cloned() {
-            if edit {
+            if paste_file && crate::clipboard_os::gif_allowed(app) {
+                self.start(ui.ctx(), move |stop| {
+                    if stop.load(Ordering::Relaxed) {
+                        return Err("Cancelled".into());
+                    }
+                    crate::clipboard_os::copy_gif(&g.path)
+                        .map(|sequence| Reply::PasteGif(g.path, sequence))
+                });
+            } else if edit {
                 self.clip = services::Clip::from_path(&g.path);
                 self.clip.name.push_str(" edit");
                 self.editing = true;
@@ -470,6 +528,7 @@ impl ServicesPanel {
             }
         }
         if refresh
+            || paste_file
             || folder
             || submit
             || edit

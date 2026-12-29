@@ -13,10 +13,19 @@ use std::{
 
 const CURL: &str = r#"#!/bin/sh
 set -eu
-printf 'call\n' >> "$SILEX_HOME/calls"
 test "$1" = --disable
-case "$*" in *'--proto =https --max-redirs 0'*) ;; *) exit 1 ;; esac
 for url in "$@"; do :; done
+case "$url" in
+    'https://api.fxtwitter.com/demo/status/42')
+        case "$*" in *'--max-redirs 0 --proto =http,https --max-filesize 1048576'*) ;; *) exit 1 ;; esac
+        ;;
+    'https://video.twimg.com/'*)
+        case "$*" in *'--max-redirs 0'*'--proto =https --max-filesize 67108864'*) ;; *) exit 1 ;; esac
+        ;;
+    *) case "$*" in *'--proto =https --max-redirs 0'*) ;; *) exit 1 ;; esac ;;
+esac
+host=${url#https://}
+printf '%s\n' "${host%%/*}" >> "$SILEX_HOME/calls"
 if test -f "$SILEX_HOME/fail"; then
     printf 'private-diagnostic' >&2
     printf 'private-response\n302'
@@ -42,6 +51,21 @@ case "$url" in
         ;;
     'https://open.er-api.com/v6/latest/USD')
         printf '{"result":"success","base_code":"USD","time_last_update_unix":%s,"rates":{"USD":1,"EUR":0.8,"JPY":160}}\n200' "$FIXTURE_TIME"
+        ;;
+    'https://api.fxtwitter.com/demo/status/42')
+        printf '%s\n200' '{"code":200,"tweet":{"media":{"all":[{"type":"photo"},{"type":"gif","url":"https://video.twimg.com/first.gif"},{"type":"video","url":"https://video.twimg.com/second.gif"}]}}}'
+        ;;
+    'https://video.twimg.com/second.gif')
+        printf 'GIF89a synthetic\n200'
+        ;;
+    'https://api.coinbase.com/v2/exchange-rates?currency=USD')
+        printf '%s\n200' '{"data":{"currency":"USD","rates":{"ETH":"0.00025"}}}'
+        ;;
+    'https://query1.finance.yahoo.com/v8/finance/chart/TEST?range=1d&interval=5m')
+        printf '%s\n200' '{"chart":{"result":[]}}'
+        ;;
+    'https://query2.finance.yahoo.com/v8/finance/chart/TEST?range=1d&interval=5m')
+        printf '%s\n200' '{"chart":{"result":[{"meta":{"symbol":"TEST","currency":"USD","regularMarketPrice":125.5},"indicators":{"quote":[{"close":[124,125.5]}]}}]}}'
         ;;
     *) exit 1 ;;
 esac
@@ -90,11 +114,11 @@ impl Provider {
         serde_json::from_slice(&out.stdout).unwrap()
     }
 
+    fn hosts(&self) -> String {
+        fs::read_to_string(self.0.join("calls")).unwrap_or_default()
+    }
     fn calls(&self) -> usize {
-        fs::read_to_string(self.0.join("calls"))
-            .unwrap_or_default()
-            .lines()
-            .count()
+        self.hosts().lines().count()
     }
 }
 
@@ -147,6 +171,7 @@ fn failed_refresh_redacts_diagnostics_and_preserves_rates() {
     assert_eq!(result["count"], 3);
     let file = provider.0.join("cache/fiat.json");
     let initial = fs::read(&file).unwrap();
+    assert_eq!(provider.hosts(), "open.er-api.com\n");
     fs::write(provider.0.join("fail"), "").unwrap();
     let failed = provider.invoke(&refresh, "");
     assert!(!failed.status.success());
@@ -154,7 +179,74 @@ fn failed_refresh_redacts_diagnostics_and_preserves_rates() {
         assert!(!String::from_utf8_lossy(&bytes).contains("private-"));
     }
     assert_eq!(fs::read(file).unwrap(), initial);
+    // One successful primary call, followed by failures on both providers.
+    let hosts = provider.hosts();
+    assert_eq!(
+        hosts,
+        "open.er-api.com\nopen.er-api.com\napi.frankfurter.app\n"
+    );
     let conversion = provider.run(&["rates", "convert", "10", "EUR", "JPY"], "");
     assert_eq!(conversion["copy_text"], "2000");
-    assert_eq!(provider.calls(), 2);
+    assert_eq!(provider.hosts(), hosts);
+}
+
+#[test]
+fn quote_fallback_and_crypto_conversion_use_explicit_requests() {
+    let provider = Provider::new("prices");
+    for args in [
+        &["--demo", "rates", "quote", "TEST"][..],
+        &["--demo", "rates", "crypto"],
+        &["rates", "quote", "BAD/ID"],
+        &["rates", "convert", "1", "ETH", "USD"],
+    ] {
+        assert!(!provider.invoke(args, "").status.success());
+    }
+    assert_eq!(provider.calls(), 0);
+    let result = provider.run(&["rates", "quote", "test"], "");
+    assert_eq!(result["price"], 125.5);
+    assert_eq!(result["symbol"], "TEST");
+    assert_eq!(
+        provider.hosts(),
+        "query1.finance.yahoo.com\nquery2.finance.yahoo.com\n"
+    );
+    let prices = provider.run(&["rates", "crypto"], "");
+    assert_eq!(prices["ETH"]["price"], 4000.);
+    let result = provider.run(&["rates", "convert", "2", "ETH", "USD"], "");
+    assert_eq!(result["title"], "$8,000.00");
+    assert_eq!(
+        provider.hosts(),
+        "query1.finance.yahoo.com\nquery2.finance.yahoo.com\napi.coinbase.com\n"
+    );
+}
+
+#[test]
+fn selected_post_media_saves_in_a_disposable_library() {
+    let provider = Provider::new("gif");
+    let source = "https://x.com/demo/status/42/video/2?share=test";
+    assert!(
+        !provider
+            .invoke(&["--demo", "gif", source], "")
+            .status
+            .success()
+    );
+    assert!(
+        !provider
+            .invoke(&["gif", "http://example.test/item.gif"], "")
+            .status
+            .success()
+    );
+    assert_eq!(provider.calls(), 0);
+    let library = provider.0.join("config/gifs");
+    fs::create_dir_all(library.join("gifs")).unwrap();
+    let out = provider.invoke(&["gif", source], "");
+    assert!(out.status.success());
+    let file = library.join("gifs/42.gif");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim(),
+        file.to_string_lossy()
+    );
+    assert_eq!(fs::read(file).unwrap(), b"GIF89a synthetic");
+    let index = fs::read_to_string(library.join("gifs.tsv")).unwrap();
+    assert!(index.ends_with("https://x.com/demo/status/42/video/2\n"));
+    assert_eq!(provider.hosts(), "api.fxtwitter.com\nvideo.twimg.com\n");
 }

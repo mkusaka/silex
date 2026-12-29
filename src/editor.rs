@@ -512,6 +512,23 @@ mod tests {
         std::fs::remove_dir_all(config).unwrap();
     }
     #[test]
+    fn quicklink_picker_hover_changes_the_fourth_row() {
+        let mut app = Launcher::new(Default::default(), true);
+        app.mode = "quicklinks".into();
+        let mut images = std::collections::BTreeSet::new();
+        for card in ["quicklink-apps", "quicklink-apps-hover"] {
+            app.options.insert("_card".into(), card.into());
+            let mut editor = Editor::default();
+            let context = egui::Context::default();
+            let frame = context.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| editor.show(ui, &mut app));
+            });
+            assert!(editor.picker);
+            assert!(images.insert(format!("{:?}", frame.shapes)));
+        }
+    }
+
+    #[test]
     fn editor_cards_open_in_read_only_demo_state() {
         let ctx = egui::Context::default();
         let mut app = Launcher::new(Default::default(), true);

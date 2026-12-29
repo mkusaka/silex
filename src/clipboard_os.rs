@@ -44,6 +44,80 @@ pub fn paste_back(ctx: &egui::Context, app: &Launcher, text: &str) -> Result<(),
     schedule(ctx, text, None, &app.mode);
     Ok(())
 }
+/// Explicit file transfer only. Reading a clipboard history item never
+/// creates a file request or resolves a path.
+pub(crate) fn gif_allowed(app: &Launcher) -> bool {
+    SUPPORTED
+        && !app.demo
+        && app.mode == "gif"
+        && app.options.get("clipboard.enabled") != Some(&Value::Bool(false))
+}
+fn gif_path(path: &Path) -> Result<&str, String> {
+    if !path.is_absolute()
+        || !path
+            .extension()
+            .is_some_and(|v| v.eq_ignore_ascii_case("gif"))
+        || !path
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 16 * 1024 * 1024)
+    {
+        return Err("Choose a regular GIF up to 16 MiB.".into());
+    }
+    let mut magic = [0; 6];
+    if std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut magic))
+        .is_err()
+        || !matches!(&magic, b"GIF87a" | b"GIF89a")
+    {
+        return Err("Expected a GIF file.".into());
+    }
+    path.to_str()
+        .filter(|s| s.len() <= 4096 && !s.chars().any(char::is_control))
+        .ok_or_else(|| "Unsupported GIF path.".into())
+}
+pub(crate) fn copy_gif(path: &Path) -> Result<u64, String> {
+    let file = gif_path(path)?;
+    let reply = native(json!({"gifCopy":file}))?;
+    reply["sequence"]
+        .as_u64()
+        .filter(|n| *n > 0 && reply["ok"] == true)
+        .ok_or_else(|| UNAVAILABLE.into())
+}
+pub(crate) fn queue_gif(
+    ctx: &egui::Context,
+    app: &Launcher,
+    path: &Path,
+    sequence: u64,
+) -> Result<(), String> {
+    if !gif_allowed(app) || sequence == 0 {
+        return Err("GIF paste disabled.".into());
+    }
+    schedule(ctx, gif_path(path)?, Some(sequence), "gif");
+    Ok(())
+}
+pub(crate) fn cancel_gif(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| {
+        if d.get_temp::<Pending>(pending_id())
+            .is_some_and(|p| p.origin == "gif")
+        {
+            d.remove::<Pending>(pending_id());
+            true
+        } else {
+            false
+        }
+    })
+}
+impl Pending {
+    fn payload(&self) -> Option<Value> {
+        if self.origin == "gif" {
+            let sequence = self.sequence.filter(|n| *n > 0)?;
+            let file = gif_path(Path::new(&self.text)).ok()?;
+            Some(json!({"paste":file,"gif":true,"expected":sequence}))
+        } else {
+            Some(json!({"paste":self.text,"expected":self.sequence}))
+        }
+    }
+}
 pub(crate) fn queue_paste(ctx: &egui::Context, text: &str, sequence: Option<u64>) {
     schedule(ctx, text, sequence, "clipboard");
 }
@@ -133,7 +207,7 @@ impl Monitor {
     pub fn tick(&mut self, ctx: &egui::Context, app: &Launcher) {
         if app.demo
             || app.options.get("clipboard.enabled") == Some(&Value::Bool(false))
-            || !matches!(app.mode.as_str(), "clipboard" | "ai")
+            || !matches!(app.mode.as_str(), "clipboard" | "ai" | "gif")
             || !SUPPORTED
         {
             *self = Self::default();
@@ -141,7 +215,7 @@ impl Monitor {
             return;
         }
         if app.mode != "clipboard" {
-            // A paste request is not consent to monitor copies in a chat.
+            // A paste request grants no permission to monitor other views.
             self.stop();
             self.source.clear();
         }
@@ -159,11 +233,9 @@ impl Monitor {
                 ctx.data_mut(|d| d.insert_temp(pending_id(), pending));
             } else if paste_allowed(now, pending.due, ctx.input(|i| i.focused))
                 && self.paste.is_none()
+                && let Some(payload) = pending.payload()
             {
-                self.paste = Some(start(
-                    ctx,
-                    json!({"paste":pending.text,"expected":pending.sequence}),
-                ));
+                self.paste = Some(start(ctx, payload));
                 self.status = "Checking paste destination…".into()
             } else {
                 self.status = "Paste canceled. Use the system paste shortcut.".into()
@@ -343,6 +415,11 @@ ObjC.import('AppKit');
 function run() {
     const arg=JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding($.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile,$.NSUTF8StringEncoding)));
     const board=$.NSPasteboard.generalPasteboard;
+    if (arg.gifCopy) {
+        const url=$.NSURL.fileURLWithPath(arg.gifCopy);
+        board.clearContents;
+        return JSON.stringify({ok:!!board.writeObjects([url]),sequence:Number(board.changeCount)});
+    }
     if (arg.formatted) {
         const item=$.NSPasteboardItem.alloc.init;
         if (!item.setStringForType(arg.text,$.NSPasteboardTypeString)) return JSON.stringify({ok:false});
@@ -369,17 +446,23 @@ function run() {
         if (!data || data.length>4194304 || board.changeCount!==sequence || front().processIdentifier!==pid) return skip;
         return JSON.stringify({sequence,source,png:ObjC.unwrap(data.base64EncodedStringWithOptions(0)),concealed:false});
     }
-    function flavor(type) {
-        if (!arg.rich || !types.includes(type)) return '';
-        const value=board.dataForType(type);
-        if (!value || value.length>262144) return '';
-        return ObjC.unwrap($.NSString.alloc.initWithDataEncoding(value,$.NSUTF8StringEncoding)) || '';
+    if (arg.gif) {
+        if (!arg.expected || !types.includes('public.file-url') || board.pasteboardItems.count!==1) return skip;
+        const file=$.NSURL.URLWithString(board.stringForType('public.file-url'));
+        if (!file || !file.isFileURL || ObjC.unwrap(file.path)!==arg.paste) return skip;
+    } else {
+        function flavor(type) {
+            if (!arg.rich || !types.includes(type)) return '';
+            const value=board.dataForType(type);
+            if (!value || value.length>262144) return '';
+            return ObjC.unwrap($.NSString.alloc.initWithDataEncoding(value,$.NSUTF8StringEncoding)) || '';
+        }
+        const rtf=flavor('public.rtf'),html=flavor('public.html');
+        const text=ObjC.unwrap(board.stringForType($.NSPasteboardTypeString));
+        if (!text || text.length>262144 || board.changeCount!==sequence || front().processIdentifier!==pid) return skip;
+        if (!arg.paste) return JSON.stringify({sequence,source,text,rtf,html,concealed:false});
+        if (arg.paste!==text) return skip;
     }
-    const rtf=flavor('public.rtf'),html=flavor('public.html');
-    const text=ObjC.unwrap(board.stringForType($.NSPasteboardTypeString));
-    if (!text || text.length>262144 || board.changeCount!==sequence || front().processIdentifier!==pid) return skip;
-    if (!arg.paste) return JSON.stringify({sequence,source,text,rtf,html,concealed:false});
-    if (arg.paste!==text) return skip;
     const process=Application('System Events').applicationProcesses.whose({unixId:pid})[0];
     const focus=process.attributes.byName('AXFocusedUIElement').value();
     if (!['AXTextField','AXTextArea','AXComboBox'].includes(focus.role()) || focus.subrole()==='AXSecureTextField') return skip;
@@ -432,6 +515,12 @@ public class Paste {
 }
 '@
 function Read-Copy {
+ if ($q.gifCopy) {
+   $files=[Collections.Specialized.StringCollection]::new()
+   [void]$files.Add([string]$q.gifCopy)
+   [Windows.Forms.Clipboard]::SetFileDropList($files)
+   return @{ok=$true;sequence=[Paste]::GetClipboardSequenceNumber()}
+ }
  if ($q.formatted) {
    $out=[Windows.Forms.DataObject]::new()
    $out.SetData('UnicodeText',$false,[string]$q.text)
@@ -454,6 +543,12 @@ function Read-Copy {
  }
  $data=[Windows.Forms.Clipboard]::GetDataObject()
  if (!$data -or ($data.GetFormats($false) -match 'ExcludeClipboardContentFromMonitorProcessing|CanIncludeInClipboardHistory|CanUploadToCloudClipboard|Clipboard Viewer Ignore|concealed|transient|password|private|sensitive')) { return $skip }
+ if ($q.gif) {
+   if (!$q.expected -or !$data.GetDataPresent('FileDrop',$false)) {return $skip}
+   $files=$data.GetData('FileDrop',$false)
+   if ($files.Length -ne 1 -or $files[0] -cne $q.paste) {return $skip}
+   return @{ok=[Paste]::Apply($seq)}
+ }
  if ($q.images -and $data.GetDataPresent('Bitmap',$false)) {
    Add-Type -AssemblyName System.Drawing
    $image=[Windows.Forms.Clipboard]::GetImage()
@@ -547,6 +642,56 @@ mod tests {
         assert!(paste_back(&ctx, &app, "Example").is_err());
     }
 
+    #[test]
+    fn gif_file_requests_are_scoped_and_never_monitor() {
+        let home = std::env::temp_dir().join(format!("silex-paste-gif-{}", std::process::id()));
+        std::fs::create_dir(&home).unwrap();
+        let file = home.join("Demo file.GIF");
+        std::fs::write(&file, b"GIF89a synthetic").unwrap();
+        let mut app = Launcher::new(home.clone(), true);
+        app.mode = "gif".into();
+        let ctx = egui::Context::default();
+        assert!(queue_gif(&ctx, &app, &file, 47).is_err());
+        app.demo = false;
+        assert!(queue_gif(&ctx, &app, &file, 0).is_err());
+        let mut pending = Pending {
+            origin: "gif".into(),
+            text: file.to_string_lossy().into_owned(),
+            sequence: Some(47),
+            due: Instant::now() + DELAY,
+        };
+        assert_eq!(
+            pending.payload().unwrap(),
+            json!({"paste":file,"gif":true,"expected":47})
+        );
+        pending.sequence = None;
+        assert!(pending.payload().is_none());
+        schedule(&ctx, &pending.text, Some(47), "gif");
+        assert!(cancel_gif(&ctx));
+        assert!(!cancel_gif(&ctx));
+        schedule(&ctx, &pending.text, Some(47), "gif");
+        let mut monitor = Monitor {
+            enabled: true,
+            rich: true,
+            images: true,
+            source: "Editor".into(),
+            ..Default::default()
+        };
+        monitor.tick(&ctx, &app);
+        assert!(!monitor.enabled && !monitor.images && !monitor.rich && monitor.source.is_empty());
+        app.mode = "ai".into();
+        monitor.tick(&ctx, &app);
+        assert!(ctx.data(|d| d.get_temp::<Pending>(pending_id())).is_none());
+        assert!(queue_gif(&ctx, &app, &file, 47).is_err());
+        app.mode = "gif".into();
+        app.options.insert("clipboard.enabled".into(), false.into());
+        assert!(queue_gif(&ctx, &app, &file, 47).is_err());
+        std::fs::write(&file, b"renamed non-GIF").unwrap();
+        assert!(gif_path(&file).is_err());
+        std::fs::remove_dir_all(home).unwrap();
+        pending.sequence = Some(47);
+        assert!(pending.payload().is_none());
+    }
     #[test]
     fn revocation_drops_results_and_late_pastes() {
         let mut m = Monitor {

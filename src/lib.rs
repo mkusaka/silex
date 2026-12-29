@@ -659,8 +659,24 @@ impl Launcher {
         if key.is_empty() {
             return Err("Cannot pin a calculated value".into());
         }
-        if pin {
-            self.profile.pin(key, 0)
+        self.place_pin(key, pin.then_some(0))
+    }
+    /// Move one visible pin while preserving unrelated and hidden entries.
+    pub fn move_pin(&mut self, key: &str, target: &str) -> Result<(), String> {
+        let pins = self.profile.pins();
+        let at = pins
+            .iter()
+            .position(|id| id == target)
+            .ok_or("Unknown target pin")?;
+        if !pins.iter().any(|id| id == key) {
+            return Err("Unknown source pin".into());
+        }
+        self.place_pin(key, Some(at))
+    }
+    fn place_pin(&mut self, key: &str, position: Option<usize>) -> Result<(), String> {
+        let before = self.profile.pins().to_vec();
+        if let Some(index) = position {
+            self.profile.pin(key, index)
         } else {
             self.profile.unpin(key)
         }
@@ -670,6 +686,12 @@ impl Launcher {
         let dir = self.home.join("config");
         private_dir(&dir)
             .and_then(|_| save(&dir.join("overrides.tsv"), &self.profile.overrides_tsv()))
-            .map_err(|e| e.to_string())
+            .map_err(|e| {
+                self.profile.unpin(key);
+                if let Some(at) = before.iter().position(|id| id == key) {
+                    self.profile.pin(key, at);
+                }
+                e.to_string()
+            })
     }
 }

@@ -23,7 +23,7 @@ enum Reply {
     Models(Vec<String>),
     Word(Entry),
     Library(Vec<Gif>),
-    Movie(Vec<u8>),
+    Movie(std::path::PathBuf, Vec<u8>),
     Created(String, Vec<Gif>),
 }
 struct Task {
@@ -45,6 +45,8 @@ pub struct ServicesPanel {
     history: Vec<(String, String)>,
     selection: bool,
     chat_focus: bool,
+    chat_actions: bool,
+    suspended: Option<Box<ServicesPanel>>,
     dictionary: Option<Entry>,
     providers: [bool; 3],
     recent: Vec<Entry>,
@@ -120,7 +122,14 @@ impl ServicesPanel {
                 self.gifs = items;
                 self.select(selected);
             }
-            Ok(Reply::Movie(data)) => {
+            Ok(Reply::Movie(path, data)) => {
+                if self
+                    .selected
+                    .and_then(|i| self.gifs.get(i))
+                    .is_none_or(|gif| gif.path != path)
+                {
+                    return;
+                }
                 self.movie = Some((data, Instant::now()));
                 self.last_frame = None;
             }
@@ -213,9 +222,49 @@ impl ServicesPanel {
             _ => (),
         }
     }
+    pub fn return_chat(&self, app: &mut Launcher) -> bool {
+        self.suspended.is_some() && app.mode == "ai-model" && app.set_mode("ai").is_ok()
+    }
+    pub fn chat_back(&mut self) -> bool {
+        if self.chat_actions {
+            self.chat_actions = false;
+        } else if self.task.is_some() {
+            self.task = None;
+            self.notice = "Cancelled".into();
+        } else {
+            return false;
+        }
+        true
+    }
     pub fn show(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
         if self.mode != app.mode || self.demo != app.demo {
-            self.enter(app, ui.ctx());
+            if app.mode == "ai"
+                && self.mode == "ai-model"
+                && self.demo == app.demo
+                && let Some(previous) = self.suspended.take()
+            {
+                *self = *previous;
+                if !self.demo
+                    && let Ok(provider) = Provider::configured(&app.home, &app.options)
+                {
+                    if provider.endpoint != self.provider.endpoint
+                        || provider.opencode != self.provider.opencode
+                    {
+                        self.history.clear();
+                        self.notice = "Provider changed. Earlier messages were cleared.".into();
+                    }
+                    self.provider = provider;
+                }
+                self.chat_focus = false;
+            } else if app.mode == "ai-model" && self.mode == "ai" && self.demo == app.demo {
+                let mut previous = std::mem::take(self);
+                previous.chat_actions = false;
+                previous.task = None;
+                self.enter(app, ui.ctx());
+                self.suspended = Some(Box::new(previous));
+            } else {
+                self.enter(app, ui.ctx());
+            }
         }
         self.poll();
         if self.mode == "gif" && !self.editing {
@@ -491,9 +540,13 @@ impl ServicesPanel {
     }
     fn library(&mut self, ui: &mut egui::Ui, app: &Launcher) {
         if self.editing && !self.demo {
-            ui.label("Local GIF, MP4, MOV or WebM · up to 64 MiB");
+            ui.label("Local file, direct HTTPS media link or X post · up to 64 MiB");
+            if self.clip.source.contains("://") {
+                ui.colored_label(AMBER,"Saving requests this URL. Public X posts use api.fxtwitter.com and video.twimg.com.");
+            }
             ui.add(
-                egui::TextEdit::singleline(&mut self.clip.source).hint_text("Absolute file path"),
+                egui::TextEdit::singleline(&mut self.clip.source)
+                    .hint_text("Absolute file path or HTTPS media link"),
             );
             ui.label("Time range · up to 30 seconds");
             ui.add(egui::TextEdit::singleline(&mut self.clip.range).hint_text("0:02-0:08"));
@@ -539,6 +592,44 @@ mod tests {
             assert_eq!(panel.history.is_empty(), !mode.starts_with("ai"));
         }
         assert_eq!(panel.gifs.len(), 12);
+    }
+    #[test]
+    fn chat_shortcuts_and_draft_restore() {
+        use egui::{Key, Modifiers};
+        let mut app = Launcher::new(Default::default(), true);
+        app.mode = "ai".into();
+        let mut panel = ServicesPanel::default();
+        let ctx = egui::Context::default();
+        let frame = |panel: &mut ServicesPanel, app: &mut Launcher, key: Option<Key>| {
+            let mut input = egui::RawInput::default();
+            if let Some(key) = key {
+                input.modifiers = Modifiers::COMMAND;
+                input.events.push(egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::COMMAND,
+                });
+            }
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, app));
+            });
+        };
+        frame(&mut panel, &mut app, None);
+        panel.query = "Pending question".into();
+        frame(&mut panel, &mut app, Some(Key::K));
+        assert!(panel.chat_back());
+        frame(&mut panel, &mut app, Some(Key::M));
+        assert_eq!(app.mode, "ai-model");
+        frame(&mut panel, &mut app, None);
+        assert!(panel.return_chat(&mut app));
+        frame(&mut panel, &mut app, None);
+        assert_eq!(panel.query, "Pending question");
+        frame(&mut panel, &mut app, Some(Key::Enter));
+        assert!(panel.notice.is_empty() && panel.task.is_none());
+        frame(&mut panel, &mut app, Some(Key::N));
+        assert!(panel.query.is_empty() && panel.history.is_empty());
     }
     #[test]
     fn cancellation_disconnects_and_late_results_cannot_be_delivered() {

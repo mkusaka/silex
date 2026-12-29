@@ -169,6 +169,66 @@ fn answer(ui: &mut Ui, body: &str, demo: bool) {
 
 impl ServicesPanel {
     pub(super) fn chat(&mut self, ui: &mut Ui, app: &mut Launcher) {
+        let mut reset = false;
+        let mut switch = false;
+        let mut copy = false;
+        let mut paste = false;
+        ui.input_mut(|i| {
+            use egui::{Key, Modifiers};
+            let cmd = Modifiers::COMMAND;
+            if i.consume_key(cmd, Key::K) {
+                self.chat_actions = !self.chat_actions;
+            }
+            reset = i.consume_key(cmd, Key::N);
+            switch = i.consume_key(cmd, Key::M);
+            copy = i.consume_key(cmd | Modifiers::SHIFT, Key::C);
+            paste = i.consume_key(cmd, Key::Enter);
+        });
+        if self.chat_actions {
+            ui.horizontal_wrapped(|ui| {
+                if !self.history.is_empty() {
+                    copy |= ui.button("Copy answer").clicked();
+                    paste |= ui
+                        .add_enabled(
+                            crate::clipboard_os::SUPPORTED && !self.demo,
+                            egui::Button::new("Paste answer in 3s"),
+                        )
+                        .clicked();
+                }
+                switch |= ui.button("Switch model").clicked();
+                reset |= ui.button("New thread").clicked();
+            });
+        }
+        if reset {
+            self.chat_actions = false;
+            self.task = None;
+            self.history.clear();
+            self.notice.clear();
+            self.query.clear();
+            self.selection = false;
+            self.chat_focus = false;
+        }
+        if switch {
+            self.chat_actions = false;
+            let _ = app.set_mode("ai-model");
+            return;
+        }
+        if (copy || paste)
+            && let Some((_, answer)) = self.history.last()
+        {
+            self.chat_actions = false;
+            if !self.demo {
+                if paste {
+                    self.notice = crate::clipboard_os::paste_back(ui.ctx(), app, answer)
+                        .map_or_else(
+                            |e| e,
+                            |_| "Switch to the target window within 3 seconds".into(),
+                        );
+                } else {
+                    ui.ctx().copy_text(answer.clone());
+                }
+            }
+        }
         let busy = self.task.is_some();
         ui.visuals_mut().selection.stroke.color = Color32::from_rgb(66, 133, 245);
         ui.visuals_mut().weak_text_color = Some(Color32::from_rgb(139, 145, 154));
@@ -274,19 +334,9 @@ impl ServicesPanel {
                         } else {
                             "Ctrl"
                         };
-                        ui.menu_button(format!("Actions   {ctrl} K"), |ui| {
-                            if ui.button("New chat").clicked() {
-                                self.history.clear();
-                                self.query.clear();
-                                self.selection = false;
-                                self.task = None;
-                                ui.close();
-                            }
-                            if ui.button("Select model").clicked() {
-                                let _ = app.set_mode("ai-model");
-                                ui.close();
-                            }
-                        });
+                        if ui.button(format!("Actions   {ctrl} K")).clicked() {
+                            self.chat_actions = !self.chat_actions;
+                        }
                         if self.demo && ui.available_width() > 400. {
                             shortcut(ui, "J");
                             shortcut(ui, ctrl);
@@ -347,7 +397,7 @@ impl ServicesPanel {
         if send && self.demo {
             self.notice = "Offline demo · No prompt sent".into();
         }
-        if send && ready {
+        if send && ready && !paste {
             let (p, h, q) = (
                 self.provider.clone(),
                 self.history.clone(),

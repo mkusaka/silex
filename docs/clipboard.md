@@ -142,3 +142,8 @@ first demo clipboard row.
 silex --demo --headless-render snippet.png --headless-mode clipboard --headless-card save-snippet
 silex --demo --headless-render prompt.png --headless-mode clipboard --headless-card ask-clip
 ```
+
+The delayed paste mechanism also accepts an explicit AI answer action.
+A pending request is tied to its original view. Switching between AI and
+Clipboard cancels it. The AI view cannot inherit or enable clipboard
+monitoring. Disabling Clipboard in preferences blocks both paste paths.

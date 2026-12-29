@@ -1,7 +1,6 @@
 //! Four-column GIF browser, with local-only previews and explicit file actions.
 use super::*;
 use egui::{Align2, FontId, Key, Rect, Sense, Ui, vec2};
-use std::path::Path;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -46,12 +45,6 @@ fn truncate(text: &str, max: usize) -> String {
         "{}…",
         text.chars().take(max.saturating_sub(1)).collect::<String>()
     )
-}
-fn local_path(query: &str) -> Option<services::Clip> {
-    let path = Path::new(query.trim().trim_matches('"'));
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    (path.is_absolute() && matches!(ext.as_str(), "gif" | "mov" | "mp4" | "m4v" | "webm" | "mkv"))
-        .then(|| services::Clip::from_path(path))
 }
 impl ServicesPanel {
     pub fn gif_back(&mut self) -> bool {
@@ -156,7 +149,7 @@ impl ServicesPanel {
                 .clicked();
             let field = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
-                    .hint_text("Search GIFs or paste a file path…")
+                    .hint_text("Search GIFs or paste a link…")
                     .font(FontId::proportional(19.))
                     .char_limit(2048)
                     .desired_width((ui.available_width() - 53.).max(50.))
@@ -205,7 +198,7 @@ impl ServicesPanel {
         let chosen = self.selected.and_then(|i| self.gifs.get(i)).cloned();
         let converting = self.demo && self.gallery.scenario == "gif-converting";
         let failed = self.demo && self.gallery.scenario == "gif-failed";
-        let request = local_path(&self.query);
+        let request = services::Clip::parse(&self.query);
         let mut copy_source = false;
         let mut edit = false;
         let mut create = false;
@@ -293,12 +286,12 @@ impl ServicesPanel {
                 if request.is_some() {
                     (
                         "Create GIF",
-                        "Press Enter to review the local file, trim and caption.",
+                        "Press Enter to review the source, trim and caption.",
                     )
                 } else if self.query.is_empty() {
                     (
                         "No GIFs yet",
-                        "Paste a local video or GIF path and press Enter. Library · config/gifs",
+                        "Paste a link or media path and press Enter. Library · config/gifs",
                     )
                 } else {
                     ("No matching GIFs", "Search by name, filename or tags.")
@@ -422,7 +415,7 @@ impl ServicesPanel {
                 self.editing = true;
             } else if preview {
                 self.start(ui.ctx(), move |stop| {
-                    services::preview(&g.path, stop).map(Reply::Movie)
+                    services::preview(&g.path, stop).map(|frames| Reply::Movie(g.path, frames))
                 });
             } else if reveal {
                 if let Some(dir) = g.path.parent()
@@ -464,10 +457,10 @@ mod tests {
         assert_eq!(navigate(Key::PageDown, 0, 12, 2), 8);
         assert_eq!(navigate(Key::End, 0, 0, 2), 0);
         assert_eq!(navigate(Key::ArrowRight, 10, 11, 2), 10);
-        assert!(local_path("https://example.test/item.mp4").is_none());
+        assert!(services::Clip::parse("https://example.test/item.mp4").is_some());
         let path = std::env::temp_dir().join("sample clip.mov");
         assert_eq!(
-            local_path(&path.to_string_lossy()).unwrap().name,
+            services::Clip::parse(&path.to_string_lossy()).unwrap().name,
             "sample clip"
         );
     }

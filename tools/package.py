@@ -164,6 +164,7 @@ def stage_files(root, binary, version, system):
     executable.chmod(0o755)
     for name in ("README.md", "LICENSE"):
         shutil.copyfile(name, root / name)
+    shutil.copyfile(Path(__file__).with_name("install.py"), root / "install.py")
     return executable
 
 

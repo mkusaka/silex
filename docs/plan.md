@@ -29,7 +29,7 @@ without the corresponding user flow does not close a phase.
 | P19 | OS parity | Track each command against the platform matrix. |
 | P20 | Independent Rust build | Rust application builds without Blood. Recheck after parity. |
 | P21 | Differential suite | Reject unexplained differences across the complete inventory. |
-| P22 | Property tests | Generated ranking, history and migration cases. Extend to stateful shrinking. |
+| P22 | Property tests | Generated ranking, history and migration cases. [64 stateful traces with shrinking](profile-properties.md) cover 8,256 transitions. |
 | P23 | Fuzzing | Parser seeds and manual fuzz workflow in place. Extended campaigns pending. |
 | P24 | Mutation tests | Eight clipboard mutations including anchor controls and nine rank mutations detected. Broader campaign outstanding. |
 | P25 | Formal checks | Five ranking properties, integer grid partitions and bounded history retention checked in Z3. Other invariants remain unproved. |

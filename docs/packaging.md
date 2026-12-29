@@ -30,6 +30,59 @@ Supply a native executable. The Debian package places the launcher at
 declares no shared-library dependencies. Verify runtime libraries on the target
 distribution before distributing the preview.
 
+## Per-user archive installation
+
+The ZIPs, tar archive and macOS disk image include a standalone
+`install.py` alongside the executable, license and README. Use a trusted
+build for your OS and architecture. Keep the extracted directory intact.
+The installer uses Python 3.11 or later and the standard library. You can
+also launch directly from an extracted archive without installing.
+
+From the extracted directory, preview the destination first. Apply only
+after checking the source, platform signature where available and target
+account. On Windows, use `py -3` in place of `python3`.
+
+```sh
+python3 -I -B install.py install
+python3 -I -B install.py install --apply
+python3 -I -B install.py status
+```
+
+| OS | Installed launcher |
+| --- | --- |
+| Linux | `~/.local/opt/Silex/silex` |
+| macOS | `~/Applications/Silex/Silex.app` |
+| Windows | `%LOCALAPPDATA%\Programs\Silex\silex.exe` |
+
+Run the launcher at the path shown by the installer. The Windows layout
+uses the per-user Programs directory, following the reference installer's
+placement. The macOS bundle stays together inside a dedicated folder so
+the installation receipt and documentation remain outside the signed app.
+The installer does not edit PATH, add login items, register services,
+change package databases or create shortcuts. It has no custom destination
+flag and refuses a redirected Windows Local AppData outside the user profile.
+It never asks for elevation. Launch from the archive instead where these
+constraints do not fit the environment.
+
+To remove a managed installation, quit Silex and any resident process.
+Run these commands from the original extracted archive. Existing profile
+settings, aliases and user files remain in place.
+
+```sh
+python3 -I -B install.py uninstall
+python3 -I -B install.py uninstall --apply
+```
+
+Installation refuses an existing destination. To replace a version,
+uninstall its verified files before installing the next trusted archive.
+The installer checks the fixed payload and compares a local SHA-256 receipt
+before removal. Missing, edited, additional or linked files stop removal.
+Inspect the directory manually when this happens. The receipt detects
+changes and accidental collisions. It cannot authenticate a publisher.
+The installer only removes the listed files and empty managed directories.
+A locked file or concurrent change can interrupt removal. Close other
+processes first and retain the original archive until work is complete.
+
 ## Verify a native archive
 
 Run the following command after packaging on Linux, macOS or Windows.
@@ -47,15 +100,17 @@ subdirectories and unexpected file types stop the check before launch.
 
 The script selects the archive matching the host OS, machine and version.
 It unpacks the expected files, checks the macOS metadata when applicable,
-and moves the payload to a user-local installation directory under a fresh
-temporary prefix. The installation and test home both exercise paths with
+and runs the bundled installer with an isolated account and temporary home.
+It checks the installer against the current checkout before running it.
+Both installation and removal previews run before applying each change.
+The installed script must verify its own receipt. The installation and test home both exercise paths with
 spaces. Signed runs verify each new payload before executing it.
 
 The first installation runs the [footprint probe](performance.md), checks
 the version, demo calculator, settings and command inventory, and requires
 an untouched demo home. It then saves a window gap and an alias in a new
-disposable live profile. The script removes the installation, keeps the
-profile, installs a second copy of the archive and checks both preferences
+disposable live profile. The script uninstalls the application, keeps the
+profile, installs a second copy of the payload and checks both preferences
 across restarts. It restores the defaults, removes the second installation
 and verifies the profile survives before discarding the entire test tree.
 
@@ -63,6 +118,13 @@ This exercises an extracted installation on the host OS. No system
 directories, package databases or real profiles are changed. No disk image
 is mounted. Unsigned deb and DMG files receive only a checksum check here.
 The Linux smoke test below separately examines the Debian payload.
+
+Run `python3 -B tools/install_smoke.py` for the three synthetic layouts
+without a compiled binary. The checks cover preview behavior, ownership
+boundaries, conflicting directories, unknown files, modified receipts,
+changed payloads, links when supported and profile retention. These tests
+use inert bytes and temporary roots. Only the native archive verification
+runs the actual launcher.
 
 ## Opt-in local signing
 

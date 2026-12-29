@@ -65,7 +65,7 @@ runpy.run_path(script, run_name="__main__")
         subprocess.run([sys.executable, "-c", driver, system, ROOT / "tools/package.py"],
                        cwd=project, env=env, check=True, timeout=30)
         archive = project / "dist" / f"silex-{version}-{system.lower()}-fixture.zip"
-        expected = ["LICENSE", "README.md"]
+        expected = ["LICENSE", "README.md", "install.py"]
         with zipfile.ZipFile(archive) as bundle:
             if system == "Darwin":
                 plist = "Silex.app/Contents/Info.plist"
@@ -122,6 +122,8 @@ def smoke(stage, source):
     for name in ("Cargo.toml", "README.md", "LICENSE"):
         shutil.copyfile(ROOT / name, stage / name)
     version = tomllib.loads((stage / "Cargo.toml").read_text())["package"]["version"]
+    subprocess.run([sys.executable, "-B", ROOT / "tools/install_smoke.py"],
+                   cwd=stage, env=env, check=True, timeout=30)
     check_zip_layouts(stage, version, env)
     for script, flag in (("package.py", "--sign"), ("native_archive.py", "--signed")):
         rejected = subprocess.run(
@@ -151,7 +153,7 @@ def smoke(stage, source):
     with tarfile.open(archive, "r:gz") as tar:
         members = [m for m in tar if not (m.isdir() and m.name == ".")]
         require(sorted(m.name.removeprefix("./") for m in members)
-                == ["LICENSE", "README.md", "silex"], "Unexpected archive contents")
+                == ["LICENSE", "README.md", "install.py", "silex"], "Unexpected archive contents")
         for member in members:
             require(not (member.uid or member.gid or member.uname or member.gname),
                     "Unexpected host ownership in archive")

@@ -1,4 +1,5 @@
-//! Local media conversion. Never interpolate captions or file paths into a filter.
+//! Media conversion. Never interpolate captions or file paths into a filter.
+mod remote;
 use super::*;
 
 #[derive(Default, Clone)]
@@ -58,12 +59,14 @@ impl Work {
             "silex-gif-{:016x}",
             getrandom::u64().map_err(|_| "Cannot prepare GIF.")?
         ));
-        let mut dir = fs::DirBuilder::new();
+        let dir = fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let dir = {
             use std::os::unix::fs::DirBuilderExt;
-            dir.mode(0o700);
-        }
+            let mut builder = dir;
+            builder.mode(0o700);
+            builder
+        };
         dir.create(&path)
             .map_err(|_| "Cannot create a private workspace.")?;
         Ok(Self(path))
@@ -99,7 +102,13 @@ fn output(root: &Path, name: &str, data: &[u8]) -> Res<()> {
     }
     Ok(())
 }
-fn import(root: &Path, name: &str, data: &[u8], caption: &str) -> Res<(String, PathBuf)> {
+fn import(
+    root: &Path,
+    name: &str,
+    data: &[u8],
+    caption: &str,
+    source: &str,
+) -> Res<(String, PathBuf)> {
     crate::private_dir(root).map_err(|_| "Cannot create GIF library.")?;
     if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return Err("Choose a real GIF folder.".into());
@@ -152,7 +161,15 @@ fn import(root: &Path, name: &str, data: &[u8], caption: &str) -> Res<(String, P
             .trim()
             .to_lowercase()
             .replace(['\n', '\r', '\t'], " ");
-        raw.push_str(&format!("gifs/{unique}.gif\t{tags}\t\n"));
+        let link = match remote::parse(source) {
+            Some(remote::Source::File(url, _)) => url.to_string(),
+            Some(remote::Source::Post(api, index)) => {
+                let path = api.trim_start_matches("https://api.fxtwitter.com/");
+                format!("https://x.com/{path}/video/{}", index + 1)
+            }
+            None => String::new(),
+        };
+        raw.push_str(&format!("gifs/{unique}.gif\t{tags}\t{link}\n"));
         if raw.len() > MAX_JSON || raw.lines().count() > 10000 || crate::save(&index, &raw).is_err()
         {
             message.push_str(" · Could not update tags");
@@ -181,11 +198,12 @@ pub fn gif_cli(home: &Path, args: &[String]) -> Res<String> {
     let source = positionals
         .first()
         .ok_or("Expected a local GIF or video file, optional range and caption.")?;
-    if source.contains("://") {
-        return Err("Select a local file.".into());
-    }
-    let source = std::path::absolute(source).map_err(|_| "Cannot resolve this file.")?;
-    let mut clip = Clip::from_path(&source);
+    let mut clip = if source.contains("://") {
+        Clip::parse(source).ok_or("Use a supported HTTPS media URL or post.")?
+    } else {
+        let source = std::path::absolute(source).map_err(|_| "Cannot resolve this file.")?;
+        Clip::from_path(&source)
+    };
     let rest = &positionals[1..];
     if let Some(span) = rest
         .first()
@@ -200,6 +218,41 @@ pub fn gif_cli(home: &Path, args: &[String]) -> Res<String> {
     Ok(path.to_string_lossy().into_owned())
 }
 impl Clip {
+    pub fn parse(query: &str) -> Option<Self> {
+        let query = query.trim();
+        let (head, tail) = if let Some(rest) = query.strip_prefix('"') {
+            rest.split_once('"')?
+        } else if Path::new(query).is_absolute() && remote::extension(Path::new(query)).is_some() {
+            (query, "")
+        } else {
+            query.split_once(char::is_whitespace).unwrap_or((query, ""))
+        };
+        let mut clip = if let Some(remote) = remote::parse(head) {
+            let mut clip = match remote {
+                remote::Source::File(url, _) => Self::from_path(Path::new(url.path())),
+                remote::Source::Post(url, _) => Self::from_path(Path::new(&url)),
+            };
+            clip.source = head.into();
+            clip
+        } else {
+            let p = Path::new(head);
+            if !p.is_absolute() {
+                return None;
+            }
+            remote::extension(p)?;
+            Self::from_path(p)
+        };
+        let text = tail.trim();
+        let (first, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+        let caption = if !first.is_empty() && range(first).is_some() {
+            clip.range = first.to_owned();
+            rest.trim()
+        } else {
+            text
+        };
+        clip.caption = caption.trim_matches('"').to_owned();
+        Some(clip)
+    }
     pub fn from_path(path: &Path) -> Self {
         let mut name = String::new();
         for c in path
@@ -255,7 +308,14 @@ impl Clip {
         if self.caption.len() > 120 || self.caption.contains('\0') {
             return Err("Use a caption up to 120 UTF-8 bytes.".into());
         }
-        let source = Path::new(&self.source);
+        let download = self
+            .source
+            .contains("://")
+            .then(|| remote::Download::load(&self.source, stop))
+            .transpose()?;
+        let source = download
+            .as_ref()
+            .map_or_else(|| Path::new(&self.source), remote::Download::path);
         if !source.is_absolute()
             || !source
                 .symlink_metadata()
@@ -286,7 +346,7 @@ impl Clip {
                 if stop.load(Ordering::Relaxed) {
                     return Err(STOP.into());
                 }
-                return import(&root, name, &bytes, "");
+                return import(&root, name, &bytes, "", &self.source);
             }
         }
         let source = source
@@ -348,7 +408,7 @@ impl Clip {
                 return Err(STOP.into());
             }
             if data.len() <= limit && data.starts_with(b"GIF89a") {
-                return import(&root, name, &data, &self.caption);
+                return import(&root, name, &data, &self.caption, &self.source);
             }
         }
         Err("No GIF met the size target. Try a shorter clip.".into())
@@ -365,7 +425,7 @@ mod tests {
         fs::create_dir_all(root.join("gifs")).unwrap();
         fs::write(root.join("gifs/Demo.GIF"), "old").unwrap();
         let data = b"GIF89a synthetic";
-        import(&root, "demo", data, "Hello\tworld").unwrap();
+        import(&root, "demo", data, "Hello\tworld", "").unwrap();
         let clip = Clip {
             source: root.join("gifs/demo-2.gif").to_string_lossy().into_owned(),
             name: "demo".into(),
@@ -378,6 +438,23 @@ mod tests {
             "file\ttags\tsource\ngifs/demo-2.gif\thello world\t\ngifs/demo-3.gif\t\t\n"
         );
         assert_eq!(fs::read(root.join("gifs/Demo.GIF")).unwrap(), b"old");
+    }
+    #[test]
+    fn post_provenance_drops_query_and_fragment() {
+        let temp = super::super::tests::Temp::new();
+        let root = temp.0.join("config/gifs");
+        fs::create_dir_all(root.join("gifs")).unwrap();
+        import(
+            &root,
+            "sample",
+            b"GIF89a synthetic",
+            "A Caption",
+            "https://twitter.com/example/status/42/video/2?share=test#ignored",
+        )
+        .unwrap();
+        let row = fs::read_to_string(root.join("gifs.tsv")).unwrap();
+        assert!(row.ends_with("https://x.com/example/status/42/video/2\n"));
+        assert!(!row.contains("share"));
     }
     #[test]
     fn cli_generated_name_and_limits() {
@@ -397,6 +474,18 @@ mod tests {
         args[2] = "63".into();
         assert!(gif_cli(&temp.0, &args).is_err());
         assert!(gif_cli(&temp.0, &["https://example.test/movie".into()]).is_err());
+    }
+    #[test]
+    fn pasted_media_grammar() {
+        let source = std::env::temp_dir().join("sample clip.mov");
+        let q = format!("\"{}\" 0:02-0:04 Demo caption", source.display());
+        let c = Clip::parse(&q).unwrap();
+        assert_eq!(c.name, "sample clip");
+        assert_eq!(c.range, "0:02-0:04");
+        assert_eq!(c.caption, "Demo caption");
+        let post = Clip::parse("https://x.com/test/status/42 3- Hello").unwrap();
+        assert_eq!(post.name, "42");
+        assert_eq!(post.caption, "Hello");
     }
     #[test]
     fn ranges_and_non_overwrite() {

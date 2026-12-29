@@ -507,6 +507,12 @@ impl Panel {
         if self.layout_tick(ctx, esc) {
             return;
         }
+        if esc && self.app.mode == "ai-model" && self.services.return_chat(&mut self.app) {
+            return;
+        }
+        if esc && self.app.mode == "ai" && self.services.chat_back() {
+            return;
+        }
         if esc && self.app.mode == "gif" && self.services.gif_back() {
             return;
         }
@@ -653,6 +659,9 @@ impl Panel {
                         && !self.app.options.contains_key("_speed_demo")
                         && ui.button("Back").clicked()
                     {
+                        if self.app.mode == "ai-model" && self.services.return_chat(&mut self.app) {
+                            return;
+                        }
                         if self.app.mode == "settings" && self.preferences.back() {
                             return;
                         }

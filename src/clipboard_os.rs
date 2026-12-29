@@ -18,6 +18,7 @@ const MAX: usize = 262144;
 
 #[derive(Clone)]
 struct Pending {
+    origin: String,
     text: String,
     due: Instant,
     sequence: Option<u64>,
@@ -31,7 +32,8 @@ fn pending_id() -> egui::Id {
 pub fn paste_back(ctx: &egui::Context, app: &Launcher, text: &str) -> Result<(), String> {
     if !SUPPORTED
         || app.demo
-        || app.mode != "clipboard"
+        || !matches!(app.mode.as_str(), "clipboard" | "ai")
+        || app.options.get("clipboard.enabled") == Some(&Value::Bool(false))
         || text.is_empty()
         || text.len() > MAX
         || text.contains('\0')
@@ -39,14 +41,19 @@ pub fn paste_back(ctx: &egui::Context, app: &Launcher, text: &str) -> Result<(),
         return Err("Paste unavailable for this selection".into());
     }
     ctx.copy_text(text.into());
-    queue_paste(ctx, text, None);
+    schedule(ctx, text, None, &app.mode);
     Ok(())
 }
 pub(crate) fn queue_paste(ctx: &egui::Context, text: &str, sequence: Option<u64>) {
+    schedule(ctx, text, sequence, "clipboard");
+}
+
+fn schedule(ctx: &egui::Context, text: &str, sequence: Option<u64>, origin: &str) {
     ctx.data_mut(|d| {
         d.insert_temp(
             pending_id(),
             Pending {
+                origin: origin.into(),
                 text: text.into(),
                 due: Instant::now() + DELAY,
                 sequence,
@@ -126,12 +133,17 @@ impl Monitor {
     pub fn tick(&mut self, ctx: &egui::Context, app: &Launcher) {
         if app.demo
             || app.options.get("clipboard.enabled") == Some(&Value::Bool(false))
-            || app.mode != "clipboard"
+            || !matches!(app.mode.as_str(), "clipboard" | "ai")
             || !SUPPORTED
         {
             *self = Self::default();
             ctx.data_mut(|d| d.remove::<Pending>(pending_id()));
             return;
+        }
+        if app.mode != "clipboard" {
+            // A paste request is not consent to monitor copies in a chat.
+            self.stop();
+            self.source.clear();
         }
         let now = Instant::now();
         if let Some(pending) = ctx.data_mut(|d| {
@@ -140,7 +152,7 @@ impl Monitor {
             pending
         }) {
             self.stop();
-            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if pending.origin != app.mode || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.status = "Paste canceled".into();
             } else if now < pending.due {
                 ctx.request_repaint_after((pending.due - now).min(Duration::from_millis(100)));
@@ -506,6 +518,33 @@ mod tests {
         assert_eq!(history.items[0].text, "sample");
         assert_eq!(history.items[0].app, "Editor");
         std::fs::remove_dir_all(root).unwrap()
+    }
+
+    #[test]
+    fn chat_cannot_inherit_capture_consent_or_pending_clipboard_paste() {
+        let mut app = Launcher::new(Default::default(), true);
+        let ctx = egui::Context::default();
+        app.mode = "ai".into();
+        assert!(paste_back(&ctx, &app, "Example").is_err());
+        app.demo = false;
+        let mut monitor = Monitor {
+            source: "Editor".into(),
+            enabled: true,
+            images: true,
+            rich: true,
+            ..Default::default()
+        };
+        queue_paste(&ctx, "Example", None);
+        monitor.tick(&ctx, &app);
+        assert!(!monitor.enabled && !monitor.images && !monitor.rich && monitor.source.is_empty());
+        assert!(ctx.data(|d| d.get_temp::<Pending>(pending_id())).is_none());
+        schedule(&ctx, "Example", None, "ai");
+        app.mode = "clipboard".into();
+        monitor.tick(&ctx, &app);
+        assert!(ctx.data(|d| d.get_temp::<Pending>(pending_id())).is_none());
+        app.mode = "ai".into();
+        app.options.insert("clipboard.enabled".into(), false.into());
+        assert!(paste_back(&ctx, &app, "Example").is_err());
     }
 
     #[test]

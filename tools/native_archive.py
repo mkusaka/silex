@@ -9,15 +9,18 @@ import plistlib
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import tomllib
 import zipfile
 
 if __package__:
+    from .install import destination
     from .footprint import environment, measure
     from .package import CODE_RESOURCES, PRIVACY, Signing
 else:
+    from install import destination
     from footprint import environment, measure
     from package import CODE_RESOURCES, PRIVACY, Signing
 
@@ -57,7 +60,7 @@ def verify_dist(dist, *, detached=False):
 
 def unpack(archive, root, system, version, *, signed=False):
     exe = EXECUTABLES[system]
-    expected = {exe, "README.md", "LICENSE"}
+    expected = {exe, "README.md", "LICENSE", "install.py"}
     if system == "Darwin":
         expected.add(PLIST)
         if signed:
@@ -154,23 +157,41 @@ def install_cycle(archive, system, version, signer):
         root = Path(tmp)
         staging = root / "staging"
         home = root / "test user"
-        parent = root / {"Linux": "local", "Darwin": "Applications",
-                         "Windows": "Local Programs"}[system]
-        parent.mkdir()
-        installed = parent / "Silex"
+        account = root / "installer user"
+        account.mkdir()
+        env = environment(account)
+        installed = destination(account, system, Path(env["LOCALAPPDATA"]))
+        if signer and system == "Linux":
+            signer.verify(archive)
+        unpack(archive, staging, system, version, signed=signer is not None)
+        installer = staging / "install.py"
+        require(installer.read_bytes() == Path(__file__).with_name("install.py").read_bytes(),
+                "Unexpected installer source")
+
+        def invoke(script, *args):
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", script, *args], cwd=account, env=env,
+                capture_output=True, stdin=subprocess.DEVNULL, timeout=60,
+            )
+            require(result.returncode == 0, "Installer operation failed")
+            return result.stdout
+
         for reinstall in (False, True):
-            if signer and system == "Linux":
-                signer.verify(archive)
-            unpack(archive, staging, system, version, signed=signer is not None)
-            staging.rename(installed)
+            invoke(installer, "install")
+            require(not installed.exists(), "Install preview modified the prefix")
+            invoke(installer, "install", "--apply")
+            require(b"Verified installation" in invoke(installed / "install.py", "status"),
+                    "Installer did not recognize the installed payload")
             binary = installed / EXECUTABLES[system]
             if signer and system != "Linux":
                 signer.verify(installed / "Silex.app" if system == "Darwin" else binary)
             if not reinstall:
                 report = measure(binary, 3)
             smoke(binary, home, version, reinstall=reinstall)
-            shutil.rmtree(installed)
-            require(not any(parent.iterdir()), "Temporary installation removal failed")
+            invoke(installer, "uninstall")
+            require(binary.is_file(), "Uninstall preview removed the executable")
+            invoke(installer, "uninstall", "--apply")
+            require(not installed.exists(), "Temporary installation removal failed")
             require((home / "profile").is_dir(), "Installation removal lost the profile")
     return report
 

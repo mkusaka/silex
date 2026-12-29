@@ -65,7 +65,7 @@ runpy.run_path(script, run_name="__main__")
         subprocess.run([sys.executable, "-c", driver, system, ROOT / "tools/package.py"],
                        cwd=project, env=env, check=True, timeout=30)
         archive = project / "dist" / f"silex-{version}-{system.lower()}-fixture.zip"
-        expected = ["LICENSE", "README.md", "install.py"]
+        expected = ["INSTALL.md", "LICENSE", "README.md", "install.py"]
         with zipfile.ZipFile(archive) as bundle:
             if system == "Darwin":
                 plist = "Silex.app/Contents/Info.plist"
@@ -153,7 +153,7 @@ def smoke(stage, source):
     with tarfile.open(archive, "r:gz") as tar:
         members = [m for m in tar if not (m.isdir() and m.name == ".")]
         require(sorted(m.name.removeprefix("./") for m in members)
-                == ["LICENSE", "README.md", "install.py", "silex"], "Unexpected archive contents")
+                == ["INSTALL.md", "LICENSE", "README.md", "install.py", "silex"], "Unexpected archive contents")
         for member in members:
             require(not (member.uid or member.gid or member.uname or member.gname),
                     "Unexpected host ownership in archive")
@@ -175,9 +175,10 @@ def smoke(stage, source):
     subprocess.run(["dpkg-deb", "--extract", deb, prefix], check=True)
     files = sorted(p.relative_to(prefix).as_posix() for p in prefix.rglob("*")
                    if p.is_symlink() or not p.is_dir())
-    require(files == ["usr/bin/silex", "usr/share/doc/silex/copyright"],
-            "Unexpected Debian payload")
-    require(digest(prefix / files[1]) == digest(stage / "LICENSE"), "Wrong Debian license")
+    require(files == ["usr/bin/silex", "usr/share/doc/silex/INSTALL.md",
+                      "usr/share/doc/silex/copyright"], "Unexpected Debian payload")
+    require(digest(prefix / files[1]) == digest(ROOT / "docs/INSTALL.md"), "Wrong Debian guide")
+    require(digest(prefix / files[2]) == digest(stage / "LICENSE"), "Wrong Debian license")
     check_cli(prefix / "usr/bin/silex", expected_hash, version, env)
     print(f"Passed {stem} tar.gz and deb checksums, payloads and CLI smoke checks")
 

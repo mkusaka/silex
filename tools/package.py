@@ -165,6 +165,7 @@ def stage_files(root, binary, version, system):
     for name in ("README.md", "LICENSE"):
         shutil.copyfile(name, root / name)
     shutil.copyfile(Path(__file__).with_name("install.py"), root / "install.py")
+    shutil.copyfile(Path(__file__).resolve().parents[1] / "docs/INSTALL.md", root / "INSTALL.md")
     return executable
 
 
@@ -206,6 +207,8 @@ def build_deb(base, pkg, executable, version):
         (pkg / folder).mkdir(parents=True)
     shutil.copy(executable, pkg / "usr/bin/silex")
     shutil.copyfile("LICENSE", pkg / "usr/share/doc/silex/copyright")
+    shutil.copyfile(Path(__file__).resolve().parents[1] / "docs/INSTALL.md",
+                    pkg / "usr/share/doc/silex/INSTALL.md")
     arch = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip()
     (pkg / "DEBIAN/control").write_text(
         f"Package: silex\nVersion: {version}\nArchitecture: {arch}\n"

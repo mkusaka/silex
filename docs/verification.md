@@ -93,3 +93,15 @@ Use an isolated writable profile for named development sessions. Standard
 demo runs use an in-memory catalog. The headless renderer supports selection,
 pinning and bounded ticks. It does not implement all upstream card fixtures.
 See [visual comparison](visual.md) for measured differences.
+
+## Pin movement
+
+Run `python3 proofs/pins.py`. For any nonempty list of unique keys and
+valid source and destination positions, Z3 checked that a move puts the
+source at the destination, stays in range, preserves distinct positions
+and the relative order of all survivors, and has an inverse that restores
+every original position. The proof uses mathematical integers for positions
+and checks Rust source fragments for drift. It assumes a single removal
+and insertion. It does not prove filesystem atomicity. The integration
+test in `tests/pin_drag.rs` separately checks successful persisted moves,
+unknown keys and an injected write failure.

@@ -6,6 +6,7 @@ fn reorder_persists_both_directions_and_rolls_back_failed_writes() {
     std::fs::create_dir(&dir).unwrap();
     let mut app = Launcher::new(dir.clone(), true);
     app.demo = false;
+    app.profile = Profile::default();
     for id in ["app:C", "app:B", "app:A"] {
         app.pin(id, true).unwrap();
     }

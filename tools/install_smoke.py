@@ -1,7 +1,9 @@
 """Rehearse owned installation layouts with tiny, inert payloads."""
 
+import json
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
 
 if __package__:
     from . import install
@@ -22,6 +24,10 @@ def refuses(operation):
     raise SystemExit("Unsafe installer operation accepted")
 
 
+class Interrupted(Exception):
+    """Simulate a process exiting without running upgrade error handling."""
+
+
 def check(system, root):
     home = root / "test account"
     source = root / "extracted archive"
@@ -32,7 +38,7 @@ def check(system, root):
     sentinel.write_bytes(b"preserve")
     local = home / "Local AppData" if system == "Windows" else None
     binary = install.LAYOUT[system][1]
-    targets = [binary, "LICENSE", "README.md", "install.py"]
+    targets = [binary, "LICENSE", "README.md", "install.py", "INSTALL.md"]
     if system == "Darwin":
         targets.extend([install.PLIST, install.RESOURCES])
     for name in targets:
@@ -44,6 +50,13 @@ def check(system, root):
     def run(action, apply=True):
         return install.manage(action, source, home, system, local=local, apply=apply)
 
+    refuses(lambda: run("upgrade"))
+    for name in targets:
+        asset = source / name
+        asset.unlink()
+        refuses(lambda: run("install"))
+        require(not target.exists(), "Missing source asset allowed an install")
+        asset.write_bytes(b"sample")
     run("install", False)
     require(list(home.iterdir()) == [profile], "Preview wrote files")
     require(run("status") == "No managed installation.", "Unexpected clean status")
@@ -60,6 +73,13 @@ def check(system, root):
     refuses(lambda: run("install"))
     refuses(lambda: run("remove-all"))
     require(run("status") == "Verified installation.", "Status check failed")
+    for name in targets:
+        asset = target / name
+        asset.unlink()
+        for action in ("status", "uninstall", "upgrade"):
+            refuses(lambda: run(action))
+        require((target / install.RECEIPT).is_file(), "Incomplete installation was modified")
+        asset.write_bytes(b"sample")
     run("uninstall", False)
     require((target / binary).is_file(), "Preview removed the executable")
     for name in [binary, "LICENSE", install.RECEIPT]:
@@ -67,6 +87,7 @@ def check(system, root):
         original = path.read_bytes()
         path.write_bytes(b"changed")
         refuses(lambda: run("uninstall"))
+        refuses(lambda: run("upgrade"))
         require((target / binary).is_file(), "Uninstall removed files before validation")
         path.write_bytes(original)
     extra = target / "other data"
@@ -88,6 +109,65 @@ def check(system, root):
         refuses(lambda: run("uninstall"))
         path.unlink()
         path.write_bytes(b"sample")
+    work = target.with_name(".silex-upgrade")
+    (source / binary).write_bytes(b"next version")
+    run("upgrade", False)
+    require((target / binary).read_bytes() == b"sample" and not work.exists(),
+            "Upgrade preview modified the installation")
+    original = Path.rename
+
+    def fail_activation(path, dest):
+        if path.name == "candidate":
+            raise OSError("simulated in-use executable")
+        return original(path, dest)
+
+    with patch.object(Path, "rename", fail_activation):
+        refuses(lambda: run("upgrade"))
+    require(not work.exists() and (target / binary).read_bytes() == b"sample",
+            "Failed activation did not restore original installation")
+
+    # Interrupt after each rename separately. Recovery may discard the candidate
+    # only when the old version was not replaced at its installed path.
+    for phase in ("Silex", "candidate"):
+        def interrupt(path, dest):
+            moved = original(path, dest)
+            if path.name == phase:
+                raise Interrupted()
+            return moved
+
+        with patch.object(Path, "rename", interrupt):
+            try:
+                run("upgrade")
+            except Interrupted:
+                pass
+            else:
+                raise SystemExit("Missing simulated interruption")
+        refuses(lambda: run("install"))
+        refuses(lambda: run("uninstall"))
+        require(work.is_dir(), "Interrupted upgrade lost its journal")
+        extra = work / "unrelated"
+        extra.write_bytes(b"retain")
+        refuses(lambda: run("recover"))
+        require(extra.read_bytes() == b"retain", "Recovery changed unknown files")
+        extra.unlink()
+        run("recover", False)
+        require(work.is_dir(), "Recovery preview changed the upgrade")
+        run("recover")
+        expected = b"sample" if phase == "Silex" else b"next version"
+        require((target / binary).read_bytes() == expected and not work.exists(),
+                "Unexpected state after recovery")
+    # Earlier managed packages had a smaller receipt and no guide.
+    receipt = target / install.RECEIPT
+    data = json.loads(receipt.read_bytes())
+    del data["files"]["INSTALL.md"]
+    (target / "INSTALL.md").unlink()
+    receipt.write_bytes((json.dumps(data, sort_keys=True) + "\n").encode("ascii"))
+    (source / binary).write_bytes(b"latest")
+    run("upgrade")
+    require((target / binary).read_bytes() == b"latest", "Upgrade did not replace payload")
+    require(run("status") == "Verified installation.", "Bad upgrade receipt")
+    require((target / "INSTALL.md").is_file(), "Upgrade omitted the new guide")
+    require(run("recover") == "No pending upgrade.", "Unexpected recovery work")
     run("uninstall")
     require(not target.exists(), "Managed directory left behind")
     run("install")
@@ -99,7 +179,7 @@ def main():
     for system in install.LAYOUT:
         with tempfile.TemporaryDirectory(prefix="silex installer ") as tmp:
             check(system, Path(tmp))
-    print("Passed per-user install, conflict, validation and removal checks for three layouts")
+    print("Passed per-user install, upgrade, recovery and removal checks for three layouts")
 
 
 if __name__ == "__main__":

@@ -71,6 +71,7 @@ jobs:
         run: |
           python3 -m pip install z3-solver==5.5.0.0
           python3 proofs/rank.py
+          python3 proofs/pins.py
           python3 proofs/geometry.py
           python3 proofs/retention.py
           python3 tools/mutation.py

@@ -60,7 +60,7 @@ def verify_dist(dist, *, detached=False):
 
 def unpack(archive, root, system, version, *, signed=False):
     exe = EXECUTABLES[system]
-    expected = {exe, "README.md", "LICENSE", "install.py"}
+    expected = {exe, "README.md", "LICENSE", "install.py", "INSTALL.md"}
     if system == "Darwin":
         expected.add(PLIST)
         if signed:
@@ -102,15 +102,16 @@ def unpack(archive, root, system, version, *, signed=False):
     return root / exe
 
 
-def smoke(binary, home, version, *, reinstall=False):
-    home.mkdir(exist_ok=reinstall)
+def smoke(binary, home, version, *, reinstall=False, upgraded=False):
+    home.mkdir(exist_ok=reinstall or upgraded)
     env = environment(home)
 
-    def run(*args):
+    def run(*args, request=None):
         try:
             return subprocess.check_output(
-                [binary, *args], env=env, cwd=home, stdin=subprocess.DEVNULL,
-                stderr=subprocess.PIPE, encoding="utf-8", timeout=30,
+                [binary, *args], env=env, cwd=home, stderr=subprocess.PIPE,
+                encoding="utf-8", timeout=30,
+                **({"stdin": subprocess.DEVNULL} if request is None else {"input": request}),
             ).strip()
         except (OSError, subprocess.SubprocessError):
             raise SystemExit("Installed executable failed an isolated CLI check") from None
@@ -125,9 +126,11 @@ def smoke(binary, home, version, *, reinstall=False):
 
     key = "command:clipboard"
     require(run("--version") == f"silex {version}", "Wrong executable version")
-    if reinstall:
-        require(config("get", "window_gaps")["value"] == 9, "Setting lost on reinstall")
-        require(settings("show")["aliases"].get(key) == "fixture", "Alias lost on reinstall")
+    if reinstall or upgraded:
+        require(config("get", "window_gaps")["value"] == 9, "Setting lost after replacement")
+        require(settings("show")["aliases"].get(key) == "fixture", "Alias lost after replacement")
+        if upgraded:
+            return
         require(config("reset", "window_gaps")["value"] == 0, "Could not restore a default")
         settings("unalias", key)
         require(key not in settings("show")["aliases"], "Could not remove the test alias")
@@ -141,6 +144,16 @@ def smoke(binary, home, version, *, reinstall=False):
             "Packaged registry is incomplete")
     entries = json.loads(run("--demo", "ctl", "commands"))["data"]
     require(len({entry["key"] for entry in entries}) >= 111, "Missing launcher commands")
+    emoji = json.loads(run("--demo", "ctl", "search", ":fire:"))
+    require(emoji["data"] and emoji["data"][0]["copy_text"] == "🔥",
+            "Missing embedded emoji catalog")
+    icons = json.loads(run("ext", "icons", "--json"))
+    require(icons == (ROOT / "src/extensions/icons.txt").read_text(encoding="utf-8").splitlines(),
+            "Missing or mismatched extension icons")
+    request = '{"jsonrpc":"2.0","id":7,"method":"tools/list"}\n'
+    catalog = json.loads(run("--demo", "mcp", request=request))
+    require(catalog["result"] == json.loads((ROOT / "src/mcp.json").read_text(encoding="utf-8")),
+            "Missing or mismatched MCP declarations")
     require(not any(home.iterdir()), "Demo modified the synthetic home")
     require(config("get", "window_gaps")["value"] == 0, "Initial profile was not clean")
     require(config("set", "window_gaps", "9")["changed"], "Could not persist a setting")
@@ -164,6 +177,10 @@ def install_cycle(archive, system, version, signer):
         if signer and system == "Linux":
             signer.verify(archive)
         unpack(archive, staging, system, version, signed=signer is not None)
+        for name, expected in [("LICENSE", ROOT / "LICENSE"), ("README.md", ROOT / "README.md"),
+                               ("INSTALL.md", ROOT / "docs/INSTALL.md")]:
+            require((staging / name).read_bytes() == expected.read_bytes(),
+                    "Unexpected packaged documentation")
         installer = staging / "install.py"
         require(installer.read_bytes() == Path(__file__).with_name("install.py").read_bytes(),
                 "Unexpected installer source")
@@ -188,6 +205,15 @@ def install_cycle(archive, system, version, signer):
             if not reinstall:
                 report = measure(binary, 3)
             smoke(binary, home, version, reinstall=reinstall)
+            if not reinstall:
+                invoke(installer, "upgrade")
+                require(binary.is_file(), "Upgrade preview removed the executable")
+                invoke(installer, "upgrade", "--apply")
+                require(b"Verified installation" in invoke(installer, "status"),
+                        "Upgrade did not preserve the expected application")
+                if signer and system != "Linux":
+                    signer.verify(installed / "Silex.app" if system == "Darwin" else binary)
+                smoke(binary, home, version, upgraded=True)
             invoke(installer, "uninstall")
             require(binary.is_file(), "Uninstall preview removed the executable")
             invoke(installer, "uninstall", "--apply")
@@ -223,7 +249,7 @@ def main():
                 signer.verify(artifact)
     report = install_cycle(archive, system, version, signer)
     print(json.dumps(report, sort_keys=True))
-    print(f"Verified {len(artifacts)} checksums, installed, reinstalled and removed {archive.name}")
+    print(f"Verified {len(artifacts)} checksums, installed, upgraded, reinstalled and removed {archive.name}")
 
 
 if __name__ == "__main__":

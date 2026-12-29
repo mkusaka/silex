@@ -1,0 +1,86 @@
+# Silex local installation
+
+Use a trusted package built for your operating system and processor. Check
+the publisher and artifact before executing anything. A matching SHA-256
+sidecar detects accidental changes. Keep operating system security checks
+enabled. Work as your regular user.
+
+## Run without installing
+
+Extract the archive into a new folder. On macOS you can also open the disk
+image. Start the bundled Silex application or run the following commands
+from the extracted folder. On Windows replace `./silex` with
+`.\silex.exe`. On macOS use `./Silex.app/Contents/MacOS/silex`.
+
+```sh
+./silex --version
+./silex --demo ctl search "20% off 150"
+./silex --demo
+```
+
+The calculator result should be 120. The desktop demo uses sample data.
+Exit the demo, then launch normally to use your own catalog and settings.
+For a Debian package use your distribution's package manager and the
+installed `silex` command. The remaining steps apply to the standalone
+archives and disk image only.
+
+## Install for your account
+
+Use Python 3.11 or later. Run these commands from the archive folder that
+contains `install.py`. On Windows use `py -3` in place of `python3`.
+Commands that change files show a preview unless you add `--apply`.
+
+```sh
+python3 -I -B install.py install
+python3 -I -B install.py install --apply
+python3 -I -B install.py status
+```
+
+| Host | Launch from |
+| --- | --- |
+| Linux | `~/.local/opt/Silex/silex` |
+| macOS | `~/Applications/Silex/Silex.app` |
+| Windows | `%LOCALAPPDATA%\Programs\Silex\silex.exe` |
+
+Keep the extracted files until you finish. The helper never enables login
+startup, edits PATH, registers a service or requests administrator access.
+On Windows, Local AppData must be under the current user profile.
+
+## Upgrade, recover or remove
+
+Quit Silex and stop any Silex daemon first. To replace an existing managed
+installation, run these commands from a **new, independently verified**
+archive. The helper accepts the supplied version, including an older one.
+Check the version yourself before applying.
+
+```sh
+python3 -I -B install.py upgrade
+python3 -I -B install.py upgrade --apply
+```
+
+The helper checks the current files, prepares the new copy beside them and
+switches directories. If interrupted, use the extracted archive to inspect
+and finish recovery before retrying. Recovery preserves the previous
+installation if activation did not finish. If the new version is already
+active, recovery verifies it and cleans up the previous files.
+
+```sh
+python3 -I -B install.py recover
+python3 -I -B install.py recover --apply
+python3 -I -B install.py status
+```
+
+To remove only the managed application, run these commands from the
+extracted archive, outside the installation directory.
+
+```sh
+python3 -I -B install.py uninstall
+python3 -I -B install.py uninstall --apply
+```
+
+Your profile, settings and history remain separate. The installer refuses
+unknown files, modified receipts, links and unexpected directories. If it
+stops, close running applications and inspect the installed files manually.
+Keep any unexpected data and the original archive until you understand
+the conflict. A receipt records file integrity and cannot prove who
+published the build.

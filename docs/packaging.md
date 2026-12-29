@@ -26,14 +26,16 @@ compilation. Use a scrubbed release build for distribution.
 
 Linux packaging uses the host architecture from `dpkg --print-architecture`.
 Supply a native executable. The Debian package places the launcher at
-`/usr/bin/silex` and its license under `/usr/share/doc/silex`. It currently
+`/usr/bin/silex` and its license and [installation guide](INSTALL.md) under
+`/usr/share/doc/silex`. It currently
 declares no shared-library dependencies. Verify runtime libraries on the target
 distribution before distributing the preview.
 
 ## Per-user archive installation
 
 The ZIPs, tar archive and macOS disk image include a standalone
-`install.py` alongside the executable, license and README. Use a trusted
+`install.py` alongside the executable, license, README and [INSTALL.md](INSTALL.md).
+Use a trusted
 build for your OS and architecture. Keep the extracted directory intact.
 The installer uses Python 3.11 or later and the standard library. You can
 also launch directly from an extracted archive without installing.
@@ -73,8 +75,31 @@ python3 -I -B install.py uninstall
 python3 -I -B install.py uninstall --apply
 ```
 
-Installation refuses an existing destination. To replace a version,
-uninstall its verified files before installing the next trusted archive.
+Installation refuses an existing destination. To upgrade, quit Silex and
+run the following commands from the **new** verified archive. Replacing
+the current installation with an older release is also possible. Verify
+the desired version before continuing.
+
+```sh
+python3 -I -B install.py upgrade
+python3 -I -B install.py upgrade --apply
+```
+
+The installer verifies the managed directory, copies the new payload into
+a private sibling staging directory and verifies the copy before moving
+the existing directory aside. The next directory rename activates the
+replacement. A failed activation restores the previous directory when
+its contents still match. The upgrade does not change the separate
+[offline update selection](updates.md).
+
+An interruption can leave a pending transaction. In that case run
+`python3 -I -B install.py recover` and review the result. Add `--apply`
+to restore the previous directory when activation was interrupted or
+finish cleanup after successful activation. Recovery checks the recorded
+receipt fingerprints and refuses unrecognized files. An incomplete copy
+or interrupted cleanup may require manual inspection. Never run two
+installer operations at once.
+
 The installer checks the fixed payload and compares a local SHA-256 receipt
 before removal. Missing, edited, additional or linked files stop removal.
 Inspect the directory manually when this happens. The receipt detects
@@ -102,16 +127,18 @@ The script selects the archive matching the host OS, machine and version.
 It unpacks the expected files, checks the macOS metadata when applicable,
 and runs the bundled installer with an isolated account and temporary home.
 It checks the installer against the current checkout before running it.
-Both installation and removal previews run before applying each change.
-The installed script must verify its own receipt. The installation and test home both exercise paths with
-spaces. Signed runs verify each new payload before executing it.
+Installation, upgrade and removal previews run before applying each change.
+The installed script must verify its own receipt. Both the installation and
+the test home exercise paths with spaces. Signed runs verify each new payload before executing it.
 
 The first installation runs the [footprint probe](performance.md), checks
-the version, demo calculator, settings and command inventory, and requires
-an untouched demo home. It then saves a window gap and an alias in a new
-disposable live profile. The script uninstalls the application, keeps the
-profile, installs a second copy of the payload and checks both preferences
-across restarts. It restores the defaults, removes the second installation
+the version, demo calculator, settings, command inventory, emoji search,
+extension icon list and MCP tool declarations, and requires an untouched
+demo home. The executable runs outside the checkout. The script then
+saves a window gap and an alias in a disposable live profile. A same-version
+upgrade exercises the directory swap and verifies both preferences. The
+script uninstalls the application, retains the profile, installs another
+copy of the payload and checks both preferences across restarts. It restores the defaults, removes the second installation
 and verifies the profile survives before discarding the entire test tree.
 
 This exercises an extracted installation on the host OS. No system
@@ -122,7 +149,10 @@ The Linux smoke test below separately examines the Debian payload.
 Run `python3 -B tools/install_smoke.py` for the three synthetic layouts
 without a compiled binary. The checks cover preview behavior, ownership
 boundaries, conflicting directories, unknown files, modified receipts,
-changed payloads, links when supported and profile retention. These tests
+missing assets, links when supported and profile retention. The fixtures
+upgrade between distinct payloads, simulate a failed activation, interrupt
+each rename separately and exercise recovery. They also test migration
+from a receipt created before the installation guide was bundled. These tests
 use inert bytes and temporary roots. Only the native archive verification
 runs the actual launcher.
 
@@ -202,8 +232,9 @@ platform names and placeholder bytes. It checks archive layout, executable
 permissions, bundle version, executable name and checksums. Native Windows
 and macOS execution and DMG creation still require their respective runners.
 
-For Linux, the test checks both checksum sidecars, the archive file list, README and
-license contents, and the Debian name, version, architecture and payload.
+For Linux, the test checks both checksum sidecars, the archive file list,
+README, license and guide contents and the Debian name, version,
+architecture and payload.
 It extracts the Debian package with `dpkg-deb --extract` into a temporary
 prefix. Both extracted executables must match the input byte for byte, have
 execute permission, report the manifest version, and return `120` from

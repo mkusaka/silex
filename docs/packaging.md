@@ -1,7 +1,7 @@
 # Preview packages
 
-The manual **Unsigned preview packages** workflow runs `tools/package.py` from
-the project root after a native release build. It uploads artifacts for review
+The **Unsigned preview packages** workflow runs `tools/package.py` from
+the project root after a native release build. Packaging changes run a native smoke test. Only manual runs upload artifacts for review
 without publishing a release. SHA-256 sidecars detect changes to the files.
 They do not authenticate the publisher.
 
@@ -29,6 +29,29 @@ Supply a native executable. The Debian package places the launcher at
 `/usr/bin/silex` and its license under `/usr/share/doc/silex`. It currently
 declares no shared-library dependencies. Verify runtime libraries on the target
 distribution before distributing the preview.
+
+## Verify a native archive
+
+Run the following command after packaging on Linux, macOS or Windows.
+It uses Python 3.11 or newer and the version in this checkout's Cargo.toml.
+Only run it against trusted builds because it executes the archive's binary.
+
+```sh
+python3 tools/native_archive.py
+```
+
+The script reads the existing `dist` directory. Use `--dist PATH` to select
+another directory. Each tar.gz, ZIP, deb and DMG file must have a matching
+SHA-256 sidecar. Missing or orphaned sidecars, checksum mismatches, links,
+subdirectories and unexpected file types stop the check before launch.
+
+The script selects the archive matching the host OS, machine and version.
+It extracts only the expected payload into a temporary directory, checks
+the macOS bundle metadata where applicable, and runs `--version` and a demo
+calculator search with a synthetic home. A successful run reports the number
+of verified checksums and the archive name. No package installation or disk
+image mount occurs. A deb or DMG in this directory receives only a checksum
+check. The Linux smoke test below separately examines the Debian payload.
 
 ## Linux smoke test
 

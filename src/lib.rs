@@ -17,6 +17,7 @@ pub mod settings;
 pub mod system;
 pub mod timers;
 pub mod translate;
+pub mod update;
 pub mod windows;
 use search::{Index, Item, Profile};
 use serde_json::{Value, json};

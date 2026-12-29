@@ -1,0 +1,29 @@
+# Offline update rehearsal
+
+Use a new temporary profile to check a local release artifact before deciding how to install it. Silex never downloads, extracts, executes or installs a staged file. Rollback changes the staged selection only. It does not restore an installed application.
+
+## Commands
+
+1. Obtain the expected SHA-256 digest independently from a trusted release channel. Supply the 64 hexadecimal digits, without a filename. A digest computed from an untrusted download does not establish who published it.
+2. Run `silex update init` and keep the returned temporary profile path private. Use that exact path for PROFILE below.
+3. Run `silex update stage PROFILE FILE SHA256` for an existing local release file outside this profile. Stage another verified release in the same profile to retain the first as a backup.
+4. Run `silex update status PROFILE` to verify the selected candidate and its backup again. A dash means that slot is empty.
+5. Run `silex update rollback PROFILE` to verify the backup and make it the selected candidate again. Rollback consumes the backup slot and works even if the newer candidate is damaged.
+
+Quote paths containing spaces. The commands return an error on mismatches, missing utilities, unsupported file types or lock contention.
+
+## Design and limits
+
+The profile gets a random name under the system temporary directory. A matching marker and exclusive file lock keep cooperating writers apart. On Unix the directory requests mode 0700 and new files request 0600. Windows inherits the temporary directory ACL. Use a trusted private temporary location. The marker and digest records do not authenticate the profile against another process running as the same user.
+
+Staging accepts regular files of 1 byte through 512 MiB and rejects a final symlink or the running application's canonical path. An exclusive scratch file receives the copy. The system utility reads that copy from standard input. Linux uses `sha256sum`, macOS uses `shasum -a 256` and Windows uses PowerShell `Get-FileHash`. There is no code-signing, version or downgrade policy. Use a local filesystem supporting hard links, file locking and rename.
+
+The verified file is published under its digest without replacing an existing object. A synchronized temporary manifest is renamed into place to select the candidate and record the previous digest. Earlier artifacts remain until the profile is removed. A crash can leave scratch files or unreferenced objects. Start a fresh rehearsal if a scratch file blocks staging. Remove only the disposable profile created in step 2 when finished. The system can also reclaim temporary storage, so keep independent backups of installed software.
+
+Linux filesystem tests use two synthetic byte strings and their pinned digests. They exercise success, mismatch, modified files, rollback, lock contention, occupied scratch files, marker validation and symlink rejection. The macOS and Windows helpers require platform-specific verification.
+
+During a parallel test run a second status request reported a busy profile
+after the preceding operation had returned. Relying on descriptor closure
+can extend the lock lifetime when a subprocess inherits a descriptor before
+exec. The guard now explicitly unlocks on drop. A Unix regression test holds
+a duplicate descriptor open and checks immediate reacquisition.

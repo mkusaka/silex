@@ -38,7 +38,7 @@ fn run() -> Result<(), String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "silex [--demo] [COMMAND]\n\nSearch: ctl search QUERY [--limit N], ctl commands, ctl status, ctl inspect\nProfile: settings, clipboard, quicklinks, snippets, import, timers\nSystem: windows, monitor, storage, schedule, contacts\nOnline: weather, rates, translate\nExtensions: ext, plugin\nAutomation: mcp, --headless-daemon --socket PATH, ctl --socket PATH COMMAND\nDesktop: --demo screenshot OUTPUT.png [QUERY | --mode MODE]\n\nRun without a command to open the launcher. Set SILEX_HOME for an isolated profile."
+                    "silex [--demo] [COMMAND]\n\nSearch: ctl search QUERY [--limit N], ctl commands, ctl status, ctl inspect\nProfile: settings, clipboard, quicklinks, snippets, import, timers\nSystem: windows, monitor, storage, schedule, contacts\nOnline: weather, rates, translate\nExtensions: ext, plugin\nOffline update rehearsal: update init | stage | status | rollback\nAutomation: mcp, --headless-daemon --socket PATH, ctl --socket PATH COMMAND\nDesktop: --demo screenshot OUTPUT.png [QUERY | --mode MODE]\n\nRun without a command to open the launcher. Set SILEX_HOME for an isolated profile."
                 );
                 return Ok(());
             }
@@ -99,7 +99,8 @@ fn run() -> Result<(), String> {
     if let Some((verb, tail)) = args.split_first()
         && matches!(
             verb.as_str(),
-            "translate"
+            "update"
+                | "translate"
                 | "weather"
                 | "rates"
                 | "schedule"
@@ -123,7 +124,9 @@ fn run() -> Result<(), String> {
         if demo {
             return Err("profile writes disabled in demo".into());
         }
-        let result = if verb == "translate" {
+        let result = if verb == "update" {
+            silex::update::cli(tail)
+        } else if verb == "translate" {
             silex::translate::cli(tail)
         } else if matches!(verb.as_str(), "weather" | "rates") {
             silex::online::cli(&args)

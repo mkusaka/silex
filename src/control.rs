@@ -25,6 +25,35 @@ pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
             app.set_mode(&mode)?;
             dispatch(app, &["search".into(), query])
         }
+        "config.set" | "config.reset" => {
+            if app.demo {
+                return Err("profile writes disabled in demo".into());
+            }
+            let spec = match (cmd.as_str(), rest) {
+                ("config.set", [key, value]) if key == "hotkey" => value.as_str(),
+                ("config.reset", [key]) if key == "hotkey" => "default",
+                _ => return Err("expected hotkey setting".into()),
+            };
+            let read = |app: &mut Launcher| dispatch(app, &["config.get".into(), "hotkey".into()]);
+            let previous = read(app)?;
+            crate::settings::cli(&["hotkey".into(), spec.into()], &app.home)?;
+            let value = read(app)?;
+            Ok(json!({"key":"hotkey","previous":previous,"value":value,"changed":previous!=value}))
+        }
+        "import" => {
+            if app.demo {
+                return Err("profile writes disabled in demo".into());
+            }
+            let report: Value =
+                serde_json::from_str(&crate::migration::cli(rest, &app.home.join("config"))?)
+                    .map_err(|_| "invalid import report")?;
+            if report["applied"] == true {
+                let mode = app.mode.clone();
+                *app = Launcher::new(app.home.clone(), false);
+                app.set_mode(&mode)?;
+            }
+            Ok(report)
+        }
         "config.list" | "config.get" => {
             let settings = if app.demo {
                 json!({"hotkey":"Ctrl+Alt+Space","pins":[],"aliases":{},"hidden":[]})
@@ -135,6 +164,9 @@ fn rpc(app: &mut Launcher, msg: Value) -> Option<Value> {
             {"name":"switchblade_snippets_remove","description":"Remove a local snippet by keyword","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"}},"required":["keyword"],"additionalProperties":false}},
             {"name":"switchblade_quicklinks_add","description":"Add a local quicklink by keyword","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"},"name":{"type":"string"},"url":{"type":"string"}},"required":["keyword","url"],"additionalProperties":false}},
             {"name":"switchblade_quicklinks_remove","description":"Remove a local quicklink by keyword","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"}},"required":["keyword"],"additionalProperties":false}},
+            {"name":"switchblade_import","description":"Preview or apply a local collection import","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"dry_run":{"type":"boolean"}},"required":["path","dry_run"],"additionalProperties":false}},
+            {"name":"switchblade_config_set","description":"Set the global hotkey for next launch","inputSchema":{"type":"object","properties":{"key":{"type":"string","enum":["hotkey"]},"value":{"type":"string"}},"required":["key","value"],"additionalProperties":false}},
+            {"name":"switchblade_config_reset","description":"Restore the default hotkey","inputSchema":{"type":"object","properties":{"key":{"type":"string","enum":["hotkey"]}},"required":["key"],"additionalProperties":false}},
             {"name":"switchblade_status","description":"Read status","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}
         ]}),
         "tools/call" => {
@@ -191,6 +223,33 @@ fn rpc(app: &mut Launcher, msg: Value) -> Option<Value> {
                         return error(-32602, "Unsupported field");
                     }
                     values
+                }
+                Some("switchblade_import") => {
+                    let (Some(path), Some(preview)) = (a["path"].as_str(), a["dry_run"].as_bool())
+                    else {
+                        return error(-32602, "Expected path and dry_run");
+                    };
+                    if !std::path::Path::new(path).is_absolute() || a.as_object()?.len() != 2 {
+                        return error(-32602, "Expected an absolute path and dry_run");
+                    }
+                    vec![
+                        "import".into(),
+                        path.into(),
+                        if preview { "--dry-run" } else { "--apply" }.into(),
+                    ]
+                }
+                Some("switchblade_config_set")
+                    if a["key"] == "hotkey" && a.as_object()?.len() == 2 =>
+                {
+                    let Some(spec) = a["value"].as_str() else {
+                        return error(-32602, "Expected hotkey string");
+                    };
+                    vec!["config.set".into(), "hotkey".into(), spec.into()]
+                }
+                Some("switchblade_config_reset")
+                    if a["key"] == "hotkey" && a.as_object()?.len() == 1 =>
+                {
+                    vec!["config.reset".into(), "hotkey".into()]
                 }
                 Some("switchblade_inspect") => vec!["inspect".into()],
                 Some("switchblade_config_list") => vec!["config.list".into()],

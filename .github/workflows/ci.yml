@@ -43,6 +43,7 @@ jobs:
           cargo +stable build --locked --no-default-features
           python3 tools/differential.py "$ref" target/debug/silex
           python3 tools/coverage.py --check
+          python3 tools/offline_mcp.py --binary target/debug/silex
       - if: runner.os == 'Linux'
         name: Build and execute Rust guest
         run: |

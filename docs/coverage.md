@@ -44,13 +44,13 @@ Reference commit `879c5aacf2e1ba1237c913aee35e36ca29a96b40`.
 
 ### MCP tool names
 
-Exact matches (12/24)
+Exact matches (15/24)
 
-`switchblade_config_get`, `switchblade_config_list`, `switchblade_inspect`, `switchblade_quicklinks_add`, `switchblade_quicklinks_list`, `switchblade_quicklinks_remove`, `switchblade_search`, `switchblade_snippets_add`, `switchblade_snippets_list`, `switchblade_snippets_remove`, `switchblade_status`, `switchblade_switch_mode`
+`switchblade_config_get`, `switchblade_config_list`, `switchblade_config_reset`, `switchblade_config_set`, `switchblade_import`, `switchblade_inspect`, `switchblade_quicklinks_add`, `switchblade_quicklinks_list`, `switchblade_quicklinks_remove`, `switchblade_search`, `switchblade_snippets_add`, `switchblade_snippets_list`, `switchblade_snippets_remove`, `switchblade_status`, `switchblade_switch_mode`
 
-Unlisted reference names (12)
+Unlisted reference names (9)
 
-`switchblade_active_tab`, `switchblade_config_reset`, `switchblade_config_set`, `switchblade_hide`, `switchblade_import`, `switchblade_logs_tail`, `switchblade_quicklinks_save_active_tab`, `switchblade_quit`, `switchblade_run`, `switchblade_screenshot`, `switchblade_show`, `switchblade_toast`
+`switchblade_active_tab`, `switchblade_hide`, `switchblade_logs_tail`, `switchblade_quicklinks_save_active_tab`, `switchblade_quit`, `switchblade_run`, `switchblade_screenshot`, `switchblade_show`, `switchblade_toast`
 
 Additional local names
 

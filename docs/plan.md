@@ -25,7 +25,7 @@ without the corresponding user flow does not close a phase.
 | P15 | Command packs | Local manifests and URL actions. Complete remaining actions and registry. |
 | P16 | WASM host | Four unchanged guests exercised across seven triggers. Network and OS capabilities are denied in preview. |
 | P17 | Rust SDK | Rust guest executed in Silex and installed in the reference. Reference execution remains unverified. |
-| P18 | Automation | CLI, twelve MCP operations and Unix transport. Complete protocol, persistent UI attachment and Windows transport remain. |
+| P18 | Automation | CLI, fifteen MCP operations and Unix transport. Complete protocol, persistent UI attachment and Windows transport remain. |
 | P19 | OS parity | Track each command against the platform matrix. |
 | P20 | Independent Rust build | Rust application builds without Blood. Recheck after parity. |
 | P21 | Differential suite | Reject unexplained differences across the complete inventory. |
@@ -40,7 +40,7 @@ without the corresponding user flow does not close a phase.
 | P30 | Optimize runtime | Measure cancellation, allocation, worker wakeups and I/O. |
 | P31 | Optimize footprint | Track release size and resident memory across systems. |
 | P32 | Package | Linux tar and Debian payloads exercised with a debug binary. ZIP structures checked using fixtures. Native installation remains. |
-| P33 | Updates | Test signed updates, interruption and recovery. |
+| P33 | Updates | Local digest checks and staged rollback implemented. Signed installation and interruption recovery remain. |
 | P34 | Documentation | Per-feature guides and verification instructions available. Test procedures with clean installations. |
 | P35 | Release | Require passed compatibility gates, real-device checks and signed artifacts. |
 

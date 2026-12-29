@@ -16,6 +16,7 @@ pub struct Deck {
     confirm: Option<usize>,
     markdown: bool,
     preview: bool,
+    prepared: Option<Result<String, String>>,
     notice: String,
 }
 
@@ -60,6 +61,7 @@ impl Deck {
             return;
         }
         if delete {
+            self.prepared = None;
             self.history.items.remove(i);
             self.queue.retain(|&n| n != i);
             for n in &mut self.queue {
@@ -75,6 +77,7 @@ impl Deck {
         self.filter();
     }
     fn toggle(&mut self, id: usize) {
+        self.prepared = None;
         if let Some(pos) = self.queue.iter().position(|&n| n == id) {
             self.queue.remove(pos);
         } else if self.history.items[id].kind != Kind::Image {
@@ -82,6 +85,7 @@ impl Deck {
         }
     }
     fn deck(&mut self, ui: &mut egui::Ui, app: &Launcher) {
+        let previous = self.markdown;
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.markdown, false, "Lines");
             ui.selectable_value(&mut self.markdown, true, "Markdown");
@@ -90,16 +94,24 @@ impl Deck {
                 .clicked()
             {
                 self.queue.rotate_left(1);
+                self.prepared = None;
             }
             if ui.button("Clear queue").clicked() {
                 self.queue.clear();
+                self.prepared = None;
             }
         });
         if self.queue.is_empty() {
             ui.weak("Add text clips from History to compose a paste.");
             return;
         }
-        match self.history.together(&self.queue, self.markdown) {
+        if previous != self.markdown {
+            self.prepared = None;
+        }
+        let prepared = self
+            .prepared
+            .get_or_insert_with(|| self.history.together(&self.queue, self.markdown));
+        match prepared.as_ref() {
             Ok(text) => {
                 if ui
                     .add_enabled(!app.demo, egui::Button::new("Copy combined text"))

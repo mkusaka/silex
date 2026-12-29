@@ -148,3 +148,19 @@ fn agenda_demo_ignores_profile_exports() {
     let schedule = profile.run(&["--demo", "schedule"]);
     assert_eq!(schedule["events"][1]["meeting"]["provider"], "Google Meet");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn process_snapshot_is_bounded_and_sorted() {
+    if !std::path::Path::new("/proc/meminfo").is_file() {
+        return;
+    }
+    let profile = Profile::new("monitor");
+    let data = profile.run(&["monitor"]);
+    assert!(data["memory_total_bytes"].as_u64().unwrap() > 0);
+    let rows = data["processes"].as_array().unwrap();
+    assert!(rows.len() <= 64);
+    assert!(rows.windows(2).all(|pair| {
+        pair[0]["rss_bytes"].as_u64().unwrap() >= pair[1]["rss_bytes"].as_u64().unwrap()
+    }));
+}

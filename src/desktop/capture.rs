@@ -112,7 +112,8 @@ pub fn render(app: Launcher, query: String, path: &Path) -> Result<(), Box<dyn E
     for line in buf
         .slice(..)
         .get_mapped_range()
-        .chunks_exact(STRIDE as usize)
+        .as_chunks::<{ STRIDE as usize }>()
+        .0
     {
         pixels.extend_from_slice(&line[..(W * 4) as usize]);
     }

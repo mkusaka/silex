@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y mold
+        run: sudo apt-get update && sudo apt-get install -y mold mesa-vulkan-drivers
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: cargo +stable fmt --all --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
@@ -25,6 +25,12 @@ jobs:
       - run: cargo +stable test --locked --no-default-features
       - if: runner.os != 'Windows'
         run: cargo +stable test --locked --test e2e daemon_lifecycle -- --ignored
+      - if: runner.os == 'Linux'
+        name: Render the desktop offline
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          cargo +stable run --locked -- --demo screenshot "$RUNNER_TEMP/silex.png" "72 F to C"
+          test -s "$RUNNER_TEMP/silex.png"
       - if: runner.os == 'Linux'
         name: Compare search and quick answers against the pinned release
         run: |

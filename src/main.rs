@@ -7,6 +7,8 @@ mod deck;
 #[cfg(feature = "desktop")]
 mod desktop;
 #[cfg(feature = "desktop")]
+mod editor;
+#[cfg(feature = "desktop")]
 mod forecast;
 #[cfg(feature = "hotkeys")]
 mod hotkeys;
@@ -95,7 +97,8 @@ fn run() -> Result<(), String> {
     if let Some((verb, tail)) = args.split_first()
         && matches!(
             verb.as_str(),
-            "weather"
+            "translate"
+                | "weather"
                 | "rates"
                 | "schedule"
                 | "contacts"
@@ -118,7 +121,9 @@ fn run() -> Result<(), String> {
         if demo {
             return Err("profile writes disabled in demo".into());
         }
-        let result = if matches!(verb.as_str(), "weather" | "rates") {
+        let result = if verb == "translate" {
+            silex::translate::cli(tail)
+        } else if matches!(verb.as_str(), "weather" | "rates") {
             silex::online::cli(&args)
         } else if matches!(verb.as_str(), "schedule" | "contacts") {
             silex::agenda::cli(&args, &home.join("config"))

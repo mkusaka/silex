@@ -43,6 +43,7 @@ struct Panel {
     notice: String,
     inspector: crate::inspector::Inspector,
     people: crate::people::People,
+    editor: crate::editor::Editor,
     deck: crate::deck::Deck,
     forecast: crate::forecast::Forecast,
     countdown: crate::countdown::Countdown,
@@ -62,6 +63,7 @@ impl Panel {
             notice: String::new(),
             inspector: Default::default(),
             people: Default::default(),
+            editor: Default::default(),
             deck: Default::default(),
             forecast: Default::default(),
             countdown: Default::default(),
@@ -154,12 +156,17 @@ impl Panel {
                 self.dismiss(ctx)
             }
         }
+        if !matches!(self.app.mode.as_str(), "snippets" | "quicklinks") {
+            self.editor = Default::default();
+        }
         if self.app.mode != "clipboard" {
             self.deck = Default::default();
         }
         if matches!(
             self.app.mode.as_str(),
-            "clipboard"
+            "snippets"
+                | "quicklinks"
+                | "clipboard"
                 | "weather"
                 | "timers"
                 | "monitor"
@@ -169,12 +176,14 @@ impl Panel {
                 | "schedule"
         ) {
             egui::CentralPanel::default().show(ctx, |ui| {
-                if ui.button("← Back").clicked() {
+                if ui.button("Back").clicked() {
                     let _ = self.app.set_mode("root");
                     self.refresh();
                     return;
                 }
-                if self.app.mode == "clipboard" {
+                if matches!(self.app.mode.as_str(), "snippets" | "quicklinks") {
+                    self.editor.show(ui, &mut self.app);
+                } else if self.app.mode == "clipboard" {
                     self.deck.show(ui, &self.app);
                 } else if self.app.mode == "weather" {
                     self.forecast.show(ui, &self.app);

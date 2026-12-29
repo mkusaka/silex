@@ -12,7 +12,7 @@ Run `python3 tools/suites.py --check` to validate the example names and this rep
 | audio | 3 | 37 | [`every_menu_action_is_mapped_without_running_a_process`](../src/media.rs) |
 | calc | 6 | 109 | [`upstream_vectors`](../src/answers/calc.rs) |
 | calendar | 4 | 68 | [`day_boundaries_and_status`](../src/agenda.rs) |
-| camera | 1 | 28 | — |
+| camera | 1 | 28 | [`primer_and_demo_never_start_capture`](../src/desktop/native_ui/camera.rs) |
 | chat | 7 | 101 | [`opencode_profile_and_switching`](../src/services.rs) |
 | clipboard | 10 | 103 | [`privacy_precedes_insertion`](../src/clipboard/tests.rs) |
 | confetti | 2 | 21 | — |

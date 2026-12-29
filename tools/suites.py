@@ -18,6 +18,7 @@ EXAMPLES = {
     "gif": ("src/services.rs", "local_tags_order_and_limits"),
     "dictionary": ("src/services.rs", "dictionary_wire_and_providers"),
     "devtools": ("src/devtools.rs", "offline_transforms"),
+    "camera": ("src/desktop/native_ui/camera.rs", "primer_and_demo_never_start_capture"),
     "chat": ("src/services.rs", "opencode_profile_and_switching"),
     "app": ("src/desktop.rs", "desktop_actions_are_isolated_in_demo"),
     "audio": ("src/media.rs", "every_menu_action_is_mapped_without_running_a_process"),

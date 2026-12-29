@@ -9,6 +9,16 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 # Pointers identify a related concern, without mapping individual test cases.
 EXAMPLES = {
+    "updater": ("src/update.rs", "signed_profile_rechecks_artifact_and_backup"),
+    "tabs": ("src/browser.rs", "synthetic_order_and_actions"),
+    "speedtest": ("src/extensions/speedtest.rs", "apple_final_does_not_inherit_progress"),
+    "menus": ("src/browser.rs", "native_row_limits_and_parser"),
+    "main": ("src/desktop.rs", "every_reference_command_activates_and_draws_in_an_isolated_demo"),
+    "link_preview": ("src/link_preview.rs", "offline_cards_are_structured_and_utf8_safe"),
+    "gif": ("src/services.rs", "local_tags_order_and_limits"),
+    "dictionary": ("src/services.rs", "dictionary_wire_and_providers"),
+    "devtools": ("src/devtools.rs", "offline_transforms"),
+    "chat": ("src/services.rs", "opencode_profile_and_switching"),
     "app": ("src/desktop.rs", "desktop_actions_are_isolated_in_demo"),
     "audio": ("src/media.rs", "every_menu_action_is_mapped_without_running_a_process"),
     "calc": ("src/answers/calc.rs", "upstream_vectors"),

@@ -9,6 +9,7 @@ use std::{
 use toml::Value;
 mod registry;
 mod runtime;
+pub mod speedtest;
 pub use registry::{command, installed};
 pub use runtime::{Inputs, Plan};
 
@@ -22,6 +23,7 @@ struct Pack {
 }
 #[derive(Clone)]
 pub struct Command {
+    pub speed: Option<speedtest::Tool>,
     pub argument: Option<String>,
     pub placeholder: String,
     pub optional: bool,
@@ -275,6 +277,7 @@ fn parse(raw: &str) -> Result<Pack, String> {
             aliases.extend(keywords.iter().filter_map(Value::as_str))
         }
         commands.push(Command {
+            speed: None,
             keywords: aliases.join(" "),
             parts,
             model: model.into(),

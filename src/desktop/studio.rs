@@ -35,6 +35,17 @@ impl Studio {
             settings.tint = color;
             settings.cards = widgets;
         }
+        if let Some(preset) = app.options.get("glass.preset").and_then(|v| v.as_str()) {
+            (settings.tint, settings.alpha) = match preset {
+                "mist" => ([44, 52, 64], 195),
+                "obsidian" => ([8, 8, 9], 235),
+                "carbon" => ([30, 31, 32], 248),
+                _ => ([15, 15, 16], 255),
+            };
+        }
+        if app.options.get("appearance").is_some_and(|v| v == "light") {
+            settings.tint = [247, 247, 249];
+        }
         settings
     }
     fn save(&mut self, app: &Launcher) {

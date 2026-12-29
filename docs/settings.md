@@ -35,7 +35,7 @@ silex settings hotkey Ctrl+Shift+K
 silex settings hotkey default
 ```
 
-The desktop reads `config/hotkey.txt` on startup. The default chord is Ctrl+Alt+Space. Combine Ctrl, Alt, Shift or Super with one letter, digit, Space, Tab, Enter, Escape or F1 through F24. The editor validates syntax. The desktop requires the hotkeys feature and an available OS binding. Platform shortcut registration can still fail if the chord is reserved or in use.
+The desktop checks the typed `summon_hotkey` override first and falls back to `config/hotkey.txt` on startup. The default chord is Ctrl+Alt+Space. Combine Ctrl, Alt, Shift or Super with one letter, digit, Space, Tab, Enter, Escape or F1 through F24. The editor validates syntax. The desktop requires the hotkeys feature and an available OS binding. Platform shortcut registration can still fail if the chord is reserved or in use.
 
 ## Reset learned ranking
 
@@ -48,3 +48,67 @@ silex settings reset usage
 ```
 
 The first command removes a single query affinity while preserving overall launch frequency. The second clears all learning for one key. Edits use the shared profile serializer, including its row limits and legacy conversion. Settings CLI writers take a file lock and replace each updated file atomically. Stop persistent launcher sessions before editing so older in-memory state cannot overwrite an external edit. Restart to load changes.
+
+
+## Summon and input behavior
+
+Press the global shortcut to show and focus the launcher. Press it again while
+focused to hide it. Escape dismisses the panel after closing any secondary
+view or clearing the current search. The launcher requests focus once more
+after 80 ms if the first attempt fails. Losing focus normally hides the
+panel. An active native confirmation, script or window transfer keeps the
+panel available. The keyboard listener only runs in live sessions with a
+registered shortcut.
+
+A fresh root search starts empty. A recently hidden working view such as the
+clipboard or translator resumes for up to 60 seconds. Read-only views such as
+weather or settings resume for 15 seconds. The tour remains resumable for one
+day. A fresh root summon clears pending confirmations. An already confirmed
+operation can still finish.
+
+On explicit summon the launcher remembers the previous foreground application
+on macOS or window and process identity on Windows and X11. Escape and a
+shortcut dismissal attempt to restore that target if Silex still has focus.
+Opening a result or clicking into another app skips restoration. Native OS
+focus policy can deny a request. X11 uses xdotool. A Wayland compositor may
+restrict global shortcuts and focus changes.
+
+The text editor handles native input method events. While composing,
+candidate navigation and confirmation are kept out of the launcher shortcut
+handler. Tests exercise preedit, commit, cancellation, visibility and resume
+timing with synthetic input. Real keyboard layouts, Japanese input methods
+and OS focus transfers still need interactive checks on each target.
+
+## Typed registry
+
+The 43 records in [defaults.json](../src/settings/defaults.json) come from
+the isolated Linux v0.1.3 configuration listing. [The MIT license](../LICENSE)
+applies. Use `silex ctl config list --json` for the value, default,
+platform and allowed choices. Examples for an isolated profile follow.
+
+```sh
+silex ctl config set window_gaps 8
+silex ctl config set accent copper
+silex ctl config get accent --json
+silex ctl config set search.fallbacks ql:gh,ql:g
+silex ctl config reset accent
+silex ctl config reset --all
+```
+
+Each edit validates types and ranges before replacing the override file.
+Resetting all settings retains launch-at-login, unrelated overrides and the
+legacy shortcut store. The password-presence field is read-only. The profile
+does not contain an OpenCode password. The compatibility hotkey alias remains
+available alongside the typed summon preference.
+
+The differential script compares initial listing, typed edits, reads after
+restart, one-key reset and reset-all. The command layer can round-trip
+preferences for unavailable OS features. Saving an unsupported preference
+does not perform its native effect. For example, login registration and
+system key remapping are separate integration work. Reload the launcher to
+pick up changes made from a separate process.
+
+The native clipboard monitor requires consent for the current view even
+when the profile allows recording. Explicitly disabling history prevents
+new copies. Custom ignore lists add to the built-in sensitive-source filters.
+The retention settings apply on read and during locked updates.

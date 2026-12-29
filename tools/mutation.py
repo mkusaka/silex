@@ -41,7 +41,15 @@ def prepare(root):
         if original.count(old) != 1:
             raise SystemExit(f"Review mutation {name} after source changes")
         variants[name] = original.replace(old, new)
-    modules = []
+    # Each mutation uses the same default storage policy without a profile.
+    modules = ["""
+mod settings { pub mod registry {
+    pub fn clipboard_rules(_: &std::path::Path)
+    -> Result<(bool, Vec<String>, Vec<String>, i64, usize, u64), String> {
+        Ok((true, vec![], vec![], 7776000, 2000, 536870912))
+    }
+}}
+"""]
     for name, source in variants.items():
         folder = root / name
         (folder / "clipboard").mkdir(parents=True)

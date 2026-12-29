@@ -15,6 +15,7 @@ pub struct People {
     rows: Vec<Value>,
     notice: String,
     focus: bool,
+    selected: usize,
 }
 
 fn field<'a>(item: &'a Value, key: &str) -> &'a str {
@@ -125,6 +126,242 @@ impl People {
         }
     }
 
+    fn schedule(&mut self, ui: &mut egui::Ui, app: &Launcher, first: bool) {
+        let mut background = ui.clip_rect();
+        background.min.y = ui.cursor().min.y;
+        ui.painter()
+            .rect_filled(background, 0., Color32::from_gray(15));
+        ui.visuals_mut().weak_text_color = Some(Color32::from_gray(155));
+        let mut refresh = first;
+        ui.horizontal(|ui| {
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .desired_width((ui.available_width() - 165.).max(100.))
+                    .hint_text("Filter upcoming events…")
+                    .frame(false)
+                    .font(egui::FontId::proportional(17.)),
+            );
+            if self.focus {
+                response.request_focus();
+                self.focus = false
+            }
+            refresh |= response.changed();
+            ui.menu_button(["Upcoming", "Today", "Tomorrow"][self.filter], |ui| {
+                for (i, label) in ["Upcoming", "Today", "Tomorrow"].iter().enumerate() {
+                    if ui.selectable_value(&mut self.filter, i, *label).changed() {
+                        refresh = true;
+                        ui.close();
+                    }
+                }
+                refresh |= ui.checkbox(&mut self.meetings, "Video meetings").changed();
+                if ui.button("Refresh").clicked() {
+                    refresh = true;
+                    ui.close();
+                }
+            });
+            if self.meetings {
+                ui.weak("Video");
+            }
+        });
+        if refresh {
+            self.refresh(app);
+            self.selected = 0
+        }
+        if !self.notice.is_empty() {
+            ui.weak(&self.notice);
+        }
+        if self.rows.is_empty() {
+            ui.weak("No matching events");
+            return;
+        }
+        let now = if app.demo {
+            silex::agenda::demo_time()
+        } else {
+            chrono::Local::now().naive_local()
+        };
+        let mut open = None;
+        let height = (ui.available_height() - 28.).max(70.);
+        let mut prior = None;
+        egui::ScrollArea::vertical()
+            .max_height(height)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (i, item) in self.rows.iter().enumerate() {
+                    let (Ok(start), Ok(end)) = (
+                        chrono::NaiveDateTime::parse_from_str(
+                            field(item, "start"),
+                            "%Y-%m-%d %H:%M:%S",
+                        ),
+                        chrono::NaiveDateTime::parse_from_str(
+                            field(item, "end"),
+                            "%Y-%m-%d %H:%M:%S",
+                        ),
+                    ) else {
+                        continue;
+                    };
+                    if prior != Some(start.date()) {
+                        let label = match (start.date() - now.date()).num_days() {
+                            0 => "Today".to_owned(),
+                            1 => "Tomorrow".to_owned(),
+                            _ => start.format("%A, %b %-d").to_string(),
+                        };
+                        if prior.is_some() {
+                            ui.add_space(8.);
+                        }
+                        ui.weak(label);
+                        prior = Some(start.date());
+                    }
+                    let (rect, response) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 41.),
+                        egui::Sense::click(),
+                    );
+                    if !ui.is_rect_visible(rect) {
+                        continue;
+                    }
+                    let painter = ui.painter_at(rect);
+                    if i == self.selected || response.hovered() {
+                        painter.rect_filled(
+                            rect,
+                            7.,
+                            Color32::from_gray(if i == self.selected { 37 } else { 29 }),
+                        );
+                    }
+                    if response.clicked() {
+                        self.selected = i;
+                    }
+                    let name = field(item, "title");
+                    let location = field(item, "location");
+                    let provider = field(&item["meeting"], "provider");
+                    let right = if provider.is_empty() { 0. } else { 205. };
+                    let label_rect = egui::Rect::from_min_max(
+                        rect.min + egui::vec2(10., 0.),
+                        rect.max - egui::vec2(right, 0.),
+                    );
+                    let text = ui.painter_at(label_rect);
+                    text.text(
+                        label_rect.min + egui::vec2(0., 2.),
+                        egui::Align2::LEFT_TOP,
+                        if name.is_empty() {
+                            "Untitled event"
+                        } else {
+                            name
+                        },
+                        egui::FontId::proportional(15.),
+                        Color32::WHITE,
+                    );
+                    let when = if item["all_day"] == true {
+                        "All Day".to_owned()
+                    } else if start == end {
+                        start.format("%-I:%M %p").to_string()
+                    } else {
+                        let before =
+                            if start.format("%p").to_string() == end.format("%p").to_string() {
+                                "%-I:%M"
+                            } else {
+                                "%-I:%M %p"
+                            };
+                        format!("{} – {}", start.format(before), end.format("%-I:%M %p"))
+                    };
+                    let font = egui::FontId::proportional(12.);
+                    let muted = Color32::from_gray(166);
+                    let stamp = text.text(
+                        label_rect.left_bottom() - egui::vec2(0., 3.),
+                        egui::Align2::LEFT_BOTTOM,
+                        when,
+                        font.clone(),
+                        muted,
+                    );
+                    let category = field(item, "category");
+                    let tag = if category.is_empty() {
+                        location
+                    } else {
+                        category
+                    };
+                    if !tag.is_empty() {
+                        let color = match category {
+                            "Engineering" => Color32::from_rgb(27, 173, 248),
+                            "Design" => Color32::from_rgb(204, 115, 225),
+                            "Family" => Color32::from_rgb(99, 218, 56),
+                            "Milestones" => Color32::from_rgb(255, 149, 0),
+                            _ => Color32::from_gray(135),
+                        };
+                        let dot = stamp.right_center() + egui::vec2(10., 0.);
+                        text.rect_filled(
+                            egui::Rect::from_center_size(dot, egui::Vec2::splat(8.)),
+                            1.,
+                            color,
+                        );
+                        text.text(
+                            dot + egui::vec2(8., 0.),
+                            egui::Align2::LEFT_CENTER,
+                            tag,
+                            font.clone(),
+                            muted,
+                        );
+                    }
+                    if !location.is_empty() {
+                        response.on_hover_text(location);
+                    }
+                    if !provider.is_empty() {
+                        let label = if provider == "Google Meet" {
+                            "Meet"
+                        } else {
+                            provider
+                        };
+                        let url = target(item, app.demo);
+                        let button = egui::Rect::from_center_size(
+                            rect.right_center() - egui::vec2(61., 0.),
+                            egui::vec2(108., 26.),
+                        );
+                        let wait = (start - now).num_minutes();
+                        let countdown = if item["ongoing"] == true {
+                            "Now".into()
+                        } else if wait > 0 && wait < 60 {
+                            format!("in {wait}m")
+                        } else if (60..1440).contains(&wait) {
+                            format!("in {}h {}m", wait / 60, wait % 60)
+                        } else {
+                            String::new()
+                        };
+                        painter.text(
+                            button.left_center() - egui::vec2(10., 0.),
+                            egui::Align2::RIGHT_CENTER,
+                            countdown,
+                            font,
+                            muted,
+                        );
+                        ui.add_enabled_ui(url.is_some(), |ui| {
+                            if ui
+                                .put(button, egui::Button::new(format!("Join {label}")))
+                                .clicked()
+                            {
+                                open = url;
+                            }
+                        });
+                    }
+                }
+            });
+        if let Some(url) = open
+            && silex::platform::open(url).is_err()
+        {
+            self.notice = "Could not open the meeting link".into();
+        }
+        ui.horizontal(|ui| {
+            ui.weak(if app.demo {
+                "Schedule    ·    Demo"
+            } else {
+                "Schedule"
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.weak(format!("{} events", self.rows.len()));
+                if ui.small_button("Refresh").clicked() {
+                    self.refresh(app);
+                    self.selected = 0;
+                }
+            });
+        });
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
         let contacts = app.mode == "contacts";
         let first = self.mode != app.mode || self.demo != app.demo;
@@ -144,15 +381,17 @@ impl People {
             self.creator(ui, app);
             return;
         }
+        if app.mode == "schedule" {
+            self.schedule(ui, app, first);
+            return;
+        }
         let joining = app.mode == "join-meeting";
         let mut refresh = first;
         ui.horizontal(|ui| {
             ui.heading(if contacts {
                 "Contacts"
-            } else if joining {
-                "Join Next Meeting"
             } else {
-                "Schedule"
+                "Join Next Meeting"
             });
             if app.demo {
                 ui.weak("Demo");
@@ -171,26 +410,13 @@ impl People {
             let search = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .desired_width(f32::INFINITY)
-                    .hint_text(if contacts {
-                        "Search name, email or phone"
-                    } else {
-                        "Search event or location"
-                    }),
+                    .hint_text("Search name, email or phone"),
             );
             if self.focus {
                 search.request_focus();
                 self.focus = false;
             }
             refresh |= search.changed();
-            if !contacts {
-                ui.horizontal_wrapped(|ui| {
-                    for (i, label) in ["Upcoming", "Today", "Tomorrow"].iter().enumerate() {
-                        refresh |= ui.selectable_value(&mut self.filter, i, *label).changed();
-                    }
-                    ui.separator();
-                    refresh |= ui.checkbox(&mut self.meetings, "Video meetings").changed();
-                });
-            }
         }
         if refresh {
             self.refresh(app);
@@ -312,12 +538,15 @@ mod tests {
             let _ = context.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| people.show(ui, &app));
             });
-            assert_eq!(people.rows.len(), 2);
+            assert_eq!(people.rows.len(), if mode == "schedule" { 6 } else { 2 });
         }
         app.mode = "join-meeting".into();
         people.refresh(&app);
         assert_eq!(people.rows.len(), 1);
-        assert_eq!(people.rows[0]["title"], "Design review");
+        assert_eq!(
+            people.rows[0]["title"],
+            "Switchblade Ranking & Motion Review"
+        );
         app.mode = "create-event".into();
         people.prefill("Lunch tomorrow 1pm", true);
         let _ = context.run(egui::RawInput::default(), |ctx| {

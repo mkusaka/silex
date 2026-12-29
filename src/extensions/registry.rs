@@ -91,15 +91,10 @@ fn registry(config: &Path) -> Vec<Pack> {
             "hex" | "deadbolt" => has_program(&pack.slug) || has_app(&pack.title),
             "cleanshot" => cfg!(target_os = "macos") && has_app("CleanShot X"),
             "spotify" => cfg!(target_os = "macos") && has_app("Spotify"),
-            "speedtest" if cfg!(target_os = "macos") => {
-                if Path::new("/usr/bin/networkQuality").is_file() {
-                    true
-                } else if has_program("speedtest") {
-                    pack.commands[0].parts = vec!["speedtest".into()];
-                    true
-                } else {
-                    false
-                }
+            "speedtest" => {
+                let tool = speedtest::discover_tool();
+                pack.commands[0].speed = tool;
+                pack.commands[0].speed.is_some()
             }
             _ => false,
         };

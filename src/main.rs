@@ -16,7 +16,7 @@ mod desktop;
 mod editor;
 #[cfg(feature = "desktop")]
 mod forecast;
-#[cfg(feature = "hotkeys")]
+#[cfg(feature = "desktop")]
 mod hotkeys;
 #[cfg(feature = "desktop")]
 mod import_panel;
@@ -56,7 +56,7 @@ fn run() -> Result<(), String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "silex [--demo] [COMMAND]\n\nSearch: ctl search QUERY [--limit N], ctl commands, ctl status, ctl inspect\nProfile: settings, clipboard, quicklinks, snippets, import, timers\nSystem: windows, monitor, storage, schedule, contacts\nOnline: weather, rates, translate\nExtensions: ext, plugin\nOffline update rehearsal: update init | stage | status | rollback\nAutomation: mcp, --headless-daemon --socket PATH, ctl --socket PATH COMMAND\nDesktop: --demo screenshot OUTPUT.png [QUERY | --mode MODE]\n\nRun without a command to open the launcher. Set SILEX_HOME for an isolated profile."
+                    "silex [--demo] [COMMAND]\n\nSearch: ctl search QUERY [--limit N], ctl commands, ctl status, ctl inspect\nProfile: settings, clipboard, quicklinks, snippets, import, timers\nSystem: windows, monitor, storage, schedule, contacts\nOnline: weather, rates, translate\nExtensions: ext, plugin\nOffline update rehearsal: update init | init-signed PUBLIC_KEY | stage | stage-signed PROFILE FILE SHA256 SIGNATURE | status | recover PROFILE | rollback\nAutomation: mcp, --headless-daemon --socket PATH, ctl --socket PATH COMMAND\nDesktop: --demo screenshot OUTPUT.png [QUERY | --mode MODE]\n\nRun without a command to open the launcher. Set SILEX_HOME for an isolated profile."
                 );
                 return Ok(());
             }

@@ -97,7 +97,11 @@ impl Monitor {
         Ok(())
     }
     pub fn tick(&mut self, ctx: &egui::Context, app: &Launcher) {
-        if app.demo || app.mode != "clipboard" || !SUPPORTED {
+        if app.demo
+            || app.options.get("clipboard.enabled") == Some(&Value::Bool(false))
+            || app.mode != "clipboard"
+            || !SUPPORTED
+        {
             *self = Self::default();
             ctx.data_mut(|d| d.remove::<Pending>(pending_id()));
             return;

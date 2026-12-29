@@ -11,7 +11,7 @@ silex rates convert 100 USD JPY
 
 ## Weather
 
-The weather command sends the supplied name to [Open-Meteo Geocoding](https://open-meteo.com/en/docs/geocoding-api). It uses the first match and sends its coordinates rounded to four decimal places to the [Open-Meteo forecast service](https://open-meteo.com/en/docs). The response identifies the location and provider, current conditions, up to eight hourly readings beginning with the current hour and up to five days including today. Conditions use numeric WMO weather codes. No automatic IP lookup runs. City names appear in local command arguments and are not stored by Silex.
+The weather command sends the supplied name to [Open-Meteo Geocoding](https://open-meteo.com/en/docs/geocoding-api). It uses the first match and sends its coordinates rounded to four decimal places to the [Open-Meteo forecast service](https://open-meteo.com/en/docs). The response identifies the location and provider, current conditions, up to ten hourly readings beginning with the current hour and up to seven days including today. Conditions use numeric WMO weather codes. No automatic IP lookup runs. City names appear in local command arguments and are not stored by Silex.
 
 ## Fiat rates
 
@@ -28,6 +28,8 @@ Tests inject the geocoder and forecast payloads derived from Switchblade v0.1.3 
 
 ## Desktop forecast
 
-Type a city in Weather, select °C or °F and click **Get forecast**. Neither opening the view, typing nor switching units starts a request. Requests run in a worker and the input remains disabled until the worker returns. Check the location and observation time above the hourly and daily sections. Temperatures retain the unit from the last completed request.
+Type a city in Weather, select °C or °F and click **Get forecast**. Neither opening the view, typing nor switching units starts a request. Requests run in a worker and the input remains disabled until the worker returns. The header shows the city and current temperature. The footer shows the live observation time and unit. Temperatures retain the unit from the last completed request.
 
-Demo mode renders synthetic San Francisco readings entirely offline. Its unit switch converts the displayed sample immediately. Headless tests cover the absence of automatic network requests, success and failure responses and a disconnected worker.
+Scroll the hourly strip for later readings and the daily list for the rest of the week. The colored intervals show daily lows and highs on one scale. The white dot marks the current temperature. Hover an hour or day for precipitation probability.
+
+Demo mode renders the upstream synthetic San Francisco readings entirely offline and starts in Fahrenheit. Its unit switch converts the displayed sample immediately. Headless tests cover the absence of automatic network requests, success and failure responses and a disconnected worker.

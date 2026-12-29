@@ -1,4 +1,7 @@
 //! Explicit, bounded requests and an offline GIF library. No ambient provider credentials.
+mod clip;
+mod opencode;
+pub use clip::Clip;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -98,9 +101,9 @@ pub fn checked(
     }
     Ok(data)
 }
-fn http(endpoint: &str, body: Option<Value>, stop: &Cancel) -> Res<Value> {
+fn transport(endpoint: &str) -> Res<Command> {
     let mut cmd = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
-    let mut url = Url::parse(endpoint).map_err(|_| "Invalid URL.")?;
+    let url = Url::parse(endpoint).map_err(|_| "Invalid URL.")?;
     if loopback(&url) {
         cmd.args(["--disable", "--noproxy", "*"]);
     } else {
@@ -120,10 +123,32 @@ fn http(endpoint: &str, body: Option<Value>, stop: &Cancel) -> Res<Value> {
         "=http,https",
         "--max-filesize",
         "1048576",
-        "--write-out",
-        "\n%{http_code}",
+        "--suppress-connect-headers",
         "--user-agent",
         "Silex/0.1 (https://github.com/mkusaka/silex)",
+    ]);
+    Ok(cmd)
+}
+fn http(endpoint: &str, body: Option<Value>, stop: &Cancel) -> Res<Value> {
+    let method = if body.is_some() { "POST" } else { "GET" };
+    request(endpoint, body, stop, method, 45)
+}
+fn request(
+    endpoint: &str,
+    body: Option<Value>,
+    stop: &Cancel,
+    method: &str,
+    timeout: u64,
+) -> Res<Value> {
+    let mut url = Url::parse(endpoint).map_err(|_| "Invalid URL.")?;
+    let mut cmd = transport(endpoint)?;
+    cmd.args([
+        "--request",
+        method,
+        "--max-time",
+        &timeout.to_string(),
+        "--write-out",
+        "\n%{http_code}",
     ]);
     if body.is_some() {
         cmd.args([
@@ -140,12 +165,18 @@ fn http(endpoint: &str, body: Option<Value>, stop: &Cancel) -> Res<Value> {
         body.map(|v| v.to_string().into_bytes()),
         MAX_JSON + 4,
         stop,
-        48,
+        timeout + 2,
     )?;
-    if !bytes.ends_with(b"\n200") {
+    if ![b"\n200", b"\n201", b"\n202", b"\n204"]
+        .iter()
+        .any(|status| bytes.ends_with(*status))
+    {
         return Err("Expected a successful JSON response.".into());
     }
     bytes.truncate(bytes.len() - 4);
+    if bytes.is_empty() {
+        return Ok(Value::Null);
+    }
     serde_json::from_slice(&bytes).map_err(|_| "Invalid JSON response.".into())
 }
 fn loopback(url: &Url) -> bool {
@@ -158,16 +189,59 @@ fn loopback(url: &Url) -> bool {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Provider {
+    pub opencode: bool,
     pub endpoint: String,
     pub model: String,
 }
 impl Default for Provider {
     fn default() -> Self {
         Self {
+            opencode: false,
             endpoint: "http://127.0.0.1:11434/v1".into(),
             model: String::new(),
         }
     }
+}
+pub fn ai_model(app: &mut crate::Launcher, args: &[String]) -> Res<Value> {
+    let config = app.home.join("config");
+    let key = "opencode.ai_model";
+    let next = match args {
+        [] => None,
+        [get] if get == "get" => None,
+        [reset] if reset == "reset" => Some(""),
+        [set, value] if set == "set" && !value.trim().is_empty() => {
+            opencode::check_model(value.trim())?;
+            Some(value.trim())
+        }
+        _ => return Err("Expected ai-model get, set provider/model[#variant] or reset.".into()),
+    };
+    if let Some(model) = next {
+        if model.is_empty() {
+            crate::settings::registry::command(&config, app.demo, "reset", &[key.into()])?;
+        } else {
+            crate::settings::registry::command(
+                &config,
+                app.demo,
+                "set",
+                &[key.into(), model.into()],
+            )?;
+        }
+        app.options = crate::settings::registry::overrides(&config)?;
+    }
+    let configured = app
+        .options
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let fallback = "server default";
+    let active = if configured.is_empty() {
+        fallback
+    } else {
+        configured
+    };
+    Ok(
+        json!({"configured":configured,"is_default":configured.is_empty(),"builtin_model":active,"file_pack_model":active,"builtin_fallback":fallback}),
+    )
 }
 fn model_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= 240 && s.chars().all(|c| !c.is_control() && !c.is_whitespace())
@@ -192,12 +266,40 @@ impl Provider {
         Ok(url.as_str().trim_end_matches('/').to_owned())
     }
     pub fn load(home: &Path) -> Res<Self> {
+        let options = crate::settings::registry::overrides(&home.join("config"))?;
+        Self::configured(home, &options)
+    }
+    pub fn configured(home: &Path, options: &serde_json::Map<String, Value>) -> Res<Self> {
+        let value = |key: &str| {
+            options
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_owned()
+        };
+        let mut endpoint = value("opencode.url");
+        let model = value("opencode.ai_model");
+        if !endpoint.is_empty() || !model.is_empty() {
+            if endpoint.is_empty() {
+                endpoint = "http://127.0.0.1:4096".into()
+            }
+            let provider = Self {
+                opencode: true,
+                endpoint,
+                model,
+            };
+            provider.normalized()?;
+            opencode::check_model(&provider.model)?;
+            return Ok(provider);
+        }
         let raw = read(&home.join("config/ai.json"), 8192)?;
         if raw.is_empty() {
             return Ok(Self::default());
         }
         let v: Value = serde_json::from_str(&raw).map_err(|_| "Invalid AI settings.")?;
         let p = Self {
+            opencode: false,
             endpoint: v["endpoint"].as_str().ok_or("Missing endpoint.")?.into(),
             model: v["model"].as_str().ok_or("Missing model.")?.into(),
         };
@@ -209,6 +311,12 @@ impl Provider {
     }
     pub fn save(&self, home: &Path) -> Res<()> {
         let endpoint = self.normalized()?;
+        if self.opencode {
+            opencode::check_model(&self.model)?;
+            let config = home.join("config");
+            crate::settings::registry::save_opencode(&config, &endpoint, &self.model)?;
+            return Ok(());
+        }
         if !model_id(&self.model) {
             return Err("Choose or enter a model first.".into());
         }
@@ -220,9 +328,17 @@ impl Provider {
                     &json!({"endpoint":endpoint,"model":self.model}).to_string(),
                 )
             })
-            .map_err(|_| "Could not save AI settings.".into())
+            .map_err(|_| "Could not save AI settings.")?;
+        let current = crate::settings::registry::overrides(&config)?;
+        if current.contains_key("opencode.url") || current.contains_key("opencode.ai_model") {
+            crate::settings::registry::save_opencode(&config, "", "")?;
+        }
+        Ok(())
     }
     pub fn models(&self, stop: &Cancel) -> Res<Vec<String>> {
+        if self.opencode {
+            return opencode::models(&self.normalized()?, stop);
+        }
         catalog(&http(
             &format!("{}/models", self.normalized()?),
             None,
@@ -230,6 +346,9 @@ impl Provider {
         )?)
     }
     pub fn ask(&self, history: &[(String, String)], prompt: &str, stop: &Cancel) -> Res<String> {
+        if self.opencode {
+            return opencode::ask(self, history, prompt, stop);
+        }
         let payload = self.payload(history, prompt)?;
         answer(&http(
             &format!("{}/chat/completions", self.normalized()?),
@@ -511,10 +630,20 @@ pub struct Gif {
     pub path: PathBuf,
 }
 pub fn gifs(home: &Path) -> Res<Vec<Gif>> {
+    library(&gif_settings(home)?.0)
+}
+fn gif_settings(home: &Path) -> Res<(PathBuf, usize)> {
+    let mut limit = 2048;
     let config = home.join("config");
     let settings = read(&config.join("gif.tsv"), 65536)?;
     let mut root = config.join("gifs");
     for line in settings.lines() {
+        if let Some((k, v)) = line.split_once('\t')
+            && k.trim().eq_ignore_ascii_case("max_kb")
+            && let Ok(n @ 64..=16384) = v.trim().parse::<usize>()
+        {
+            limit = n
+        }
         if let Some((k, v)) = line.split_once('\t')
             && k.trim().eq_ignore_ascii_case("library")
             && !v.trim().is_empty()
@@ -533,7 +662,7 @@ pub fn gifs(home: &Path) -> Res<Vec<Gif>> {
             }
         }
     }
-    library(&root)
+    Ok((root, limit * 1024))
 }
 fn library(root: &Path) -> Res<Vec<Gif>> {
     if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
@@ -688,9 +817,9 @@ pub fn preview(path: &Path, stop: &Cancel) -> Res<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    struct Temp(PathBuf);
+    pub(super) struct Temp(pub(super) PathBuf);
     impl Temp {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let path =
                 std::env::temp_dir().join(format!("silex-services-{}", getrandom::u64().unwrap()));
             fs::create_dir(&path).unwrap();
@@ -741,6 +870,34 @@ mod tests {
         assert_eq!(body["messages"][2]["content"], "next");
         let stop = Arc::new(AtomicBool::new(true));
         assert_eq!(p.ask(&[], "blocked", &stop).unwrap_err(), STOP);
+    }
+    #[test]
+    fn opencode_profile_and_switching() {
+        let temp = Temp::new();
+        let mut provider = Provider {
+            endpoint: "http://127.0.0.1:4096".into(),
+            model: "demo/local#fast".into(),
+            opencode: true,
+        };
+        provider.save(&temp.0).unwrap();
+        let config = temp.0.join("config");
+        let map = crate::settings::registry::overrides(&config).unwrap();
+        assert_eq!(map["opencode.url"], provider.endpoint);
+        assert_eq!(map["opencode.ai_model"], provider.model);
+        assert_eq!(Provider::configured(&temp.0, &map).unwrap(), provider);
+        for invalid in ["no-provider", "abc/", "abc/chat#", "/bad", "test/chat#a#b"] {
+            provider.model = invalid.to_owned();
+            assert!(provider.save(&temp.0).is_err());
+        }
+        provider.model.clear();
+        provider.save(&temp.0).unwrap();
+        assert_eq!(Provider::load(&temp.0).unwrap(), provider);
+        let alternate = Provider {
+            model: "local".into(),
+            ..Default::default()
+        };
+        alternate.save(&temp.0).unwrap();
+        assert_eq!(Provider::load(&temp.0).unwrap(), alternate);
     }
     #[test]
     fn dictionary_wire_and_providers() {

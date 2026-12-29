@@ -1,6 +1,6 @@
 # Clipboard history
 
-The reference is Switchblade v0.1.3, especially [the TSV codec](https://github.com/anomalyco/switchblade/blob/v0.1.3/src/clipboard/clipboard_store.blood) and [Paste Together](https://github.com/anomalyco/switchblade/blob/v0.1.3/src/clipboard/paste_together.blood). The codec preserves image references, cached OCR, optional RTF and HTML, and opaque LP1 metadata. Silex never resolves an image path from imported history. Invalid rows are skipped for reading and block a rewrite. A write uses an exclusive lock, a synchronized sibling file and a rename. On Unix new directories request mode 0700 and files 0600. Windows inherits the containing directory ACL.
+The reference is Switchblade v0.1.3, especially [the TSV codec](https://github.com/anomalyco/switchblade/blob/v0.1.3/src/clipboard/clipboard_store.blood) and [Paste Together](https://github.com/anomalyco/switchblade/blob/v0.1.3/src/clipboard/paste_together.blood). The codec preserves image references, cached OCR, optional RTF and HTML, and LP1 metadata. The desktop reads only the link title and site from this cached metadata. Silex never resolves an image path from imported history. Invalid rows are skipped for reading and block a rewrite. A write uses an exclusive lock, a synchronized sibling file and a rename. On Unix new directories request mode 0700 and files 0600. Windows inherits the containing directory ACL.
 
 Recording defaults to off. The local CLI accepts an explicit addition via standard input. Avoid putting private text in command arguments or shell history. The API lets the host reject concealed copies and supply app exclusions and anchored wildcard patterns. The credential marker filter is a heuristic and differs from upstream. The host must supply reliable provenance. Native recording and paste-back are separate desktop actions. The history codec never runs OCR.
 
@@ -17,7 +17,9 @@ Ten focused tests passed using the local Ohm compiler and mold. They cover an up
 
 Choose Clipboard, filter rows and select a clip to pin, unpin, copy or delete. A second activation confirms deletion. The write lock compares the stored entry against the displayed one before an edit, so a stale index cannot delete a different row. Refresh loads a fresh snapshot and clears the queue.
 
-Use Add to deck on text clips, then switch to Paste Deck to preview, rotate or clear the queue. Lines and Markdown modes use the same formatter as the CLI. Copy combined text copies the complete result. A preview only displays the first 8,192 Unicode scalar values. Images are shown as dimensions and cannot enter a text deck. Demo mode uses four synthetic clips and disables clipboard writes.
+Use Add to deck on text clips, then switch to Paste Deck to preview, rotate or clear the queue. Lines and Markdown modes use the same formatter as the CLI. Copy combined text copies the complete result. A preview only displays the first 8,192 Unicode scalar values. Images show dimensions and any cached OCR text. They cannot enter a text deck. Demo mode uses nine synthetic clips and disables clipboard writes.
+
+The All, Pinned, Links, Code and Images filters combine with the query. Select a row or move with the up and down arrows. The preview supports simple code highlighting, six-digit color swatches, link titles and plain text. The underlying URL stays visible for links. No lookup starts on selection. Hover a row to check its source app. The details area shows the clip type, size and age.
 
 ### Save one paste
 
@@ -36,3 +38,46 @@ The first sample establishes a sequence number without fetching text. Subsequent
 This explicit action stops recording, copies the selection and allows three seconds to focus the destination. Cancel during the countdown to leave only the copy. The native request requires focus outside Silex and matching clipboard text. macOS uses the destination's enabled Command-V menu item for standard editable fields and may require Accessibility and Automation permissions. Windows sends WM_PASTE to a focused standard Edit or RichEdit control. Custom controls, password fields, changed content and stale requests may prevent paste. In that case use the system paste shortcut. No key simulation is used. Keep the intended field focused until the request completes.
 
 Tests use synthetic sequence changes, rejected sources, missing privacy flags, revocation and timing boundaries. Native permissions, app-specific behavior and clipboard interoperability still require a test machine for each supported OS.
+
+### Link cards
+
+Selecting or searching a link is offline. The panel decodes cached LP1 fields
+or derives site, title and type from the URL. It recognizes repository,
+pull request, issue, commit, post, video, package and article links. Search
+also considers the displayed metadata and common synonyms such as PR and
+pull request. **Copy Markdown** escapes brackets in the title and parentheses
+in the destination. Imported thumbnails and avatar paths are never opened.
+
+For a supported **public** link, choose **Preview online…** and check the exact
+request shown in the preview. Only the subsequent **Fetch from** button
+authorizes a lookup. A repository or video URL can be private even when its
+host is public. Confirm only identifiers you know are public. The demo has
+no fetch controls. Set `clipboard.link_previews` to false to turn off the
+online option. Disabling Clipboard also disables online previews.
+
+| Public identifier | Provider |
+| --- | --- |
+| GitHub repository, PR, issue or commit | api.github.com |
+| X post | api.fxtwitter.com, a third-party service |
+| YouTube video | www.youtube.com via oEmbed |
+| Hacker News item | hacker-news.firebaseio.com |
+| npm package | registry.npmjs.org |
+| Rust crate | crates.io |
+
+Each request uses a fixed provider host, a validated identifier, HTTPS,
+a pinned public IPv4 address and no redirects or credentials. The URL
+goes to curl on standard input. Requests exclude credentials in URLs,
+non-default ports, workspace hosts, arbitrary query strings, fragments
+and unrecognized paths. Only the required YouTube and Hacker News query
+fields are allowed. DNS resolution uses the OS resolver. After resolution
+the transfer has a six-second limit and accepts up to 1 MiB of JSON.
+Systems requiring a proxy or IPv6 may only get local metadata.
+
+Results stay in the current view and never modify stored history. Up to
+64 results are retained, for at most seven days on success and one hour on
+failure. **Forget preview**, deleting the row, refreshing history or leaving
+Clipboard discards associated results. A request already sent can finish,
+but a discarded result cannot attach to another row. Generic Open Graph
+requests, authenticated lookups and remote media downloads remain unavailable.
+Tests use synthetic payloads for each provider and exercise denial rules,
+LP1 bounds, Markdown escaping and stale-result handling without network access.

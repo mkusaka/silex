@@ -5,8 +5,10 @@ pub mod automation;
 pub mod browser;
 pub mod clipboard;
 pub mod control;
+pub mod devtools;
 pub mod emoji;
 pub mod extensions;
+pub mod link_preview;
 pub mod links;
 pub mod media;
 pub mod migration;
@@ -78,6 +80,7 @@ pub struct Launcher {
     pub home: PathBuf,
     pub demo: bool,
     pub profile: Profile,
+    pub options: serde_json::Map<String, serde_json::Value>,
     rows: Vec<Row>,
     index: Index,
     pub mode: String,
@@ -135,7 +138,13 @@ impl Launcher {
                 &text(&config.join("overrides.tsv")),
             )
         };
+        let options = if demo {
+            Default::default()
+        } else {
+            settings::registry::overrides(&config).unwrap_or_default()
+        };
         let mut s = Self {
+            options,
             home,
             demo,
             profile,
@@ -178,6 +187,11 @@ impl Launcher {
             } else {
                 "file"
             };
+            if kind == "file"
+                && s.options.get("search.files").and_then(|v| v.as_bool()) == Some(false)
+            {
+                continue;
+            }
             s.add(kind, &title, &path, Action::Open(path.clone()), "");
         }
         if demo {
@@ -357,6 +371,16 @@ impl Launcher {
         s
     }
     fn add(&mut self, kind: &'static str, title: &str, detail: &str, action: Action, kw: &str) {
+        if matches!(kind, "plugin" | "extension")
+            && let Some(disabled) = self
+                .options
+                .get("extensions.disabled")
+                .and_then(|v| v.as_array())
+            && let Some(slug) = detail.trim_start_matches("ext:").split('/').next()
+            && disabled.iter().any(|v| v == slug)
+        {
+            return;
+        }
         let key = if matches!(kind, "plugin" | "extension") {
             detail.to_owned()
         } else {
@@ -451,6 +475,12 @@ impl Launcher {
         }
         if self.mode == "root"
             && hits.is_empty()
+            && let Some(result) = devtools::row(q)
+        {
+            hits.push(result);
+        }
+        if self.mode == "root"
+            && hits.is_empty()
             && let Some((title, _, copy)) = timers::preview(q, false)
         {
             hits.push(Row {
@@ -505,6 +535,41 @@ impl Launcher {
                 *url = expanded;
             }
             hits.push(row);
+        }
+        if root && hits.is_empty() && !q.trim().is_empty() && q.len() <= 4096 {
+            let fallback = self
+                .options
+                .get("search.fallbacks")
+                .and_then(|v| v.as_array());
+            let providers = fallback
+                .map(|l| l.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>())
+                .unwrap_or_else(|| vec!["ql:g", "ql:gh"]);
+            for key in providers {
+                if hits.len() >= limit {
+                    break;
+                }
+                let Some(kw) = key.strip_prefix("ql:") else {
+                    continue;
+                };
+                let Some(link) = self.rows.iter().find(|r| {
+                    r.kind == "quicklink"
+                        && r.detail == kw
+                        && !self.profile.hidden().contains(&r.key)
+                }) else {
+                    continue;
+                };
+                if let Action::Open(template) = &link.action
+                    && let Some(url) = productivity::resolve(template, q.trim())
+                {
+                    hits.push(Row {
+                        title: format!("Search {} for \"{}\"", link.title, q.trim()),
+                        detail: link.title.clone(),
+                        key: key.into(),
+                        kind: "quicklink",
+                        action: Action::Open(url),
+                    });
+                }
+            }
         }
         hits
     }

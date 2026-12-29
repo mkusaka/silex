@@ -14,7 +14,9 @@ silex contacts example --file sample.vcf
 
 The default view includes current and future events. An explicit day includes past events on that day and events overlapping it. End times are exclusive. All-day records without an end span one day. UTC timestamps are converted to local time and floating timestamps are taken as local wall time. The reader skips cancelled records, invalid intervals, recurrence rules, durations and unsupported named time zones, reporting the skipped count. It ignores nested alarms. No background reminders or provider synchronization are started.
 
-Search matches all terms across the title, location and recognized provider. The reader recognizes HTTPS meeting links for Google Meet, Teams, Zoom and FaceTime. Opening a link requires activating the Join button in a live profile. Demo buttons never launch a browser. URLs and locations can contain private meeting details. Avoid sharing command output.
+The desktop groups results by local date. Use the Upcoming menu for day and video filters. Categories are read from CATEGORIES and shown beside the time. The demo uses a fixed 7:50 PM clock and six synthetic events on two days so that counts and countdowns are reproducible.
+
+Search matches all terms across the title, location, category and recognized provider. The reader recognizes HTTPS meeting links for Google Meet, Teams, Zoom and FaceTime. Opening a link requires activating the Join button in a live profile. Demo buttons never launch a browser. URLs and locations can contain private meeting details. Avoid sharing command output.
 
 ## Contacts
 

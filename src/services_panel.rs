@@ -20,6 +20,7 @@ enum Reply {
     Word(Entry),
     Library(Vec<Gif>),
     Movie(Vec<u8>),
+    Created(String, Vec<Gif>),
 }
 struct Task {
     cancel: Cancel,
@@ -42,6 +43,8 @@ pub struct ServicesPanel {
     recent: Vec<Entry>,
     tab: usize,
     gifs: Vec<Gif>,
+    clip: services::Clip,
+    editing: bool,
     selected: Option<usize>,
     movie: Option<(Vec<u8>, Instant)>,
     texture: Option<egui::TextureHandle>,
@@ -92,6 +95,14 @@ impl ServicesPanel {
             }
             Ok(Reply::Models(v)) => self.models = v,
             Ok(Reply::Word(item)) => self.remember(item),
+            Ok(Reply::Created(message, items)) => {
+                self.notice = message;
+                self.gifs = items;
+                self.editing = false;
+                self.clip = Default::default();
+                self.select(None);
+                self.query.clear();
+            }
             Ok(Reply::Library(items)) => {
                 self.gifs = items;
                 self.select(None);
@@ -121,10 +132,12 @@ impl ServicesPanel {
             ..Default::default()
         };
         match self.mode.as_str() {
-            "ai" | "ai-model" if !self.demo => match Provider::load(&app.home) {
-                Ok(provider) => self.provider = provider,
-                Err(e) => self.notice = e,
-            },
+            "ai" | "ai-model" if !self.demo => {
+                match Provider::configured(&app.home, &app.options) {
+                    Ok(provider) => self.provider = provider,
+                    Err(e) => self.notice = e,
+                }
+            }
             "ai" | "ai-model" => {
                 self.provider.model = "local/sample".into();
                 self.models = vec!["local/sample".into(), "local/editor".into()];
@@ -208,7 +221,11 @@ impl ServicesPanel {
             ui.colored_label(
                 ACCENT,
                 if self.provider.model.is_empty() {
-                    "No model configured"
+                    if self.provider.opencode {
+                        "OpenCode server default"
+                    } else {
+                        "No model configured"
+                    }
                 } else {
                     &self.provider.model
                 },
@@ -246,7 +263,7 @@ impl ServicesPanel {
                 .char_limit(16384),
         );
         let ready = !self.demo
-            && !self.provider.model.is_empty()
+            && (self.provider.opencode || !self.provider.model.is_empty())
             && !self.query.trim().is_empty()
             && self.query.len() <= 16384;
         if ui.add_enabled(ready, egui::Button::new("Send")).clicked() {
@@ -261,7 +278,36 @@ impl ServicesPanel {
         }
     }
     fn settings(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
-        ui.label("OpenAI-compatible base URL · local HTTP or HTTPS");
+        ui.horizontal(|ui| {
+            for (is_oc, label) in [(true, "OpenCode"), (false, "OpenAI-compatible")] {
+                if ui
+                    .selectable_label(self.provider.opencode == is_oc, label)
+                    .clicked()
+                    && self.provider.opencode != is_oc
+                {
+                    self.models.clear();
+                    self.provider = if is_oc {
+                        Provider {
+                            opencode: true,
+                            endpoint: "http://127.0.0.1:4096".into(),
+                            model: String::new(),
+                        }
+                    } else {
+                        Provider::default()
+                    };
+                }
+            }
+        });
+        if !self.provider.opencode
+            && (app.options.contains_key("opencode.url")
+                || app.options.contains_key("opencode.ai_model"))
+        {
+            ui.colored_label(
+                AMBER,
+                "Saving this provider resets the OpenCode URL and model.",
+            );
+        }
+        ui.label("Base URL · local HTTP or HTTPS");
         if ui
             .add(
                 egui::TextEdit::singleline(&mut self.provider.endpoint)
@@ -274,7 +320,11 @@ impl ServicesPanel {
         }
         ui.weak("Do not enter tokens or passwords. Use a trusted server.");
         ui.add_space(8.);
-        ui.label("Model ID");
+        ui.label(if self.provider.opencode {
+            "Model ID · provider/model#variant or blank for server default"
+        } else {
+            "Model ID"
+        });
         ui.add(
             egui::TextEdit::singleline(&mut self.provider.model)
                 .desired_width(f32::INFINITY)
@@ -297,6 +347,10 @@ impl ServicesPanel {
             {
                 match self.provider.save(&app.home) {
                     Ok(()) => {
+                        let config = app.home.join("config");
+                        if let Ok(map) = silex::settings::registry::overrides(&config) {
+                            app.options = map;
+                        }
                         let _ = app.set_mode("ai");
                     }
                     Err(e) => self.notice = e,
@@ -415,6 +469,34 @@ impl ServicesPanel {
         self.start(ctx, move |_| services::gifs(&home).map(Reply::Library));
     }
     fn library(&mut self, ui: &mut egui::Ui, app: &Launcher) {
+        if self.editing && !self.demo {
+            ui.label("Local GIF, MP4, MOV or WebM · up to 64 MiB");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.clip.source).hint_text("Absolute file path"),
+            );
+            ui.label("Time range · up to 30 seconds");
+            ui.add(egui::TextEdit::singleline(&mut self.clip.range).hint_text("0:02-0:08"));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.clip.caption)
+                    .hint_text("Optional caption")
+                    .char_limit(120),
+            );
+            ui.add(egui::TextEdit::singleline(&mut self.clip.name).hint_text("New GIF name"));
+            ui.horizontal(|ui| {
+                if ui.button("Save new GIF to library").clicked() {
+                    let clip = self.clip.clone();
+                    let home = app.home.clone();
+                    self.start(ui.ctx(), move |stop| {
+                        let message = clip.convert(&home, stop)?;
+                        Ok(Reply::Created(message, services::gifs(&home)?))
+                    });
+                }
+                if ui.button("Back").clicked() {
+                    self.editing = false
+                }
+            });
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add(
@@ -431,6 +513,14 @@ impl ServicesPanel {
                 .clicked()
             {
                 self.scan(ui.ctx(), app);
+            }
+            if ui
+                .add_enabled(!self.demo, egui::Button::new("Create GIF"))
+                .clicked()
+            {
+                self.clip = Default::default();
+                self.editing = true;
+                self.notice.clear();
             }
         });
         let hits = services::filter(&self.gifs, &self.query);
@@ -483,6 +573,14 @@ impl ServicesPanel {
                             self.start(ui.ctx(), move |stop| {
                                 services::preview(&path, stop).map(Reply::Movie)
                             });
+                        }
+                        if ui.button("Trim or caption").clicked() {
+                            self.clip = services::Clip {
+                                source: gif.path.to_string_lossy().into_owned(),
+                                name: format!("{} edit", gif.name),
+                                ..Default::default()
+                            };
+                            self.editing = true;
                         }
                         if ui.button("Copy path").clicked() {
                             ui.ctx().copy_text(gif.path.to_string_lossy().into_owned());

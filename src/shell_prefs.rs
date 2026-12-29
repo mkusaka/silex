@@ -19,7 +19,7 @@ impl Style {
     }
 
     // A beveled flint with three faces on a rounded, shaded tile.
-    fn icon(self) -> IconData {
+    fn icon(self, thread: bool) -> IconData {
         const EDGE: u32 = 128;
         let mut rgba = Vec::with_capacity((EDGE * EDGE * 4) as usize);
         let (base, light, mid, shadow) = match self {
@@ -46,7 +46,10 @@ impl Style {
                 let alpha = ((0.21 - corner) * EDGE as f32 + 0.5).clamp(0., 1.);
                 let left = 0.22 + (v - 0.56).abs() * 0.89;
                 let right = 0.78 - (v - 0.44).abs() * 0.7;
-                let rgb = if u < left || u > right {
+                let thread_distance = (v - (0.80 - 0.61 * u)).abs();
+                let rgb = if thread && (0.13..0.87).contains(&u) && thread_distance < 0.018 {
+                    [255, 210, 113]
+                } else if u < left || u > right {
                     base.map(|c| (c * (1.42 - 0.48 * v - 0.34 * u)) as u8)
                 } else if u < 0.6 - 0.23 * v {
                     light
@@ -67,30 +70,36 @@ impl Style {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Profile {
     dock: bool,
     menu: bool,
     style: Style,
-}
-impl Default for Profile {
-    fn default() -> Self {
-        Self {
-            dock: true,
-            menu: false,
-            style: Style::default(),
-        }
-    }
+    thread: bool,
 }
 impl Profile {
     fn load(app: &Launcher) -> Self {
         if app.demo {
             return Self::default();
         }
-        fs::read_to_string(app.home.join("config/shell.tsv"))
-            .ok()
-            .and_then(|s| Self::parse(&s))
-            .unwrap_or_default()
+        let config = app.home.join("config");
+        if !config.join("control-settings.json").exists()
+            && let Ok(text) = fs::read_to_string(config.join("shell.tsv"))
+            && let Some(legacy) = Self::parse(&text)
+        {
+            return legacy;
+        }
+        let enabled = |key: &str| app.options.get(key).is_some_and(|v| v == true);
+        Self {
+            dock: enabled("dock_icon"),
+            menu: enabled("menu_bar_icon"),
+            thread: enabled("app_icon_thread"),
+            style: if app.options.get("app_icon").is_some_and(|v| v == "velvet") {
+                Style::Velvet
+            } else {
+                Style::Vamp
+            },
+        }
     }
     fn parse(s: &str) -> Option<Self> {
         let [style, dock, menu]: [&str; 3] = s
@@ -107,21 +116,45 @@ impl Profile {
             },
             dock: dock.parse().ok()?,
             menu: menu.parse().ok()?,
+            thread: false,
         })
     }
-    fn save(self, home: &Path) -> Result<(), String> {
+    fn save(self, home: &Path, previous: Self) -> Result<(), String> {
         let dir = home.join("config");
-        silex::private_dir(&dir).map_err(|e| e.to_string())?;
-        silex::save(
-            &dir.join("shell.tsv"),
-            &format!("{}\t{}\t{}\n", self.style.label(), self.dock, self.menu),
-        )
-        .map_err(|e| e.to_string())
+        let old = if dir.join("control-settings.json").exists() {
+            previous
+        } else {
+            Self::default()
+        };
+        for (key, value, changed) in [
+            ("dock_icon", self.dock.to_string(), self.dock != old.dock),
+            (
+                "menu_bar_icon",
+                self.menu.to_string(),
+                self.menu != old.menu,
+            ),
+            (
+                "app_icon",
+                self.style.label().to_ascii_lowercase(),
+                self.style != old.style,
+            ),
+            (
+                "app_icon_thread",
+                self.thread.to_string(),
+                self.thread != old.thread,
+            ),
+        ] {
+            if changed || previous != old {
+                silex::settings::registry::command(&dir, false, "set", &[key.into(), value])?;
+            }
+        }
+        Ok(())
     }
 }
 
 pub fn startup_icon(app: &Launcher) -> IconData {
-    Profile::load(app).style.icon()
+    let profile = Profile::load(app);
+    profile.style.icon(profile.thread)
 }
 
 #[derive(Default)]
@@ -159,7 +192,7 @@ impl ShellPrefs {
     }
 
     fn icon(&mut self, ctx: &egui::Context) {
-        let icon = self.profile.style.icon();
+        let icon = self.profile.style.icon(self.profile.thread);
         #[cfg(target_os = "macos")]
         if let Err(e) = platform::tile(&icon) {
             self.message = e
@@ -193,7 +226,7 @@ impl ShellPrefs {
         if next.dock != old.dock {
             platform::dock(next.dock)?
         }
-        if let Err(e) = next.save(home) {
+        if let Err(e) = next.save(home, old) {
             if next.menu != old.menu {
                 let _ = self.set_menu(ctx, old.menu);
             }
@@ -205,7 +238,10 @@ impl ShellPrefs {
         }
         self.profile = next;
         self.message = "Saved.".into();
-        if next.style != old.style || (next.dock && !old.dock) {
+        if next.thread != old.thread {
+            self.previews.clear();
+        }
+        if next.style != old.style || next.thread != old.thread || (next.dock && !old.dock) {
             self.icon(ctx)
         }
         Ok(())
@@ -213,9 +249,10 @@ impl ShellPrefs {
 
     fn picker(&mut self, ui: &mut egui::Ui, next: &mut Profile) {
         ui.heading("App Icon");
+        ui.checkbox(&mut next.thread, "Thread accent");
         if self.previews.is_empty() {
             for style in [Style::Vamp, Style::Velvet] {
-                let icon = style.icon();
+                let icon = style.icon(next.thread);
                 let image = egui::ColorImage::from_rgba_unmultiplied(
                     [icon.width as usize, icon.height as usize],
                     &icon.rgba,
@@ -302,14 +339,25 @@ impl ShellPrefs {
 
 #[cfg(any(target_os = "macos", windows))]
 fn reveal(ctx: &egui::Context) {
-    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-    ctx.send_viewport_cmd(ViewportCommand::Focus);
-    ctx.request_repaint();
+    crate::hotkeys::set_visible(ctx, true);
 }
 
 #[cfg(any(target_os = "macos", test))]
 fn move_conflict(home: &Path) -> Result<bool, String> {
-    use silex::settings::cli;
+    use silex::settings::{cli, registry};
+    let config = home.join("config");
+    if let Some(chord) = registry::hotkey(&config) {
+        if chord != "Super+Space" {
+            return Ok(false);
+        }
+        registry::command(
+            &config,
+            false,
+            "set",
+            &["summon_hotkey".into(), "Alt+Space".into()],
+        )?;
+        return Ok(true);
+    }
     let prefs: serde_json::Value =
         serde_json::from_str(&cli(&["hotkey".into()], home)?).map_err(|e| e.to_string())?;
     if prefs["hotkey"] == "Super+Space" {
@@ -559,8 +607,9 @@ mod tests {
     use super::*;
     #[test]
     fn icon_tiles_are_distinct_square_rgba() {
-        let a = Style::Vamp.icon();
-        let b = Style::Velvet.icon();
+        let a = Style::Vamp.icon(false);
+        let b = Style::Velvet.icon(false);
+        assert_ne!(a.rgba, Style::Vamp.icon(true).rgba);
         assert_eq!(a.width, a.height);
         assert_eq!(a.rgba.len(), (a.width * a.height * 4) as usize);
         assert_eq!(a.rgba[3], 0);
@@ -589,10 +638,20 @@ mod tests {
             style: Style::Velvet,
             dock: false,
             menu: true,
+            thread: true,
         };
-        profile.save(&dir).unwrap();
-        let saved = fs::read_to_string(dir.join("config/shell.tsv")).unwrap();
-        assert_eq!(Profile::parse(&saved), Some(profile));
+        profile.save(&dir, Profile::default()).unwrap();
+        let config = dir.join("config");
+        let values = silex::settings::registry::overrides(&config).unwrap();
+        assert_eq!(values["app_icon"], "velvet");
+        assert_eq!(values["app_icon_thread"], true);
+        assert_eq!(values["menu_bar_icon"], true);
+        Profile::default().save(&dir, profile).unwrap();
+        assert!(
+            silex::settings::registry::overrides(&config)
+                .unwrap()
+                .is_empty()
+        );
         let app = Launcher::new(dir.clone(), true);
         assert_eq!(Profile::load(&app), Profile::default());
         assert!(!move_conflict(&dir).unwrap());
@@ -602,6 +661,18 @@ mod tests {
             let stored = fs::read_to_string(dir.join("config/hotkey.txt")).unwrap();
             assert_eq!(stored.trim(), if changed { "Alt+Space" } else { input });
         }
+        silex::settings::registry::command(
+            &config,
+            false,
+            "set",
+            &["summon_hotkey".into(), "Cmd+Space".into()],
+        )
+        .unwrap();
+        assert!(move_conflict(&dir).unwrap());
+        assert_eq!(
+            silex::settings::registry::hotkey(&config).as_deref(),
+            Some("Alt+Space")
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 }

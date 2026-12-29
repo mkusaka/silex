@@ -54,6 +54,8 @@ impl Bridge {
                     || matches!(
                         args[0].as_str(),
                         "run"
+                            | "config.set-json"
+                            | "config.reset"
                             | "import"
                             | "quicklinks.save_tab"
                             | "quicklinks.add"
@@ -68,10 +70,7 @@ impl Bridge {
                     || args.last().is_some_and(|v| v == "true")
                         && matches!(args[0].as_str(), "mode" | "run" | "toast")
                 {
-                    ctx.send_viewport_cmd(ViewportCommand::Visible(self.session.visible));
-                    if self.session.visible {
-                        ctx.send_viewport_cmd(ViewportCommand::Focus)
-                    }
+                    crate::hotkeys::set_visible(ctx, self.session.visible);
                 }
                 if let Some(text) = self.session.toast.take() {
                     panel.notice = text;

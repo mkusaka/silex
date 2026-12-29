@@ -36,7 +36,13 @@ impl Panel {
                     return true;
                 }
                 self.notice = if apply && !self.app.demo {
-                    match silex::windows::cli(&[pending.command]) {
+                    let gap = self
+                        .app
+                        .options
+                        .get("window_gaps")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or_default();
+                    match silex::windows::cli(&[pending.command, "--gap".into(), gap.to_string()]) {
                         Ok(_) => "Layout requested".into(),
                         Err(e) => e,
                     }

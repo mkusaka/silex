@@ -1,3 +1,4 @@
+mod camera;
 mod devices;
 mod uninstall;
 use super::{Panel, egui};
@@ -6,6 +7,7 @@ use std::sync::mpsc::{self, Receiver};
 
 #[derive(Default)]
 pub(super) struct NativeUi {
+    camera: Option<camera::Camera>,
     devices: Option<devices::Devices>,
     review: Option<uninstall::Review>,
     pending: Option<&'static str>,
@@ -13,8 +15,32 @@ pub(super) struct NativeUi {
     copy: bool,
     download: Option<native::DownloadChoice>,
 }
+#[cfg(feature = "hotkeys")]
+impl NativeUi {
+    pub(super) fn reset_review_on_summon(&mut self) {
+        self.pending = None;
+        self.download = None;
+        self.camera = None;
+        self.devices = None;
+        if !matches!(self.review, Some(uninstall::Review::Working(_))) {
+            self.review = None;
+        }
+    }
+    pub(super) fn busy(&self) -> bool {
+        self.pending.is_some()
+            || self.camera.is_some()
+            || self.review.is_some()
+            || self.devices.is_some()
+            || self.task.is_some()
+    }
+}
 impl Panel {
     pub(super) fn start_native(&mut self, key: &'static str, ctx: &egui::Context, confirmed: bool) {
+        if key == "camera" {
+            self.native.camera = Some(camera::Camera::new(ctx, self.app.demo));
+            ctx.request_repaint();
+            return;
+        }
         if self.app.demo {
             self.notice = "Demo · system actions disabled".into();
             return;
@@ -69,6 +95,13 @@ impl Panel {
         });
     }
     pub(super) fn poll_native(&mut self, ctx: &egui::Context, escape: bool) -> bool {
+        if let Some(camera) = &mut self.native.camera {
+            if camera.show(ctx, &self.app.home, escape) {
+                self.native.camera = None;
+                ctx.request_repaint();
+            }
+            return true;
+        }
         if let Some(devices) = &mut self.native.devices {
             if devices.show(ctx, escape) {
                 self.native.devices = None;
@@ -193,4 +226,20 @@ fn demo_never_queries_devices_or_scans_an_application() {
         assert!(panel.poll_native(ctx, true));
     });
     assert!(panel.native.review.is_none());
+}
+
+#[cfg(feature = "hotkeys")]
+#[test]
+fn resummon_disarms_pending_confirmation() {
+    let mut state = NativeUi {
+        pending: Some("empty-trash"),
+        ..Default::default()
+    };
+    assert!(state.busy());
+    state.reset_review_on_summon();
+    assert!(!state.busy());
+    let (_tx, rx) = mpsc::channel();
+    state.review = Some(uninstall::Review::Working(rx));
+    state.reset_review_on_summon();
+    assert!(state.busy());
 }

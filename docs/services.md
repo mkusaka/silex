@@ -2,11 +2,27 @@
 
 ## Ask AI and model selection
 
-Open **Set Default AI Command Model** and enter an OpenAI-compatible base URL and model ID. The default base is the local Ollama-compatible address `http://127.0.0.1:11434/v1`. **Fetch models** requests `GET /models` from that server only when pressed. A model can also be entered without making a request. Saving writes the endpoint and model ID to `config/ai.json` and opens **Ask AI**.
+Open **Set Default AI Command Model** and choose OpenCode or an OpenAI-compatible service. Enter an endpoint and model ID. The default base is the local Ollama-compatible address `http://127.0.0.1:11434/v1`. **Fetch models** requests `GET /models` from that server only when pressed. A model can also be entered without making a request. Saving writes the endpoint and model ID to `config/ai.json` and opens **Ask AI**.
 
-**Send** submits the message and up to eight recent exchanges from the current view to `POST /chat/completions`. The request contains no tools, clipboard data, file attachments or authorization headers. Conversation data lives in memory and is cleared when leaving chat, switching models or opening a new chat. Limits are 16 KiB per prompt, 64 KiB of message text per request, and 64 KiB per text reply. Server-side history, logging and billing depend on the selected provider. Use a trusted local service or HTTPS gateway. Avoid sensitive information. Authentication and native OpenCode sessions, model variants, streaming, permissions, and session resumption are not implemented.
+**Send** submits the message and up to eight recent exchanges from the current view to `POST /chat/completions`. The request contains no tools, clipboard data, file attachments or authorization headers. Conversation data lives in memory and is cleared when leaving chat, switching models or opening a new chat. Limits are 16 KiB per prompt, 64 KiB of message text per request, and 64 KiB per text reply. Server-side history, logging and billing depend on the selected provider. Use a trusted local service or HTTPS gateway. Avoid sensitive information. Server credentials are unsupported.
 
-Remote endpoints require HTTPS. Query strings, fragments and embedded credentials are rejected. Local HTTP is limited to localhost and loopback addresses and bypasses configured proxies. Curl configuration and redirects are disabled. The client accepts only status 200 with up to 1 MiB of JSON and suppresses provider diagnostics. **Cancel** terminates an ongoing local transfer and discards pending results. It cannot recall data already received by a server.
+Remote endpoints require HTTPS. Query strings, fragments and embedded credentials are rejected. Local HTTP is limited to localhost and loopback addresses and bypasses configured proxies. Curl configuration and redirects are disabled. The client accepts successful status codes 200, 201, 202 and 204, limits each JSON body to 1 MiB and suppresses provider diagnostics. **Cancel** terminates an ongoing local transfer and discards pending results. It cannot recall data already received by a server.
+
+## OpenCode
+
+The OpenCode selection reads `opencode.url` and `opencode.ai_model` from the control settings. Save updates both keys together. Switching to an OpenAI-compatible service clears the OpenCode overrides. If only the model is set, the panel proposes `http://127.0.0.1:4096`. Empty OpenCode model IDs request the server default. The launcher never discovers local credentials. To change the model without sending a request, use the following CLI commands.
+
+```sh
+silex ctl ai-model get
+silex ctl ai-model set 'provider/model#variant'
+silex ctl ai-model reset
+```
+
+Fetch models reads `/api/model` and includes available chat variants. Send subscribes to `/api/event` before creating an isolated quick session through `/api/session`. The request carries an explicit deny-all rule for tools. It omits machine paths. The session receives the prompt and a bounded transcript of local exchanges. Matching text events are assembled in ordinal order. The final value of each part replaces previously accumulated deltas. Other session IDs, reasoning and tool output are ignored.
+
+Closing an in-flight view stops the local client. Once creation succeeds, the worker requests interruption on failure and attempts to delete only its own newly created session after completion. The server may retain data even if cleanup is requested. No existing session is resumed or altered. The panel presents the completed answer after the stream ends.
+
+A loopback rehearsal found that curl's include mode buffered the response headers while the server waited for a prompt. Routing headers explicitly to standard output made stream readiness observable before the first event. The regression fixture deliberately delays its first event until the prompt arrives.
 
 ## Dictionary & Thesaurus
 
@@ -23,3 +39,5 @@ Place local GIFs in `config/gifs` or add a tab-separated `library` entry in `con
 ## Tests
 
 Run the `services` test filter with the default desktop features. Synthetic data exercises model parsing, validation and persistence, request boundaries, dictionary formats and providers, GIF indexing and ordering, demo isolation and cancellation. Tests do not require access to any live provider, browser, clipboard or personal GIFs.
+
+The integration suite in `tests/services.rs` uses a loopback HTTP listener and a real curl process. It checks model listing, body schemas, session isolation, interruption, cleanup, cancellation during a stalled response, model reset and demo write refusal.

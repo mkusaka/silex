@@ -1,5 +1,6 @@
 //! One worker per active command. Closing the panel disconnects both channels.
 mod pack;
+mod speed;
 use eframe::egui::{self, Color32};
 use serde_json::Value;
 use silex::{

@@ -230,6 +230,7 @@ struct Event<'a> {
     end: NaiveDateTime,
     all_day: bool,
     title: &'a str,
+    category: &'a str,
     location: &'a str,
     call: Option<(&'static str, String)>,
 }
@@ -263,6 +264,7 @@ impl<'a> Event<'a> {
             end,
             all_day,
             title: c.get("SUMMARY"),
+            category: c.get("CATEGORIES"),
             location: c.get("LOCATION"),
             call,
         })
@@ -287,16 +289,17 @@ impl<'a> Event<'a> {
             return false;
         }
         let fields = format!(
-            "{}\n{}\n{}",
+            "{}\n{}\n{}\n{}",
             self.title,
             self.location,
+            self.category,
             self.call.as_ref().map_or("", |v| v.0)
         )
         .to_lowercase();
         query.iter().all(|q| fields.contains(q))
     }
     fn value(&self, now: NaiveDateTime) -> Value {
-        json!({"title":self.title,"location":self.location,"all_day":self.all_day,
+        json!({"title":self.title,"category":self.category,"location":self.location,"all_day":self.all_day,
             "start":self.start.to_string(),"end":self.end.to_string(),
             "ongoing":self.start<=now&&now<self.end,
             "meeting":self.call.as_ref().map(|(provider,url)|json!({"provider":provider,"url":url}))})
@@ -405,16 +408,62 @@ pub fn cli(args: &[String], config: &Path) -> Result<String, String> {
     Ok(render(&text, verb, &words, Local::now().naive_local())?.to_string())
 }
 
+/// Keep demo events reproducible regardless of when the app opens.
+pub fn demo_time() -> NaiveDateTime {
+    Local::now()
+        .date_naive()
+        .and_hms_opt(19, 50, 0)
+        .expect("valid demo clock")
+}
+
 /// A synthetic dataset that never touches the file system, even with --file in args.
 pub fn demo(args: &[String]) -> Result<String, String> {
     let (verb, rest) = args.split_first().ok_or("missing command")?;
-    let now = Local::now().naive_local();
+    let now = demo_time();
     let text=match verb.as_str(){
         "contacts"=>"BEGIN:VCARD\nFN:Alex Example\nORG:Example Studio\nEMAIL:alex@example.org\nTEL:+1-202-555-0100\nEND:VCARD\nBEGIN:VCARD\nFN:Jo Sample\nTITLE:Designer\nEMAIL:jo@example.org\nEND:VCARD".to_owned(),
         "schedule"=>{
             let today=now.date().format("%Y%m%d");
             let tomorrow=now.date().succ_opt().ok_or("date out of range")?.format("%Y%m%d");
-            format!("BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Project day\nDTSTART;VALUE=DATE:{today}\nEND:VEVENT\nBEGIN:VEVENT\nSUMMARY:Design review\nLOCATION:Studio\nURL:https://meet.google.com/example\nDTSTART:{tomorrow}T100000\nDTEND:{tomorrow}T103000\nEND:VEVENT\nEND:VCALENDAR")
+            format!("BEGIN:VCALENDAR
+BEGIN:VEVENT
+SUMMARY:Ada’s Birthday (34)
+CATEGORIES:Birthdays
+DTSTART;VALUE=DATE:{today}
+END:VEVENT
+BEGIN:VEVENT
+SUMMARY:Switchblade Ranking & Motion Review
+CATEGORIES:Engineering
+URL:https://meet.google.com/example
+DTSTART:{today}T200500
+DTEND:{today}T203500
+END:VEVENT
+BEGIN:VEVENT
+SUMMARY:Liquid Glass Preset Critique
+CATEGORIES:Design
+URL:https://zoom.us/j/123456789
+DTSTART:{today}T212000
+DTEND:{today}T215000
+END:VEVENT
+BEGIN:VEVENT
+SUMMARY:Ship Beta Release Cut
+CATEGORIES:Milestones
+DTSTART;VALUE=DATE:{tomorrow}
+END:VEVENT
+BEGIN:VEVENT
+SUMMARY:Blood Compiler Sync
+CATEGORIES:Engineering
+LOCATION:Studio Conference
+DTSTART:{tomorrow}T100000
+DTEND:{tomorrow}T110000
+END:VEVENT
+BEGIN:VEVENT
+SUMMARY:Dinner at Home
+CATEGORIES:Family
+DTSTART:{tomorrow}T183000
+DTEND:{tomorrow}T200000
+END:VEVENT
+END:VCALENDAR")
         },
         _=>return Err("expected schedule or contacts".into())
     };

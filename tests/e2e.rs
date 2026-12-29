@@ -200,3 +200,58 @@ fn collection_tools_refresh_the_current_session() {
         assert!(!rows[3].to_string().contains("Sample entry"));
     }
 }
+
+#[test]
+fn typed_config_crosses_mcp_and_cli_and_controls_retention() {
+    use serde_json::json;
+    let home = Home::new("typed-registry");
+    let request = |id, key: &str, value: Value| {
+        format!(
+            "{}\n",
+            json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"switchblade_config_set","arguments":{"key":key,"value":value}}})
+        )
+    };
+    let stream = request(1, "clipboard.ignored_apps", json!(["DemoWriter"]))
+        + &request(2, "window_gaps", json!(18))
+        + &request(3, "window_gaps", json!(65))
+        + &request(4, "search.files", json!(false));
+    let run = home.run(&["mcp"], &stream);
+    let replies = run
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<Value>(line).unwrap()["result"]["isError"]
+                .as_bool()
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(replies, [false, false, true, false]);
+    let read = |k: &str| {
+        serde_json::from_str::<Value>(&home.run(&["ctl", "config", "get", k, "--json"], ""))
+            .unwrap()["data"]["value"]
+            .clone()
+    };
+    assert_eq!(read("window_gaps"), 18);
+    assert_eq!(read("search.files"), false);
+    let mut child = home
+        .cmd(&["clipboard", "add", "DemoWriter"])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"synthetic row")
+        .unwrap();
+    assert!(!child.wait().unwrap().success());
+    assert!(home.run(&["clipboard", "list"], "").trim().is_empty());
+    home.run(&["ctl", "config", "reset", "--all"], "");
+    assert_eq!(read("window_gaps"), 0);
+    assert_eq!(read("search.files"), true);
+    home.run(&["clipboard", "add", "DemoWriter"], "synthetic row");
+    assert!(
+        home.run(&["clipboard", "list"], "")
+            .contains("synthetic row")
+    );
+}

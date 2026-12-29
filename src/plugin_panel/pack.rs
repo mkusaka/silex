@@ -15,6 +15,7 @@ use std::{
 
 pub(super) struct PackPanel {
     command: Command,
+    speed: super::speed::Speed,
     input: Inputs,
     pending: Option<Receiver<Result<String, String>>>,
     stop: Cancel,
@@ -29,6 +30,7 @@ impl PackPanel {
     pub(super) fn new(command: Command) -> Self {
         Self {
             command,
+            speed: Default::default(),
             input: Inputs::default(),
             pending: None,
             stop: Cancel::default(),
@@ -37,6 +39,10 @@ impl PackPanel {
     }
     pub(super) fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
         if app.demo {
+            return;
+        }
+        if let Some(tool) = &self.command.speed {
+            self.speed.show(ui, tool);
             return;
         }
         ui.heading(&self.command.title);

@@ -218,12 +218,22 @@ impl History {
         });
     }
     pub fn search(&self, s: &str, now: i64, offset: i64) -> Vec<usize> {
+        self.search_with_metadata(s, now, offset, |_| None)
+    }
+    /// Additional in-memory metadata never becomes part of the stored snapshot.
+    pub fn search_with_metadata(
+        &self,
+        s: &str,
+        now: i64,
+        offset: i64,
+        extra: impl Fn(&Clip) -> Option<String>,
+    ) -> Vec<usize> {
         let query = query::Query::parse(s);
         let mut ids: Vec<_> = self
             .items
             .iter()
             .enumerate()
-            .filter(|(_, c)| query.matches(c, now, offset))
+            .filter(|(_, c)| query.matches(c, now, offset, &extra))
             .map(|(i, _)| i)
             .collect();
         ids.sort_by_key(|&i| !self.items[i].pinned);
@@ -360,7 +370,8 @@ pub fn snapshot(root: &Path) -> Result<History, String> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64;
-    history.prune(now, 7_776_000, 2000, 536_870_912);
+    let (_, age, max, bytes) = rules(root)?;
+    history.prune(now, age, max, bytes);
     Ok(history)
 }
 
@@ -418,7 +429,8 @@ fn operation(
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64;
-    h.prune(now, 7_776_000, 2000, 536_870_912);
+    let (policy, age, max, bytes) = rules(root)?;
+    h.prune(now, age, max, bytes);
     let (command, rest) = args
         .split_first()
         .map_or(("list", &[][..]), |(s, a)| (s.as_str(), a));
@@ -439,7 +451,7 @@ fn operation(
             let text=input.ok_or("missing clipboard input")?;
             let mut clip=Clip::text(text,now);
             clip.app=rest.first().cloned().unwrap_or_default();
-            let policy=Policy{recording:true,..Policy::default()};
+
             if !h.record(clip,&policy,false){return Err("clipboard input rejected".into());}
         }
         "pin"|"delete" if rest.len()==1=>{
@@ -450,9 +462,24 @@ fn operation(
         "clear" if rest.is_empty()=>h.items.retain(|c|c.pinned),
         _=>return Err("expected list [query], add [app], pin INDEX, delete INDEX, clear or deck lines|markdown INDEX...".into())
     }
-    h.prune(now, 7_776_000, 2000, 536_870_912);
+    h.prune(now, age, max, bytes);
     save(&path, &h)?;
     Ok("ok".into())
+}
+
+fn rules(root: &Path) -> Result<(Policy, i64, usize, u64), String> {
+    let (recording, ignore_apps, patterns, age, max, bytes) =
+        crate::settings::registry::clipboard_rules(root)?;
+    Ok((
+        Policy {
+            recording,
+            ignore_apps,
+            patterns,
+        },
+        age,
+        max,
+        bytes,
+    ))
 }
 
 #[cfg(test)]

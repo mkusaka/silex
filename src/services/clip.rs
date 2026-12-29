@@ -1,0 +1,268 @@
+//! Local media conversion. Never interpolate captions or file paths into a filter.
+use super::*;
+
+#[derive(Default, Clone)]
+pub struct Clip {
+    pub source: String,
+    pub range: String,
+    pub caption: String,
+    pub name: String,
+}
+
+fn milliseconds(raw: &str) -> Option<u64> {
+    let raw = raw.trim();
+    if raw.len() > 12 {
+        return None;
+    }
+    let (whole, frac) = raw
+        .split_once('.')
+        .map_or((raw, None), |(n, f)| (n, Some(f)));
+    let mut total = 0u64;
+    for part in whole.split(':') {
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        total = total.checked_mul(60)?.checked_add(part.parse().ok()?)?;
+    }
+    let mut result = total.checked_mul(1000)?;
+    if let Some(frac) = frac {
+        if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        result += frac
+            .bytes()
+            .zip([100, 10, 1])
+            .map(|(n, f)| u64::from(n - b'0') * f)
+            .sum::<u64>();
+    }
+    Some(result)
+}
+fn range(raw: &str) -> Option<(u64, u64)> {
+    if raw.trim().is_empty() {
+        return Some((0, 30000));
+    }
+    let (a, b) = raw.trim().split_once('-')?;
+    let start = milliseconds(a)?;
+    let duration = if b.trim().is_empty() {
+        30000
+    } else {
+        milliseconds(b)?.checked_sub(start)?
+    };
+    (duration > 0 && duration <= 30000).then_some((start, duration))
+}
+
+struct Work(PathBuf);
+impl Work {
+    fn new() -> Res<Self> {
+        let path = std::env::temp_dir().join(format!(
+            "silex-gif-{:016x}",
+            getrandom::u64().map_err(|_| "Cannot prepare GIF.")?
+        ));
+        let mut dir = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            dir.mode(0o700);
+        }
+        dir.create(&path)
+            .map_err(|_| "Cannot create a private workspace.")?;
+        Ok(Self(path))
+    }
+}
+impl Drop for Work {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.0.join("caption.txt"));
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+fn output(root: &Path, name: &str, data: &[u8]) -> Res<()> {
+    crate::private_dir(root).map_err(|_| "Cannot create GIF library.")?;
+    if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err("Choose a real GIF folder.".into());
+    }
+    let path = root.join(format!("{name}.gif"));
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|_| "Name already used or library unavailable.")?;
+    if file.write_all(data).and_then(|_| file.sync_all()).is_err() {
+        drop(file);
+        let _ = fs::remove_file(&path);
+        return Err("Cannot save GIF.".into());
+    }
+    Ok(())
+}
+impl Clip {
+    pub fn convert(&self, home: &Path, stop: &Cancel) -> Res<String> {
+        if stop.load(Ordering::Relaxed) {
+            return Err(STOP.into());
+        }
+        let (root, limit) = gif_settings(home)?;
+        let (start, duration) = range(&self.range)
+            .ok_or("Use a positive range up to 30 seconds, such as 0:02-0:08.")?;
+        let name = self.name.trim();
+        if name.is_empty()
+            || name.len() > 100
+            || !name
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' '))
+        {
+            return Err("Give the new GIF a short name without an extension.".into());
+        }
+        if self.caption.len() > 120 || self.caption.contains('\0') {
+            return Err("Use a caption up to 120 UTF-8 bytes.".into());
+        }
+        let source = Path::new(&self.source);
+        if !source.is_absolute()
+            || !source
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && m.len() <= 64 * 1024 * 1024)
+        {
+            return Err("Select an absolute local file up to 64 MiB.".into());
+        }
+        let kind = match source
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "gif" => "gif",
+            "mov" | "mp4" | "m4v" => "mov",
+            "webm" | "mkv" => "matroska",
+            _ => return Err("Choose GIF, MP4, MOV or WebM.".into()),
+        };
+        let source = source
+            .canonicalize()
+            .map_err(|_| "Cannot locate local file.")?;
+        let work = Work::new()?;
+        let overlay = if self.caption.is_empty() {
+            ""
+        } else {
+            crate::save(&work.0.join("caption.txt"), &self.caption)
+                .map_err(|_| "Cannot stage caption.")?;
+            ",drawtext=textfile=caption.txt:expansion=none:fontcolor=white:fontsize=h/12:bordercolor=black:borderw=2:x=(w-tw)/2:y=h-th-h/12"
+        };
+        for (width, fps) in [(480, 15), (360, 12), (240, 10), (160, 8)] {
+            let filter = format!(
+                "fps={fps},scale='min({width},iw)':-2:flags=lanczos{overlay},split[a][b];[a]palettegen=max_colors=192[p];[b][p]paletteuse=dither=bayer"
+            );
+            let mut cmd = Command::new(if cfg!(windows) {
+                "ffmpeg.exe"
+            } else {
+                "ffmpeg"
+            });
+            cmd.current_dir(&work.0)
+                .args([
+                    "-v",
+                    "error",
+                    "-nostdin",
+                    "-threads",
+                    "1",
+                    "-filter_complex_threads",
+                    "1",
+                    "-protocol_whitelist",
+                    "file",
+                    "-max_pixels",
+                    "16777216",
+                    "-ss",
+                    &format!("{}.{:03}", start / 1000, start % 1000),
+                    "-t",
+                    &format!("{}.{:03}", duration / 1000, duration % 1000),
+                    "-f",
+                    kind,
+                    "-i",
+                ])
+                .arg(&source)
+                .args([
+                    "-an",
+                    "-sn",
+                    "-dn",
+                    "-filter_complex",
+                    &filter,
+                    "-loop",
+                    "0",
+                    "-f",
+                    "gif",
+                    "pipe:1",
+                ]);
+            let data = checked(&mut cmd, None, 16 * 1024 * 1024, stop, 30)?;
+            if stop.load(Ordering::Relaxed) {
+                return Err(STOP.into());
+            }
+            if data.len() <= limit && data.starts_with(b"GIF89a") {
+                output(&root, name, &data)?;
+                return Ok(format!(
+                    "Saved {name}.gif · {} KiB",
+                    data.len().div_ceil(1024)
+                ));
+            }
+        }
+        Err("No GIF met the size target. Try a shorter clip.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ranges_and_non_overwrite() {
+        assert_eq!(range("1:03.5-1:06"), Some((63500, 2500)));
+        assert_eq!(range("3-"), Some((3000, 30000)));
+        for bad in ["3-2", "-5", "0-31", "3.-4", "2-2"] {
+            assert_eq!(range(bad), None)
+        }
+        let temp = super::super::tests::Temp::new();
+        output(&temp.0, "test", b"old").unwrap();
+        assert!(output(&temp.0, "test", b"new").is_err());
+        assert_eq!(fs::read(temp.0.join("test.gif")).unwrap(), b"old");
+    }
+    #[test]
+    #[ignore = "requires FFmpeg with drawtext"]
+    fn synthetic_clip() {
+        let temp = super::super::tests::Temp::new();
+        let source = temp.0.join("input.gif");
+        let data = checked(
+            Command::new("ffmpeg").args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=96x64:d=1",
+                "-filter_threads",
+                "1",
+                "-f",
+                "gif",
+                "pipe:1",
+            ]),
+            None,
+            65536,
+            &Cancel::default(),
+            10,
+        )
+        .unwrap();
+        fs::write(&source, data).unwrap();
+        let clip = Clip {
+            source: source.to_string_lossy().into_owned(),
+            name: "synthetic".into(),
+            range: "0-0.5".into(),
+            caption: "A: 100%".into(),
+        };
+        clip.convert(&temp.0, &Cancel::default()).unwrap();
+        let library = gifs(&temp.0).unwrap();
+        assert_eq!(library[0].name, "synthetic");
+        assert!(
+            !preview(&library[0].path, &Cancel::default())
+                .unwrap()
+                .is_empty()
+        );
+    }
+}

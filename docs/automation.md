@@ -21,7 +21,7 @@ Example requests for a disposable profile
 {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"switchblade_config_reset","arguments":{"key":"hotkey"}}}
 ```
 
-The writable setting is `hotkey`. Both operations report the previous value,
+Use the [typed registry](settings.md) or the legacy `hotkey` alias. Changes report the previous value,
 the resulting value and whether it changed. A reset restores
 `Ctrl+Alt+Space`. The global shortcut takes effect on the next desktop launch.
 
@@ -30,7 +30,7 @@ the resulting value and whether it changed. A reset restores
 Demo sessions reject configuration edits and both import variants.
 
 Keep logs private. Search and collection results can include local paths,
-snippet text and personal URLs. Use the Unix socket only inside a private
+snippet text and personal URLs. Use the AF_UNIX socket only inside a private
 directory. A process with access to it can modify collections.
 
 ## Offline MCP smoke check
@@ -62,7 +62,7 @@ retains the profile.
 
 Run `silex --demo mcp --desktop` to start a visible demo launcher and handle
 standard input requests on its event loop. Normal `mcp` has a private
-session. Its visibility is logical. On Unix, `silex --socket PATH mcp`
+session. Its visibility is logical. On Unix and Windows, `silex --socket PATH mcp`
 forwards calls to a Silex daemon instead. Quit ends a session. Closing
 standard input also ends the linked desktop session.
 
@@ -86,3 +86,29 @@ desktop lifecycle check on an interactive host or under Xvfb.
 ```sh
 xvfb-run -a python3 tools/offline_mcp.py --binary target/debug/silex --desktop
 ```
+
+## Local daemon
+
+Start `silex --demo --headless-daemon --socket PATH` and issue commands with
+`silex ctl --socket PATH status` or `silex --socket PATH mcp`. The process owns
+one launcher and one automation session. Each AF_UNIX connection carries one
+newline-terminated JSON array of strings and one JSON response. Input lines
+are limited to 1 MiB. No TCP listener is created. Use `ctl --socket PATH quit`
+to shut down and remove the endpoint. Existing files and sockets are never
+replaced at startup. A stale endpoint after abnormal termination requires
+inspection before reuse.
+
+Unix sockets receive mode 0600. Windows requires AF_UNIX support and a fixed
+local drive. Use a short private directory under your profile. The absolute
+socket path must fit in 107 UTF-8 bytes. Windows PowerShell checks inherited
+permissions on bind and connect. A missing directory is created with an
+owner-only access rule. An existing directory must grant inheritable access
+to the current account and exclude unrelated accounts. The checks permit
+SYSTEM, Administrators and Creator Owner. Redirections and network paths
+are refused. The Windows implementation relies on directory permissions
+and does not compare a connected peer's process identity or integrity level.
+Run the daemon at normal user privilege.
+
+The Windows CI tests use disposable demos. They exercise malformed requests,
+persistent state, MCP forwarding, clean shutdown, restart and preservation
+of existing files.

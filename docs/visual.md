@@ -44,3 +44,25 @@ The initial Storage comparison used a disabled live-data screen against an
 illustration with a populated chart. The action overlay has no independent
 capture mode, so the comparison omits it. These measurements establish a
 baseline for visual work and do not demonstrate parity.
+
+## Panel iteration
+
+Isolated captures exercised the real panel widgets with the existing offscreen
+renderer, default dark theme, 750 × 460 logical points, a Back button and
+software Vulkan at 2×. The same reference bytes and tolerance of 8 were used.
+These interim measurements omit the rest of the launcher shell. Repeat the
+command above on the integrated build before comparing release binaries.
+
+| View | Changed | RGB MAE | Tile MAE |
+| --- | ---: | ---: | ---: |
+| Storage | 17.86% | 10.97 | 8.06 |
+| Schedule | 18.67% | 9.42 | 7.26 |
+| Weather | 16.55% | 13.65 | 9.93 |
+| Clipboard | 23.26% | 13.23 | 9.85 |
+
+These changes added data-driven rings for Storage, grouped appointments for
+Schedule, a forecast with a temperature scale and a split Clipboard view.
+The first Clipboard iteration passed the interaction tests despite most rows
+falling outside the viewport. Inspecting an actual capture revealed the layout
+error. A regression now requires visible list entries, metadata and the deck
+action in the same viewport.

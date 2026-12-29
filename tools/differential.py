@@ -3,6 +3,10 @@ import json, os, subprocess, sys, tempfile
 from pathlib import Path
 
 queries = ["20% off 150", "72 F to C", "3pm pst in est", "oklch(55% 0.186 23)", "#fff", "5 km to m", "1+2"]
+queries += ["*/15 * * * *", "0 9 * * 1-5", "0 0 * * 0", "0 0 29 2 *", "0 0 1 * *",
+            "b64 hello", "url hello world", "url encode hello world", "url decode hello%20there",
+            "uppercase hello", "192.0.2.12/24", "192.0.2.2/32", '{"b": 2, "a": 1}',
+            "https://example.org/?q=ab&utm_source=t", "zzzzNO_MATCH"]
 def rows(binary, root, q):
     env = dict(os.environ, SILEX_HOME=root, SWITCHBLADE_HOME=root, TZ="UTC")
     result = subprocess.check_output([binary, "ctl", "search", q], env=env, timeout=10)
@@ -19,6 +23,22 @@ def schemas(binary, root):
         raise SystemExit("Expected 24 unique MCP tools")
     return result
 
+def configuration(binary, root):
+    root.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, HOME=root, SILEX_HOME=root, SWITCHBLADE_HOME=root)
+    cases = [
+        ("list", "--json"), ("get", "accent", "--json"),
+        ("set", "accent", "copper"), ("set", "window_gaps", "7"),
+        ("set", "default_currency", "eur"), ("set", "search.files", "false"),
+        ("set", "search.fallbacks", "ql:gh,ql:g"), ("list", "--json"),
+        ("reset", "window_gaps"), ("reset", "--all"), ("list", "--json"),
+    ]
+    results = []
+    for args in cases:
+        data = subprocess.check_output([binary, "ctl", "config", *args], env=env, timeout=15)
+        results.append(json.loads(data))
+    return results
+
 with tempfile.TemporaryDirectory() as tmp:
     mismatches = 0
     for query in queries:
@@ -33,4 +53,11 @@ with tempfile.TemporaryDirectory() as tmp:
         print("Different MCP schemas", changed)
     else:
         print("24/24 MCP input schemas matched")
+    baseline, candidate = [configuration(binary, Path(tmp)/f"settings-{i}") for i, binary in enumerate(sys.argv[1:])]
+    for index, (left, right) in enumerate(zip(baseline, candidate, strict=True)):
+        if left != right:
+            print(f"Config step {index} differs")
+            mismatches += 1
+    if baseline == candidate:
+        print(f"All {len(candidate)} configuration steps and 43 settings matched")
     sys.exit(bool(mismatches or changed))

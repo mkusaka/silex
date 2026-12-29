@@ -4,6 +4,7 @@ use std::io::{BufRead, Read, Write};
 pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
     let (cmd, rest) = args.split_first().ok_or("expected a command")?;
     match cmd.as_str() {
+        "ai-model" | "ai_model" => crate::services::ai_model(app, rest),
         "status" | "state" => {
             Ok(json!({"version":env!("CARGO_PKG_VERSION"),"mode":app.mode,"demo":app.demo}))
         }
@@ -24,6 +25,30 @@ pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
             }
             app.set_mode(&mode)?;
             dispatch(app, &["search".into(), query])
+        }
+        "config" | "config.set" | "config.reset" | "config.list" | "config.get"
+        | "config.set-json"
+            if cmd == "config" || !rest.first().is_some_and(|k| k == "hotkey") =>
+        {
+            let args: Vec<_> = rest
+                .iter()
+                .filter(|arg| arg.as_str() != "--json")
+                .cloned()
+                .collect();
+            let (op, fields) = if cmd == "config" {
+                args.split_first()
+                    .map_or(("list", &[][..]), |(op, args)| (op.as_str(), args))
+            } else {
+                (&cmd[7..], args.as_slice())
+            };
+            let report =
+                crate::settings::registry::command(&app.home.join("config"), app.demo, op, fields)?;
+            if report["changed"] == true {
+                let mode = app.mode.clone();
+                *app = Launcher::new(app.home.clone(), app.demo);
+                app.set_mode(&mode)?;
+            }
+            Ok(report)
         }
         "config.set" | "config.reset" => {
             if app.demo {
@@ -293,11 +318,17 @@ pub fn rpc(
                     };
                     vec!["config.set".into(), "hotkey".into(), spec.into()]
                 }
-                Some("switchblade_config_reset")
-                    if (a["key"] == "hotkey" && a["all"] != true)
-                        || (a["all"] == true && a.get("key").is_none()) =>
-                {
-                    vec!["config.reset".into(), "hotkey".into()]
+                Some("switchblade_config_set") => vec![
+                    "config.set-json".into(),
+                    a["key"].as_str()?.into(),
+                    a["value"].to_string(),
+                ],
+                Some("switchblade_config_reset") => {
+                    match (a["key"].as_str(), a["all"].as_bool().unwrap_or(false)) {
+                        (Some(k), false) if k != "--all" => vec!["config.reset".into(), k.into()],
+                        (None, true) => vec!["config.reset".into(), "--all".into()],
+                        _ => return error(-32602, "Expected key or all"),
+                    }
                 }
                 Some("switchblade_inspect") => match a.get("mode") {
                     None => vec!["inspect".into()],

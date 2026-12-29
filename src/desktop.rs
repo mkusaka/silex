@@ -31,6 +31,16 @@ pub fn launch(app: Launcher, query: String, mcp: bool) -> Result<(), String> {
         opts,
         Box::new(move |cc| {
             fonts::configure(&cc.egui_ctx);
+            let scale = match app.options.get("ui_scale").and_then(|v| v.as_str()) {
+                Some("small") => 0.9,
+                Some("large") => 1.1,
+                Some("xlarge") => 1.25,
+                _ => 1.,
+            };
+            cc.egui_ctx.set_zoom_factor(scale);
+            if app.options.get("appearance").is_some_and(|v| v == "light") {
+                cc.egui_ctx.set_visuals(egui::Visuals::light());
+            }
             let mut p = Panel::new(app);
             p.shell.start(&cc.egui_ctx, &p.app);
             #[cfg(feature = "hotkeys")]
@@ -63,6 +73,7 @@ struct Panel {
     bridge: Option<bridge::Bridge>,
     native: native_ui::NativeUi,
     browser: crate::browser_panel::BrowserPanel,
+    inspection: Option<Vec<(String, String)>>,
     shell: crate::shell_prefs::ShellPrefs,
     monitor: crate::clipboard_os::Monitor,
     plugin: crate::plugin_panel::PluginPanel,
@@ -100,6 +111,7 @@ impl Panel {
             bridge: None,
             native: Default::default(),
             browser: Default::default(),
+            inspection: None,
             shell: Default::default(),
             monitor: Default::default(),
             plugin: Default::default(),
@@ -122,6 +134,7 @@ impl Panel {
         }
     }
     fn refresh(&mut self) {
+        self.inspection = None;
         self.selected = 0;
         self.actions = false;
         if self.app.mode == "root"
@@ -286,6 +299,13 @@ impl Panel {
                     return;
                 }
                 self.notice = "Opened".into();
+                #[cfg(feature = "hotkeys")]
+                if let Some(key) = &self.shortcut {
+                    key.hide_after_launch(ctx);
+                } else {
+                    self.dismiss(ctx);
+                }
+                #[cfg(not(feature = "hotkeys"))]
                 self.dismiss(ctx);
             }
             Action::Timer(q) => {
@@ -318,11 +338,33 @@ impl Panel {
         }
     }
     fn draw(&mut self, ctx: &egui::Context) {
+        #[cfg(feature = "hotkeys")]
+        if let Some(key) = &self.shortcut
+            && key.observe(
+                ctx,
+                &self.app.mode,
+                self.layout.is_none()
+                    && self.script.is_none()
+                    && self.bridge.is_none()
+                    && !self.native.busy(),
+            )
+        {
+            self.native.reset_review_on_summon();
+            let _ = self.app.set_mode("root");
+            self.query.clear();
+            self.refresh();
+        }
+        crate::hotkeys::guard_ime(ctx);
         self.monitor.tick(ctx, &self.app);
         if self.app.mode != "plugin" {
             self.plugin = Default::default();
         }
-        let accent = Color32::from_rgb(155, 220, 204);
+        let accent = match self.app.options.get("accent").and_then(|v| v.as_str()) {
+            Some("copper") => Color32::from_rgb(222, 147, 103),
+            Some("monochrome") => Color32::from_gray(185),
+            Some("teal") => Color32::from_rgb(106, 211, 192),
+            _ => Color32::from_rgb(105, 161, 240),
+        };
         let (up, down, enter, esc, menu) = ctx.input_mut(|i| {
             let key = |k| i.key_pressed(k);
             (
@@ -341,6 +383,42 @@ impl Panel {
         }
         if self.layout_tick(ctx, esc) {
             return;
+        }
+        if esc && self.inspection.take().is_some() {
+            return;
+        }
+        if self.app.mode == "root"
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab))
+        {
+            if self.inspection.is_some() {
+                self.inspection = None;
+            } else if let Some(row) = self.rows.get(self.selected)
+                && matches!(row.kind, "convert" | "transform" | "color" | "datetime")
+                && let Action::Copy(value) = &row.action
+            {
+                let mut fields = vec![("Result".into(), value.clone())];
+                if !row.detail.is_empty() {
+                    fields.push(("Details".into(), row.detail.clone()));
+                }
+                fields.extend(
+                    silex::devtools::runs(&self.query, chrono::Utc::now())
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, t)| (format!("Next run {}", i + 1), t)),
+                );
+                if let Ok(url) = url::Url::parse(&self.query)
+                    && matches!(url.scheme(), "http" | "https")
+                    && url.password().is_none()
+                    && url.username().is_empty()
+                {
+                    fields.push(("Host".into(), url.host_str().unwrap_or_default().into()));
+                    fields.extend(
+                        url.query_pairs()
+                            .map(|(k, v)| (k.into_owned(), v.into_owned())),
+                    );
+                }
+                self.inspection = Some(fields);
+            }
         }
         if esc {
             if self.actions {
@@ -603,6 +681,40 @@ impl Panel {
                     ui.centered_and_justified(|ui| ui.weak("No results"));
                     return;
                 }
+                if let Some(fields) = &self.inspection {
+                    egui::SidePanel::right("inspect-dev")
+                        .default_width(385.)
+                        .resizable(true)
+                        .show_inside(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("fields")
+                                .show(ui, |ui| {
+                                    for (index, (label, value)) in fields.iter().enumerate() {
+                                        ui.horizontal(|ui| {
+                                            ui.strong(label);
+                                            if ui.button("Copy").clicked()
+                                                || (index == 0
+                                                    && ctx.input_mut(|i| {
+                                                        i.consume_key(
+                                                            egui::Modifiers::COMMAND,
+                                                            Key::Num1,
+                                                        )
+                                                    }))
+                                            {
+                                                ctx.copy_text(value.clone());
+                                                self.notice = "Copied".into();
+                                            }
+                                        });
+                                        ui.add(
+                                            egui::Label::new(RichText::new(value).monospace())
+                                                .wrap()
+                                                .selectable(true),
+                                        );
+                                        ui.separator();
+                                    }
+                                });
+                        });
+                }
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -618,7 +730,12 @@ impl Panel {
                                 ui.add_space(3.);
                             }
                             let selected = i == self.selected;
-                            let response = results::row(ui, row, selected);
+                            let types = self
+                                .app
+                                .options
+                                .get("search.hide_row_types")
+                                .is_some_and(|v| v == false);
+                            let response = results::row(ui, row, selected, types);
                             if selected && (up || down) {
                                 response.scroll_to_me(None);
                             }
@@ -718,6 +835,29 @@ mod tests {
             assert!(panel.layout.is_none());
             let _ = ctx.run(Default::default(), |c| panel.draw(c));
         }
+    }
+    #[test]
+    fn tab_inspects_and_escape_keeps_original_expression() {
+        let ctx = egui::Context::default();
+        let mut panel = Panel::new(Launcher::new(Default::default(), true));
+        panel.query = "0 9 * * 1-5".into();
+        panel.refresh();
+        let input = |key| egui::RawInput {
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(Default::default(), |c| panel.draw(c));
+        let _ = ctx.run(input(Key::Tab), |c| panel.draw(c));
+        assert_eq!(panel.inspection.as_ref().unwrap().len(), 6);
+        let _ = ctx.run(input(Key::Escape), |c| panel.draw(c));
+        assert!(panel.inspection.is_none());
+        assert_eq!(panel.query, "0 9 * * 1-5");
     }
     #[test]
     fn render_and_type_without_display() {

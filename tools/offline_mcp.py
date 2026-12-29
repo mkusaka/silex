@@ -124,7 +124,7 @@ def check_common(data, demo):
     status = data["status"]
     require(status["mode"] == "root" and status["demo"] is demo and status["version"],
             "Unexpected initial session")
-    require(data["settings"]["hotkey"] == data["shortcut"] == "Ctrl+Alt+Space",
+    require(len(data["settings"]) == 43 and data["shortcut"] == "Ctrl+Alt+Space",
             "Default hotkey mismatch")
     require(len(data["answer"]) == 1 and data["answer"][0]["copy_text"] == "120",
             "Calculator result mismatch")

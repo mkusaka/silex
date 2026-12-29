@@ -57,7 +57,165 @@ fn temp_root() -> Result<PathBuf> {
         .map_err(|_| "Temporary directory unavailable".into())
 }
 
-fn init() -> Result<String> {
+const NAMESPACE: &str = "silex-update-v1";
+const PRINCIPAL: &str = "silex-release";
+const POLICY: &str = "allowed_signers";
+
+fn public_policy(path: &Path) -> Result<String> {
+    let mut text = String::new();
+    regular(path)?
+        .take(8193)
+        .read_to_string(&mut text)
+        .map_err(|_| "Unreadable signing public key")?;
+    if text.len() > 8192 || text.lines().count() != 1 {
+        return Err("Expected one OpenSSH public key".into());
+    }
+    let mut words = text.split_ascii_whitespace();
+    if words.next() != Some("ssh-ed25519") {
+        return Err("Expected an OpenSSH Ed25519 public key".into());
+    }
+    let key = words
+        .next()
+        .filter(|v| {
+            v.len() == 68
+                && v.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/'))
+        })
+        .ok_or("Invalid Ed25519 public key")?;
+    Ok(format!("{PRINCIPAL} ssh-ed25519 {key}\n"))
+}
+
+fn write_sync(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut file = create(path)?;
+    file.write_all(bytes)
+        .and_then(|_| file.sync_all())
+        .map_err(|_| "Cannot initialize staging metadata".to_owned())
+}
+
+fn sync_directory(root: &Path) -> Result<()> {
+    #[cfg(unix)]
+    File::open(root)
+        .and_then(|f| f.sync_all())
+        .map_err(|_| "Cannot synchronize staging directory")?;
+    #[cfg(not(unix))]
+    let _ = root;
+    Ok(())
+}
+
+fn verify_signature(root: &Path, artifact: &Path, signature: &Path) -> Result<()> {
+    use std::process::{Command, Stdio};
+    let size = regular(signature)?
+        .metadata()
+        .map_err(|_| "Unreadable signature")?
+        .len();
+    if !(1..=16384).contains(&size) {
+        return Err("Invalid signature length".into());
+    }
+    let input = regular(artifact)?;
+    let verifier = if cfg!(windows) {
+        PathBuf::from(env::var_os("SystemRoot").ok_or("Windows system directory unavailable")?)
+            .join("System32/OpenSSH/ssh-keygen.exe")
+    } else {
+        PathBuf::from("/usr/bin/ssh-keygen")
+    };
+    let status = Command::new(verifier)
+        .args(["-Y", "verify", "-q", "-I", PRINCIPAL, "-n", NAMESPACE, "-f"])
+        .arg(root.join(POLICY))
+        .arg("-s")
+        .arg(signature)
+        .stdin(input)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|_| "System OpenSSH verifier unavailable")?;
+    if !status.success() {
+        return Err("Update signature verification failed".into());
+    }
+    Ok(())
+}
+
+fn publish_signature(root: &Path, candidate: &Path, pin: &str, source: &Path) -> Result<()> {
+    let mut detached = Vec::new();
+    regular(source)?
+        .take(16385)
+        .read_to_end(&mut detached)
+        .map_err(|_| "Cannot read detached signature")?;
+    if detached.is_empty() || detached.len() > 16384 {
+        return Err("Invalid signature length".into());
+    }
+    let tmp = root.join("signature.new");
+    let mut f = create(&tmp)?;
+    let result = (|| {
+        f.write_all(&detached)
+            .and_then(|_| f.sync_all())
+            .map_err(|_| "Cannot save detached signature")?;
+        drop(f);
+        verify_signature(root, candidate, &tmp)?;
+        let dest = root.join(format!("{pin}.sig"));
+        match fs::hard_link(&tmp, &dest) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                verify_signature(root, candidate, &dest)
+            }
+            Err(_) => Err("Cannot publish detached signature".into()),
+        }
+    })();
+    let _ = fs::remove_file(tmp);
+    result
+}
+
+fn verify_slot(root: &Path, pin: &str, signed: bool) -> Result<()> {
+    let artifact = root.join(pin);
+    verify(&artifact, pin)?;
+    if signed {
+        verify_signature(root, &artifact, &root.join(format!("{pin}.sig")))?;
+    }
+    Ok(())
+}
+
+// A renamed state file is the only commit point. Preserve abandoned scratch
+// files for inspection without promoting them or overwriting existing files.
+fn recover(root: &Path, state: &mut State, signed: bool) -> Result<()> {
+    let failed_candidate = state.staged != "-" && verify_slot(root, &state.staged, signed).is_err();
+    if state.backup != "-" {
+        verify_slot(root, &state.backup, signed)?;
+    } else if failed_candidate {
+        return Err("No verified candidate or backup".into());
+    }
+    archive_scratch(root)?;
+    if failed_candidate {
+        state.staged = std::mem::replace(&mut state.backup, "-".into());
+        state.save(root)?;
+    }
+    Ok(())
+}
+fn archive_scratch(root: &Path) -> Result<()> {
+    let mut scratch = Vec::new();
+    for name in ["candidate.new", "signature.new", "state.new"] {
+        match root.join(name).symlink_metadata() {
+            Ok(meta) if meta.is_file() => scratch.push(name),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            _ => return Err("Unexpected scratch file type".into()),
+        }
+    }
+    if scratch.is_empty() {
+        return Ok(());
+    }
+    let quarantine = root.join(format!(
+        "interrupted-{:016x}",
+        getrandom::u64().map_err(|_| "Cannot name recovery directory")?
+    ));
+    fs::create_dir(&quarantine).map_err(|_| "Cannot create recovery directory")?;
+    for name in scratch {
+        fs::rename(root.join(name), quarantine.join(name))
+            .map_err(|_| "Cannot archive interrupted staging files")?;
+    }
+    sync_directory(&quarantine)?;
+    sync_directory(root)
+}
+
+fn init(key: Option<&Path>) -> Result<String> {
+    let policy = key.map(public_policy).transpose()?;
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(|_| "Cannot name staging profile")?;
     let random = u128::from_le_bytes(nonce);
@@ -73,18 +231,22 @@ fn init() -> Result<String> {
     dir.recursive(false)
         .create(&path)
         .map_err(|_| "Cannot create new temporary profile")?;
-    create(&path.join(MARKER))?
-        .write_all(name.as_bytes())
-        .map_err(|_| "Cannot initialize profile")?;
-    create(&path.join(STATE))?
-        .write_all(b"- -")
-        .map_err(|_| "Cannot initialize state")?;
+    let marker = if let Some(policy) = policy {
+        use sha2::{Digest, Sha256};
+        write_sync(&path.join(POLICY), policy.as_bytes())?;
+        format!("{name} {:x}", Sha256::digest(policy.as_bytes()))
+    } else {
+        name
+    };
+    write_sync(&path.join(MARKER), marker.as_bytes())?;
+    write_sync(&path.join(STATE), b"- -")?;
+    sync_directory(&path)?;
     Ok(display.into())
 }
 
 // Close alone may leave a flock alive during a concurrent subprocess spawn.
 // Release it explicitly, including early returns from verification.
-struct ProfileLock(File);
+struct ProfileLock(File, bool);
 impl Drop for ProfileLock {
     fn drop(&mut self) {
         let _ = self.0.unlock();
@@ -120,9 +282,17 @@ fn lock(root: &Path) -> Result<ProfileLock> {
     }
     let lock = regular(&root.join(MARKER))?;
     lock.try_lock().map_err(|_| "Staging profile busy")?;
-    let lock = ProfileLock(lock);
-    if small(&lock.0)? != name {
-        return Err("Profile marker mismatch".into());
+    let mut lock = ProfileLock(lock, false);
+    let marker = small(&lock.0)?;
+    if marker != name {
+        let (expected, hash) = marker.split_once(' ').ok_or("Profile marker mismatch")?;
+        if expected != name {
+            return Err("Profile marker mismatch".into());
+        }
+        verify(&root.join(POLICY), &digest(hash)?)?;
+        lock.1 = true;
+    } else if root.join(POLICY).symlink_metadata().is_ok() {
+        return Err("Unexpected signing policy".into());
     }
     Ok(lock)
 }
@@ -187,23 +357,29 @@ impl State {
             let _ = fs::remove_file(tmp);
             return Err("Cannot commit staging state".into());
         }
-        Ok(())
+        sync_directory(root)
     }
-    fn check(&self, root: &Path) -> Result<()> {
+    fn check(&self, root: &Path, signed: bool) -> Result<()> {
         if self.staged != "-" {
-            verify(&root.join(&self.staged), &self.staged)?;
+            verify_slot(root, &self.staged, signed)?;
         }
         if self.backup != "-" {
-            verify(&root.join(&self.backup), &self.backup)?;
+            verify_slot(root, &self.backup, signed)?;
         }
         Ok(())
     }
-    fn stage(&mut self, root: &Path, source: &Path, pin: &str) -> Result<()> {
+    fn stage(
+        &mut self,
+        root: &Path,
+        source: &Path,
+        pin: &str,
+        signature: Option<&Path>,
+    ) -> Result<()> {
         let pin = digest(pin)?;
         if self.staged == pin {
             return Err("Artifact already staged".into());
         }
-        self.check(root)?;
+        self.check(root, signature.is_some())?;
         let path = source
             .canonicalize()
             .map_err(|_| "Cannot locate candidate")?;
@@ -227,6 +403,9 @@ impl State {
             file.sync_all().map_err(|_| "Cannot sync candidate")?;
             drop(file);
             verify(&tmp, &pin)?;
+            if let Some(signature) = signature {
+                publish_signature(root, &tmp, &pin, signature)?;
+            }
             let blob = root.join(&pin);
             // Publish without overwriting a pre-existing object.
             match fs::hard_link(&tmp, &blob) {
@@ -234,6 +413,7 @@ impl State {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => verify(&blob, &pin)?,
                 Err(_) => return Err("Cannot store verified artifact".into()),
             }
+            sync_directory(root)?;
             self.backup = std::mem::replace(&mut self.staged, pin);
             self.save(root)
         })();
@@ -244,30 +424,54 @@ impl State {
 
 pub fn cli(args: &[String]) -> Result<String> {
     if args == ["init"] {
-        return init();
+        return init(None);
+    }
+    if let [op, key] = args
+        && op == "init-signed"
+    {
+        return init(Some(Path::new(key)));
     }
     let [cmd, profile, rest @ ..] = args else {
-        return Err("Expected init, stage, status or rollback".into());
+        return Err(
+            "Expected init, init-signed, stage, stage-signed, status, recover or rollback".into(),
+        );
     };
     let root = Path::new(profile);
-    let _lock = lock(root)?;
+    let guard = lock(root)?;
+    let signed = guard.1;
     let mut state = State::read(root)?;
     match (cmd.as_str(), rest) {
-        ("stage", [source, pin]) => state.stage(root, Path::new(source), pin)?,
-        ("status", []) => state.check(root)?,
+        ("stage", [source, pin]) if !signed => state.stage(root, Path::new(source), pin, None)?,
+        ("stage-signed", [source, pin, sig]) if signed => {
+            state.stage(root, Path::new(source), pin, Some(Path::new(sig)))?
+        }
+        ("stage", _) if signed => {
+            return Err("This profile requires stage-signed PROFILE FILE SHA256 SIGNATURE".into());
+        }
+        ("stage-signed", _) if !signed => {
+            return Err("Create a signed profile with init-signed PUBLIC_KEY".into());
+        }
+        ("status", []) => state.check(root, signed)?,
+        ("recover", []) => recover(root, &mut state, signed)?,
+
         ("rollback", []) if state.backup != "-" => {
-            verify(&root.join(&state.backup), &state.backup)?;
+            verify_slot(root, &state.backup, signed)?;
             state.staged = std::mem::replace(&mut state.backup, "-".into());
             state.save(root)?;
         }
         ("rollback", []) => return Err("No verified backup".into()),
         _ => {
             return Err(
-                "Expected stage PROFILE FILE SHA256, status PROFILE or rollback PROFILE".into(),
+                "Expected stage PROFILE FILE SHA256, stage-signed PROFILE FILE SHA256 SIGNATURE, status PROFILE, recover PROFILE or rollback PROFILE".into(),
             );
         }
     }
-    Ok(format!("staged {}\nbackup {}", state.staged, state.backup))
+    Ok(format!(
+        "staged {}\nbackup {}{}",
+        state.staged,
+        state.backup,
+        if signed { "\npolicy signed" } else { "" }
+    ))
 }
 
 #[cfg(test)]
@@ -310,6 +514,118 @@ mod tests {
         drop(guard);
         assert!(lock(root.path()).is_ok());
         drop(duplicate);
+    }
+    #[test]
+    fn recover_archives_uncommitted_state_only() {
+        let source = Temp::new();
+        let profile = Temp::new();
+        let file = source.path().join("fixture");
+        fs::write(&file, b"fixture one").unwrap();
+        let first = profile.stage(&file, ONE).unwrap();
+        for (name, data) in [
+            ("state.new", format!("{TWO} {ONE}")),
+            ("signature.new", "unverified".into()),
+            ("candidate.new", "fixture two".into()),
+        ] {
+            fs::write(profile.path().join(name), data).unwrap();
+        }
+        assert_eq!(profile.run("recover").unwrap(), first);
+        assert_eq!(profile.run("recover").unwrap(), first);
+        let archived = profile
+            .path()
+            .read_dir()
+            .unwrap()
+            .flatten()
+            .find(|p| p.file_name().to_string_lossy().starts_with("interrupted-"))
+            .unwrap()
+            .path();
+        assert_eq!(
+            fs::read(archived.join("candidate.new")).unwrap(),
+            b"fixture two"
+        );
+        fs::write(&file, b"fixture two").unwrap();
+        profile.stage(&file, TWO).unwrap();
+        fs::write(profile.path().join(TWO), b"corrupt").unwrap();
+        fs::write(profile.path().join("state.new"), b"reserved").unwrap();
+        assert_eq!(profile.run("recover").unwrap(), first);
+        assert_eq!(profile.run("status").unwrap(), first);
+        fs::write(profile.path().join(ONE), b"corrupt").unwrap();
+        fs::write(profile.path().join("state.new"), b"reserved").unwrap();
+        assert!(profile.run("recover").is_err());
+        assert!(profile.path().join("state.new").is_file());
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn signed_profile_rechecks_artifact_and_backup() {
+        use std::process::{Command, Stdio};
+        let fixture = Temp::new();
+        let key = fixture.path().join("ephemeral");
+        let ssh = || {
+            let mut c = Command::new("/usr/bin/ssh-keygen");
+            c.stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            c
+        };
+        assert!(
+            ssh()
+                .args(["-q", "-t", "ed25519", "-C", "fixture", "-N", "", "-f"])
+                .arg(&key)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(public_policy(&key).is_err());
+        let profile = Temp(
+            cli(&[
+                "init-signed".into(),
+                key.with_extension("pub").to_str().unwrap().into(),
+            ])
+            .unwrap(),
+        );
+        let sign = |file: &Path, namespace: &str| {
+            assert!(
+                ssh()
+                    .args(["-Y", "sign", "-q", "-f"])
+                    .arg(&key)
+                    .args(["-n", namespace])
+                    .arg(file)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        let stage = |path: &Path, pin: &str, sig: &Path| {
+            cli(&[
+                "stage-signed".into(),
+                profile.0.clone(),
+                path.to_str().unwrap().into(),
+                pin.into(),
+                sig.to_str().unwrap().into(),
+            ])
+        };
+        let one = fixture.path().join("one");
+        let two = fixture.path().join("two");
+        fs::write(&one, b"fixture one").unwrap();
+        fs::write(&two, b"fixture two").unwrap();
+        sign(&one, "different-namespace");
+        let sig = one.with_extension("sig");
+        assert!(stage(&one, ONE, &sig).is_err());
+        fs::remove_file(&sig).unwrap();
+        sign(&one, NAMESPACE);
+        sign(&two, NAMESPACE);
+        assert!(profile.stage(&one, ONE).is_err());
+        assert!(stage(&one, ONE, &two.with_extension("sig")).is_err());
+        assert!(stage(&one, TWO, &sig).is_err());
+        let first = stage(&one, ONE, &sig).unwrap();
+        assert!(first.ends_with("policy signed"));
+        let second = stage(&two, TWO, &two.with_extension("sig")).unwrap();
+        assert_eq!(profile.run("status").unwrap(), second);
+        fs::write(profile.path().join(format!("{TWO}.sig")), b"damaged").unwrap();
+        assert!(profile.run("status").is_err());
+        assert_eq!(profile.run("rollback").unwrap(), first);
+        fs::write(profile.path().join(POLICY), b"altered").unwrap();
+        assert!(profile.run("status").is_err());
     }
     #[test]
     fn stage_verify_recover() {
@@ -375,6 +691,9 @@ mod tests {
         fs::write(&file, b"fixture one").unwrap();
         symlink(&file, &link).unwrap();
         assert!(root.stage(&link, ONE).is_err());
+        symlink(&file, root.path().join("candidate.new")).unwrap();
+        assert!(root.run("recover").is_err());
+        fs::remove_file(root.path().join("candidate.new")).unwrap();
         symlink(&file, root.path().join(ONE)).unwrap();
         assert!(root.stage(&file, ONE).is_err());
         assert_eq!(fs::read(file).unwrap(), b"fixture one");

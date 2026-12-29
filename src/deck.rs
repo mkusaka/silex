@@ -1,15 +1,18 @@
 //! Explicit clipboard history actions. The UI never monitors the OS clipboard.
-use eframe::egui::{self, RichText};
+use eframe::egui::{self, Color32};
 use silex::{
     Launcher,
-    clipboard::{self, History, Kind},
+    clipboard::{self, Clip, History, Kind},
+    link_preview,
 };
 
 #[derive(Default)]
 pub struct Deck {
     demo: Option<bool>,
     history: History,
+    links: Cards,
     query: String,
+    category: usize,
     visible: Vec<usize>,
     queue: Vec<usize>,
     selected: Option<usize>,
@@ -19,6 +22,340 @@ pub struct Deck {
     awaiting_paste: bool,
     prepared: Option<Result<String, String>>,
     notice: String,
+}
+
+fn samples(now: i64) -> History {
+    let mut history = History::default();
+    let mut add = |age: i64, kind: Kind, text: &str, app: &str, card: Option<(&str, &str)>| {
+        let mut entry = Clip::text(text.into(), now - age);
+        entry.kind = kind;
+        entry.app = app.into();
+        if let Some((site, title)) = card {
+            let mut fields = [""; 18];
+            fields[0] = "0";
+            fields[1] = "0";
+            fields[2] = site;
+            fields[3] = title;
+            entry.link = format!("LP1:{}", fields.join("\u{1f}"));
+        }
+        history.items.push(entry)
+    };
+    add(
+        2,
+        Kind::Code,
+        "fn clamp_u64(v: u64, lo: u64, hi: u64) -> u64 {\n    if v < lo { lo } else if v > hi { hi } else { v }\n}",
+        "Editor",
+        None,
+    );
+    add(
+        45,
+        Kind::Link,
+        "https://github.com/anomalyco/switchblade/pull/42",
+        "Browser",
+        Some((
+            "anomalyco/switchblade  ·  PR #42",
+            "feat(clipboard): Liquid Glass rich links",
+        )),
+    );
+    add(
+        90,
+        Kind::Link,
+        "https://example.org/demo-post",
+        "Browser",
+        Some(("@orbital_lab  ·  Post", "First light from the spectrometer")),
+    );
+    add(
+        180,
+        Kind::Link,
+        "https://example.org/demo-video",
+        "Browser",
+        Some(("Design Systems  ·  Video", "Designing 120 Hz Liquid Glass")),
+    );
+    add(
+        300,
+        Kind::Link,
+        "https://developer.apple.com/documentation/metal/mtlrendercommandencoder",
+        "Browser",
+        Some((
+            "Apple Developer  ·  developer.apple.com",
+            "MTLRenderCommandEncoder",
+        )),
+    );
+    add(
+        480,
+        Kind::Code,
+        "{\n  \"name\": \"switchblade\",\n  \"target\": \"arm64-apple-darwin\",\n  \"strict\": true\n}",
+        "Editor",
+        None,
+    );
+    add(
+        2700,
+        Kind::Code,
+        "git log --oneline --graph --decorate -n 20",
+        "Terminal",
+        None,
+    );
+    add(14400, Kind::Color, "#2E3440", "Design", None);
+    add(
+        172800,
+        Kind::Code,
+        "SELECT id, slug, updated_at\nFROM builds\nWHERE status = 'passed'\nORDER BY updated_at DESC\nLIMIT 25;",
+        "Editor",
+        None,
+    );
+    history.items[0].html = "<pre>fn clamp_u64</pre>".into();
+    history
+}
+
+fn online_enabled(app: &Launcher) -> bool {
+    !app.demo
+        && ["clipboard.enabled", "clipboard.link_previews"]
+            .iter()
+            .all(|key| app.options.get(*key).and_then(serde_json::Value::as_bool) != Some(false))
+}
+type PreviewResult = Result<link_preview::Card, String>;
+#[derive(Default)]
+struct Cards {
+    confirming: Option<String>,
+    pending: Option<(String, std::sync::mpsc::Receiver<PreviewResult>)>,
+    entries: std::collections::VecDeque<(String, std::time::Instant, PreviewResult)>,
+}
+impl Cards {
+    fn get(&self, raw: &str) -> Option<&PreviewResult> {
+        self.entries.iter().find_map(|(key, at, result)| {
+            let ttl = if result.is_ok() { 604800 } else { 3600 };
+            (key == raw && at.elapsed().as_secs() < ttl).then_some(result)
+        })
+    }
+    fn lookup(&self, clip: &Clip) -> Option<link_preview::Card> {
+        if clip.kind != Kind::Link {
+            return None;
+        }
+        self.get(&clip.text)
+            .and_then(|r| r.as_ref().ok())
+            .cloned()
+            .or_else(|| link_preview::Card::decode(&clip.link))
+            .or_else(|| link_preview::local(&clip.text))
+    }
+    fn poll(&mut self) -> bool {
+        let Some((_, rx)) = &self.pending else {
+            return false;
+        };
+        let result = match rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(_) => Err("Preview worker stopped".into()),
+        };
+        if let Some((key, _)) = self.pending.take() {
+            self.entries.retain(|(url, _, _)| url != &key);
+            self.entries
+                .push_front((key, std::time::Instant::now(), result));
+            self.entries.truncate(64);
+        }
+        true
+    }
+    fn remove(&mut self, raw: &str) {
+        self.entries.retain(|(key, _, _)| key != raw);
+        if self.pending.as_ref().is_some_and(|(key, _)| key == raw) {
+            self.pending = None
+        }
+        self.confirming = None;
+    }
+    fn controls(&mut self, ui: &mut egui::Ui, clip: &Clip, online: bool) {
+        let raw = &clip.text;
+        if let Some(markdown) = self.lookup(clip).and_then(|c| c.markdown(raw))
+            && ui.small_button("Copy Markdown").clicked()
+        {
+            ui.ctx().copy_text(markdown);
+        }
+        if !online {
+            ui.weak("Online previews disabled");
+            return;
+        }
+        let Some(request) = link_preview::request(raw) else {
+            ui.weak("Local preview only");
+            return;
+        };
+        if let Some((url, _)) = &self.pending {
+            if url == raw {
+                ui.spinner();
+                ui.label("Loading public metadata…");
+            }
+            return;
+        }
+        if let Some(result) = self.get(raw) {
+            if let Err(error) = result {
+                ui.weak(error);
+            }
+            if ui.small_button("Forget preview").clicked() {
+                self.remove(raw)
+            }
+            return;
+        }
+        if self.confirming.as_deref() != Some(raw) {
+            if ui.small_button("Preview online…").clicked() {
+                self.confirming = Some(raw.clone())
+            }
+            return;
+        }
+        ui.label("Confirm this is public before sending this identifier. No account is used.");
+        ui.add(egui::Label::new(request.endpoint()).wrap());
+        if ui
+            .button(format!("Fetch from {}", request.provider()))
+            .clicked()
+        {
+            self.confirming = None;
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            let ctx = ui.ctx().clone();
+            self.pending = Some((raw.clone(), rx));
+            std::thread::spawn(move || {
+                let _ = tx.send(request.fetch());
+                ctx.request_repaint()
+            });
+        }
+        if ui.small_button("Cancel").clicked() {
+            self.confirming = None
+        }
+    }
+}
+fn color(raw: &str) -> Option<Color32> {
+    let digits = raw.strip_prefix('#')?;
+    if digits.len() != 6 || !digits.is_ascii() {
+        return None;
+    }
+    let n = u32::from_str_radix(digits, 16).ok()?;
+    Some(Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8))
+}
+
+fn preview(ui: &mut egui::Ui, clip: &Clip, height: f32, links: &mut Cards, app: &Launcher) {
+    let image = clip.kind == Kind::Image;
+    let rich = !clip.html.is_empty() || !clip.rtf.is_empty();
+    let kind = match clip.kind {
+        Kind::Code if rich => "Code · Rich Text",
+        Kind::Text if rich => "Rich Text",
+        Kind::Text => "Text",
+        Kind::Code => "Code",
+        Kind::Link => "Link",
+        Kind::Image => "Image",
+        Kind::Color => "Color",
+    };
+    let body = if image {
+        clip.ocr.as_deref().unwrap_or("Image preview unavailable")
+    } else {
+        clip.text.as_str()
+    };
+    let h = (height - 85.).max(50.);
+    let width = ui.available_width();
+    egui::Frame::new()
+        .fill(Color32::from_gray(35))
+        .corner_radius(8)
+        .inner_margin(12)
+        .show(ui, |ui| {
+            ui.set_min_size(egui::vec2((width - 24.).max(60.), h - 24.));
+            egui::ScrollArea::vertical()
+                .id_salt(("clip-preview", clip.at))
+                .max_height(h - 24.)
+                .show(ui, |ui| {
+                    if clip.kind == Kind::Color
+                        && let Some(ink) = color(body)
+                    {
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 60.),
+                            egui::Sense::hover(),
+                        );
+                        ui.painter().rect_filled(rect, 5., ink);
+                    }
+                    if let Some(card) = links.lookup(clip) {
+                        ui.strong(&card.title);
+                        ui.weak(if card.subtitle.is_empty() {
+                            &card.site
+                        } else {
+                            &card.subtitle
+                        });
+                        let meta = [
+                            &card.author,
+                            &card.badge,
+                            &card.stats[0],
+                            &card.stats[1],
+                            &card.stats[2],
+                            &card.date,
+                        ]
+                        .into_iter()
+                        .filter(|v| !v.is_empty())
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join("   ·   ");
+                        if !meta.is_empty() {
+                            ui.weak(meta);
+                        }
+                        if !card.body.is_empty() && card.body != card.title {
+                            ui.add(egui::Label::new(&card.body).wrap());
+                        }
+                        ui.add_space(8.);
+                    }
+                    let snippet = body.chars().take(8192).collect::<String>();
+                    if clip.kind == Kind::Code {
+                        let mut job = egui::text::LayoutJob::default();
+                        for word in snippet
+                            .split_inclusive(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        {
+                            let key = word
+                                .trim_end_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+                            let ink = match key {
+                                "fn" | "if" | "else" | "let" | "struct" | "SELECT" | "FROM"
+                                | "WHERE" | "LIMIT" => Color32::from_rgb(222, 158, 202),
+                                "u64" | "i32" | "usize" | "true" | "false" => {
+                                    Color32::from_rgb(139, 191, 228)
+                                }
+                                _ => Color32::from_gray(221),
+                            };
+                            job.append(
+                                word,
+                                0.,
+                                egui::TextFormat::simple(egui::FontId::monospace(10.), ink),
+                            );
+                        }
+                        ui.add(egui::Label::new(job).wrap());
+                    } else {
+                        ui.add(egui::Label::new(&snippet).wrap());
+                    }
+                    if clip.kind == Kind::Link && !app.demo {
+                        ui.add_space(6.);
+                        links.controls(ui, clip, online_enabled(app));
+                    }
+                    if snippet.len() != body.len() {
+                        ui.weak("Preview truncated");
+                    }
+                });
+        });
+    ui.add_space(8.);
+    let details = if image {
+        format!("{} × {}", clip.width, clip.height)
+    } else {
+        format!(
+            "{} lines   ·   {} chars",
+            body.lines().count(),
+            body.chars().count()
+        )
+    };
+    let age = chrono::Utc::now().timestamp().saturating_sub(clip.at);
+    let time = if age < 60 {
+        "Just now".into()
+    } else if age < 3600 {
+        format!("{}m ago", age / 60)
+    } else if age < 86400 {
+        format!("{}h ago", age / 3600)
+    } else {
+        format!("{}d ago", age / 86400)
+    };
+    for (field, text) in [("Type", kind), ("Size", &details), ("Copied", &time)] {
+        ui.horizontal(|ui| {
+            ui.weak(field);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(text);
+            });
+        });
+    }
 }
 
 impl Deck {
@@ -32,10 +369,7 @@ impl Deck {
             ..Self::default()
         };
         if app.demo {
-            let now = chrono::Utc::now().timestamp();
-            self.history = History::decode(&format!(
-                "1\t{now}\t0\t0\t0\t\tReview the launch checklist\tdemo.notes\tNotes\n0\t{now}\t1\t0\t0\t\thttps://example.org/\tdemo.browser\tBrowser\n0\t{now}\t3\t0\t0\t\t#9bdccc\tdemo.design\tDesign\n0\t{now}\t2\t0\t0\t\tfn main() {{\\n}}\tdemo.editor\tEditor\n"
-            ));
+            self.history = samples(chrono::Utc::now().timestamp());
         } else {
             match clipboard::snapshot(&app.home.join("share")) {
                 Ok(h) => self.history = h,
@@ -46,15 +380,27 @@ impl Deck {
     }
     fn filter(&mut self) {
         let now = chrono::Local::now();
-        self.visible = self.history.search(
+        self.visible = self.history.search_with_metadata(
             &self.query,
             now.timestamp(),
             i64::from(now.offset().local_minus_utc()),
+            |c| self.links.lookup(c).map(|m| m.search_terms()),
         );
+        self.visible.retain(|&i| {
+            let item = &self.history.items[i];
+            match self.category {
+                1 => item.pinned,
+                2 => item.kind == Kind::Link,
+                3 => item.kind == Kind::Code,
+                4 => item.kind == Kind::Image,
+                _ => true,
+            }
+        });
         if self.selected.is_none_or(|i| !self.visible.contains(&i)) {
             self.selected = self.visible.first().copied();
         }
         self.confirm = None;
+        self.links.confirming = None;
     }
     fn edit(&mut self, app: &Launcher, i: usize, delete: bool) {
         self.confirm = None;
@@ -67,6 +413,7 @@ impl Deck {
         }
         if delete {
             self.prepared = None;
+            self.links.remove(&self.history.items[i].text);
             self.history.items.remove(i);
             self.queue.retain(|&n| n != i);
             for n in &mut self.queue {
@@ -187,32 +534,42 @@ impl Deck {
         if first {
             self.load(app);
         }
+        if !online_enabled(app) {
+            self.links = Cards::default();
+        } else if self.links.poll() {
+            self.filter();
+        }
         if self.awaiting_paste {
             self.capture(ui, app);
             return;
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.heading("Clipboard");
-            ui.selectable_value(&mut self.preview, false, "History");
-            ui.selectable_value(
-                &mut self.preview,
-                true,
-                format!("Paste Deck · {}", self.queue.len()),
-            );
-            if app.demo {
-                ui.weak("Demo · copying disabled");
-            } else {
-                if ui.button("Refresh").clicked() {
-                    self.load(app);
+        let mut background = ui.clip_rect();
+        background.min.y = ui.cursor().min.y;
+        ui.painter()
+            .rect_filled(background, 0., Color32::from_gray(15));
+        ui.visuals_mut().weak_text_color = Some(Color32::from_gray(158));
+        if !app.demo || self.preview {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("Clipboard");
+                ui.selectable_value(&mut self.preview, false, "History");
+                ui.selectable_value(
+                    &mut self.preview,
+                    true,
+                    format!("Paste Deck · {}", self.queue.len()),
+                );
+                if !app.demo {
+                    if ui.button("Refresh").clicked() {
+                        self.load(app);
+                    }
+                    if ui.button("Save next paste").clicked() {
+                        self.awaiting_paste = true;
+                        self.confirm = None;
+                        self.notice.clear();
+                        ui.ctx().request_repaint();
+                    }
                 }
-                if ui.button("Save next paste").clicked() {
-                    self.awaiting_paste = true;
-                    self.confirm = None;
-                    self.notice.clear();
-                    ui.ctx().request_repaint();
-                }
-            }
-        });
+            });
+        }
         if !self.notice.is_empty() {
             ui.weak(&self.notice);
         }
@@ -223,7 +580,9 @@ impl Deck {
         let response = ui.add(
             egui::TextEdit::singleline(&mut self.query)
                 .desired_width(f32::INFINITY)
-                .hint_text("Search text, from:App, type:link or today"),
+                .font(egui::FontId::proportional(17.))
+                .frame(false)
+                .hint_text("Search clipboard…"),
         );
         if first {
             response.request_focus();
@@ -231,16 +590,187 @@ impl Deck {
         if response.changed() {
             self.filter();
         }
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            for (i, title) in ["All", "Pinned", "Links", "Code", "Images"]
+                .iter()
+                .enumerate()
+            {
+                changed |= ui.selectable_value(&mut self.category, i, *title).changed();
+            }
+            if changed {
+                self.filter();
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.weak(format!("{} items", self.visible.len()));
+            });
+        });
         if self.visible.is_empty() {
+            self.links.confirming = None;
             ui.weak("No matching clips");
             return;
         }
+        if ui.input(|i| i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::ArrowUp)) {
+            let current = self
+                .visible
+                .iter()
+                .position(|&id| Some(id) == self.selected)
+                .unwrap_or_default();
+            let next = if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+                (current + 1).min(self.visible.len() - 1)
+            } else {
+                current.saturating_sub(1)
+            };
+            self.selected = Some(self.visible[next]);
+            self.links.confirming = None;
+            self.confirm = None;
+        }
+        ui.add_space(5.);
+        let height = (ui.available_height() - 39.).max(110.);
+        let width = ui.available_width();
+        ui.horizontal_top(|ui| {
+            ui.set_max_height(height);
+            ui.allocate_ui_with_layout(
+                egui::vec2(width * 0.43, height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(width * 0.43);
+                    egui::ScrollArea::vertical()
+                        .id_salt("history-list")
+                        .max_height(height)
+                        .auto_shrink([false, false])
+                        .show_rows(ui, 32., self.visible.len(), |ui, range| {
+                            for i in range {
+                                let id = self.visible[i];
+                                let item = &self.history.items[id];
+                                let (rect, response) = ui.allocate_exact_size(
+                                    egui::vec2(ui.available_width(), 32.),
+                                    egui::Sense::click(),
+                                );
+                                let p = ui.painter_at(rect);
+                                let selected = self.selected == Some(id);
+                                if selected || response.hovered() {
+                                    p.rect_filled(
+                                        rect,
+                                        7.,
+                                        Color32::from_gray(if selected { 37 } else { 28 }),
+                                    );
+                                }
+                                let spot = rect.left_center() + egui::vec2(18., 0.);
+                                if let Some(ink) = color(&item.text) {
+                                    p.rect_filled(
+                                        egui::Rect::from_center_size(spot, egui::Vec2::splat(21.)),
+                                        4.,
+                                        ink,
+                                    );
+                                } else {
+                                    p.circle_filled(spot, 11., Color32::from_gray(59));
+                                    let tag = if item.pinned {
+                                        "★".to_owned()
+                                    } else if let Some(index) =
+                                        self.queue.iter().position(|&k| k == id)
+                                    {
+                                        (index + 1).to_string()
+                                    } else {
+                                        match item.kind {
+                                            Kind::Code => "</>",
+                                            Kind::Image => "▣",
+                                            Kind::Link => "↗",
+                                            Kind::Text => "T",
+                                            Kind::Color => "#",
+                                        }
+                                        .into()
+                                    };
+                                    p.text(
+                                        spot,
+                                        egui::Align2::CENTER_CENTER,
+                                        tag,
+                                        egui::FontId::proportional(11.),
+                                        Color32::WHITE,
+                                    );
+                                }
+                                let text_area = egui::Rect::from_min_max(
+                                    rect.min + egui::vec2(36., 0.),
+                                    rect.max - egui::vec2(5., 0.),
+                                );
+                                let painter = ui.painter_at(text_area);
+                                let metadata = self.links.lookup(item);
+                                let (summary, note) = if let Some(card) = &metadata {
+                                    (
+                                        card.title.clone(),
+                                        if card.subtitle.is_empty() {
+                                            card.site.as_str()
+                                        } else {
+                                            card.subtitle.as_str()
+                                        },
+                                    )
+                                } else if item.kind == Kind::Image {
+                                    (format!("Image   {} × {}", item.width, item.height), "")
+                                } else {
+                                    (
+                                        item.text
+                                            .chars()
+                                            .take(100)
+                                            .collect::<String>()
+                                            .replace(['\n', '\r', '\t'], " "),
+                                        "",
+                                    )
+                                };
+                                let mut pos = text_area.left_center();
+                                if !note.is_empty() {
+                                    pos.y -= 6.;
+                                    painter.text(
+                                        text_area.left_center() + egui::vec2(0., 8.),
+                                        egui::Align2::LEFT_CENTER,
+                                        note,
+                                        egui::FontId::proportional(11.),
+                                        Color32::from_gray(154),
+                                    );
+                                }
+                                painter.text(
+                                    pos,
+                                    egui::Align2::LEFT_CENTER,
+                                    summary,
+                                    egui::FontId::proportional(13.),
+                                    Color32::from_gray(229),
+                                );
+                                if response.clicked() {
+                                    self.selected = Some(id);
+                                    self.links.confirming = None;
+                                    self.confirm = None;
+                                    self.notice.clear();
+                                }
+                                if !item.app.is_empty() {
+                                    response.on_hover_text(&item.app);
+                                }
+                            }
+                        });
+                },
+            );
+            ui.separator();
+            ui.vertical(|ui| {
+                if let Some(i) = self.selected {
+                    preview(ui, &self.history.items[i], height, &mut self.links, app)
+                }
+            });
+        });
+
         if let Some(i) = self.selected {
             let clip = &self.history.items[i];
             let text = clip.kind != Kind::Image;
             let pinned = clip.pinned;
             let queued = self.queue.contains(&i);
+            ui.separator();
             ui.horizontal_wrapped(|ui| {
+                if app.demo {
+                    ui.weak("Clipboard  ·  Demo");
+                    if ui
+                        .button(format!("Paste Deck · {}", self.queue.len()))
+                        .clicked()
+                    {
+                        self.preview = true;
+                    }
+                }
                 if ui
                     .add_enabled(!app.demo && text, egui::Button::new("Copy"))
                     .clicked()
@@ -290,47 +820,6 @@ impl Deck {
                 }
             });
         }
-        ui.separator();
-        egui::ScrollArea::vertical().show_rows(ui, 34., self.visible.len(), |ui, range| {
-            for idx in range {
-                let id = self.visible[idx];
-                let c = &self.history.items[id];
-                let text = if c.kind == Kind::Image {
-                    format!("Image · {} × {}", c.width, c.height)
-                } else {
-                    c.text
-                        .chars()
-                        .take(100)
-                        .collect::<String>()
-                        .replace(['\n', '\r', '\t'], " ")
-                };
-                ui.horizontal(|ui| {
-                    if let Some(n) = self.queue.iter().position(|&i| i == id) {
-                        ui.weak(format!("#{}", n + 1));
-                    }
-                    if c.pinned {
-                        ui.strong("★");
-                    }
-                    if !c.app.is_empty() {
-                        ui.weak(&c.app);
-                    }
-                    if ui
-                        .add(
-                            egui::Button::selectable(
-                                self.selected == Some(id),
-                                RichText::new(text),
-                            )
-                            .truncate(),
-                        )
-                        .clicked()
-                    {
-                        self.selected = Some(id);
-                        self.confirm = None;
-                        self.notice.clear();
-                    }
-                });
-            }
-        });
     }
 }
 
@@ -345,20 +834,107 @@ mod tests {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| deck.show(ui, &app));
         });
-        assert_eq!(deck.visible.len(), 4);
-        deck.toggle(2);
+        assert_eq!(deck.visible.len(), 9);
+        deck.toggle(7);
         deck.toggle(0);
         deck.edit(&app, 0, true);
-        assert_eq!(deck.queue, [1]);
+        assert_eq!(deck.queue, [6]);
         assert_eq!(
             deck.history.together(&deck.queue, true).unwrap(),
-            "- #9bdccc"
+            "- #2E3440"
         );
-        deck.edit(&app, 1, false);
-        assert_eq!(deck.visible[0], 1);
+        deck.edit(&app, 6, false);
+        assert_eq!(deck.visible[0], 6);
         deck.query = "from:browser".into();
         deck.filter();
-        assert_eq!(deck.visible, [0]);
+        assert_eq!(deck.visible, [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn local_cards_and_category_filters() {
+        let app = Launcher::new(Default::default(), true);
+        let mut deck = Deck::default();
+        deck.load(&app);
+        deck.category = 2;
+        deck.filter();
+        assert_eq!(deck.visible, [1, 2, 3, 4]);
+        let mut link = deck.history.items[1].clone();
+        assert!(
+            deck.links
+                .lookup(&link)
+                .unwrap()
+                .title
+                .contains("clipboard")
+        );
+        link.link = "LP1:missing".into();
+        assert!(link_preview::Card::decode(&link.link).is_none());
+        deck.category = 3;
+        deck.filter();
+        assert_eq!(deck.visible, [0, 5, 6, 8]);
+        deck.category = 4;
+        deck.filter();
+        assert!(deck.selected.is_none());
+    }
+
+    #[test]
+    fn preview_result_belongs_only_to_requested_link() {
+        let mut app = Launcher::new(Default::default(), true);
+        assert!(!online_enabled(&app));
+        let mut deck = Deck::default();
+        deck.load(&app);
+        app.demo = false;
+        app.options
+            .insert("clipboard.link_previews".into(), serde_json::json!(false));
+        assert!(!online_enabled(&app));
+        let url = deck.history.items[1].text.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        deck.links.pending = Some((url.clone(), rx));
+        assert!(!deck.links.poll());
+        let mut card = link_preview::local(&url).unwrap();
+        card.title = "Synthetic result".into();
+        tx.send(Ok(card)).unwrap();
+        assert!(deck.links.poll());
+        deck.query = "type:link synthetic pull request".into();
+        deck.filter();
+        assert_eq!(deck.visible, [1]);
+        assert!(!deck.history.encode().contains("Synthetic result"));
+        deck.links.remove(&url);
+        deck.filter();
+        assert!(deck.visible.is_empty());
+        let (tx, rx) = std::sync::mpsc::channel();
+        deck.links.pending = Some((url.clone(), rx));
+        deck.links.remove(&url);
+        assert!(tx.send(Err("late reply".into())).is_err());
+    }
+    #[test]
+    fn split_view_keeps_rows_and_actions_inside_window() {
+        let mut deck = Deck::default();
+        let app = Launcher::new(Default::default(), true);
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(Default::default(), egui::vec2(750., 460.));
+        for _ in 0..2 {
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let _ = ui.button("Back");
+                        deck.show(ui, &app);
+                    });
+                },
+            );
+            for needle in [
+                "feat(clipboard)",
+                "MTLRenderCommandEncoder",
+                "#2E3440",
+                "Add to deck",
+                "3 lines",
+            ] {
+                assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains(needle) && rect.intersect(s.clip_rect).intersects(t.visual_bounding_rect()))),"Missing visible text {needle}");
+            }
+        }
     }
 
     fn frame(

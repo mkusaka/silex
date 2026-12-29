@@ -37,7 +37,7 @@ Discovery reads the following sources in priority order.
 4. Application sidecars named `*.desktop.switchblade.toml` or `Contents/Resources/switchblade.toml`
 5. Bundled integrations for installed apps or tools, plus the AI Commands pack
 
-The six bundled manifests and 230 symbol names are derived from Switchblade v0.1.3, distributed under the [MIT license](../LICENSE). AI Commands work independently of installed apps. Hex and Deadbolt depend on a matching app or command. Spotify, CleanShot X and Speedtest are macOS integrations. Search by title, pack, alias or keyword. A user pack with the same slug takes precedence. Use `ext disable SLUG` for a pack or `ext disable SLUG/COMMAND` for one command. A command remains disabled when its parent is re-enabled. These switches apply to schema 1.
+The six bundled manifests and 230 symbol names are derived from Switchblade v0.1.3, distributed under the [MIT license](../LICENSE). AI Commands work independently of installed apps. Hex and Deadbolt depend on a matching app or command. Spotify and CleanShot X require macOS. Speedtest requires Apple networkQuality or a locally installed speedtest executable. Search by title, pack, alias or keyword. A user pack with the same slug takes precedence. Use `ext disable SLUG` for a pack or `ext disable SLUG/COMMAND` for one command. A command remains disabled when its parent is re-enabled. These switches apply to schema 1.
 
 ## Review and execution
 
@@ -47,7 +47,7 @@ The launcher stages the selected command. Review the complete URL, direct argume
 - A single named argument or `arg` shorthand can be required or optional. An empty optional argument removes the standalone placeholder and its preceding long flag. Inserted text stays literal.
 - Commands execute directly, with a restricted environment, a two-minute deadline and a 1 MiB output limit. AppleScript runs on macOS. These programs have the user's native permissions. Only run reviewed, trusted packs.
 - Prompt commands use the [configured provider](services.md). Explicit models override the saved default for that request. Selection or clipboard input is appended when the template has no matching placeholder. Date expansion uses local calendar time.
-- The manifest limit is 1 MiB. App sidecars currently contribute only ordinary web links. Signature verification, remote installation, automatic selection capture, replacement of selected text and streaming Speedtest progress remain outside this implementation.
+- The manifest limit is 1 MiB. App sidecars currently contribute only ordinary web links. Signature verification, remote installation, automatic selection capture, and replacement of selected text remain outside this implementation.
 
 The offline tests parse all six starter packs, check precedence, toggles and archival, verify one-pass substitutions and model selection, and pass literal arguments to a local printf process on Unix.
 
@@ -61,3 +61,11 @@ cp target/wasm32-unknown-unknown/release/plugin.wasm .
 silex ext validate .
 silex ext install .
 ```
+
+## Speedtest
+
+Open **Run Speedtest** and choose **Run speed test**. The test uses internet bandwidth. Review the installed tool’s terms before running. Silex prefers Apple networkQuality on macOS and otherwise uses the first speedtest binary in an absolute PATH directory. Only a help probe selects Apple JSON progress mode. Silex passes no automatic license acceptance flags.
+
+The panel displays download and upload throughput in Mbps and idle latency in milliseconds. Progress readings are provisional. A successful exit must include at least one final measurement. Missing values remain blank. Use the platform shortcut for R to rerun or C to copy final metrics. The launcher excludes addresses, endpoint names, ISP fields, jitter and loaded latency from the summary. Cancellation ends the child process. Leaving the panel also cancels the test. A two-minute deadline and 1 MiB output cap apply.
+
+Tests parse synthetic Apple progress and final records, legacy terminal updates, and Python and Ookla summaries. They never launch a speed test.

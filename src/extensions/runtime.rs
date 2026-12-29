@@ -172,7 +172,7 @@ impl Command {
                 if !self.model.is_empty() {
                     provider.model = self.model.clone()
                 }
-                if provider.model.is_empty() {
+                if !provider.opencode && provider.model.is_empty() {
                     return Err("Set the default AI command model before sending.".into());
                 }
                 let mut prompt = out.remove(0);

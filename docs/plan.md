@@ -9,7 +9,7 @@ without the corresponding user flow does not close a phase.
 |---|---|---|
 | P0 | Map reference surface and OS gates | Extracted 111 commands, 24 MCP operations and 188 source test files. All 111 actions activated and drawn in an isolated demo, including disabled side effects. Native outcomes require separate tests. |
 | P1 | Build and test on three systems | CI matrix configured. Verify all three jobs per revision. |
-| P2 | Replay the reference and compare outputs | Seven CLI first rows and five synthetic app queries matched. Five visual baselines exhibit differences. See visual.md. |
+| P2 | Replay the reference and compare outputs | Twenty-two CLI first rows, five synthetic app queries, all 24 MCP input schemas and eleven configuration steps matched. Five visual baselines exhibit differences. See visual.md. |
 | P3 | Deterministic state and replaceable services | Shared launcher state and isolated demo. Finish service abstraction. |
 | P4 | Native shell and GPU proof on each OS | The desktop and demo PNG use wgpu. Offscreen regression checks use Linux Mesa. Native focus and IME checks remain. |
 | P5 | Search ordering matches fixed catalogs | Synthetic live comparison and generated ranking checks pass. Larger corpus comparison pending. |
@@ -40,7 +40,7 @@ without the corresponding user flow does not close a phase.
 | P30 | Optimize runtime | Measure cancellation, allocation, worker wakeups and I/O. |
 | P31 | Optimize footprint | Track release size and resident memory across systems. |
 | P32 | Package | Linux tar and Debian payloads and native ZIP structures exercised in the release matrix. Native installation remains. |
-| P33 | Updates | Local digest checks and staged rollback implemented. Signed installation and interruption recovery remain. |
+| P33 | Updates | Pinned OpenSSH signatures, staged rollback and interruption recovery implemented. OS installation and publisher signing remain. |
 | P34 | Documentation | Per-feature guides and verification instructions available. Test procedures with clean installations. |
 | P35 | Release | Require passed compatibility gates, real-device checks and signed artifacts. |
 

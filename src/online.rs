@@ -102,7 +102,7 @@ fn weather_url(lat: f64, lon: f64, imperial: bool) -> String {
         ("celsius", "kmh")
     };
     format!(
-        "{WEATHER}?latitude={lat:.4}&longitude={lon:.4}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&temperature_unit={temp}&wind_speed_unit={wind}&forecast_days=7&timezone=auto"
+        "{WEATHER}?latitude={lat:.4}&longitude={lon:.4}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&temperature_unit={temp}&wind_speed_unit={wind}&forecast_days=7&timezone=auto"
     )
 }
 fn forecast(data: &Value, name: &str, imperial: bool) -> Option<Value> {
@@ -126,10 +126,11 @@ fn forecast(data: &Value, name: &str, imperial: bool) -> Option<Value> {
             let code = hours["weather_code"][i].as_u64()?;
             Some(json!({
                 "time": timestamp, "temperature": temp, "weather_code": code,
+                "is_day": hours["is_day"][i].as_u64().map(|v| v!=0),
                 "rain_percent": hours["precipitation_probability"][i].as_u64()
             }))
         })
-        .take(8)
+        .take(10)
         .collect::<Vec<_>>();
     let days = &data["daily"];
     let daily = days["time"]
@@ -152,7 +153,7 @@ fn forecast(data: &Value, name: &str, imperial: bool) -> Option<Value> {
                 "sunset": field(&days["sunset"][i])
             }))
         })
-        .take(5)
+        .take(7)
         .collect::<Vec<_>>();
     if hourly.is_empty() || daily.is_empty() {
         return None;

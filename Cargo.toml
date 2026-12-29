@@ -6,7 +6,9 @@ license = "MIT"
 publish = false
 
 [dependencies]
-serde_json = "1"
+serde_json = {version="1",features=["preserve_order"]}
+base64 = "0.22.1"
+quircs = { version="0.10.3", optional=true }
 miniz_oxide = "0.8.9"
 crc32fast = "1"
 sha2 = "0.10.9"
@@ -25,16 +27,17 @@ eframe = { version = "0.33", default-features = false, features = ["default_font
 objc2 = { version = "0.6.5", optional = true }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std","NSString","NSData"], optional = true }
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std"], optional = true }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std","NSApplication","NSRunningApplication","NSResponder","NSDockTile","NSImageView","NSImage","NSView","NSControl","NSCell","NSButton","NSButtonCell","NSStatusBar","NSStatusBarButton","NSStatusItem","objc2-core-foundation"], optional = true }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std","NSWorkspace","libc","NSApplication","NSRunningApplication","NSResponder","NSDockTile","NSImageView","NSImage","NSView","NSControl","NSCell","NSButton","NSButtonCell","NSStatusBar","NSStatusBarButton","NSStatusItem","objc2-core-foundation"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 uds_windows = "1.2.1"
+winsafe = { version="0.0.29", features=["user"], optional=true }
 
 [features]
 default = ["desktop","hotkeys","capture"]
 capture = ["desktop","dep:png","dep:pollster"]
-desktop = ["dep:eframe", "dep:wgpu","dep:objc2","dep:objc2-app-kit","dep:objc2-foundation","dep:dispatch2","dep:png"]
-hotkeys = ["desktop","dep:global-hotkey"]
+desktop = ["dep:quircs","dep:eframe", "dep:wgpu","dep:objc2","dep:objc2-app-kit","dep:objc2-foundation","dep:dispatch2","dep:png"]
+hotkeys = ["desktop","dep:global-hotkey","dep:winsafe"]
 
 [profile.release]
 lto = "thin"

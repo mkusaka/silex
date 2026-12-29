@@ -1,0 +1,366 @@
+[
+  {
+    "key": "launch_at_login",
+    "type": "bool",
+    "default": false,
+    "platform": "macos,windows",
+    "description": "Start Switchblade automatically when you sign in."
+  },
+  {
+    "key": "menu_bar_icon",
+    "type": "bool",
+    "default": false,
+    "platform": "macos,windows",
+    "description": "Show the menu bar or system tray icon."
+  },
+  {
+    "key": "dock_icon",
+    "type": "bool",
+    "default": false,
+    "platform": "macos",
+    "description": "Show Switchblade in the macOS Dock."
+  },
+  {
+    "key": "meeting_notifications",
+    "type": "bool",
+    "default": false,
+    "platform": "macos,windows",
+    "description": "Show upcoming calendar meeting reminders."
+  },
+  {
+    "key": "default_currency",
+    "type": "string",
+    "default": "USD",
+    "description": "Target 3-letter ISO fiat currency code when a conversion names none."
+  },
+  {
+    "key": "window_gaps",
+    "type": "int",
+    "default": 0,
+    "description": "Gap around tiled windows in points (pixels on Windows), 0 to 64."
+  },
+  {
+    "key": "screen_share_private",
+    "type": "bool",
+    "default": false,
+    "platform": "macos,windows",
+    "description": "Hide the launcher panel from screen shares and recordings."
+  },
+  {
+    "key": "auto_updates",
+    "type": "bool",
+    "default": true,
+    "description": "Download and install signed release updates automatically when idle."
+  },
+  {
+    "key": "appearance",
+    "type": "enum",
+    "default": "system",
+    "allowed": [
+      "system",
+      "dark",
+      "light"
+    ],
+    "description": "Color theme for the launcher panel."
+  },
+  {
+    "key": "accent",
+    "type": "enum",
+    "default": "sapphire",
+    "allowed": [
+      "sapphire",
+      "monochrome",
+      "copper",
+      "teal"
+    ],
+    "description": "Accent color preset."
+  },
+  {
+    "key": "ui_scale",
+    "type": "enum",
+    "default": "default",
+    "allowed": [
+      "small",
+      "default",
+      "large",
+      "xlarge"
+    ],
+    "description": "Interface size preset (90%, 100%, 115%, or 130%)."
+  },
+  {
+    "key": "default_panel",
+    "type": "enum",
+    "default": "expanded",
+    "allowed": [
+      "expanded",
+      "compact"
+    ],
+    "description": "Initial panel height when opened with an empty query."
+  },
+  {
+    "key": "app_icon",
+    "type": "enum",
+    "default": "vamp",
+    "allowed": [
+      "vamp",
+      "velvet"
+    ],
+    "platform": "macos,windows",
+    "description": "App icon finish."
+  },
+  {
+    "key": "app_icon_thread",
+    "type": "bool",
+    "default": false,
+    "platform": "macos,windows",
+    "description": "Show the Thread accent variant on the app icon."
+  },
+  {
+    "key": "glass.preset",
+    "type": "enum",
+    "default": "dusk",
+    "allowed": [
+      "mist",
+      "dusk",
+      "obsidian",
+      "carbon",
+      "solid"
+    ],
+    "platform": "macos,windows",
+    "description": "Built-in panel glass preset."
+  },
+  {
+    "key": "glass.backdrop",
+    "type": "enum",
+    "default": "auto",
+    "allowed": [
+      "auto",
+      "mica",
+      "acrylic",
+      "tabbed",
+      "none"
+    ],
+    "platform": "windows",
+    "description": "Windows DWM system backdrop behind the panel."
+  },
+  {
+    "key": "search.files",
+    "type": "bool",
+    "default": true,
+    "description": "Include files and folders in Root search."
+  },
+  {
+    "key": "search.clipboard",
+    "type": "bool",
+    "default": true,
+    "description": "Include retained clipboard items in Root search."
+  },
+  {
+    "key": "search.hide_row_types",
+    "type": "bool",
+    "default": true,
+    "description": "Hide trailing row type labels in Root search."
+  },
+  {
+    "key": "search.inline_autocomplete",
+    "type": "bool",
+    "default": true,
+    "description": "Show inline ghost autocomplete in the search bar."
+  },
+  {
+    "key": "search.fallbacks",
+    "type": "list",
+    "default": [
+      "ql:g",
+      "ql:gh"
+    ],
+    "description": "Ordered fallback command keys (ql:<keyword> or Ask AI) shown at the end of Root search."
+  },
+  {
+    "key": "summon_hotkey",
+    "type": "string",
+    "default": "auto",
+    "platform": "macos,windows",
+    "description": "Preferred global shortcut to open Switchblade: auto, cmd+space, opt+space, ctrl+space, or a custom chord (e.g. cmd+shift+space)."
+  },
+  {
+    "key": "cmd_tab_switcher",
+    "type": "bool",
+    "default": false,
+    "platform": "macos,windows",
+    "description": "Replace the system Cmd+Tab / Alt+Tab window switcher."
+  },
+  {
+    "key": "hyperkey.enabled",
+    "type": "bool",
+    "default": false,
+    "platform": "macos,windows",
+    "description": "Remap the chosen key to act as the Hyper modifier chord while held."
+  },
+  {
+    "key": "hyperkey.key",
+    "type": "enum",
+    "default": "caps",
+    "allowed": [
+      "caps",
+      "rcmd",
+      "ropt"
+    ],
+    "platform": "macos,windows",
+    "description": "Physical key remapped to Hyper."
+  },
+  {
+    "key": "hyperkey.shift",
+    "type": "bool",
+    "default": false,
+    "platform": "macos,windows",
+    "description": "Include Shift in the Hyper modifier chord."
+  },
+  {
+    "key": "hyperkey.quick_press",
+    "type": "enum",
+    "default": "none",
+    "allowed": [
+      "none",
+      "escape",
+      "caps",
+      "summon"
+    ],
+    "platform": "macos,windows",
+    "description": "Action when the Hyper key is tapped alone (summon is macOS-only)."
+  },
+  {
+    "key": "snippets.auto_expand",
+    "type": "bool",
+    "default": false,
+    "platform": "macos,windows",
+    "description": "Expand snippet keywords automatically while typing."
+  },
+  {
+    "key": "clipboard.enabled",
+    "type": "bool",
+    "default": true,
+    "description": "Record new copies into Clipboard History."
+  },
+  {
+    "key": "clipboard.enter_action",
+    "type": "enum",
+    "default": "paste",
+    "allowed": [
+      "paste",
+      "copy"
+    ],
+    "description": "Action when pressing Return on a clipboard item."
+  },
+  {
+    "key": "clipboard.link_previews",
+    "type": "bool",
+    "default": true,
+    "description": "Fetch remote preview metadata for selected links in Clipboard History."
+  },
+  {
+    "key": "clipboard.retention",
+    "type": "enum",
+    "default": "3m",
+    "allowed": [
+      "7d",
+      "30d",
+      "3m",
+      "1y",
+      "forever"
+    ],
+    "description": "How long unpinned clipboard items are kept."
+  },
+  {
+    "key": "clipboard.max_items",
+    "type": "enum",
+    "default": "2000",
+    "allowed": [
+      "500",
+      "2000",
+      "5000",
+      "unlimited"
+    ],
+    "description": "Maximum number of unpinned clipboard items kept."
+  },
+  {
+    "key": "clipboard.max_bytes",
+    "type": "enum",
+    "default": "512mb",
+    "allowed": [
+      "512mb",
+      "2gb",
+      "5gb",
+      "unlimited"
+    ],
+    "description": "Maximum total storage for unpinned clipboard items."
+  },
+  {
+    "key": "clipboard.ignore_secrets",
+    "type": "bool",
+    "default": true,
+    "description": "Skip high-confidence API keys, tokens, and private keys while recording."
+  },
+  {
+    "key": "clipboard.ignored_apps",
+    "type": "list",
+    "default": [
+      "com.1password.1password",
+      "com.agilebits.onepassword7",
+      "com.kitlangton.deadbolt",
+      "ly.anoma.deadbolt",
+      "com.apple.passwords",
+      "com.apple.keychainaccess",
+      "com.bitwarden.desktop",
+      "org.keepassxc.keepassxc"
+    ],
+    "description": "App IDs and names skipped while recording clipboard history (max 64)."
+  },
+  {
+    "key": "clipboard.ignored_patterns",
+    "type": "list",
+    "default": [],
+    "description": "Substring or wildcard patterns skipped while recording text clips (max 64)."
+  },
+  {
+    "key": "extensions.disabled",
+    "type": "list",
+    "default": [],
+    "description": "Disabled extension pack or command keys (ext:<slug> or ext:<slug>/<name>)."
+  },
+  {
+    "key": "opencode.url",
+    "type": "string",
+    "default": "",
+    "description": "Custom OpenCode server URL (empty uses auto-discovery)."
+  },
+  {
+    "key": "opencode.ai_model",
+    "type": "string",
+    "default": "",
+    "description": "Default AI command model as provider/model[#variant] (empty uses server default)."
+  },
+  {
+    "key": "opencode.password_set",
+    "type": "bool",
+    "default": false,
+    "read_only": true,
+    "description": "Whether an OpenCode server password is stored (read-only; never exposes the secret)."
+  },
+  {
+    "key": "labs.expand_motion",
+    "type": "enum",
+    "default": "instant",
+    "allowed": [
+      "instant",
+      "spring"
+    ],
+    "description": "Panel height transition when expanding from compact mode."
+  },
+  {
+    "key": "labs.gif_mode",
+    "type": "bool",
+    "default": false,
+    "description": "Offer the experimental GIF command and view."
+  }
+]

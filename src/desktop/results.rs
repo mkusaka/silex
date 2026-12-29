@@ -142,7 +142,7 @@ fn badge(p: &egui::Painter, c: Pos2, row: &Row) {
         tone,
     );
 }
-pub(super) fn row(ui: &mut egui::Ui, row: &Row, selected: bool) -> egui::Response {
+pub(super) fn row(ui: &mut egui::Ui, row: &Row, selected: bool, types: bool) -> egui::Response {
     let answer = matches!(row.kind, "calculator" | "convert" | "datetime" | "color");
     let (rect, response) = ui.allocate_exact_size(
         vec2(ui.available_width(), if answer { 100. } else { 40. }),
@@ -152,12 +152,15 @@ pub(super) fn row(ui: &mut egui::Ui, row: &Row, selected: bool) -> egui::Respons
         return response;
     }
     let p = ui.painter();
+    let light = !ui.visuals().dark_mode;
     let center = rect.center();
     if selected || response.hovered() {
         p.rect_filled(
             rect,
             8.,
-            if selected {
+            if light {
+                Color32::from_gray(if selected { 215 } else { 230 })
+            } else if selected {
                 Color32::from_rgb(37, 37, 39)
             } else {
                 Color32::from_rgb(28, 28, 30)
@@ -212,10 +215,10 @@ pub(super) fn row(ui: &mut egui::Ui, row: &Row, selected: bool) -> egui::Respons
             Align2::LEFT_CENTER,
             title,
             FontId::proportional(14.),
-            TEXT,
+            if light { Color32::from_gray(31) } else { TEXT },
         );
     }
-    if row.kind == "app" {
+    if !types && !answer {
         return response;
     }
     p.text(

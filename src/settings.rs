@@ -1,4 +1,5 @@
 //! Local CLI operations for the launcher profile.
+pub mod registry;
 use crate::{private_dir, save, search::Profile};
 use serde_json::json;
 use std::{fs, io, path::Path};

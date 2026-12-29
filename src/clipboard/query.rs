@@ -53,7 +53,13 @@ impl Query {
         }
         q
     }
-    pub(super) fn matches(&self, c: &Clip, now: i64, offset: i64) -> bool {
+    pub(super) fn matches(
+        &self,
+        c: &Clip,
+        now: i64,
+        offset: i64,
+        extra: &impl Fn(&Clip) -> Option<String>,
+    ) -> bool {
         let day = |t: i64| t.saturating_add(offset).div_euclid(86400);
         if self.days.iter().any(|&d| day(now) - day(c.at) != d)
             || self.kinds.iter().any(|k| c.kind.name() != k)
@@ -83,6 +89,13 @@ impl Query {
             hay.push(' ');
             hay.push_str(&c.link.to_lowercase());
         }
-        self.terms.iter().all(|s| hay.contains(s))
+        if self.terms.iter().all(|s| hay.contains(s)) {
+            return true;
+        }
+        let Some(more) = extra(c) else { return false };
+        let more = more.to_lowercase();
+        self.terms
+            .iter()
+            .all(|s| hay.contains(s) || more.contains(s))
     }
 }

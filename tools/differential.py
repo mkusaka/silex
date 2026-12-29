@@ -7,10 +7,109 @@ queries += ["*/15 * * * *", "0 9 * * 1-5", "0 0 * * 0", "0 0 29 2 *", "0 0 1 * *
             "b64 hello", "url hello world", "url encode hello world", "url decode hello%20there",
             "uppercase hello", "192.0.2.12/24", "192.0.2.2/32", '{"b": 2, "a": 1}',
             "https://example.org/?q=ab&utm_source=t", "zzzzNO_MATCH"]
+queries += [
+    "1/0",
+    "0/0",
+    "sqrt(-1)",
+    "2^3^2",
+    "1 +",
+    "2+2*5",
+    "sqrt(81)",
+    "99999999999+1",
+    "cos(0)",
+    "2(3+4)",
+    "log(100)",
+    "1/3",
+    "15% of 45",
+    "12% off 89",
+    "10 kg in lbs",
+    "50 mi to km",
+    "0 K to C",
+    "20 C to F",
+    "-40 F in C",
+    "3 ft to cm",
+    "1 h to min",
+    "32 oz to g",
+    "1000 ms to s",
+    "999 xyz to kg",
+    "2m + 3m",
+    "10 MB to KB",
+    "3 GiB to MB",
+    "#123",
+    "#12",
+    "#11223344",
+    "rgb(255,0,0)",
+    "rgb(300,0,0)",
+    "hsl(120,100%,50%)",
+    "hsv(240,100%,100%)",
+    "0xFF",
+    "0b1111",
+    "bin 10",
+    "hex 255",
+    "unix 1700000000",
+    "1700000000",
+    "2025-02-29",
+    "2024-02-29",
+    "12:30 UTC in JST",
+    "13:30 PST to CET",
+    "13:75 UTC in JST",
+    "utc to jst",
+    "b64 decode dGVzdA==",
+    "b64 decode !!!",
+    "base64 hello",
+    "url decode %GG",
+    "lowercase HELLO",
+    "slug hello world",
+    "title case foo bar",
+    "word count foo bar",
+    "{\"bad\":}",
+    "[1,2,3]",
+    "10.0.0.1/33",
+    "0.0.0.0/0",
+    "::1/128",
+    "61 * * * *",
+    "0 0 31 2 *",
+    "* * * * *",
+    "*/0 * * * *",
+    "* * * * * *",
+    "fooZZZ",
+    "mono HelloHTTP Test-12日",
+    "bold HelloHTTP Test-12日",
+    "italic HelloHTTP Test-12日",
+    "bold italic HelloHTTP Test-12日",
+    "script HelloHTTP Test-12日",
+    "bold script HelloHTTP Test-12日",
+    "fraktur HelloHTTP Test-12日",
+    "double struck HelloHTTP Test-12日",
+    "small caps HelloHTTP Test-12日",
+    "fullwidth HelloHTTP Test-12日",
+    "strike HelloHTTP Test-12日",
+    "title HelloHTTP Test-12日",
+    "camel HelloHTTP Test-12日",
+    "snake HelloHTTP Test-12日",
+    "kebab HelloHTTP Test-12日",
+    "single line HelloHTTP Test-12日",
+    "trim HelloHTTP Test-12日",
+    "backticks HelloHTTP Test-12日",
+    "reverse HelloHTTP Test-12日",
+    "upper HelloHTTP Test-12日",
+    "lower HelloHTTP Test-12日",
+    "url decode HelloHTTP Test-12日",
+    "pretty json {\"a\":1}",
+    "clean url https://example.org/?a=1&utm_source=ad",
+    "url decode %ff",
+    "unurl one+two",
+    "title don't STOP-now"
+]
+
 def rows(binary, root, q):
-    env = dict(os.environ, SILEX_HOME=root, SWITCHBLADE_HOME=root, TZ="UTC")
-    result = subprocess.check_output([binary, "ctl", "search", q], env=env, timeout=10)
-    return json.loads(result)["data"][0]
+    Path(root).mkdir(exist_ok=True)
+    env = dict(os.environ, HOME=root, SILEX_HOME=root, SWITCHBLADE_HOME=root, XDG_DATA_DIRS=root, TZ="UTC")
+    result = subprocess.check_output([binary, "ctl", "search", q], env=env, timeout=45)
+    rows = json.loads(result)["data"]
+    if not isinstance(rows,list) or not rows:
+        raise ValueError("Expected at least one control row")
+    return rows
 
 def schemas(binary, root):
     env = dict(os.environ, HOME=root, SILEX_HOME=root, SWITCHBLADE_HOME=root)
@@ -41,12 +140,17 @@ def configuration(binary, root):
 
 with tempfile.TemporaryDirectory() as tmp:
     mismatches = 0
+    checked = 0
     for query in queries:
         ref, port = [rows(binary, str(Path(tmp)/str(i)), query) for i,binary in enumerate(sys.argv[1:])]
+        checked += len(ref)
         if ref != port:
-            print(query, {k:(ref.get(k),port.get(k)) for k in ref.keys() | port.keys() if ref.get(k)!=port.get(k)})
+            print(query, "row counts", len(ref), len(port))
+            for i, (a,b) in enumerate(zip(ref,port)):
+                if a != b:
+                    print("row", i, "changed fields", sorted(k for k in a.keys() | b.keys() if a.get(k)!=b.get(k)))
             mismatches += 1
-    print(f"{len(queries)-mismatches}/{len(queries)} first rows matched")
+    print(f"{len(queries)-mismatches}/{len(queries)} ordered result lists matched ({checked} reference rows)")
     expected, actual = [schemas(binary, str(Path(tmp)/str(i))) for i, binary in enumerate(sys.argv[1:])]
     changed = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))
     if changed:

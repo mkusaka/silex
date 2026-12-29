@@ -31,34 +31,7 @@ fn pct(text: &str) -> String {
     }
     out
 }
-fn decode(text: &str) -> Option<String> {
-    let mut bytes = text.bytes();
-    let mut out = Vec::new();
-    while let Some(b) = bytes.next() {
-        out.push(if b == b'%' {
-            let mut digit = || char::from(bytes.next()?).to_digit(16).map(|d| d as u8);
-            digit()? * 16 + digit()?
-        } else {
-            b
-        });
-    }
-    String::from_utf8(out).ok()
-}
-fn transform(name: &str, text: &str) -> Option<Row> {
-    let (key, value) = match name {
-        "url encode" => ("url-encode", pct(text)),
-        "url decode" => ("url-decode", decode(text)?),
-        "uppercase" => ("uppercase", text.to_uppercase()),
-        "lowercase" => ("lowercase", text.to_lowercase()),
-        "trim" => ("trim", text.trim().into()),
-        "reverse" => ("reverse", text.chars().rev().collect()),
-        _ => return None,
-    };
-    let mut row = simple(value, "");
-    row.kind = "transform";
-    row.key = format!("transform:copy:{key}");
-    Some(row)
-}
+mod selection;
 fn network(s: &str) -> Option<Row> {
     let (host, n) = s.split_once('/')?;
     let prefix = n.parse::<u32>().ok().filter(|n| *n <= 32)?;
@@ -69,6 +42,10 @@ fn network(s: &str) -> Option<Row> {
     let addr = Ipv4Addr::from;
     let range = format!("{} - {}", addr(start + trim), addr(end - trim));
     let count = u64::from(end - start) + 1 - 2 * u64::from(trim);
+    let mut count = count.to_string();
+    for i in (1..count.len()).rev().skip(2).step_by(3) {
+        count.insert(i, ',');
+    }
     Some(answer(
         format!("{range} · {count} hosts"),
         &format!(
@@ -296,17 +273,8 @@ pub fn row(q: &str) -> Option<Row> {
             serde_json::to_string_pretty(&json).ok()?,
         ));
     }
-    for verb in [
-        "url encode",
-        "url decode",
-        "uppercase",
-        "lowercase",
-        "reverse",
-        "trim",
-    ] {
-        if let Some(rest) = q.strip_prefix(verb).and_then(|s| s.strip_prefix(' ')) {
-            return transform(verb, rest);
-        }
+    if let Some(row) = selection::transform(q) {
+        return Some(row);
     }
     if let Some(text) = q.strip_prefix("b64 ") {
         return Some(simple(STANDARD.encode(text), "Base64 encoded"));

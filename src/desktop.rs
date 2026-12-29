@@ -220,6 +220,15 @@ impl Panel {
             }
             return;
         }
+        if row.kind == "dictionary"
+            && let Action::Copy(word) = &row.action
+        {
+            let _ = self.app.set_mode("dictionary");
+            self.services.prefill_dictionary(&self.app, ctx, word);
+            self.query.clear();
+            self.refresh();
+            return;
+        }
         match &row.action {
             Action::Native(key) => {
                 self.start_native(key, ctx, false);

@@ -319,6 +319,16 @@ impl ServicesPanel {
             });
         }
     }
+    pub fn prefill_dictionary(&mut self, app: &Launcher, ctx: &egui::Context, word: &str) {
+        self.enter(app, ctx);
+        self.query = word.into();
+        self.dictionary = None;
+        if !app.demo
+            && let Ok(entry) = services::local_dictionary(&app.home, word)
+        {
+            self.remember(entry);
+        }
+    }
     fn word(&mut self, ui: &mut egui::Ui, app: &Launcher) {
         ui.horizontal_wrapped(|ui| {
             ui.add(

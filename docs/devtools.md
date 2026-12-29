@@ -15,3 +15,18 @@ Inspecting input and launching a fallback are separate actions. When no
 answer or catalog item matches, the selected Quicklink opens in a browser
 only after activation. The query is included in that URL. Avoid entering
 private data into a search provider.
+
+## Inline selection transforms
+
+Use a prefix followed by the text. Title, camel, snake, kebab and slug
+split identifiers or change case. The monospace, bold, italic, bold italic,
+script, bold script, fraktur, double struck, small caps, fullwidth and strike
+prefixes style ASCII while retaining other Unicode scalars. Pretty JSON
+uses a single-line label and copies the indented value. URL decoding keeps
+malformed escapes literal. IPv4 ranges separate thousands in host counts.
+
+The Linux differential run compared complete ordered result arrays for
+114 isolated queries against v0.1.3. All 141 rows matched, including
+invalid arithmetic, malformed escapes, styles and dictionary fallback.
+These synthetic examples do not cover every locale or installed catalog.
+The harness reports changed field names without printing returned values.

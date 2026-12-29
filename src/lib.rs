@@ -545,6 +545,35 @@ impl Launcher {
             hits.push(row);
         }
         if root && hits.is_empty() && !q.trim().is_empty() && q.len() <= 4096 {
+            let word = q.trim();
+            let lower = word.to_ascii_lowercase();
+            if (3..=40).contains(&word.len())
+                && word.bytes().all(|b| b.is_ascii_alphabetic())
+                && !matches!(
+                    lower.as_str(),
+                    "def"
+                        | "define"
+                        | "dict"
+                        | "dictionary"
+                        | "syn"
+                        | "syns"
+                        | "synonyms"
+                        | "thes"
+                        | "thesaurus"
+                        | "etym"
+                        | "etymology"
+                        | "origin"
+                )
+                && !self.profile.hidden().contains(&format!("dict:{lower}"))
+            {
+                hits.push(Row {
+                    title: format!("Define {word:?}"),
+                    key: format!("dict:{lower}"),
+                    kind: "dictionary",
+                    detail: "Dictionary & Thesaurus".into(),
+                    action: Action::Copy(word.to_string()),
+                });
+            }
             let fallback = self
                 .options
                 .get("search.fallbacks")

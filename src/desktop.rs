@@ -17,6 +17,13 @@ pub fn show(app: Launcher, query: String) -> Result<(), String> {
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
             let mut p = Panel::new(app);
+            #[cfg(feature = "hotkeys")]
+            if !p.app.demo && std::env::var_os("SILEX_NO_HOTKEY").is_none() {
+                match crate::hotkeys::Shortcut::register(&cc.egui_ctx, &p.app.home.join("config")) {
+                    Ok(key) => p.shortcut = Some(key),
+                    Err(_) => p.notice = "Hotkey unavailable".into(),
+                }
+            }
             p.query = query;
             p.refresh();
             Ok(Box::new(p))
@@ -31,6 +38,10 @@ struct Panel {
     selected: usize,
     actions: bool,
     notice: String,
+    inspector: crate::inspector::Inspector,
+    preferences: crate::preferences::Preferences,
+    #[cfg(feature = "hotkeys")]
+    shortcut: Option<crate::hotkeys::Shortcut>,
 }
 impl Panel {
     fn new(app: Launcher) -> Self {
@@ -42,12 +53,24 @@ impl Panel {
             selected: 0,
             actions: false,
             notice: String::new(),
+            inspector: Default::default(),
+            preferences: Default::default(),
+            #[cfg(feature = "hotkeys")]
+            shortcut: None,
         }
     }
     fn refresh(&mut self) {
         self.selected = 0;
         self.actions = false;
         self.rows = self.app.search(&self.query, 50);
+    }
+    fn dismiss(&self, ctx: &egui::Context) {
+        #[cfg(feature = "hotkeys")]
+        if let Some(key) = &self.shortcut {
+            key.hide(ctx);
+            return;
+        }
+        ctx.send_viewport_cmd(ViewportCommand::Close)
     }
     fn activate(&mut self, ctx: &egui::Context) {
         let Some(row) = self.rows.get(self.selected).cloned() else {
@@ -72,6 +95,7 @@ impl Panel {
                     return;
                 }
                 self.notice = "Opened".into();
+                self.dismiss(ctx);
             }
             Action::Timer(q) => {
                 if self.app.demo {
@@ -116,8 +140,25 @@ impl Panel {
                 self.query.clear();
                 self.refresh()
             } else {
-                ctx.send_viewport_cmd(ViewportCommand::Close)
+                self.dismiss(ctx)
             }
+        }
+        if matches!(self.app.mode.as_str(), "monitor" | "storage" | "settings") {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                if ui.button("← Back").clicked() {
+                    let _ = self.app.set_mode("root");
+                    self.refresh();
+                    return;
+                }
+                if self.app.mode == "settings" {
+                    self.preferences.show(ui, &mut self.app);
+                } else if self.app.demo {
+                    ui.label("Live data is disabled in demo mode.");
+                } else {
+                    self.inspector.show(ui, &self.app.mode);
+                }
+            });
+            return;
         }
         if menu {
             self.actions = !self.actions
@@ -138,7 +179,15 @@ impl Panel {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("◆").size(22.).color(accent));
+                    if ui
+                        .add(
+                            egui::Label::new(RichText::new("◆").size(22.).color(accent))
+                                .sense(egui::Sense::drag()),
+                        )
+                        .drag_started()
+                    {
+                        ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                    }
                     if self.app.mode != "root" {
                         ui.label(RichText::new(&self.app.mode).color(accent));
                     }
@@ -160,6 +209,9 @@ impl Panel {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("SILEX").strong().color(accent));
                     ui.label(&self.notice);
+                    if ui.small_button("Quit").clicked() {
+                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("Actions   ⌘ / Ctrl K").clicked() {
                             self.actions = !self.actions;

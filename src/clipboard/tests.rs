@@ -103,3 +103,82 @@ fn private_atomic_roundtrip() {
     assert!(load(&file).unwrap().items.is_empty());
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn exhaustive_small_wire_roundtrips() {
+    let alphabet = ['\t', '\r', '\n', '\\', 't', 'n', 'r', '本', '🙂', '\u{301}'];
+    for mut i in 0..alphabet.len().pow(4) {
+        let mut s = String::from("x");
+        for _ in 0..4 {
+            s.push(alphabet[i % alphabet.len()]);
+            i /= alphabet.len();
+        }
+        let mut c = Clip::text(s.clone(), -5);
+        c.app = s.clone();
+        c.rtf = s.clone();
+        c.html = s;
+        let h = History {
+            items: vec![c],
+            skipped: 0,
+        };
+        assert_eq!(History::decode(&h.encode()).items, h.items);
+    }
+}
+
+#[test]
+fn all_pin_masks_exclude_pins_from_count_and_age_limits() {
+    for mask in 0..256u32 {
+        for cap in 1..=8 {
+            let mut h = History::default();
+            for n in 0..8 {
+                let mut c = Clip::text(format!("item{n}"), 100 - n);
+                c.pinned = mask & (1 << n) != 0;
+                h.items.push(c);
+            }
+            let original = h.items.clone();
+            h.prune(100, 5, cap, 0);
+            assert_eq!(
+                h.items.iter().filter(|c| c.pinned).count(),
+                mask.count_ones() as usize
+            );
+            let expected = original
+                .iter()
+                .filter(|c| !c.pinned && c.at > 95)
+                .take(cap)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                h.items.iter().filter(|c| !c.pinned).collect::<Vec<_>>(),
+                expected
+            );
+            let once = h.encode();
+            h.prune(100, 5, cap, 0);
+            assert_eq!(h.encode(), once);
+        }
+    }
+}
+
+#[test]
+fn denied_writes_leave_history_unchanged() {
+    for recording in [false, true] {
+        for concealed in [false, true] {
+            for excluded in [false, true] {
+                let mut policy = Policy {
+                    recording,
+                    ..Policy::default()
+                };
+                if excluded {
+                    policy.ignore_apps.push("excluded".into());
+                }
+                let mut h = History::decode("1\t1\t0\t0\t0\t\tsample\n");
+                let before = h.encode();
+                let mut clip = Clip::text("sample".into(), 2);
+                clip.app = "Excluded".into();
+                let accepted = h.record(clip, &policy, concealed);
+                assert_eq!(accepted, recording && !concealed && !excluded);
+                if !accepted {
+                    assert_eq!(h.encode(), before);
+                }
+            }
+        }
+    }
+}

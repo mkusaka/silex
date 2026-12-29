@@ -9,15 +9,17 @@ publish = false
 serde_json = "1"
 chrono = "0.4"
 getrandom = "0.4"
-wasmi = "0.46"
+global-hotkey = {version="0.7",optional=true}
+wasmi = { version = "0.46", features = ["simd"] }
 minicbor = { version = "0.26", features = ["std"] }
 url = "2"
 wgpu = { version = "27", optional = true }
 toml = "0.9"
 eframe = { version = "0.33", default-features = false, features = ["default_fonts","wgpu","wayland","x11"], optional = true }
 [features]
-default = ["desktop"]
+default = ["desktop","hotkeys"]
 desktop = ["dep:eframe", "dep:wgpu"]
+hotkeys = ["desktop","dep:global-hotkey"]
 
 [profile.release]
 lto = "thin"

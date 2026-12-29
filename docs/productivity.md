@@ -1,0 +1,28 @@
+# Snippets and Quicklinks
+
+Use a quoted argument for each field, including the full text of a snippet. Examples use a POSIX shell.
+
+```sh
+silex snippets set ';date' 'Meeting date' '{date format="EEE MMM d" offset=+1d}'
+silex snippets set ';hi' 'Greeting' 'Hi {argument name="Name"}!'
+silex snippets list
+silex snippets expand ';hi' 'Name=Sam'
+silex snippets remove ';hi'
+
+silex quicklinks set search 'Site search' 'https://example.test/search?q={query}'
+silex quicklinks list
+silex quicklinks expand search 'a+b / café'
+silex quicklinks remove search
+```
+
+Each list row is a JSON array containing keyword, title and raw template. Expand prints the resolved text or URL. For a Quicklink the first value after the keyword is the query. Additional values take the form `Name=value`. The CLI never opens a browser as part of expansion.
+
+## Compatibility decisions
+
+* Snippets use the four Switchblade TSV fields. The decoder recognizes escaped tabs, newlines, carriage returns and backslashes and preserves literal tabs in the body. Updates leave unrelated records, comments, legacy headers and CRLF intact. Duplicate snippet keywords cannot be edited ambiguously.
+* Quicklinks merge the ten built-ins with per-profile additions, overrides and `-keyword` removals. An edit retains existing symbol and browser metadata. URLs use HTTP or HTTPS. Substitution percent-encodes UTF-8 bytes using the RFC 3986 unreserved set. Replacements are never parsed again.
+* Date, time and weekday placeholders accept signed offsets in minutes, hours, days, weeks, months and years. Uppercase M means calendar months and lowercase m means minutes. Month-end offsets clamp to the last valid date. Formatting uses the English Gregorian pattern subset from the reference.
+* User-supplied clipboard and selection fields may be passed explicitly during expansion. The module never reads a live clipboard. Unset values expand to empty strings. The cursor token is removed without moving the caret. Required named arguments must be provided to the expand command. The launcher keeps unresolved required templates intact until a form is available.
+
+Writes are serialized under a profile lock and replace the destination atomically. The tests cover named fields, date offsets, UTF-8 escaping, TSV preservation, built-in removals and command round trips.
+

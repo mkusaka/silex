@@ -91,11 +91,20 @@ impl Pack {
                 commands.push((name.to_owned(), mode.to_owned()));
             }
         }
-        if commands.is_empty()
-            && m.get("widgets")
-                .and_then(Value::as_array)
-                .is_none_or(Vec::is_empty)
-        {
+        if let Some(widgets) = m.get("widgets") {
+            for w in widgets.as_array().ok_or("expected widgets array")? {
+                let name = w
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|n| id(n))
+                    .ok_or("invalid widget name")?;
+                if commands.iter().any(|(n, _)| n == name) {
+                    return Err("duplicate widget name".into());
+                }
+                commands.push((name.to_owned(), "widget".to_owned()));
+            }
+        }
+        if commands.is_empty() {
             return Err("no commands or widgets".into());
         }
         Ok(Self {
@@ -116,7 +125,11 @@ impl Pack {
             .find(|(name, _)| name == command)
             .ok_or("unknown plugin command")?
             .1;
-        let trigger = if mode == "inline" { "inline" } else { "cmd" };
+        let trigger = match mode.as_str() {
+            "inline" => "inline",
+            "widget" => "widget",
+            _ => "cmd",
+        };
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -230,31 +243,56 @@ impl Host {
                     .bytes(&buf)
                     .unwrap();
             }
-            11 | 30 if (op == 11 && self.copy) || (op == 30 && self.notify) => {
+            11 | 12 | 30 if (matches!(op, 11 | 12) && self.copy) || (op == 30 && self.notify) => {
                 if self.effects.len() >= 64 {
                     return Err(Error::new("too many previews"));
                 }
-                if d.map().ok() != Some(Some(1)) {
+                let mut value = None;
+                for _ in 0..pairs(&mut d)? {
+                    match (op, d.str().map_err(|_| malformed())?) {
+                        (11 | 12, "c") => {
+                            for _ in 0..pairs(&mut d)? {
+                                match d.str().map_err(|_| malformed())? {
+                                    "t" => value = Some(d.str().map_err(|_| malformed())?),
+                                    "c" => {
+                                        if d.bool().map_err(|_| malformed())? {
+                                            return Err(Error::new(
+                                                "concealed clipboard previews are disabled",
+                                            ));
+                                        }
+                                    }
+                                    _ => skip(&mut d)?,
+                                }
+                            }
+                        }
+                        (30, "m") => value = Some(d.str().map_err(|_| malformed())?),
+                        _ => skip(&mut d)?,
+                    }
+                }
+                if d.position() != payload.len() {
                     return Err(malformed());
                 }
-                let kind = if op == 11 {
-                    if d.str().ok() != Some("c")
-                        || d.map().ok() != Some(Some(1))
-                        || d.str().ok() != Some("t")
-                    {
-                        return Err(malformed());
-                    }
-                    "copy"
-                } else {
-                    if d.str().ok() != Some("m") {
-                        return Err(malformed());
-                    }
-                    "toast"
+                let kind = match op {
+                    11 => "copy",
+                    12 => "paste",
+                    _ => "toast",
                 };
-                let value = d.str().map_err(|_| malformed())?;
-                let preview:String=value.chars().filter(|c|!c.is_control()&&!matches!(*c,'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'|'\u{feff}')).take(2048).collect();
+                let preview = sanitized(value.ok_or_else(malformed)?);
                 self.effects.push(json!({"kind":kind,"text":preview}));
-                e.map(1).unwrap().str("t").unwrap().str("ok").unwrap();
+                if op == 12 {
+                    e.map(2)
+                        .unwrap()
+                        .str("t")
+                        .unwrap()
+                        .str("req")
+                        .unwrap()
+                        .str("i")
+                        .unwrap()
+                        .u64(self.effects.len() as u64)
+                        .unwrap();
+                } else {
+                    e.map(1).unwrap().str("t").unwrap().str("ok").unwrap();
+                }
             }
             _ => {
                 e.map(2)
@@ -386,6 +424,54 @@ fn validate(module: &Module, mb: usize) -> Result<(), String> {
     Ok(())
 }
 
+fn sanitized(value: &str) -> String {
+    value.chars().filter(|c|!c.is_control()&&!matches!(*c,'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'|'\u{feff}')).take(2048).collect()
+}
+
+fn invalid() -> Error {
+    Error::new("invalid plugin CBOR")
+}
+fn pairs(d: &mut Decoder<'_>) -> Wasm<u64> {
+    d.map()
+        .ok()
+        .flatten()
+        .filter(|&n| n <= 128)
+        .ok_or_else(invalid)
+}
+fn skip(d: &mut Decoder<'_>) -> Wasm<()> {
+    d.skip().map_err(|_| invalid())
+}
+
+fn read_items(d: &mut Decoder<'_>, items: &mut Vec<Json>, sections: bool) -> Wasm<()> {
+    let n = d
+        .array()
+        .ok()
+        .flatten()
+        .filter(|&n| n <= 4096)
+        .ok_or_else(invalid)?;
+    for _ in 0..n {
+        let mut item = json!({});
+        for _ in 0..pairs(d)? {
+            match d.str().map_err(|_| invalid())? {
+                "it" if sections => read_items(d, items, false)?,
+                k @ ("t" | "s" | "cp") if !sections => {
+                    let name = match k {
+                        "t" => "title",
+                        "s" => "subtitle",
+                        _ => "completion",
+                    };
+                    item[name] = json!(sanitized(d.str().map_err(|_| invalid())?));
+                }
+                _ => skip(d)?,
+            }
+        }
+        if !sections && items.len() < 128 {
+            items.push(item);
+        }
+    }
+    Ok(())
+}
+
 fn execute(module: &Module, p: &Pack, input: Vec<u8>, query: Option<&str>) -> Wasm<Json> {
     let engine = module.engine();
     let limits = StoreLimitsBuilder::new()
@@ -482,17 +568,23 @@ fn execute(module: &Module, p: &Pack, input: Vec<u8>, query: Option<&str>) -> Wa
         }
         let mut d = Decoder::new(&store.data().output);
         let mut view = None;
-        let pairs = d
-            .map()
-            .ok()
-            .flatten()
-            .filter(|&n| n <= 128)
-            .ok_or_else(|| Error::new("expected CBOR view map"))?;
-        for _ in 0..pairs {
-            if d.str().map_err(|_| Error::new("invalid view key"))? == "t" {
-                view = Some(d.str().map_err(|_| Error::new("invalid view type"))?);
-            } else {
-                d.skip().map_err(|_| Error::new("invalid view field"))?;
+        let mut items = Vec::new();
+        let mut metadata = json!({});
+        for _ in 0..pairs(&mut d)? {
+            match d.str().map_err(|_| invalid())? {
+                "t" => view = Some(d.str().map_err(|_| invalid())?),
+                "it" => read_items(&mut d, &mut items, false)?,
+                "sc" => read_items(&mut d, &mut items, true)?,
+                k @ ("ti" | "er" | "v" | "ph") => {
+                    let name = match k {
+                        "ti" => "title",
+                        "er" => "error",
+                        "v" => "value",
+                        _ => "placeholder",
+                    };
+                    metadata[name] = json!(sanitized(d.str().map_err(|_| invalid())?));
+                }
+                _ => skip(&mut d)?,
             }
         }
         let view = view
@@ -507,7 +599,7 @@ fn execute(module: &Module, p: &Pack, input: Vec<u8>, query: Option<&str>) -> Wa
             return Err(Error::new("trailing view data"));
         }
         Ok(
-            json!({"slug":p.slug,"view":view,"previews":store.data().effects,
+            json!({"slug":p.slug,"view":view,"items":items,"metadata":metadata,"previews":store.data().effects,
             "init_fuel":used,"update_fuel":update_fuel,"view_fuel":VIEW-store.get_fuel()?}),
         )
     })();
@@ -550,7 +642,8 @@ pub fn cli(args: &[String]) -> Result<String, String> {
     if !bytes.starts_with(b"\0asm") {
         return Err("expected a binary WebAssembly module".into());
     }
-    let module = Module::new(&engine(), bytes).map_err(|_| "invalid or unsupported WASM module")?;
+    let module = Module::new(&engine(), bytes)
+        .map_err(|e| format!("invalid or unsupported WASM module: {e}"))?;
     validate(&module, p.mb)?;
     if let Some((name, arg)) = run {
         let input = p.input(name, &arg)?;
@@ -656,5 +749,55 @@ mode="no-view"
         );
         assert!(run(&GUEST.replace("plugin_host_reply", "unknown"), SAMPLE).is_err());
         assert!(run(&GUEST.replace("plugin_view", "other_export"), SAMPLE).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires built, unmodified Switchblade v0.1.3 sample modules"]
+    fn upstream_samples() {
+        let root = std::env::var_os("SILEX_PLUGIN_FIXTURES")
+            .expect("set SILEX_PLUGIN_FIXTURES to the built plugins directory");
+        let invoke = |name: &str, command: &str, extra: &str| {
+            let dir = Path::new(&root).join(name).to_string_lossy().into_owned();
+            let args = ["run".to_owned(), dir, command.into(), extra.into()];
+            let result = cli(&args).unwrap();
+            serde_json::from_str::<Json>(&result).unwrap()
+        };
+        let coin = invoke("coin-flip", "flip", "");
+        assert_eq!(coin["view"], "none");
+        assert_eq!(coin["previews"][0]["kind"], "copy");
+        assert!(matches!(
+            coin["previews"][0]["text"].as_str(),
+            Some("Heads" | "Tails")
+        ));
+        assert_eq!(coin["previews"][1]["kind"], "toast");
+        let list = invoke("uuid", "generate", "");
+        assert_eq!(list["view"], "list");
+        let rows = list["items"].as_array().unwrap();
+        assert_eq!(rows.len(), 8);
+        for item in rows {
+            let bytes = item["title"].as_str().unwrap().as_bytes();
+            assert_eq!(bytes.len(), 36);
+            assert_eq!(bytes[14], b'4');
+            assert!(matches!(bytes[19], b'8' | b'9' | b'a' | b'b'));
+        }
+        let inline = invoke("uuid", "inline", "uuid");
+        assert_eq!(inline["view"], "inline");
+        assert_eq!(inline["items"].as_array().unwrap().len(), 1);
+        let paste = invoke("uuid", "paste", "");
+        assert_eq!(paste["previews"][0]["kind"], "paste");
+        assert_eq!(paste["view"], "none");
+        for (name, command, kind) in [
+            ("hackernews", "top", "list"),
+            ("hackernews", "top-story", "widget"),
+            ("github", "prs", "list"),
+        ] {
+            let offline = invoke(name, command, "");
+            assert_eq!(offline["view"], kind);
+            assert!(
+                offline["metadata"]["error"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty())
+            );
+        }
     }
 }

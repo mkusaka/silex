@@ -93,7 +93,7 @@ fn query_arguments_are_encoded() {
     let r: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(
         r["data"][0]["url"],
-        "https://github.com/search?q=rust+%26+%E6%97%A5%E6%9C%AC"
+        "https://github.com/search?q=rust%20%26%20%E6%97%A5%E6%9C%AC"
     );
 }
 #[cfg(unix)]
@@ -124,4 +124,35 @@ fn daemon_lifecycle() {
     h.run(&["ctl", "--socket", p, "quit"], "");
     assert!(child.wait().unwrap().success());
     assert!(!sock.exists());
+}
+#[test]
+fn saved_productivity_entries_survive_relaunch() {
+    let h = Home::new("productivity");
+    h.run(
+        &[
+            "snippets",
+            "set",
+            ";salute",
+            "Friendly salutation",
+            "Hello there",
+        ],
+        "",
+    );
+    h.run(
+        &[
+            "quicklinks",
+            "set",
+            "xdocs",
+            "Project documentation",
+            "https://example.org/?q={query}",
+        ],
+        "",
+    );
+    for (query, copy) in [
+        (";salute", "Hello there"),
+        ("xdocs a&b", "https://example.org/?q=a%26b"),
+    ] {
+        let r: Value = serde_json::from_str(&h.run(&["ctl", "search", query], "")).unwrap();
+        assert_eq!(r["data"][0]["copy_text"], copy);
+    }
 }

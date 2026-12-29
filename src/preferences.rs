@@ -1,0 +1,449 @@
+//! Desktop settings. Demo edits affect only the in-memory profile.
+use eframe::egui::{self, Color32, RichText};
+use silex::{Launcher, search::Profile, settings};
+
+#[derive(Default, PartialEq, Eq, Copy, Clone)]
+enum Page {
+    #[default]
+    Apps,
+    Commands,
+    Shortcut,
+    Ranking,
+}
+
+#[derive(Default)]
+pub struct Preferences {
+    page: Page,
+    filter: String,
+    selected: String,
+    alias: String,
+    shortcut: Option<String>,
+    confirm: bool,
+    message: String,
+    failed: bool,
+}
+
+fn persist(app: &Launcher, words: &[&str]) -> Result<(), String> {
+    if app.demo {
+        return Ok(());
+    }
+    let args: Vec<_> = words.iter().map(|s| s.to_string()).collect();
+    settings::cli(&args, &app.home).map(|_| ())
+}
+
+impl Preferences {
+    fn report(&mut self, result: Result<(), String>, success: &str) {
+        self.failed = result.is_err();
+        self.message = result.err().unwrap_or_else(|| success.into());
+    }
+
+    fn update(
+        &mut self,
+        app: &mut Launcher,
+        args: &[&str],
+        change: impl FnOnce(&mut Profile) -> Result<(), String>,
+    ) {
+        let mut next = app.profile.clone();
+        let result = change(&mut next).and_then(|_| persist(app, args));
+        if result.is_ok() {
+            app.profile = next;
+        }
+        self.report(result, if app.demo { "Preview updated" } else { "Saved" });
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
+        ui.horizontal_wrapped(|ui| {
+            ui.heading("Settings");
+            if app.demo {
+                ui.weak("Demo · changes stay in memory");
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            for (page, label) in [
+                (Page::Apps, "Applications"),
+                (Page::Commands, "Commands"),
+                (Page::Shortcut, "Shortcut"),
+                (Page::Ranking, "Ranking"),
+            ] {
+                if ui.selectable_value(&mut self.page, page, label).changed() {
+                    self.confirm = false;
+                    self.message.clear();
+                    self.filter.clear();
+                    self.selected.clear();
+                }
+            }
+        });
+        ui.separator();
+        if !self.message.is_empty() {
+            let color = if self.failed {
+                ui.visuals().error_fg_color
+            } else {
+                Color32::from_rgb(155, 220, 204)
+            };
+            ui.colored_label(color, &self.message);
+        }
+        match self.page {
+            Page::Apps | Page::Commands => self.items(ui, app),
+            Page::Shortcut => self.shortcut(ui, app),
+            Page::Ranking => {
+                ui.heading("Learned ranking");
+                ui.label("Clear launch frequency and query preferences for every result. Pins, hidden items and aliases will remain.");
+                if self.confirm {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Confirm reset").clicked() {
+                            self.update(app, &["reset", "usage"], |p| {
+                                p.reset_usage();
+                                Ok(())
+                            });
+                            self.confirm = false;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.confirm = false;
+                        }
+                    });
+                } else if ui.button("Reset all usage…").clicked() {
+                    self.confirm = true
+                }
+            }
+        }
+    }
+
+    fn items(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
+        let kind = if self.page == Page::Apps {
+            "app"
+        } else {
+            "command"
+        };
+        let filter = ui.add(
+            egui::TextEdit::singleline(&mut self.filter)
+                .id_salt("preferences_filter")
+                .desired_width(f32::INFINITY)
+                .hint_text("Filter by name or alias"),
+        );
+        if filter.changed() {
+            self.message.clear();
+            self.confirm = false;
+        }
+        let needle = self.filter.trim().to_lowercase();
+        let rows = app.preference_rows();
+        let ids: Vec<usize> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| {
+                (row.kind == kind
+                    && (needle.is_empty()
+                        || row.title.to_lowercase().contains(&needle)
+                        || app
+                            .profile
+                            .aliases()
+                            .get(&row.key)
+                            .is_some_and(|a| a.contains(&needle))))
+                .then_some(i)
+            })
+            .collect();
+        if ids.is_empty() {
+            ui.weak("No matching items");
+            return;
+        }
+        let active = ids
+            .iter()
+            .position(|&i| rows[i].key == self.selected)
+            .unwrap_or(0);
+        let mut current = active;
+        if filter.has_focus() {
+            if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+                current = (current + 1).min(ids.len() - 1)
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+                current = current.saturating_sub(1)
+            }
+        }
+        let height = ui.available_height();
+        ui.columns(2, |cols| {
+            let mut choice = current;
+            egui::ScrollArea::vertical()
+                .id_salt(("preference_rows", kind, &needle))
+                .max_height(height)
+                .show_rows(&mut cols[0], 26., ids.len(), |ui, range| {
+                    for pos in range {
+                        let row = &app.preference_rows()[ids[pos]];
+                        let suffix = if app.profile.hidden().contains(&row.key) {
+                            " · Hidden"
+                        } else if app.profile.pins().contains(&row.key) {
+                            " · Pinned"
+                        } else {
+                            ""
+                        };
+                        let res = ui
+                            .add_sized(
+                                [ui.available_width(), 26.],
+                                egui::Button::selectable(
+                                    current == pos,
+                                    format!("{}{suffix}", row.title),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(&row.detail);
+                        if res.clicked() {
+                            choice = pos
+                        }
+                        if active != current && current == pos {
+                            res.scroll_to_me(None)
+                        }
+                    }
+                });
+            let row = &app.preference_rows()[ids[choice]];
+            let key = row.key.clone();
+            let title = row.title.clone();
+            if self.selected != key {
+                self.selected = key.clone();
+                self.alias = app.profile.aliases().get(&key).cloned().unwrap_or_default();
+                self.confirm = false;
+                self.message.clear();
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("preference_editor")
+                .max_height(height)
+                .show(&mut cols[1], |ui| {
+                    ui.label(RichText::new(title).size(18.).strong());
+                    ui.add(egui::Label::new(RichText::new(&key).weak().small()).truncate())
+                        .on_hover_text(&key);
+                    ui.separator();
+                    ui.label("Search alias");
+                    let input = ui.add(
+                        egui::TextEdit::singleline(&mut self.alias)
+                            .id_salt(("alias", &key))
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Short name"),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        let save = ui.button("Save alias").clicked()
+                            || (input.lost_focus()
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                        let clear = ui.button("Clear").clicked();
+                        if save || clear {
+                            let value = if clear {
+                                String::new()
+                            } else {
+                                self.alias.trim().to_lowercase()
+                            };
+                            let mut args = vec!["unalias", key.as_str()];
+                            if !value.is_empty() {
+                                args = vec!["alias", &key, &value]
+                            }
+                            self.update(app, &args, |p| {
+                                p.set_alias(&key, &value).map_err(String::from)
+                            });
+                            if !self.failed {
+                                self.alias = value
+                            }
+                        }
+                    });
+                    ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        let pinned = app.profile.pins().contains(&key);
+                        if ui
+                            .button(if pinned { "Unpin" } else { "Pin first" })
+                            .clicked()
+                        {
+                            self.update(app, &[if pinned { "unpin" } else { "pin" }, &key], |p| {
+                                if pinned {
+                                    p.unpin(&key)
+                                } else {
+                                    p.pin(&key, 0)
+                                }
+                                Ok(())
+                            })
+                        }
+                        let hidden = app.profile.hidden().contains(&key);
+                        if ui.button(if hidden { "Unhide" } else { "Hide" }).clicked() {
+                            self.update(
+                                app,
+                                &[if hidden { "unhide" } else { "hide" }, &key],
+                                |p| {
+                                    p.hide(&key, !hidden);
+                                    Ok(())
+                                },
+                            );
+                        }
+                    });
+                    if self.confirm {
+                        ui.label("Clear learning for this item?");
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Confirm").clicked() {
+                                self.update(app, &["reset", "usage", &key], |p| {
+                                    p.reset_item(&key);
+                                    Ok(())
+                                });
+                                self.confirm = false;
+                            }
+                            if ui.button("Cancel").clicked() {
+                                self.confirm = false;
+                            }
+                        });
+                    } else if ui.button("Reset item usage…").clicked() {
+                        self.confirm = true;
+                    }
+                });
+        });
+    }
+
+    fn shortcut(&mut self, ui: &mut egui::Ui, app: &Launcher) {
+        ui.heading("Global shortcut");
+        ui.label("Combine Ctrl, Alt, Shift or Super with one key. Restart Silex to register the shortcut.");
+        if app.demo {
+            ui.weak("Shortcut changes are disabled in demo mode.");
+            return;
+        }
+        if self.shortcut.is_none() {
+            match settings::cli(&["hotkey".into()], &app.home).and_then(|data| {
+                serde_json::from_str::<serde_json::Value>(&data).map_err(|e| e.to_string())
+            }) {
+                Ok(data) => {
+                    self.shortcut = Some(data["hotkey"].as_str().unwrap_or_default().to_string())
+                }
+                Err(e) => {
+                    self.report(Err(e), "");
+                    return;
+                }
+            }
+        }
+        let Some(spec) = &mut self.shortcut else {
+            return;
+        };
+        ui.text_edit_singleline(spec);
+        let mut save = ui.button("Save shortcut").clicked();
+        if ui.button("Restore default").clicked() {
+            *spec = "default".into();
+            save = true;
+        }
+        if save {
+            let result = persist(app, &["hotkey", spec]);
+            if result.is_ok() {
+                self.shortcut = None;
+            }
+            self.report(result, "Saved · restart to apply");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Context, Event, FullOutput, PointerButton, RawInput, Rect, Shape, Vec2};
+    use std::{fs, path::PathBuf};
+
+    struct Fixture {
+        app: Launcher,
+        panel: Preferences,
+        ctx: Context,
+        path: PathBuf,
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+    impl Fixture {
+        fn new(demo: bool) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("silex-prefs-{demo}-{}", std::process::id()));
+            fs::create_dir(&path).unwrap();
+            let mut app = Launcher::new(path.clone(), true);
+            app.demo = demo;
+            Self {
+                app,
+                panel: Preferences::default(),
+                ctx: Context::default(),
+                path,
+            }
+        }
+        fn frame(&mut self, events: Vec<Event>) -> FullOutput {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    Default::default(),
+                    Vec2::new(750., 460.),
+                )),
+                events,
+                ..Default::default()
+            };
+            self.ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| self.panel.show(ui, &mut self.app));
+            })
+        }
+        fn click(&mut self, label: &str) {
+            self.frame(vec![]);
+            let output = self.frame(vec![]);
+            let pos = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    Shape::Text(t) if t.galley.text() == label => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing {label}"));
+            for pressed in [true, false] {
+                self.frame(vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ]);
+            }
+        }
+        fn type_text(&mut self, text: &str) {
+            self.frame(vec![Event::Text(text.into())]);
+        }
+    }
+
+    #[test]
+    fn demo_preview_uses_only_synthetic_state() {
+        let mut f = Fixture::new(true);
+        f.click("Filter by name or alias");
+        f.type_text("safari");
+        assert_eq!(f.panel.filter, "safari");
+        let id = f.panel.selected.clone();
+        f.click("Short name");
+        f.type_text("sf");
+        f.click("Save alias");
+        assert_eq!(f.app.profile.aliases()[&id], "sf");
+        f.click("Pin first");
+        assert_eq!(f.app.profile.pins(), [&id]);
+        f.click("Hide");
+        assert!(f.app.profile.hidden().contains(&id));
+        f.click("Unhide");
+        assert!(!f.app.profile.hidden().contains(&id));
+        f.app.profile.record(&id, "test", 100);
+        f.click("Ranking");
+        f.click("Reset all usage…");
+        assert_eq!(f.app.profile.global_score(&id, 100), 1.);
+        f.click("Confirm reset");
+        assert_eq!(f.app.profile.global_score(&id, 100), 0.);
+        f.click("Shortcut");
+        assert_eq!(f.path.read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn settings_clicks_persist_in_an_isolated_profile() {
+        let mut f = Fixture::new(false);
+        f.click("Commands");
+        f.click("Pin first");
+        let id = f.panel.selected.clone();
+        assert!(id.starts_with("command:"));
+        let saved = settings::cli(&[], &f.path).unwrap();
+        assert!(saved.contains(&id));
+        f.click("Shortcut");
+        f.click("Restore default");
+        assert_eq!(
+            fs::read_to_string(f.path.join("config/hotkey.txt"))
+                .unwrap()
+                .trim(),
+            "Ctrl+Alt+Space"
+        );
+    }
+}

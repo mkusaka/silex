@@ -65,6 +65,15 @@ fn add(map: &mut BTreeMap<String, f64>, key: String, ts: f64) {
 }
 
 impl Profile {
+    pub fn pins(&self) -> &[String] {
+        &self.pins
+    }
+    pub fn aliases(&self) -> &BTreeMap<String, String> {
+        &self.aliases
+    }
+    pub fn hidden(&self) -> &BTreeSet<String> {
+        &self.hidden
+    }
     pub fn record(&mut self, raw: &str, query: &str, now: i64) {
         let id = key(raw);
         let global = self.global_score(&id, now);
@@ -93,6 +102,9 @@ impl Profile {
     }
 
     pub fn boosts(&self, id: &str, q: &str, now: i64) -> (i64, i64, bool) {
+        if self.scores.is_empty() && self.affinities.is_empty() {
+            return (0, 0, false);
+        }
         let global = self.global_score(id, now);
         let frequency = (180. * (1. + global).log2()).round().min(720.) as i64;
         let best = self

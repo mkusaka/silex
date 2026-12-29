@@ -19,6 +19,15 @@ pub(super) fn mask(s: &str) -> u64 {
     })
 }
 
+/// A negative result rules out every contiguous occurrence. Positive
+/// results still go through exact matching, including path-only matches.
+fn pairs(text: &str) -> u64 {
+    text.as_bytes().windows(2).fold(0, |bits, w| {
+        let hash = (usize::from(w[0]) * 31 + usize::from(w[1])) & 63;
+        bits | (1u64 << hash)
+    })
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct Entry {
     name: Field,
@@ -26,6 +35,7 @@ pub(super) struct Entry {
     path: String,
     depth: u32,
     path_mask: u64,
+    pairs: u64,
 }
 
 #[derive(Default, Debug)]
@@ -225,6 +235,7 @@ pub(super) fn file_hits<'a>(
         !single || terms[0].0.len() >= if files_scope { 3 } else { 4 } || q.contains(['/', '\\']);
     let floor = terms.iter().map(|(t, _)| 210 * t.len() as i64).sum::<i64>();
     let all = terms.iter().fold(0, |bits, (_, m)| bits | m);
+    let required_pairs = terms.iter().fold(0, |bits, (t, _)| bits | pairs(t));
     let mut hits = BinaryHeap::new();
     let mut candidates = BinaryHeap::new();
     let threshold = if files_scope {
@@ -237,7 +248,9 @@ pub(super) fn file_hits<'a>(
         if e.path_mask & all != all || p.hidden.contains(&e.id) {
             continue;
         }
-        if let Some(score) = e.score(&terms, false, allow_path, floor) {
+        if e.pairs & required_pairs == required_pairs
+            && let Some(score) = e.score(&terms, false, allow_path, floor)
+        {
             bounded(&mut hits, (Reverse(score), i), limit);
         }
         if hits.len() < threshold
@@ -274,6 +287,7 @@ impl Entry {
             depth,
             id,
             path_mask: mask(&lower),
+            pairs: pairs(&lower) | pairs(&name.lower),
             name,
             path: lower,
         })
@@ -294,7 +308,8 @@ impl Entry {
             } else if fuzzy {
                 self.name.full(t, true, false)
             } else {
-                self.name.contiguous(t)
+                self.name
+                    .contiguous_above(t, if terms.len() == 1 { floor } else { 0 })
             };
             if let Some(receipt) = hit.filter(|h| terms.len() > 1 || h.score >= floor) {
                 total += receipt.score;

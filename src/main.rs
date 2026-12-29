@@ -2,6 +2,12 @@ use silex::{Launcher, control};
 use std::{env, path::PathBuf};
 #[cfg(feature = "desktop")]
 mod desktop;
+#[cfg(feature = "hotkeys")]
+mod hotkeys;
+#[cfg(feature = "desktop")]
+mod inspector;
+#[cfg(feature = "desktop")]
+mod preferences;
 fn run() -> Result<(), String> {
     let mut args: Vec<String> = env::args().skip(1).collect();
     let mut socket = None;
@@ -78,12 +84,31 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     if let Some((verb, tail)) = args.split_first()
-        && matches!(verb.as_str(), "clipboard" | "ext" | "timers")
+        && matches!(
+            verb.as_str(),
+            "settings"
+                | "monitor"
+                | "storage"
+                | "import"
+                | "clipboard"
+                | "ext"
+                | "timers"
+                | "snippets"
+                | "quicklinks"
+        )
     {
         if demo {
             return Err("profile writes disabled in demo".into());
         }
-        let result = if verb == "timers" {
+        let result = if verb == "settings" {
+            silex::settings::cli(tail, &home)
+        } else if matches!(verb.as_str(), "monitor" | "storage") {
+            silex::system::cli(&args)
+        } else if verb == "import" {
+            silex::migration::cli(tail, &home.join("config"))
+        } else if matches!(verb.as_str(), "quicklinks" | "snippets") {
+            silex::productivity::cli(&args, &home.join("config"))
+        } else if verb == "timers" {
             silex::timers::cli(tail, &home.join("share"))
         } else if verb == "clipboard" {
             silex::clipboard::cli(tail, &home.join("share"))

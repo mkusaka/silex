@@ -4,9 +4,13 @@ pub mod clipboard;
 pub mod control;
 pub mod extensions;
 pub mod links;
+pub mod migration;
 pub mod platform;
 pub mod plugin;
+pub mod productivity;
 pub mod search;
+pub mod settings;
+pub mod system;
 pub mod timers;
 use search::{Index, Item, Profile};
 use serde_json::{Value, json};
@@ -94,6 +98,9 @@ fn save(path: &Path, data: &str) -> std::io::Result<()> {
     result
 }
 impl Launcher {
+    pub fn preference_rows(&self) -> &[Row] {
+        &self.rows
+    }
     pub fn new(home: PathBuf, demo: bool) -> Self {
         let config = home.join("config");
         let profile = if demo {
@@ -152,6 +159,9 @@ impl Launcher {
             ("Search Files", "file"),
             ("Applications", "app"),
             ("Calculator", "calculator"),
+            ("System Monitor", "monitor"),
+            ("Preferences", "settings"),
+            ("Storage", "storage"),
         ] {
             s.add("command", title, mode, Action::Mode(mode.into()), "");
         }
@@ -166,40 +176,21 @@ impl Launcher {
         ] {
             s.add("emoji", name, symbol, Action::Copy(symbol.into()), "");
         }
-        let mut links: std::collections::BTreeMap<String, (String, String)> =
-            std::collections::BTreeMap::from([(
-                "gh".to_string(),
-                (
-                    "GitHub".into(),
-                    "https://github.com/search?q={query}".into(),
-                ),
-            )]);
+        let mut links = std::collections::BTreeMap::new();
         if !demo {
             for (kw, title, url) in extensions::links(&config) {
                 links.insert(kw, (title, url));
             }
-            for line in text(&config.join("quicklinks.tsv"))
-                .lines()
-                .filter(|s| !s.trim_start().starts_with('#'))
-            {
-                let f: Vec<_> = line.split('\t').map(str::trim).collect();
-                if let Some(kw) = f[0].strip_prefix('-') {
-                    links.remove(kw);
-                } else if f.len() >= 3 && !f[0].is_empty() {
-                    links.insert(f[0].into(), (f[1].into(), f[2].into()));
-                }
+            for (kw, title, body) in productivity::snippets(&config) {
+                s.add("snippet", &title, &kw, Action::Copy(body), &kw);
             }
-            for line in text(&config.join("snippets.tsv")).lines() {
-                if let [kw, name, _, body, ..] = line.split('\t').collect::<Vec<_>>().as_slice() {
-                    s.add(
-                        "snippet",
-                        name,
-                        kw,
-                        Action::Copy(body.replace("\\n", "\n")),
-                        kw,
-                    );
-                }
-            }
+        }
+        for (kw, title, url) in if demo {
+            productivity::builtins()
+        } else {
+            productivity::quicklinks(&config)
+        } {
+            links.insert(kw, (title, url));
         }
         for (kw, (title, template)) in links {
             if url::Url::parse(&template).is_ok_and(|u| matches!(u.scheme(), "http" | "https")) {
@@ -233,6 +224,9 @@ impl Launcher {
                 | "emoji"
                 | "file"
                 | "app"
+                | "monitor"
+                | "settings"
+                | "storage"
                 | "calculator"
         ) {
             return Err("unsupported mode".into());
@@ -322,9 +316,10 @@ impl Launcher {
             if row.kind == "quicklink"
                 && let Action::Open(url) = &mut row.action
             {
-                let encoded: String =
-                    url::form_urlencoded::byte_serialize(arg.as_bytes()).collect();
-                *url = url.replace("{query}", &encoded);
+                let Some(expanded) = productivity::resolve(url, arg) else {
+                    continue;
+                };
+                *url = expanded;
             }
             hits.push(row);
         }

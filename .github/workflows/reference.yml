@@ -5,15 +5,14 @@ on:
     paths:
       - 'src/plugin.rs'
       - '.github/workflows/reference.yml'
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   guest:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        guest: [coin-flip, uuid, github, hackernews]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +28,10 @@ jobs:
       - working-directory: upstream
         run: |
           bash scripts/install-toolchain.sh linux-x86_64
-          bash scripts/build-plugin.sh plugins/${{ matrix.guest }}
-      - run: target/debug/silex plugin validate upstream/plugins/${{ matrix.guest }}
-      - if: matrix.guest == 'coin-flip'
-        run: target/debug/silex plugin run upstream/plugins/coin-flip flip
+          for name in coin-flip uuid github hackernews; do
+            bash scripts/build-plugin.sh "plugins/$name"
+          done
+      - name: Run all four unmodified guests in Silex
+        run: |
+          export SILEX_PLUGIN_FIXTURES="$PWD/upstream/plugins"
+          cargo test --locked --no-default-features --lib plugin::tests::upstream_samples -- --ignored

@@ -36,11 +36,15 @@ impl Item {
     fn app(&self) -> bool {
         self.id.starts_with("app:")
     }
-    fn score(&self, terms: &[&str]) -> Option<i64> {
+    fn score(&self, terms: &[&str], alias: bool) -> Option<i64> {
         let mut total = 0;
         let mut loose = false;
         for term in terms {
-            let mut best = self.title.full(term, false, self.app());
+            let mut best = if !alias && term.len() == 1 && terms.len() == 1 {
+                self.title.contiguous_above(term, 210)
+            } else {
+                self.title.full(term, false, self.app())
+            };
             if best.is_none() && self.app() && terms.len() == 1 && term.len() >= 5 {
                 best = self.title.swap(term);
             }
@@ -139,7 +143,7 @@ impl Index {
             {
                 continue;
             }
-            let raw = item.score(&terms).unwrap_or(0);
+            let raw = item.score(&terms, alias.is_some()).unwrap_or(0);
             if alias.is_none() && raw.abs() < floor {
                 continue;
             }

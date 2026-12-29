@@ -1,0 +1,268 @@
+//! Local CLI operations for the launcher profile.
+use crate::{private_dir, save, search::Profile};
+use serde_json::json;
+use std::{fs, io, path::Path};
+
+const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+Space";
+
+fn read(path: &Path) -> Result<String, String> {
+    match fs::read_to_string(path) {
+        Ok(s) => Ok(s),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn edit(
+    path: &Path,
+    change: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<String, String> {
+    let dir = path.parent().ok_or("Missing profile directory")?;
+    private_dir(dir).map_err(|e| e.to_string())?;
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("settings.lock"))
+        .map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
+    let old = read(path)?;
+    let updated = change(&old)?;
+    let changed = updated != old;
+    if changed {
+        save(path, &updated).map_err(|e| e.to_string())?
+    }
+    Ok(json!({"ok":true,"changed":changed}).to_string())
+}
+
+fn validate_key(id: &str) -> Result<&str, String> {
+    if id.chars().any(char::is_control)
+        || !id
+            .split_once(':')
+            .is_some_and(|(prefix, value)| !prefix.trim().is_empty() && !value.trim().is_empty())
+    {
+        return Err("Expected a nonempty item key such as command:clipboard".into());
+    }
+    Ok(id)
+}
+
+/// Use the same portable subset whether the desktop feature is enabled or not.
+fn shortcut(spec: &str) -> Result<String, String> {
+    if spec == "default" {
+        return Ok(DEFAULT_SHORTCUT.into());
+    }
+    if spec.len() > 80 || spec.chars().any(char::is_control) {
+        return Err("Invalid hotkey".into());
+    }
+    let mut parts: Vec<_> = spec.split('+').map(str::trim).collect();
+    let key = parts.pop().ok_or("Missing key")?.to_ascii_uppercase();
+    let mut mods = Vec::new();
+    for part in parts {
+        let m = match part.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => "Ctrl",
+            "alt" | "option" => "Alt",
+            "cmd" | "command" | "super" => "Super",
+            "shift" => "Shift",
+            _ => return Err("Expected Ctrl, Alt, Shift or Super before the key".into()),
+        };
+        if mods.contains(&m) {
+            return Err("Duplicate hotkey modifier".into());
+        }
+        mods.push(m);
+    }
+    if mods.is_empty() {
+        return Err("A global shortcut requires a modifier".into());
+    }
+    let main = match key.as_str() {
+        "SPACE" => "Space",
+        "TAB" => "Tab",
+        "ENTER" => "Enter",
+        "ESC" | "ESCAPE" => "Escape",
+        k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => k,
+        k if k.strip_prefix('F').is_some_and(|n| {
+            !n.starts_with('0')
+                && n.bytes().all(|b| b.is_ascii_digit())
+                && n.parse::<u8>().is_ok_and(|n| (1..=24).contains(&n))
+        }) =>
+        {
+            k
+        }
+        _ => return Err("Expected a letter, digit, Space, Tab, Enter, Escape or F1–F24".into()),
+    };
+    mods.push(main);
+    let result = mods.join("+");
+    #[cfg(feature = "hotkeys")]
+    result
+        .parse::<global_hotkey::hotkey::HotKey>()
+        .map_err(|e| e.to_string())?;
+    Ok(result)
+}
+
+pub fn cli(args: &[String], home: &Path) -> Result<String, String> {
+    let config = home.join("config");
+    let overrides = config.join("overrides.tsv");
+    let hotkey = config.join("hotkey.txt");
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    match args.as_slice(){
+        []|["show"]|["list"]|["hotkey"]=>{
+            let spec=read(&hotkey)?;
+            let value=if spec.is_empty(){DEFAULT_SHORTCUT}else{spec.trim()};
+            if args==["hotkey"]{return Ok(json!({"hotkey":value}).to_string())}
+            let p=Profile::from_tsv("",&read(&overrides)?);
+            Ok(json!({"hotkey":value,"pins":p.pins(),"aliases":p.aliases(),"hidden":p.hidden()}).to_string())
+        }
+        ["hotkey",spec]=>{
+            let value=shortcut(spec)?;
+            edit(&hotkey,|_|Ok(format!("{value}\n")))
+        }
+        ["reset","usage",tail @ ..]=>edit(&home.join("share/usage.tsv"),|raw|{
+            let mut p=Profile::from_tsv(raw,"");
+            match tail{
+                []=>p.reset_usage(),
+                [key]=>p.reset_item(validate_key(key)?),
+                [key,q] if !q.trim().is_empty()=>p.reset_query(validate_key(key)?,q),
+                _=>return Err("Expected reset usage [KEY [QUERY]]".into()),
+            }
+            Ok(p.usage_tsv())
+        }),
+        [verb @ ("alias"|"unalias"|"pin"|"unpin"|"hide"|"unhide"),key,tail @ ..]=>{
+            let key=validate_key(key)?;
+            edit(&overrides,|raw|{
+                let mut p=Profile::from_tsv("",raw);
+                match (*verb,tail){
+                    ("alias",[alias]) if !alias.trim().is_empty() && !alias.chars().any(char::is_control)=>p.set_alias(key,alias)?,
+                    ("unalias",[])=>p.set_alias(key,"")?,
+                    ("pin",[])=>p.pin(key,0),
+                    ("pin",[position])=>p.pin(key,position.parse().map_err(|_|"Expected a zero-based pin position")?),
+                    ("unpin",[])=>p.unpin(key),
+                    ("hide",[])=>p.hide(key,true),
+                    ("unhide",[])=>p.hide(key,false),
+                    _=>return Err("Expected alias KEY VALUE, pin KEY [POSITION], or unalias/unpin/hide/unhide KEY".into()),
+                }
+                Ok(p.overrides_tsv())
+            })
+        }
+        _=>Err("Expected settings show, alias, unalias, pin, unpin, hide, unhide, reset usage or hotkey".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+    use std::path::PathBuf;
+    struct Temp(PathBuf);
+    impl Temp {
+        fn new(name: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("silex-settings-{name}-{}", std::process::id()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+        fn run(&self, args: &[&str]) -> Result<Value, String> {
+            let raw = cli(
+                &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                &self.0,
+            )?;
+            Ok(serde_json::from_str(&raw).unwrap())
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn read_only_defaults_create_nothing() {
+        let home = Temp::new("view");
+        assert_eq!(
+            home.run(&[]).unwrap(),
+            json!({"pins":[],"aliases":{},"hidden":[],"hotkey":"Ctrl+Alt+Space"})
+        );
+        assert_eq!(home.0.read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn edits_round_trip_and_reject_conflicts() {
+        let home = Temp::new("override");
+        let config = home.0.join("config");
+        private_dir(&config).unwrap();
+        let path = config.join("overrides.tsv");
+        fs::write(&path, "C\t2\nK\tcmd-space\n").unwrap();
+        let a = "command:clipboard";
+        let b = "command:emoji";
+        home.run(&["alias", a, " CB "]).unwrap();
+        home.run(&["pin", b]).unwrap();
+        home.run(&["pin", a, "1"]).unwrap();
+        home.run(&["hide", b]).unwrap();
+        let state = home.run(&["show"]).unwrap();
+        assert_eq!(state["aliases"][a], "cb");
+        assert_eq!(state["pins"], json!([b, a]));
+        assert_eq!(state["hidden"], json!([b]));
+        let before = read(&path).unwrap();
+        assert!(before.contains("C\t2\nK\tcmd-space\n"));
+        assert!(home.run(&["alias", b, "CB"]).is_err());
+        assert!(home.run(&["pin", b, "-1"]).is_err());
+        assert!(home.run(&["hide", "unqualified"]).is_err());
+        assert_eq!(read(&path).unwrap(), before);
+        home.run(&["unhide", b]).unwrap();
+        home.run(&["unalias", a]).unwrap();
+        home.run(&["unpin", b]).unwrap();
+        assert_eq!(
+            home.run(&[]).unwrap(),
+            json!({"aliases":{},"hidden":[],"pins":[a],"hotkey":"Ctrl+Alt+Space"})
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
+        }
+    }
+
+    #[test]
+    fn shortcut_validation_and_default_restore() {
+        let home = Temp::new("shortcut");
+        home.run(&["hotkey", "ctrl+shift+k"]).unwrap();
+        for bad in [
+            "",
+            "K",
+            "Ctrl++Space",
+            "Alt+Option+K",
+            "Super+F25",
+            "Ctrl+Z+J",
+            "Super+X\n",
+        ] {
+            assert!(home.run(&["hotkey", bad]).is_err(), "{bad}")
+        }
+        assert_eq!(home.run(&["hotkey"]).unwrap()["hotkey"], "Ctrl+Shift+K");
+        home.run(&["hotkey", "default"]).unwrap();
+        assert_eq!(home.run(&["hotkey"]).unwrap()["hotkey"], DEFAULT_SHORTCUT);
+    }
+
+    #[test]
+    fn selective_resets_preserve_other_history() {
+        let home = Temp::new("reset");
+        let share = home.0.join("share");
+        private_dir(&share).unwrap();
+        let path = share.join("usage.tsv");
+        let mut p = Profile::default();
+        let a = "command:clipboard";
+        let b = "command:emoji";
+        p.record(a, "cb", 10);
+        p.record(b, "em", 10);
+        fs::write(&path, p.usage_tsv()).unwrap();
+        home.run(&["reset", "usage", a, "CB"]).unwrap();
+        let p = Profile::from_tsv(&read(&path).unwrap(), "");
+        assert_eq!(p.boosts(a, "cb", 10), (180, 0, false));
+        assert_eq!(p.boosts(b, "em", 10), (180, 550, false));
+        home.run(&["reset", "usage", a]).unwrap();
+        assert_eq!(
+            Profile::from_tsv(&read(&path).unwrap(), "").global_score(a, 10),
+            0.
+        );
+        home.run(&["reset", "usage"]).unwrap();
+        assert_eq!(read(&path).unwrap(), Profile::default().usage_tsv());
+    }
+}

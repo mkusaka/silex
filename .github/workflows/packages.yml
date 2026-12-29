@@ -6,6 +6,7 @@ on:
       - '.github/workflows/packages.yml'
       - 'tools/package.py'
       - 'tools/native_archive.py'
+      - 'Cargo.lock'
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

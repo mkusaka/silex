@@ -4,7 +4,6 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
 };
 
 type Result<T> = std::result::Result<T, String>;
@@ -145,35 +144,12 @@ fn verify(path: &Path, pin: &str) -> Result<()> {
     {
         return Err("Empty artifact".into());
     }
-    let mut command = match env::consts::OS {
-        "linux" => Command::new("/usr/bin/sha256sum"),
-        "macos" => {
-            let mut cmd = Command::new("/usr/bin/shasum");
-            cmd.args(["-a", "256"]);
-            cmd
-        }
-        "windows" => {
-            let system = env::var_os("SystemRoot").ok_or("Missing system directory")?;
-            let mut cmd = Command::new(
-                Path::new(&system).join("System32/WindowsPowerShell/v1.0/powershell.exe"),
-            );
-            cmd.args(["-NoProfile","-NonInteractive","-Command",
-                "$ErrorActionPreference='Stop'; (Get-FileHash -Algorithm SHA256 -InputStream ([Console]::OpenStandardInput())).Hash"]);
-            cmd
-        }
-        _ => return Err("No supported SHA-256 utility".into()),
-    };
-    #[cfg(unix)]
-    command.env_clear();
-    let result = command
-        .stdin(file)
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|_| "Cannot run system SHA-256 utility")?;
-    let hex = std::str::from_utf8(&result.stdout)
-        .ok()
-        .and_then(|s| s.split_whitespace().next());
-    if !result.status.success() || !hex.is_some_and(|s| s.eq_ignore_ascii_case(pin)) {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    let length =
+        io::copy(&mut file.take(LIMIT + 1), &mut hasher).map_err(|_| "Cannot read candidate")?;
+    let actual = format!("{:x}", hasher.finalize());
+    if length == 0 || length > LIMIT || !actual.eq_ignore_ascii_case(pin) {
         return Err("Artifact verification failed".into());
     }
     Ok(())

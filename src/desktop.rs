@@ -1,0 +1,236 @@
+use eframe::egui::{self, Color32, Key, RichText, ViewportCommand};
+use silex::{Action, Launcher, Row};
+
+pub fn show(app: Launcher) -> Result<(), String> {
+    let opts = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([750., 460.])
+            .with_min_inner_size([400., 280.])
+            .with_always_on_top()
+            .with_decorations(false),
+        centered: true,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Silex",
+        opts,
+        Box::new(move |cc| {
+            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            Ok(Box::new(Panel::new(app)))
+        }),
+    )
+    .map_err(|e| e.to_string())
+}
+struct Panel {
+    app: Launcher,
+    query: String,
+    rows: Vec<Row>,
+    selected: usize,
+    actions: bool,
+    notice: String,
+}
+impl Panel {
+    fn new(app: Launcher) -> Self {
+        let rows = app.search("", 50);
+        Self {
+            app,
+            query: String::new(),
+            rows,
+            selected: 0,
+            actions: false,
+            notice: String::new(),
+        }
+    }
+    fn refresh(&mut self) {
+        self.selected = 0;
+        self.actions = false;
+        self.rows = self.app.search(&self.query, 50);
+    }
+    fn activate(&mut self, ctx: &egui::Context) {
+        let Some(row) = self.rows.get(self.selected).cloned() else {
+            return;
+        };
+        self.actions = false;
+        match &row.action {
+            Action::Mode(mode) => {
+                if self.app.set_mode(mode).is_ok() {
+                    self.query.clear();
+                    self.refresh();
+                }
+                return;
+            }
+            Action::Open(target) => {
+                if self.app.demo {
+                    self.notice = "Demo · launch disabled".into();
+                    return;
+                }
+                if let Err(e) = silex::platform::open(target) {
+                    self.notice = e;
+                    return;
+                }
+                self.notice = "Opened".into();
+            }
+            Action::Copy(s) => {
+                ctx.copy_text(s.clone());
+                self.notice = "Copied".into();
+            }
+        }
+        if let Err(e) = self.app.remember(&row, &self.query) {
+            self.notice = e;
+        }
+    }
+    fn draw(&mut self, ctx: &egui::Context) {
+        let accent = Color32::from_rgb(155, 220, 204);
+        let (up, down, enter, esc, menu) = ctx.input_mut(|i| {
+            let key = |k| i.key_pressed(k);
+            (
+                key(Key::ArrowUp),
+                key(Key::ArrowDown),
+                key(Key::Enter),
+                key(Key::Escape),
+                i.modifiers.command && key(Key::K),
+            )
+        });
+        if esc {
+            if self.actions {
+                self.actions = false
+            } else if !self.query.is_empty() || self.app.mode != "root" {
+                self.app.mode = "root".into();
+                self.query.clear();
+                self.refresh()
+            } else {
+                ctx.send_viewport_cmd(ViewportCommand::Close)
+            }
+        }
+        if menu {
+            self.actions = !self.actions
+        }
+        if up {
+            self.selected = self.selected.saturating_sub(1)
+        }
+        if down {
+            self.selected = (self.selected + 1).min(self.rows.len().saturating_sub(1))
+        }
+        let mut activate = enter;
+        let mut pin = None;
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(24, 27, 33))
+                    .inner_margin(16),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("◆").size(22.).color(accent));
+                    if self.app.mode != "root" {
+                        ui.label(RichText::new(&self.app.mode).color(accent));
+                    }
+                    let response = ui.add(
+                        egui::TextEdit::singleline(&mut self.query)
+                            .font(egui::FontId::proportional(22.))
+                            .frame(false)
+                            .hint_text("Search or calculate…")
+                            .desired_width(f32::INFINITY),
+                    );
+                    response.request_focus();
+                    if response.changed() {
+                        self.notice.clear();
+                        self.refresh();
+                    }
+                });
+                ui.add_space(8.);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("SILEX").strong().color(accent));
+                    ui.label(&self.notice);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Actions   ⌘ / Ctrl K").clicked() {
+                            self.actions = !self.actions;
+                        }
+                        if ui.button("Open   ↵").clicked() {
+                            activate = true;
+                        }
+                    });
+                });
+                if self.actions
+                    && let Some(row) = self.rows.get(self.selected)
+                {
+                    ui.horizontal(|ui| {
+                        if ui.button("Pin first").clicked() {
+                            pin = Some(true)
+                        }
+                        if ui.button("Unpin").clicked() {
+                            pin = Some(false)
+                        }
+                        if ui.button("Copy title").clicked() {
+                            ctx.copy_text(row.title.clone());
+                            self.actions = false;
+                        }
+                    });
+                }
+                ui.separator();
+                if self.rows.is_empty() {
+                    ui.centered_and_justified(|ui| ui.weak("No results"));
+                    return;
+                }
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for (i, row) in self.rows.iter().enumerate() {
+                            let selected = i == self.selected;
+                            let response = ui.add_sized(
+                                [ui.available_width(), 36.],
+                                egui::Button::selectable(
+                                    selected,
+                                    RichText::new(format!("{}     ·     {}", row.title, row.kind))
+                                        .size(16.),
+                                )
+                                .truncate(),
+                            );
+                            if selected && (up || down) {
+                                response.scroll_to_me(None);
+                            }
+                            if response.clicked() {
+                                self.selected = i;
+                                activate = true
+                            }
+                        }
+                    });
+            });
+        if let Some(flag) = pin
+            && let Some(row) = self.rows.get(self.selected)
+        {
+            self.notice = match self.app.pin(&row.key, flag) {
+                Ok(()) => "Updated".into(),
+                Err(e) => e,
+            };
+            self.refresh();
+        } else if activate {
+            self.activate(ctx);
+        }
+    }
+}
+impl eframe::App for Panel {
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.draw(ctx)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn render_and_type_without_display() {
+        let mut panel = Panel::new(Launcher::new(Default::default(), true));
+        let ctx = egui::Context::default();
+        let frame = ctx.run(Default::default(), |c| panel.draw(c));
+        assert!(!frame.shapes.is_empty());
+        let input = egui::RawInput {
+            events: vec![egui::Event::Text("20% off 150".into())],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |c| panel.draw(c));
+        assert_eq!(panel.rows[0].title, "120");
+        panel.activate(&ctx);
+        assert_eq!(panel.notice, "Copied");
+    }
+}

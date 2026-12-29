@@ -1,0 +1,168 @@
+use crate::Launcher;
+use serde_json::{Value, json};
+use std::io::{BufRead, Read, Write};
+pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
+    let (cmd, rest) = args.split_first().ok_or("expected a command")?;
+    match cmd.as_str() {
+        "status" | "state" => {
+            Ok(json!({"version":env!("CARGO_PKG_VERSION"),"mode":app.mode,"demo":app.demo}))
+        }
+        "inspect" | "tree" => Ok(
+            json!({"mode":app.mode,"rows":app.search("",10).iter().map(crate::Row::wire).collect::<Vec<_>>()}),
+        ),
+        "search" => {
+            let (words, limit) = if let [words @ .., flag, n] = rest
+                && flag == "--limit"
+            {
+                (words, n.parse().map_err(|_| "invalid limit")?)
+            } else {
+                (rest, 10)
+            };
+            Ok(Value::Array(
+                app.search(&words.join(" "), limit)
+                    .iter()
+                    .map(crate::Row::wire)
+                    .collect(),
+            ))
+        }
+        "mode" => {
+            app.set_mode(rest.first().ok_or("expected a view")?)?;
+            Ok(json!({"mode":app.mode}))
+        }
+        "pin" | "unpin" => {
+            let row = app
+                .search(&rest.join(" "), 1)
+                .pop()
+                .ok_or("no matching result")?;
+            app.pin(&row.key, cmd == "pin")?;
+            Ok(json!(row.key))
+        }
+        _ => Err("unknown command".into()),
+    }
+}
+pub fn wrap(r: Result<Value, String>) -> Value {
+    match r {
+        Ok(data) => json!({"ok":true,"data":data}),
+        Err(e) => json!({"ok":false,"error":e}),
+    }
+}
+fn rpc(app: &mut Launcher, msg: Value) -> Option<Value> {
+    let id = msg.get("id")?;
+    let error = |code: i32, message: &str| {
+        Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}))
+    };
+    if msg["jsonrpc"] != "2.0" {
+        return error(-32600, "Invalid Request");
+    }
+    let result = match msg["method"].as_str()? {
+        "initialize" => {
+            json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"silex","version":env!("CARGO_PKG_VERSION")}})
+        }
+        "ping" => json!({}),
+        "tools/list" => json!({"tools":[
+            {"name":"switchblade_search","description":"Search the launcher","inputSchema":{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":0}},"required":["query"],"additionalProperties":false}},
+            {"name":"switchblade_status","description":"Read status","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}
+        ]}),
+        "tools/call" => {
+            let a = &msg["params"]["arguments"];
+            let args = match msg["params"]["name"].as_str() {
+                Some("switchblade_search") => {
+                    let Some(q) = a["query"].as_str() else {
+                        return error(-32602, "Expected query");
+                    };
+                    let limit = match a.get("limit") {
+                        None => 10,
+                        Some(v) => match v.as_u64() {
+                            Some(n) if n <= u32::MAX as u64 => n,
+                            _ => return error(-32602, "Invalid limit"),
+                        },
+                    };
+                    vec![
+                        "search".into(),
+                        q.into(),
+                        "--limit".into(),
+                        limit.to_string(),
+                    ]
+                }
+                Some("switchblade_status") => vec!["status".into()],
+                _ => return error(-32602, "Unknown tool"),
+            };
+            let data = wrap(dispatch(app, &args));
+            json!({"content":[{"type":"text","text":data.to_string()}],"isError":data["ok"]!=true})
+        }
+        _ => return error(-32601, "Method not found"),
+    };
+    Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
+}
+pub fn mcp(app: &mut Launcher) -> std::io::Result<()> {
+    let mut input = std::io::stdin().lock();
+    let mut output = std::io::stdout().lock();
+    while let Some(line) = read_line(&mut input)? {
+        let reply = match serde_json::from_str(&line) {
+            Ok(msg) => rpc(app, msg),
+            Err(_) => Some(
+                json!({"id":null,"jsonrpc":"2.0","error":{"code":-32700,"message":"Parse error"}}),
+            ),
+        };
+        if let Some(reply) = reply {
+            writeln!(output, "{reply}")?;
+            output.flush()?
+        }
+    }
+    Ok(())
+}
+fn read_line(input: &mut impl BufRead) -> std::io::Result<Option<String>> {
+    let mut line = String::new();
+    let n = input.take(1048577).read_line(&mut line)?;
+    if n > 1048576 {
+        return Err(std::io::Error::other("message too large"));
+    }
+    Ok((n != 0).then_some(line))
+}
+#[cfg(unix)]
+pub mod socket {
+    use super::*;
+    use std::{
+        io::{self, BufReader},
+        os::unix::{
+            fs::PermissionsExt,
+            net::{UnixListener, UnixStream},
+        },
+        path::Path,
+        time::Duration,
+    };
+    pub fn serve(app: &mut Launcher, path: &Path) -> io::Result<()> {
+        let listener = UnixListener::bind(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        for conn in listener.incoming() {
+            let mut stream = conn?;
+            stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+            stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+            let Ok(Some(line)) = read_line(&mut BufReader::new(&stream)) else {
+                continue;
+            };
+            let args = serde_json::from_str::<Vec<String>>(&line);
+            let quit = args.as_ref().is_ok_and(|a| a == &["quit"]);
+            let reply = if quit {
+                wrap(Ok(Value::Null))
+            } else {
+                wrap(
+                    args.map_err(|_| "invalid request".to_string())
+                        .and_then(|a| dispatch(app, &a)),
+                )
+            };
+            let _ = writeln!(stream, "{reply}");
+            if quit {
+                break;
+            }
+        }
+        std::fs::remove_file(path)
+    }
+    pub fn request(path: &Path, args: &[String]) -> io::Result<Value> {
+        let mut stream = UnixStream::connect(path)?;
+        stream.set_read_timeout(Some(Duration::from_secs(4)))?;
+        writeln!(stream, "{}", json!(args))?;
+        let line = read_line(&mut BufReader::new(stream))?.ok_or(io::ErrorKind::UnexpectedEof)?;
+        Ok(serde_json::from_str(&line)?)
+    }
+}

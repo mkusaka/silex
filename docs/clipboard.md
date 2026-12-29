@@ -1,0 +1,14 @@
+# Clipboard history
+
+The reference is Switchblade v0.1.3, especially [the TSV codec](https://github.com/anomalyco/switchblade/blob/v0.1.3/src/clipboard/clipboard_store.blood) and [Paste Together](https://github.com/anomalyco/switchblade/blob/v0.1.3/src/clipboard/paste_together.blood). The codec preserves image references, cached OCR, optional RTF and HTML, and opaque LP1 metadata. Silex never resolves an image path from imported history. Invalid rows are skipped for reading and block a rewrite. A write uses an exclusive lock, a synchronized sibling file and a rename. On Unix new directories request mode 0700 and files 0600. Windows inherits the containing directory ACL.
+
+Recording defaults to off. The local CLI accepts an explicit addition via standard input. Avoid putting private text in command arguments or shell history. The API lets the host reject concealed copies and supply app exclusions and anchored wildcard patterns. The credential marker filter is a heuristic and differs from upstream. The host must supply reliable provenance. No native polling, OCR engine or paste-back is connected by this module.
+
+- Pipe synthetic text into `silex clipboard add [app]`.
+- `silex clipboard list [query]` prints zero-based snapshot indices and escaped content. Use `from:`, `type:`, `today` or `yesterday`. The CLI uses UTC. Library callers can supply a fixed offset.
+- `silex clipboard pin INDEX` toggles a pin. `delete INDEX` removes one entry. `clear` retains pinned entries.
+- `silex clipboard deck markdown 1 0` or `silex clipboard deck lines 1 0` returns the selected text in argument order. Missing entries or images reject the whole request. Indices can change between commands. Recheck them after any mutation.
+
+The CLI applies 90 days, 2,000 items and 512 MiB of estimated storage to unpinned entries. Disk history additionally has a 128 MiB serialized file limit. Listing filters expired records in memory. Mutations persist the pruning. Read-only access does not purge expired data from disk.
+
+Six focused tests passed using the local Ohm compiler and mold. They cover an upstream escaped-row fixture, Unicode, malformed dimensions, deduplication, query operators, source exclusions, pinning, retention, Markdown ordering and private write/read/delete. These are source-derived tests. Live OS parity remains unverified.

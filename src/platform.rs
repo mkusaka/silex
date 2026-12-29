@@ -1,0 +1,258 @@
+//! Native app discovery and shell-free activation.
+use crate::search::FileIndex;
+use std::{
+    collections::{BTreeMap, HashSet},
+    env, fs,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+fn application_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    #[cfg(target_os = "linux")]
+    {
+        let user = env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| env::var_os("HOME").map(|s| PathBuf::from(s).join(".local/share")));
+        roots.extend(user.map(|p| p.join("applications")));
+        let dirs = env::var_os("XDG_DATA_DIRS")
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+        roots.extend(
+            env::split_paths(&dirs)
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join("applications")),
+        );
+    }
+    #[cfg(target_os = "macos")]
+    {
+        roots.extend(env::var_os("HOME").map(|s| PathBuf::from(s).join("Applications")));
+        roots.extend([
+            PathBuf::from("/Applications"),
+            PathBuf::from("/System/Applications"),
+            PathBuf::from("/System/Library/CoreServices/Applications"),
+        ]);
+    }
+    #[cfg(windows)]
+    for name in ["APPDATA", "ProgramData"] {
+        roots.extend(
+            env::var_os(name)
+                .map(|s| PathBuf::from(s).join("Microsoft/Windows/Start Menu/Programs")),
+        );
+    }
+    roots
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn desktop_title(text: &str) -> Option<String> {
+    let mut active = false;
+    let mut title = None;
+    let mut app = false;
+    let mut launchable = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            active = line == "[Desktop Entry]";
+            continue;
+        }
+        if !active {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        match (key.trim(), value.trim()) {
+            ("Type", "Application") => app = true,
+            ("NoDisplay" | "Hidden", "true") => return None,
+            ("Name", s) if !s.is_empty() => title = Some(s.replace("\\s", " ")),
+            ("Exec", s) if !s.is_empty() => launchable = true,
+            ("DBusActivatable", "true") => launchable = true,
+            _ => (),
+        }
+    }
+    if app && launchable { title } else { None }
+}
+
+fn apps(roots: Vec<PathBuf>) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    #[cfg(target_os = "linux")]
+    let mut seen = HashSet::new();
+    for root in roots {
+        if !root.is_absolute() {
+            continue;
+        }
+        let mut stack = vec![(root.clone(), 0)];
+        while let Some((dir, level)) = stack.pop() {
+            let Ok(children) = dir.read_dir() else {
+                continue;
+            };
+            for item in children.flatten() {
+                let path = item.path();
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if name.starts_with('.') {
+                    continue;
+                }
+                let Ok(kind) = item.file_type() else { continue };
+                let Some(s) = path.to_str() else { continue };
+                #[cfg(target_os = "macos")]
+                if name.ends_with(".app") && path.join("Contents/Info.plist").is_file() {
+                    out.insert(s.into(), name.trim_end_matches(".app").into());
+                    continue;
+                }
+                if kind.is_dir() && level < 8 {
+                    stack.push((path, level + 1));
+                    continue;
+                }
+                #[cfg(target_os = "linux")]
+                if name.ends_with(".desktop") && path.is_file() {
+                    let id = path
+                        .strip_prefix(&root)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .replace('/', "-");
+                    if seen.insert(id)
+                        && path.metadata().is_ok_and(|m| m.len() <= 1024 * 1024)
+                        && let Ok(data) = fs::read_to_string(&path)
+                        && let Some(title) = desktop_title(&data)
+                    {
+                        out.insert(s.to_owned(), title);
+                    }
+                }
+                #[cfg(windows)]
+                if kind.is_file() && name.to_ascii_lowercase().ends_with(".lnk") {
+                    out.insert(s.into(), name[..name.len() - 4].into());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn collect(roots: Vec<PathBuf>, files: &str) -> Vec<(String, String)> {
+    let mut entries = apps(roots);
+    let mut seen = HashSet::new();
+    let mut remaining = 10000;
+    for entry in files
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.starts_with('#'))
+    {
+        let path = Path::new(entry);
+        if remaining == 0 {
+            break;
+        }
+        if !path.is_absolute() || !seen.insert(path) {
+            continue;
+        }
+        let Ok(index) = FileIndex::scan(path, 6, remaining) else {
+            continue;
+        };
+        for s in index.paths() {
+            if let Some(title) = Path::new(s).file_name().and_then(|v| v.to_str()) {
+                entries
+                    .entry(s.to_owned())
+                    .or_insert_with(|| title.to_owned());
+                remaining -= 1;
+            }
+        }
+    }
+    let mut rows: Vec<_> = entries.into_iter().map(|(s, title)| (title, s)).collect();
+    rows.sort_by_cached_key(|(title, _)| title.to_lowercase());
+    rows
+}
+
+pub fn catalog(config: &Path) -> Vec<(String, String)> {
+    collect(
+        application_roots(),
+        &fs::read_to_string(config.join("roots.txt")).unwrap_or_default(),
+    )
+}
+
+fn launch_command(target: &str) -> Result<Command, String> {
+    if target.chars().any(char::is_control) {
+        return Err("Invalid launch target".into());
+    }
+    let web = target.starts_with("https://") || target.starts_with("http://");
+    if web {
+        if !url::Url::parse(target).is_ok_and(|u| u.has_host()) {
+            return Err("Invalid web address".into());
+        }
+    } else {
+        let path = Path::new(target);
+        if !path.is_absolute() || !path.exists() {
+            return Err("Local target must exist and be absolute".into());
+        }
+    }
+    #[cfg(target_os = "linux")]
+    let mut cmd = if !web && target.ends_with(".desktop") {
+        let mut c = Command::new("gio");
+        c.arg("launch");
+        c
+    } else {
+        Command::new("xdg-open")
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = Command::new("/usr/bin/open");
+    #[cfg(windows)]
+    let mut cmd = Command::new("explorer.exe");
+    cmd.arg(target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    Ok(cmd)
+}
+
+pub fn open(target: &str) -> Result<(), String> {
+    let mut child = launch_command(target)?.spawn().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn desktop_sections_and_visibility() {
+        let raw = "[Desktop Entry]\nType=Application\nName=Foo\\sBar\nExec=fake %U\n[Desktop Action Test]\nName=Wrong";
+        assert_eq!(desktop_title(raw).as_deref(), Some("Foo Bar"));
+        for hidden in ["Hidden", "NoDisplay"] {
+            assert!(
+                desktop_title(&raw.replace("Exec=", &format!("{hidden}=true\nExec="))).is_none()
+            )
+        }
+    }
+    #[test]
+    fn no_shell_or_relative_paths() {
+        for bad in [
+            "",
+            "--help",
+            "./app",
+            "javascript:alert(1)",
+            "https://",
+            "https://example.org\nmore",
+        ] {
+            assert!(launch_command(bad).is_err(), "{bad}");
+        }
+        let target = "https://example.org/?a=one&b=$(echo+test)";
+        let cmd = launch_command(target).unwrap();
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), [target]);
+    }
+    #[test]
+    fn opt_in_roots_skip_build_caches() {
+        let base = env::temp_dir().join(format!("silex-platform-{}", std::process::id()));
+        fs::create_dir(&base).unwrap();
+        for name in ["project", "target", "worktrees", ".private"] {
+            fs::create_dir(base.join(name)).unwrap();
+            fs::write(base.join(name).join("notes.md"), "").unwrap();
+        }
+        let rows = collect(vec![], base.to_str().unwrap());
+        fs::remove_dir_all(&base).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].0, "notes.md");
+        assert_eq!(rows[1].0, "project");
+    }
+}

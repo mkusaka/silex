@@ -1,0 +1,127 @@
+use serde_json::Value;
+use std::{
+    io::Write,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
+struct Home(PathBuf);
+impl Home {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("silex-test-{name}-{}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+    fn cmd(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_silex"));
+        c.env("SILEX_HOME", &self.0).args(args);
+        c
+    }
+    fn run(&self, args: &[&str], input: &str) -> String {
+        let mut child = self
+            .cmd(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+}
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+#[test]
+fn quick_answers_and_demo_isolation() {
+    let h = Home::new("demo");
+    for (q, title, copy) in [
+        ("20% off 150", "120", "120"),
+        ("72 F to C", "22.2222 °C", "22.2222"),
+        ("3pm pst in est", "6:00 PM EST", "6:00 PM EST"),
+        ("oklch(55% 0.186 23)", "#C7313A", "#C7313A"),
+    ] {
+        let r: Value = serde_json::from_str(&h.run(&["--demo", "ctl", "search", q], "")).unwrap();
+        assert_eq!(r["data"][0]["title"], title);
+        assert_eq!(r["data"][0]["copy_text"], copy);
+    }
+    assert_eq!(std::fs::read_dir(&h.0).unwrap().count(), 0);
+}
+#[test]
+fn mcp_keeps_framing_after_errors() {
+    let h = Home::new("mcp");
+    let lines=h.run(&["--demo","mcp"],r#"{
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"switchblade_search","arguments":{"query":"Safari","limit":1}}}
+"#);
+    let replies: Vec<Value> = lines
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[0]["error"]["code"], -32700);
+    assert!(
+        replies[1]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Safari")
+    );
+}
+#[test]
+fn clipboard_roundtrip() {
+    let h = Home::new("clip");
+    h.run(&["clipboard", "add", "Notes"], "One");
+    h.run(&["clipboard", "add", "Notes"], "Two");
+    assert_eq!(
+        h.run(&["clipboard", "deck", "lines", "1", "0"], "").trim(),
+        "One\nTwo"
+    );
+    h.run(&["clipboard", "clear"], "");
+    assert!(h.run(&["clipboard", "list"], "").trim().is_empty());
+}
+#[test]
+fn query_arguments_are_encoded() {
+    let h = Home::new("links");
+    let out = h.run(&["--demo", "ctl", "search", "gh rust & 日本"], "");
+    let r: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        r["data"][0]["url"],
+        "https://github.com/search?q=rust+%26+%E6%97%A5%E6%9C%AC"
+    );
+}
+#[cfg(unix)]
+#[test]
+#[ignore = "requires Unix socket support, run in CI"]
+fn daemon_lifecycle() {
+    let h = Home::new("sock");
+    let sock = h.0.join("ctl");
+    let p = sock.to_str().unwrap();
+    let mut child = h
+        .cmd(&["--demo", "--headless-daemon", "--socket", p])
+        .spawn()
+        .unwrap();
+    for _ in 0..100 {
+        if sock.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30))
+    }
+    assert!(
+        h.run(&["ctl", "--socket", p, "mode", "emoji"], "")
+            .contains("emoji")
+    );
+    assert!(
+        h.run(&["ctl", "--socket", p, "search", "rocket"], "")
+            .contains("Rocket")
+    );
+    h.run(&["ctl", "--socket", p, "quit"], "");
+    assert!(child.wait().unwrap().success());
+    assert!(!sock.exists());
+}

@@ -1,0 +1,398 @@
+//! Opt-in clipboard history. Native capture must supply provenance and privacy hints.
+mod codec;
+mod policy;
+mod query;
+pub use policy::Policy;
+
+use std::{
+    collections::HashSet,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const LIMIT: usize = 262144;
+const ROWS: usize = 20000;
+const MAX_FILE: u64 = 128 * 1024 * 1024;
+
+#[repr(u8)]
+#[derive(Default, Copy, Clone, PartialEq, Eq, Debug)]
+pub enum Kind {
+    #[default]
+    Text,
+    Link,
+    Code,
+    Color,
+    Image,
+}
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Link => "link",
+            Self::Code => "code",
+            Self::Color => "color",
+            Self::Image => "image",
+        }
+    }
+    fn classify(text: &str) -> Self {
+        let t = text.trim_ascii();
+        if (t.starts_with("http://") || t.starts_with("https://"))
+            && !t.bytes().any(|b| b.is_ascii_whitespace())
+        {
+            return Self::Link;
+        }
+        if matches!(t.len(), 4 | 5 | 7 | 9)
+            && t.starts_with('#')
+            && t[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Self::Color;
+        }
+        if (8..=64).contains(&t.len()) && t.ends_with(')') && !t.contains('\n') {
+            let lower = t.to_ascii_lowercase();
+            if ["rgb(", "rgba(", "hsl(", "hsla(", "oklch("]
+                .iter()
+                .any(|p| lower.starts_with(p))
+            {
+                return Self::Color;
+            }
+        }
+        if ["git ", "curl ", "{ "].iter().any(|p| t.starts_with(p))
+            || t.contains('\n')
+                && [
+                    "fn ", "struct ", "const ", "SELECT ", "import ", "def ", "{", "=>",
+                ]
+                .iter()
+                .any(|p| t.contains(p))
+        {
+            return Self::Code;
+        }
+        Self::Text
+    }
+}
+
+#[derive(Default, Clone, PartialEq, Eq, Debug)]
+pub struct Clip {
+    pub pinned: bool,
+    pub at: i64,
+    pub kind: Kind,
+    /// For an image this is a reference only. History never opens this path.
+    pub text: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+    pub ocr: Option<String>,
+    pub app: String,
+    pub bundle: String,
+    pub rtf: String,
+    pub html: String,
+    pub link: String,
+}
+
+impl Clip {
+    pub fn text(text: String, at: i64) -> Self {
+        Self {
+            kind: Kind::classify(&text),
+            text,
+            at,
+            ..Self::default()
+        }
+    }
+    fn cost(&self) -> u64 {
+        self.bytes.saturating_add(
+            (self.text.len()
+                + self.ocr.as_ref().map_or(0, String::len)
+                + self.rtf.len()
+                + self.html.len()
+                + self.link.len()) as u64,
+        )
+    }
+}
+
+#[derive(Default)]
+pub struct History {
+    pub items: Vec<Clip>,
+    pub skipped: usize,
+}
+impl History {
+    pub fn decode(raw: &str) -> Self {
+        let mut h = Self::default();
+        let mut seen = HashSet::new();
+        for (i, line) in raw.lines().enumerate() {
+            if line.is_empty() || (i == 0 && line == codec::HEADER) {
+                continue;
+            }
+            if h.items.len() == ROWS {
+                h.skipped += 1;
+                break;
+            }
+            if let Some(c) = codec::parse(line) {
+                if seen.insert((c.kind == Kind::Image, c.text.clone())) {
+                    h.items.push(c);
+                }
+            } else {
+                h.skipped += 1;
+            }
+        }
+        h
+    }
+    pub fn encode(&self) -> String {
+        let mut s = String::from(codec::HEADER);
+        s.push('\n');
+        for c in &self.items {
+            codec::encode(c, &mut s);
+        }
+        s
+    }
+    pub fn record(&mut self, mut clip: Clip, policy: &Policy, concealed: bool) -> bool {
+        if concealed
+            || clip.text.len() > LIMIT
+            || clip.text.trim_ascii().is_empty()
+            || clip.at.unsigned_abs() >= 1_000_000_000_000_000_000
+            || codec::escaped(&clip.app).len() > 256
+            || codec::escaped(&clip.bundle).len() > 256
+        {
+            return false;
+        }
+        let image = clip.kind == Kind::Image;
+        if image {
+            if clip.width == 0 || clip.height == 0 || clip.bytes >= 1_000_000_000_000 {
+                return false;
+            }
+            clip.html.clear();
+            clip.rtf.clear();
+            clip.ocr = clip.ocr.filter(|s| s.len() <= LIMIT);
+        } else {
+            clip.kind = Kind::classify(&clip.text);
+            clip.width = 0;
+            clip.height = 0;
+            clip.bytes = 0;
+            clip.ocr = None;
+            if clip.html.len() > LIMIT {
+                clip.html.clear();
+            }
+            if clip.rtf.len() > LIMIT {
+                clip.rtf.clear();
+            }
+        }
+        clip.link.clear();
+        if !policy.permits(&clip) {
+            return false;
+        }
+        if let Some(i) = self
+            .items
+            .iter()
+            .position(|c| (c.kind == Kind::Image) == image && clip.text == c.text)
+        {
+            let old = self.items.remove(i);
+            clip.pinned = old.pinned;
+            clip.link = old.link;
+            if image && clip.ocr.is_none() {
+                clip.ocr = old.ocr;
+            }
+        } else if self.items.len() >= ROWS {
+            return false;
+        }
+        self.items.insert(0, clip);
+        true
+    }
+    pub fn prune(&mut self, now: i64, age: i64, max: usize, bytes: u64) {
+        let mut count = 0;
+        let mut total = 0u64;
+        let mut exhausted = false;
+        let mut first = true;
+        self.items.retain(|c| {
+            if !c.pinned && age > 0 && now.saturating_sub(c.at) >= age {
+                return false;
+            }
+            let newest = first;
+            first = false;
+            if c.pinned {
+                return true;
+            }
+            count += 1;
+            total = total.saturating_add(c.cost());
+            exhausted |= (max > 0 && count > max) || (bytes > 0 && total > bytes);
+            newest || !exhausted
+        });
+    }
+    pub fn search(&self, s: &str, now: i64, offset: i64) -> Vec<usize> {
+        let query = query::Query::parse(s);
+        let mut ids: Vec<_> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| query.matches(c, now, offset))
+            .map(|(i, _)| i)
+            .collect();
+        ids.sort_by_key(|&i| !self.items[i].pinned);
+        ids
+    }
+    /// IDs index this immutable snapshot. Reject the whole queue if any item cannot be joined.
+    pub fn together(&self, ids: &[usize], markdown: bool) -> Result<String, String> {
+        if ids.is_empty() {
+            return Err("empty queue".into());
+        }
+        let mut out = String::new();
+        for (n, &id) in ids.iter().enumerate() {
+            let c = self.items.get(id).ok_or("missing clip")?;
+            if c.kind == Kind::Image {
+                return Err("cannot combine image clips".into());
+            }
+            if out.len().saturating_add(c.text.len() * 3 + 3) > MAX_FILE as usize {
+                return Err("queue too large".into());
+            }
+            if n > 0 {
+                out.push('\n');
+            }
+            if markdown {
+                out.push_str("- ");
+                let normalized = c
+                    .text
+                    .trim_end_matches(['\r', '\n'])
+                    .replace("\r\n", "\n")
+                    .replace('\r', "\n");
+                for (i, line) in normalized.split('\n').enumerate() {
+                    if i > 0 {
+                        out.push('\n');
+                        if !line.is_empty() {
+                            out.push_str("  ");
+                        }
+                    }
+                    out.push_str(line);
+                }
+            } else {
+                out.push_str(&c.text);
+            }
+        }
+        Ok(out)
+    }
+}
+fn private_options() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+}
+
+fn load(path: &Path) -> Result<History, String> {
+    let mut raw = String::new();
+    match path.symlink_metadata() {
+        Ok(meta) if !meta.is_file() => return Err("expected a regular clipboard file".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(History::default()),
+        Err(_) => return Err("clipboard metadata unavailable".into()),
+        _ => {}
+    }
+    File::open(path)
+        .map_err(|_| "clipboard unavailable")?
+        .take(MAX_FILE + 1)
+        .read_to_string(&mut raw)
+        .map_err(|_| "cannot read clipboard")?;
+    if raw.len() as u64 > MAX_FILE {
+        return Err("oversized history".into());
+    }
+    if !raw.starts_with(codec::HEADER) {
+        return Err("unknown history format".into());
+    }
+    Ok(History::decode(&raw))
+}
+
+fn save(path: &Path, h: &History) -> Result<(), String> {
+    if h.skipped > 0 {
+        return Err("history contains unreadable rows, refusing overwrite".into());
+    }
+    let data = h.encode();
+    if data.len() as u64 > MAX_FILE {
+        return Err("oversized history".into());
+    }
+    let tmp = path.with_extension(format!("{}.new", std::process::id()));
+    let mut file = private_options()
+        .create_new(true)
+        .open(&tmp)
+        .map_err(|_| "cannot stage clipboard")?;
+    let result = file
+        .write_all(data.as_bytes())
+        .and_then(|_| file.sync_all());
+    drop(file);
+    if result.and_then(|_| fs::rename(&tmp, path)).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return Err("cannot save clipboard".into());
+    }
+    Ok(())
+}
+
+fn index(s: &str, len: usize) -> Result<usize, String> {
+    s.parse::<usize>()
+        .ok()
+        .filter(|&i| i < len)
+        .ok_or_else(|| "invalid clipboard index".into())
+}
+
+/// Explicit, local operations only. Clip contents for insertion arrive on stdin.
+pub fn cli(args: &[String], root: &Path) -> Result<String, String> {
+    let mut dirs = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        dirs.mode(0o700);
+    }
+    dirs.recursive(true)
+        .create(root)
+        .map_err(|_| "cannot create clipboard directory")?;
+    let lock = private_options()
+        .create(true)
+        .truncate(false)
+        .open(root.join("clipboard.lock"))
+        .map_err(|_| "cannot lock clipboard")?;
+    lock.try_lock().map_err(|_| "clipboard busy")?;
+    let path = root.join("clipboard.tsv");
+    let mut h = load(&path)?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    h.prune(now, 7_776_000, 2000, 536_870_912);
+    let (command, rest) = args
+        .split_first()
+        .map_or(("list", &[][..]), |(s, a)| (s.as_str(), a));
+    match command{
+        "list"=>{
+            let ids=h.search(&rest.join(" "),now,0);
+            return Ok(ids.into_iter().map(|i|{
+                let c=&h.items[i];
+                format!("{}\t{}\t{}\t{}",i,if c.pinned{"*"}else{"-"},c.kind.name(),codec::escaped(&c.text))
+            }).collect::<Vec<_>>().join("\n"));
+        }
+        "deck" if !rest.is_empty()=>{
+            let md=match rest[0].as_str(){"markdown"=>true,"lines"=>false,_=>return Err("expected markdown or lines".into())};
+            let ids=rest[1..].iter().map(|s|index(s,h.items.len())).collect::<Result<Vec<_>,_>>()?;
+            return h.together(&ids,md);
+        }
+        "add" if rest.len()<=1=>{
+            let mut text=String::new();
+            std::io::stdin().take(LIMIT as u64+1).read_to_string(&mut text).map_err(|_|"invalid clipboard input")?;
+            let mut clip=Clip::text(text,now);
+            clip.app=rest.first().cloned().unwrap_or_default();
+            let policy=Policy{recording:true,..Policy::default()};
+            if !h.record(clip,&policy,false){return Err("clipboard input rejected".into());}
+        }
+        "pin"|"delete" if rest.len()==1=>{
+            let i=index(&rest[0],h.items.len())?;
+            if command=="pin"{h.items[i].pinned=!h.items[i].pinned;}else{h.items.remove(i);}
+        }
+        "clear" if rest.is_empty()=>h.items.retain(|c|c.pinned),
+        _=>return Err("expected list [query], add [app], pin INDEX, delete INDEX, clear or deck lines|markdown INDEX...".into())
+    }
+    h.prune(now, 7_776_000, 2000, 536_870_912);
+    save(&path, &h)?;
+    Ok("ok".into())
+}
+
+#[cfg(test)]
+#[path = "clipboard/tests.rs"]
+mod tests;

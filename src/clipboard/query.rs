@@ -1,0 +1,88 @@
+use super::Clip;
+
+#[derive(Default)]
+pub(super) struct Query {
+    terms: Vec<String>,
+    sources: Vec<String>,
+    kinds: Vec<String>,
+    days: Vec<i64>,
+}
+
+impl Query {
+    pub(super) fn parse(s: &str) -> Self {
+        let mut q = Self::default();
+        let mut chars = s.chars().peekable();
+        while let Some(&first) = chars.peek() {
+            let literal = matches!(first, '"' | '\\');
+            let mut quote = false;
+            let mut word = String::new();
+            while let Some(c) = chars.next() {
+                match c {
+                    '"' => quote = !quote,
+                    '\\' => word.push(chars.next().unwrap_or('\\')),
+                    _ if !quote && c.is_ascii_whitespace() => break,
+                    _ => word.push(c),
+                }
+            }
+            let word = word.to_lowercase();
+            if word.is_empty() {
+                continue;
+            }
+            if !literal {
+                match word.as_str() {
+                    "today" => {
+                        q.days.push(0);
+                        continue;
+                    }
+                    "yesterday" => {
+                        q.days.push(1);
+                        continue;
+                    }
+                    _ => {}
+                }
+                if let Some(src) = word.strip_prefix("from:").filter(|s| !s.is_empty()) {
+                    q.sources.push(src.to_owned());
+                    continue;
+                }
+                if let Some(kind) = word.strip_prefix("type:").filter(|s| !s.is_empty()) {
+                    q.kinds.push(kind.to_owned());
+                    continue;
+                }
+            }
+            q.terms.push(word);
+        }
+        q
+    }
+    pub(super) fn matches(&self, c: &Clip, now: i64, offset: i64) -> bool {
+        let day = |t: i64| t.saturating_add(offset).div_euclid(86400);
+        if self.days.iter().any(|&d| day(now) - day(c.at) != d)
+            || self.kinds.iter().any(|k| c.kind.name() != k)
+        {
+            return false;
+        }
+        if !self.sources.is_empty() {
+            let app = c.app.to_lowercase();
+            let bundle = c.bundle.to_lowercase();
+            if self
+                .sources
+                .iter()
+                .any(|s| !app.contains(s) && !bundle.contains(s))
+            {
+                return false;
+            }
+        }
+        if self.terms.is_empty() {
+            return true;
+        }
+        let mut hay = c.text.to_lowercase();
+        if let Some(ocr) = &c.ocr {
+            hay.push(' ');
+            hay.push_str(&ocr.to_lowercase());
+        }
+        if !c.link.is_empty() {
+            hay.push(' ');
+            hay.push_str(&c.link.to_lowercase());
+        }
+        self.terms.iter().all(|s| hay.contains(s))
+    }
+}

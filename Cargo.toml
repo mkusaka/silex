@@ -7,10 +7,17 @@ publish = false
 
 [dependencies]
 serde_json = "1"
+chrono = "0.4"
+getrandom = "0.4"
+wasmi = "0.46"
+minicbor = { version = "0.26", features = ["std"] }
+url = "2"
+wgpu = { version = "27", optional = true }
+toml = "0.9"
 eframe = { version = "0.33", default-features = false, features = ["default_fonts","wgpu","wayland","x11"], optional = true }
 [features]
 default = ["desktop"]
-desktop = ["dep:eframe"]
+desktop = ["dep:eframe", "dep:wgpu"]
 
 [profile.release]
 lto = "thin"

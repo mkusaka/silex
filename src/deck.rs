@@ -362,6 +362,14 @@ fn preview(ui: &mut egui::Ui, clip: &Clip, height: f32, links: &mut Cards, app: 
 }
 
 impl Deck {
+    pub(crate) fn benchmark_history(&mut self, history: History) {
+        *self = Self {
+            demo: Some(true),
+            history,
+            ..Default::default()
+        };
+        self.filter();
+    }
     pub fn restore(&mut self, app: &Launcher, s: &silex::dev_session::Snapshot) {
         self.load(app);
         self.query = s.query.clone();

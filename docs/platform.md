@@ -17,3 +17,75 @@ In the active configuration directory create roots.txt with one absolute directo
 ## Checks
 
 Headless tests use synthetic desktop entries and temporary file trees. Command-construction checks assert a single literal URL argument and reject control characters, unsupported schemes and relative paths. The API returns once the OS utility starts, so a later failure in the associated application is not reported. Native activation, localized metadata, platform-specific default handlers, directory watchers and continuous indexing still need real-session checks.
+
+## Command coverage (P19)
+
+This matrix describes dispatch code. A named adapter still needs an installed helper, an active session, any required permissions and a compatible device. “Unavailable” means there is no corresponding implementation. The source links and checks below distinguish dispatch coverage from verification on a live desktop.
+
+### Registered actions
+
+The first column contains the exact keys registered in [native](../src/native.rs), [media](../src/media.rs) and [windows](../src/windows.rs). Keys sharing a row use the same family of adapters. The review column describes the separate confirmation gate in `native::requires_confirmation`. Direct activation can still lead to an OS prompt or an additional device selection.
+
+| Keys | Linux | macOS | Windows | Review |
+| --- | --- | --- | --- | --- |
+| `audio` `audio-next-input` `audio-next-output` | PulseAudio-compatible pactl | SwitchAudioSource | AudioDeviceCmdlets | Direct |
+| `bluetooth` | bluetoothctl | blueutil | PnP inventory and Settings only | Direct |
+| `camera` | FFmpeg V4L2 | FFmpeg AVFoundation | FFmpeg DirectShow | Direct |
+| `mic-mute` | wpctl | Input gain 0 or 75 | AudioDeviceCmdlets | Direct |
+| `copy-now-playing` | playerctl metadata | Music or Spotify | Media session | Direct |
+| `pick-color` | Zenity | System color dialog | Windows Forms | Direct |
+| `sleep-displays` | X11 xset | pmset | Monitor power message | Direct |
+| `screen-saver` | xdg-screensaver | ScreenSaverEngine | Screen saver message | Direct |
+| `lock-screen` | loginctl | System Events shortcut | LockWorkStation | Direct |
+| `dark-mode` | GNOME settings | Appearance preferences | Current user theme settings | Direct |
+| `hidden-files` | GTK file chooser | Finder shortcut | Explorer settings | Direct |
+| `keep-awake` | systemd-inhibit | caffeinate | Execution state request | Direct |
+| `show-desktop` `unhide-all` | X11 wmctrl | F11 or System Events | Shell minimize or undo | Direct |
+| `hide-others` | Unavailable | System Events | Foreground window and minimize | Direct |
+| `open-trash` | xdg-open trash URI | Finder | Recycle Bin | Direct |
+| `latest-copy` | wl-copy or xclip URI list | POSIX file reference | Clipboard file drop list | Direct |
+| `feedback` `check-updates` | xdg-open | open | Explorer | Direct |
+| `latest-open` | xdg-open | open | Explorer | Confirm |
+| `empty-trash` | GIO | Finder | Clear-RecycleBin | Confirm |
+| `restart` `shut-down` | systemctl | System Events | shutdown.exe | Confirm |
+| `log-out` | GNOME session | System Events | shutdown.exe | Confirm |
+| `sleep` | systemctl suspend | System Events | Windows Forms | Confirm |
+| `eject-all` | Unavailable | Finder ejectable disks | Removable logical disks | Confirm |
+| `restart-frontmost` | Unavailable | AppKit | Foreground process window | Confirm |
+| `dismiss-notifications` | Unavailable | English Notification Center accessibility controls | Unavailable | Confirm |
+| `play-pause` `next-track` `previous-track` | playerctl MPRIS | Music or Spotify | Shell app command | Direct |
+| `volume-up` `volume-down` `toggle-mute` | wpctl | System output volume | Shell app command | Direct |
+| `left-half` `right-half` `top-half` `bottom-half` | X11, sway, Hyprland | AppKit and System Events | User32 | Direct |
+| `first-third` `center-third` `last-third` `first-two-thirds` `last-two-thirds` | X11, sway, Hyprland | AppKit and System Events | User32 | Direct |
+| `top-left-quarter` `top-right-quarter` `bottom-left-quarter` `bottom-right-quarter` | X11, sway, Hyprland | AppKit and System Events | User32 | Direct |
+| `maximize` `almost-maximize` `maximize-width` `maximize-height` | X11, sway, Hyprland | AppKit and System Events | User32 | Direct |
+| `center` `reasonable-size` `make-larger` `make-smaller` | X11, sway, Hyprland | AppKit and System Events | User32 | Direct |
+| `move-up` `move-down` `move-left` `move-right` | X11, sway, Hyprland | AppKit and System Events | User32 | Direct |
+| `restore` | Per-window history | Per-window history | Per-window history | Direct |
+| `next-display` `previous-display` | X11 with xrandr, sway, Hyprland | AppKit screens | Windows Forms work areas | Direct |
+| `toggle-fullscreen` | Window manager or compositor | Accessibility fullscreen attribute | F11 | Direct |
+
+Camera preview requires an explicit start. The system camera application can be opened separately. The device switch UI uses [device providers](../src/native/devices.rs). Windows Bluetooth connection changes are delegated to Settings. The feedback and update commands open the repository issue form and release page. They do not send a report or install a release. Opening a download uses a reviewed file choice. See [desktop actions](native.md), [camera](camera.md), [media](media.md) and [window positioning](windows.md).
+
+### Other platform-dependent surfaces
+
+| Surface and source | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| [Restore focus](../src/hotkeys/focus.rs) | xdotool window and PID | NSWorkspace running app | Foreground HWND and owning process |
+| [Dock, menu bar and Spotlight](../src/shell_prefs.rs) | None of these integrations | AppKit Dock and status item, explicit symbolic shortcut repair | Windows Forms tray only |
+| [Launch at login](../src/preferences.rs) | No settings link | Opens Login Items | Opens Startup Apps |
+| [Tabs and menus](../src/browser.rs) | Unavailable | Running browsers and System Events | UI Automation controls exposed by each application |
+| [List and activate windows](../src/browser.rs) | X11 wmctrl | System Events | UI Automation |
+| [Contacts and calendar](agenda.md) | Local exports | Contacts and Calendar automation | Local Contacts and open classic Outlook |
+| [Uninstall review](../src/native/uninstall.rs) | Unavailable | Eligible application bundles only | Unavailable |
+| [Monitor](system.md) | procfs including network rates | Process and memory summaries | CIM and process working sets |
+| [Local daemon](../src/control.rs) | Unix domain socket | Unix domain socket | [AF_UNIX with private directory checks](../src/control/windows.rs) |
+
+The launch-at-login preference records intent. The OS controls enrollment. Menu access depends on how applications expose accessibility elements. Generic Wayland sessions have no positioning fallback. The uninstall demo is inert and cannot test application removal.
+
+### Evidence and open checks
+
+- [The matrix test](../tests/platform_matrix.rs) matches the key set to all three registries and checks confirmation flags without dispatching anything.
+- Native unit tests `registration_is_unique_and_maps_every_static_action` and `confirmation_paths_are_disjoint` cover planning and routing. The first test skips dynamic download choices, selected audio paths and Linux preference lookups. The media test `every_menu_action_is_mapped_without_running_a_process` constructs all 18 OS/action combinations.
+- [Window history tests](../src/window_extra.rs) exercise mixed DPI, display removal, cycling, failed changes and undo. They use supplied rectangles. The [Windows daemon tests](../tests/windows.rs) require a Windows runner and exercise a disposable socket directory.
+- Live evidence still requires a session on each OS. Record OS version, compositor, installed helpers, permission outcomes and observed effects. Test restoration with an unsaved scratch window, a second monitor and a denied permission. Keep destructive actions out of automated smoke tests. Synthetic captures and passing builds alone cannot establish native behavior.

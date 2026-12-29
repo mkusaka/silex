@@ -7,6 +7,7 @@ use silex::{
 };
 
 pub(super) enum Review {
+    Preview(String),
     Scanning(Receiver<Result<Plan, String>>),
     Ready(Box<Plan>, bool),
     Working(Receiver<Report>),
@@ -19,6 +20,11 @@ pub(super) enum Event {
 }
 
 impl NativeUi {
+    // A preview cannot produce a Plan or reach the uninstall worker.
+    pub(in crate::desktop) fn preview_uninstall(&mut self, card: &str) {
+        self.review = Some(Review::Preview(card.into()));
+    }
+
     pub(in crate::desktop) fn uninstall_action(
         &mut self,
         ui: &mut egui::Ui,
@@ -90,6 +96,27 @@ impl Review {
                 return;
             }
             match self {
+                Self::Preview(card) => {
+                    ui.strong("Sample App · org.example.sample");
+                    ui.label("Preview only. No files will be changed.");
+                    if card.contains("running") {
+                        ui.label("Silex will request a normal quit. Save open work first.");
+                    }
+                    ui.add_enabled_ui(false, |ui| {
+                        if card.contains("cask") || card.contains("zap") {
+                            ui.label("Homebrew will uninstall the cask sample-app.");
+                            let mut zap = card.contains("zap");
+                            ui.checkbox(&mut zap, "Remove additional files with --zap");
+                        }
+                        ui.checkbox(&mut true, "Sample App.app · 18 MB");
+                        if card.contains("empty") {
+                            ui.label("No support files found.");
+                        } else {
+                            ui.checkbox(&mut true, "Application Support · 800 KB");
+                            ui.checkbox(&mut false, "Preferences · 4 KB");
+                        }
+                    });
+                }
                 Self::Failed(error) => {
                     ui.label(error.as_str());
                 }

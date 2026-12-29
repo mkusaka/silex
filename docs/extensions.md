@@ -37,7 +37,7 @@ Discovery reads the following sources in priority order.
 4. Application sidecars named `*.desktop.switchblade.toml` or `Contents/Resources/switchblade.toml`
 5. Bundled integrations for installed apps or tools, plus the AI Commands pack
 
-The six bundled manifests and 230 symbol names are derived from Switchblade v0.1.3, distributed under the [MIT license](../LICENSE). AI Commands work independently of installed apps. Hex and Deadbolt depend on a matching app or command. Spotify and CleanShot X require macOS. Speedtest requires Apple networkQuality or a locally installed speedtest executable. Search by title, pack, alias or keyword. A user pack with the same slug takes precedence. Use `ext disable SLUG` for a pack or `ext disable SLUG/COMMAND` for one command. A command remains disabled when its parent is re-enabled. These switches apply to schema 1.
+The six bundled manifests and 230 symbol names are derived from Switchblade v0.1.3, distributed under the [MIT license](../LICENSE). AI Commands work independently of installed apps. Hex and Deadbolt depend on a matching app or command. Spotify and CleanShot X require macOS. Speedtest requires Apple networkQuality or a locally installed speedtest executable. Search by title, pack, alias or keyword. A user pack with the same slug takes precedence. Use `ext disable SLUG` for a pack or `ext disable SLUG/COMMAND` for one command. A command remains disabled when its parent is re-enabled. These switches apply to both schema 1 packs and schema 2 WASM plugins. Disabled commands remain visible in the CLI inspection output. A newly opened plugin session checks the switches before loading a guest. Close active sessions to release them.
 
 ## Review and execution
 
@@ -68,6 +68,6 @@ Open **Run Speedtest** and choose **Run speed test**. The test uses internet ban
 
 The panel displays download and upload throughput in Mbps and idle latency in milliseconds. Progress readings are provisional. A successful exit must include at least one final measurement. Missing values remain blank. Use the platform shortcut for R to rerun or C to copy final metrics. The launcher excludes addresses, endpoint names, ISP fields, jitter and loaded latency from the summary. Cancellation ends the child process. Leaving the panel also cancels the test. A two-minute deadline and 1 MiB output cap apply.
 
-The Speed Test demo displays the reference fixture with synthetic network and server labels. Its shortcut hints do not initiate a test or change the clipboard. In the live panel, the three readings use the same download, upload and latency icons.
+The Speed Test demo displays the reference fixture with synthetic network and server labels. Run Again replays synthetic readings. No shortcut initiates a real test or changes the clipboard. The idle, start, running, partial, Ookla and failed scenes use the same offline code path. In the live panel, the three readings use the same download, upload and latency icons.
 
 Tests parse synthetic Apple progress and final records, legacy terminal updates, and Python and Ookla summaries. They never launch a speed test.

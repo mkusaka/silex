@@ -37,7 +37,11 @@ impl NativeUi {
 impl Panel {
     pub(super) fn start_native(&mut self, key: &'static str, ctx: &egui::Context, confirmed: bool) {
         if key == "camera" {
-            self.native.camera = Some(camera::Camera::new(ctx, self.app.demo));
+            self.native.camera = Some(camera::Camera::new(
+                ctx,
+                self.app.demo,
+                self.app.options.get("_scan").and_then(|v| v.as_str()),
+            ));
             ctx.request_repaint();
             return;
         }

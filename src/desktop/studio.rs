@@ -80,39 +80,47 @@ impl Studio {
             self.burst = None;
             return;
         }
-        let painter = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            egui::Id::new("confetti"),
-        ));
-        let area = ctx.content_rect();
-        let colors = [
-            [121, 229, 206],
-            [255, 187, 113],
-            [156, 175, 255],
-            [241, 129, 180],
-        ];
-        for i in 0..144 {
-            let dt = t - (i % 11) as f32 * 0.026;
-            if dt < 0. {
-                continue;
-            }
-            let sign = if i % 2 == 0 { 1. } else { -1. };
-            let origin = if sign > 0. {
-                area.left_bottom()
-            } else {
-                area.right_bottom()
-            };
-            let vx = sign * (110. + ((i * 421) % 490) as f32);
-            let vy = -(470. + ((i * 157) % 510) as f32);
-            let pos = origin + egui::vec2(vx * dt, vy * dt + 460. * dt * dt);
-            let direction = egui::Vec2::angled((i as f32 + 5.) * dt) * 4.;
-            let [r, g, b] = colors[i % 4];
-            painter.line_segment(
-                [pos - direction, pos + direction],
-                egui::Stroke::new(3.0_f32, Color32::from_rgb(r, g, b)),
-            );
-        }
+        paint_at(ctx, t, 0, false);
         ctx.request_repaint_after(Duration::from_millis(16));
+    }
+}
+pub(super) fn paint_at(ctx: &egui::Context, t: f32, seed: u32, reduced: bool) {
+    let t = if reduced { 0.62 } else { t };
+    if t > 2.6 {
+        return;
+    }
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("confetti"),
+    ));
+    let area = ctx.content_rect();
+    let colors = [
+        [121, 229, 206],
+        [255, 187, 113],
+        [156, 175, 255],
+        [241, 129, 180],
+    ];
+    for index in 0..144 {
+        let i = index + (seed as usize % 2048);
+        let dt = t - (i % 11) as f32 * 0.026;
+        if dt < 0. {
+            continue;
+        }
+        let sign = if i.is_multiple_of(2) { 1. } else { -1. };
+        let origin = if sign > 0. {
+            area.left_bottom()
+        } else {
+            area.right_bottom()
+        };
+        let vx = sign * (110. + ((i * 421) % 490) as f32);
+        let vy = -(470. + ((i * 157) % 510) as f32);
+        let pos = origin + egui::vec2(vx * dt, vy * dt + 460. * dt * dt);
+        let direction = egui::Vec2::angled((i as f32 + 5.) * dt) * 4.;
+        let [r, g, b] = colors[i % 4];
+        painter.line_segment(
+            [pos - direction, pos + direction],
+            egui::Stroke::new(3.0_f32, Color32::from_rgb(r, g, b)),
+        );
     }
 }
 impl Panel {

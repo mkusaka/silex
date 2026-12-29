@@ -271,3 +271,23 @@ pub(super) fn row(
     );
     response
 }
+
+/// A suffix is valid only on a byte boundary of the displayed title.
+pub(super) fn completion<'a>(query: &str, title: &'a str) -> Option<&'a str> {
+    if query.is_empty()
+        || title.len() <= query.len()
+        || !title.get(..query.len())?.eq_ignore_ascii_case(query)
+    {
+        return None;
+    }
+    title.get(query.len()..)
+}
+
+#[test]
+fn suffix_respects_unicode_boundaries_and_case() {
+    assert_eq!(completion("no", "Notes"), Some("tes"));
+    assert_eq!(completion("日", "日本"), Some("本"));
+    assert_eq!(completion("n", "日本"), None);
+    assert_eq!(completion("notes", "Notes"), None);
+    assert_eq!(completion("", "Notes"), None);
+}

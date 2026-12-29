@@ -31,3 +31,23 @@ fn empty_order_matches_full_ranking_for_hidden_and_scoped_items() {
     profile.pin("app:4", 0);
     assert_eq!(index.search("", &profile, 10, 2), [4, 8]);
 }
+
+#[test]
+fn fallback_prompt_preserves_quotes_and_order_without_network() {
+    use silex::{Action, Launcher};
+    let mut app = Launcher::new(std::path::PathBuf::new(), true);
+    app.options.insert(
+        "search.fallbacks".into(),
+        serde_json::json!(["cmd:chat", "ql:gh"]),
+    );
+    let q = "zz_no_match \"test\"";
+    let results = app.search(q, 2);
+    assert_eq!(results.len(), 2);
+    assert!(matches!(&results[0].action, Action::Ask(text) if text==q));
+    assert_eq!(results[0].wire()["copy_text"], q);
+    assert_eq!(results[1].key, "ql:gh");
+    assert!(app.search("zz_no_match\nline2", 2).is_empty());
+    app.options
+        .insert("search.fallbacks".into(), serde_json::json!([]));
+    assert!(app.search(q, 2).is_empty());
+}

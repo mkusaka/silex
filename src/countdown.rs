@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 pub struct Countdown {
     demo: Option<bool>,
+    fixture: String,
     session: timers::DemoTimers,
     presets: Vec<Value>,
     rows: Vec<Value>,
@@ -25,7 +26,12 @@ fn progress(row: &Value) -> f32 {
 impl Countdown {
     fn command(&mut self, app: &Launcher, args: &[String]) -> Result<Value, String> {
         if app.demo {
-            return self.session.execute(args, chrono::Utc::now().timestamp());
+            let now = if self.fixture.is_empty() {
+                chrono::Utc::now().timestamp()
+            } else {
+                1_800_000_000
+            };
+            return self.session.execute(args, now);
         }
         let json = timers::cli(args, &app.home.join("share"))?;
         serde_json::from_str(&json).map_err(|_| "Invalid timer response".into())
@@ -51,21 +57,47 @@ impl Countdown {
             Err(e) => self.notice = e,
         }
     }
+    fn seed(&mut self) -> Result<(), String> {
+        let now = chrono::Utc::now().timestamp();
+        let mut start =
+            |label: &str, at: i64| self.session.execute(&["start".into(), label.into()], at);
+        match self.fixture.as_str() {
+            "empty" => {}
+            "single" => {
+                start("12m Pasta", 1_800_000_000 - 258)?;
+            }
+            _ => {
+                start("10m Espresso", now - 614)?;
+                start("90m Roast", now - 900)?;
+                start("12m Pasta", now - 18)?;
+                start("3m Tea", now - 135)?;
+                self.session.execute(&["pause".into(), "2".into()], now)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
         let mut action = None;
-        if self.demo != Some(app.demo) {
+        let fixture = app
+            .options
+            .get("_timers")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if self.demo != Some(app.demo) || (app.demo && self.fixture != fixture) {
             *self = Self {
                 demo: Some(app.demo),
+                fixture: fixture.to_owned(),
                 delta: 60,
                 ..Self::default()
             };
             if let Value::Array(rows) = timers::presets() {
                 self.presets = rows;
             }
-            if app.demo {
-                self.apply(app, &["start".into(), "25m Focus".into()]);
-                self.apply(app, &["start".into(), "5m Break".into()]);
-                self.apply(app, &["pause".into(), "2".into()]);
+            if app.demo
+                && let Err(e) = self.seed()
+            {
+                self.notice = e;
             }
         }
         if self
@@ -180,6 +212,26 @@ impl Countdown {
 mod tests {
     use super::*;
     #[test]
+    fn single_and_empty_fixtures_do_not_depend_on_elapsed_time() {
+        let mut app = Launcher::new(Default::default(), true);
+        let ctx = egui::Context::default();
+        let mut panel = Countdown::default();
+        for fixture in ["empty", "single", "empty"] {
+            app.options.insert("_timers".into(), fixture.into());
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &app));
+            });
+            if fixture == "empty" {
+                assert!(panel.rows.is_empty())
+            } else {
+                assert_eq!(panel.rows.len(), 1);
+                assert_eq!(panel.rows[0]["label"], "Pasta");
+                assert_eq!(panel.rows[0]["left_s"], 462);
+                assert_eq!(panel.rows[0]["total_s"], 720);
+            }
+        }
+    }
+    #[test]
     fn demo_is_memory_only() {
         let home = std::env::temp_dir().join(format!("silex-countdown-{}", std::process::id()));
         let app = Launcher::new(home.clone(), true);
@@ -188,14 +240,15 @@ mod tests {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &app));
         });
-        assert_eq!(panel.rows.len(), 2);
+        assert_eq!(panel.rows.len(), 4);
+        assert_eq!(panel.rows[0]["state"], "done");
         assert_eq!(panel.rows[1]["state"], "paused");
         panel.apply(&app, &["resume".into(), "2".into()]);
         assert_eq!(panel.rows[1]["state"], "running");
-        panel.apply(&app, &["add".into(), "2".into(), "-600".into()]);
+        panel.apply(&app, &["add".into(), "2".into(), "-6000".into()]);
         assert_eq!(progress(&panel.rows[1]), 1.0);
         panel.apply(&app, &["clear-done".into()]);
-        assert_eq!(panel.rows.len(), 1);
+        assert_eq!(panel.rows.len(), 2);
         assert!(!home.join("share/timers.tsv").exists());
     }
 }

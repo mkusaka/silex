@@ -26,3 +26,20 @@ Each list row is a JSON array containing keyword, title and raw template. Expand
 
 Writes are serialized under a profile lock and replace the destination atomically. The tests cover named fields, date offsets, UTF-8 escaping, TSV preservation, built-in removals and command round trips.
 
+
+
+## Editor captures
+
+```sh
+silex --demo --headless-render editor.png --headless-mode snippets --headless-card edit-snippet
+silex --demo --headless-render picker.png --headless-mode quicklinks --headless-card quicklink-apps-hover
+```
+
+The Snippets view accepts `snippets-empty`, `create-snippet`, `edit-snippet`
+and `save-snippet`. The last two use a follow-up template and synthetic
+clipboard text. No clipboard read occurs.
+
+The Quicklinks view accepts `new-quicklink`, `edit-quicklink`,
+`quicklink-apps` and `quicklink-apps-hover`. The example browser picker
+uses a fixed list. It neither discovers installed applications nor registers
+a handler. All editor captures disable saving, copying and opening.

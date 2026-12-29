@@ -1,5 +1,49 @@
 //! Per-launch overrides. Never write these options to the user's profile.
 use silex::Launcher;
+pub const SETTINGS_TABS: &[&str] = &[
+    "general",
+    "search",
+    "appearance",
+    "hotkeys",
+    "clipboard",
+    "extensions",
+    "opencode",
+    "permissions",
+    "updates",
+    "labs",
+];
+pub const SETTINGS_PAGES: &[&str] = &[
+    "ignored-apps",
+    "ignored-apps-empty",
+    "ignored-patterns",
+    "opencode-password",
+    "ai-model",
+    "ai-model-set",
+    "hyperkey",
+    "hyperkey-shift",
+    "hyperkey-ax",
+    "hyperkey-input",
+    "hyperkey-waiting",
+    "aliases",
+    "aliases-empty",
+    "aliases-edit",
+    "applications",
+    "fallbacks",
+    "currency",
+    "hotkey",
+    "personal-ai",
+    "extensions-off",
+    "extensions-pack-off",
+    "hotkeys",
+    "hotkeys-empty",
+    "hotkeys-conflict",
+    "hotkeys-actions",
+    "hotkeys-missing",
+    "hotkeys-filter",
+    "hotkeys-held",
+    "hotkeys-replace",
+    "hotkeys-change",
+];
 #[derive(Default, Debug)]
 pub struct Start {
     pub roots: Vec<String>,
@@ -10,12 +54,20 @@ pub struct Start {
     pub pin: bool,
     pub actions: bool,
     pub ticks: Option<usize>,
+    pub actions_query: String,
+    pub command: bool,
+    pub confetti: Option<u32>,
+    pub seed: u32,
+    pub reduced: bool,
+    overrides: serde_json::Map<String, serde_json::Value>,
     glass: Option<String>,
     hotkey: Option<String>,
     hidden: bool,
     resident: bool,
     lesson: usize,
     thread: bool,
+    settings_tab: Option<String>,
+    settings_page: Option<String>,
 }
 impl Start {
     pub fn parse(&mut self, args: &mut Vec<String>) -> Result<bool, String> {
@@ -53,6 +105,20 @@ impl Start {
                 }
                 self.glass = Some(name);
             }
+            "--settings-tab" => {
+                let tab = value()?.trim().to_ascii_lowercase();
+                if !SETTINGS_TABS.contains(&tab.as_str()) {
+                    return Err("Unknown settings tab".into());
+                }
+                self.settings_tab = Some(tab);
+            }
+            "--settings-page" => {
+                let page = value()?.trim().to_ascii_lowercase();
+                if !SETTINGS_PAGES.contains(&page.as_str()) {
+                    return Err("Unknown settings page".into());
+                }
+                self.settings_page = Some(page);
+            }
             "--blood" => self.thread = true,
             "--onboarding" => self.mode = "tour".into(),
             "--onboarding-step" => {
@@ -78,6 +144,74 @@ impl Start {
                         .ok_or("expected 0 to 720 ticks")?,
                 )
             }
+            "--headless-actions-query" => {
+                self.actions_query = value()?;
+                self.actions = true;
+            }
+            "--headless-cmd-held" => self.command = true,
+            "--headless-confetti" => {
+                self.confetti = Some(value()?.parse().map_err(|_| "invalid milliseconds")?)
+            }
+            "--confetti-seed" => {
+                self.seed = value()?.parse().map_err(|_| "invalid confetti seed")?
+            }
+            "--reduced-motion" => self.reduced = true,
+            "--headless-monitor"
+            | "--headless-timers"
+            | "--headless-camera-scan"
+            | "--headless-card"
+            | "--headless-weather"
+            | "--weather-units"
+            | "--accent"
+            | "--icon" => {
+                let v = value()?;
+                let key = match (flag.as_str(), v.as_str()) {
+                    ("--headless-monitor", "spikes" | "dense" | "desktop" | "empty") => "_monitor",
+                    ("--headless-timers", "empty" | "single") => "_timers",
+                    ("--headless-camera-scan", "qr" | "barcode") => "_scan",
+                    ("--headless-card", card)
+                        if !card.is_empty()
+                            && card.len() <= 64
+                            && card.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') =>
+                    {
+                        "_card"
+                    }
+                    (
+                        "--headless-weather",
+                        "week" | "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7",
+                    ) => "_weather",
+                    ("--weather-units", "c" | "f") => "_weather_units",
+                    ("--accent", "sapphire" | "monochrome" | "copper" | "teal") => "accent",
+                    ("--icon", "vamp" | "velvet") => "app_icon",
+                    _ => return Err(format!("invalid value for {flag}")),
+                };
+                self.overrides.insert(key.into(), v.into());
+            }
+            "--light" | "--dark" => {
+                self.overrides.insert("appearance".into(), flag[2..].into());
+            }
+            "--fallbacks" => {
+                let mut keys = Vec::new();
+                let input = value()?;
+                if input != "none" {
+                    for token in input.split(',').map(str::trim) {
+                        if token.is_empty()
+                            || !token
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+                        {
+                            return Err("invalid fallback keyword".into());
+                        }
+                        keys.push(if matches!(token, "ai" | "ask") {
+                            "cmd:chat".to_owned()
+                        } else {
+                            format!("ql:{token}")
+                        });
+                    }
+                }
+                self.overrides
+                    .insert("search.fallbacks".into(), serde_json::json!(keys));
+            }
             "--headless-pin" => self.pin = true,
             "--headless-actions" => self.actions = true,
             _ => return Ok(false),
@@ -99,7 +233,49 @@ impl Start {
             }
             x => x,
         };
-        app.set_mode(mode)?;
+        if self.settings_tab.is_some() || self.settings_page.is_some() {
+            if !app.demo && self.settings_page.is_some() {
+                return Err("Settings page examples require --demo".into());
+            }
+            app.set_mode("settings")?;
+            for (key, v) in [
+                ("_settings_tab", &self.settings_tab),
+                ("_settings_page", &self.settings_page),
+            ] {
+                if let Some(v) = v {
+                    app.options.insert(key.into(), v.clone().into());
+                }
+            }
+        } else {
+            let mode = if app.demo && self.mode.is_empty() {
+                match self.overrides.get("_card").and_then(|v| v.as_str()) {
+                    Some("save-snippet" | "create-snippet" | "edit-snippet" | "snippets-empty") => {
+                        "snippets"
+                    }
+                    Some(
+                        "new-quicklink"
+                        | "edit-quicklink"
+                        | "quicklink-apps"
+                        | "quicklink-apps-hover",
+                    ) => "quicklinks",
+                    Some(c) if c.starts_with("translate-") || c == "languages" => "translate",
+                    Some(c) if c.starts_with("gif-") => "gif",
+                    Some(c) if c.starts_with("speedtest-") => {
+                        app.options.insert("_overlay".into(), "speedtest".into());
+                        "root"
+                    }
+                    _ => mode,
+                }
+            } else {
+                mode
+            };
+            app.set_mode(mode)?;
+        }
+        for (key, value) in &self.overrides {
+            if app.demo || (!key.starts_with('_') && key != "appearance") {
+                app.options.insert(key.clone(), value.clone());
+            }
+        }
         if app.demo && self.thread {
             app.options.insert("app_icon_thread".into(), true.into());
         }
@@ -145,4 +321,25 @@ fn launch_flags_preserve_quoted_terms_and_reject_bad_ranges() {
     ] {
         assert!(s.parse(&mut vec![flag.into(), value.into()]).is_err());
     }
+}
+
+#[test]
+fn proof_overrides_reach_the_in_memory_panel() {
+    let mut args =
+        "--headless-mode camera --headless-camera-scan qr --light --fallbacks ai,gh --accent teal"
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+    let mut start = Start::default();
+    while start.parse(&mut args).unwrap() {}
+    let mut app = Launcher::new(std::path::PathBuf::new(), true);
+    start.apply(&mut app).unwrap();
+    assert_eq!(app.options["_scan"], "qr");
+    assert_eq!(app.options["_overlay"], "camera");
+    assert_eq!(app.options["appearance"], "light");
+    assert_eq!(app.options["accent"], "teal");
+    assert_eq!(
+        app.options["search.fallbacks"],
+        serde_json::json!(["cmd:chat", "ql:gh"])
+    );
 }

@@ -1676,6 +1676,10 @@ impl Session {
             .and_then(|s| s.split_once('/'))
             .filter(|(s, n)| id(s) && id(n))
             .ok_or("Invalid command ID.")?;
+        let off = crate::extensions::disabled(&home.join("config"));
+        if off.contains(slug) || off.contains(&format!("{slug}/{name}")) {
+            return Err("Plugin or command is disabled.".into());
+        }
         let dir = directories(home)
             .into_iter()
             .find(|dir| dir.file_name().and_then(|s| s.to_str()) == Some(slug))
@@ -1868,6 +1872,17 @@ pub fn root_catalog(home: &Path) -> Vec<(String, u64)> {
     result
 }
 pub fn installed(home: &Path) -> Vec<(String, String, String)> {
+    let off = crate::extensions::disabled(&home.join("config"));
+    catalog(home)
+        .into_iter()
+        .filter(|(id, _, _)| {
+            let key = id.trim_start_matches("ext:");
+            key.split_once('/')
+                .is_some_and(|(slug, _)| !off.contains(slug) && !off.contains(key))
+        })
+        .collect()
+}
+pub(crate) fn catalog(home: &Path) -> Vec<(String, String, String)> {
     let mut result = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for path in directories(home) {
@@ -2095,6 +2110,19 @@ mode="no-view"
                 "show".to_string()
             )]
         );
+        let manage = |op: &str, id: &str| {
+            crate::extensions::cli(&[op.into(), id.into()], &home.join("config")).unwrap()
+        };
+        manage("disable", "test/show");
+        assert!(installed(&home).is_empty());
+        assert!(Session::open(&home, "ext:test/show").is_err());
+        let pack: Json = serde_json::from_str(&manage("inspect", "test")).unwrap();
+        assert_eq!(pack["commands"][0]["enabled"], false);
+        manage("disable", "test");
+        manage("enable", "test/show");
+        assert!(installed(&home).is_empty());
+        manage("enable", "test");
+        assert_eq!(installed(&home).len(), 1);
         assert!(Session::open(&home, "ext:../show").is_err());
         assert!(
             Session::prepare(&home, "ext:test/show")

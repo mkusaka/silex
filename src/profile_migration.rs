@@ -20,6 +20,8 @@ const FILES: &[&str] = &[
     "share/usage.tsv",
     "share/calc-history.tsv",
     "share/clipboard.tsv",
+    "config/weather.tsv",
+    "share/weather-cache.tsv",
 ];
 const TYPED: &str = "config/control-settings.json";
 const JOURNAL: &str = "profile-rollback-v1.json";
@@ -138,6 +140,8 @@ fn validate(name: &str, raw: &str) -> Result<()> {
                 })
         }
         "config/quicklinks.tsv" => raw.lines().all(quicklink),
+        "config/weather.tsv" => crate::online::weather_cache::preferences(raw).is_some(),
+        "share/weather-cache.tsv" => crate::online::weather_cache::decode(raw, None).is_some(),
         "share/usage.tsv" => raw.lines().all(usage),
         "share/translator.tsv" => lines.next().is_none() && languages(first),
         "share/timers.tsv" => crate::timers::valid_profile(raw),
@@ -166,7 +170,11 @@ fn collect(root: &Path, source: &Path, history: bool) -> Result<(Files, usize, u
         if !history
             && matches!(
                 name,
-                "share/usage.tsv" | "share/calc-history.tsv" | "share/clipboard.tsv"
+                "share/usage.tsv"
+                    | "share/calc-history.tsv"
+                    | "share/clipboard.tsv"
+                    | "config/weather.tsv"
+                    | "share/weather-cache.tsv"
             )
         {
             continue;
@@ -482,6 +490,32 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn weather_requires_history_and_preserves_checked_snapshots() {
+        let (dir, source, dst) = fixture();
+        let mut args = vec![source.to_string_lossy().into_owned(), "--apply".into()];
+        let cfg = "config/weather.tsv";
+        let cache = "share/weather-cache.tsv";
+        let raw = "CITY\tSample\nNOW\tSample\t80\t70\t1\t1\t63\t40\t285\t0\t1795608000\n";
+        fs::write(
+            source.join(cfg),
+            "Sample\nunits\tC\ncoords\t1.2345\t5.6789\n",
+        )
+        .unwrap();
+        fs::write(source.join(cache), raw).unwrap();
+        cli(&dst, &args).unwrap();
+        assert!(!dst.join(cfg).exists() && !dst.join(cache).exists());
+        cli(&dst, &["--rollback".into()]).unwrap();
+        args.push("--history".into());
+        let summary = cli(&dst, &args).unwrap();
+        assert!(!summary.to_string().contains("Sample"));
+        assert_eq!(fs::read_to_string(dst.join(cache)).unwrap(), raw);
+        cli(&dst, &["--rollback".into()]).unwrap();
+        assert!(!dst.join(cfg).exists() && !dst.join(cache).exists());
+        fs::write(source.join(cache), "ERR\tbad\n").unwrap();
+        assert!(cli(&dst, &args).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn invalid_files_are_rejected_before_any_write() {
         let (dir, source, dst) = fixture();

@@ -28,6 +28,8 @@ enumerates installed applications or runs a script, extension or provider.
 | config/quicklinks.tsv | Preserve HTTP and HTTPS rows and deletion markers. Reject URLs containing inline credentials. |
 | share/timers.tsv | Validate the timer store and preserve its deadlines. |
 | share/translator.tsv | Preserve versioned language and provider preferences. |
+| config/weather.tsv | Include only with `--history`. Preserve city, units and optional coordinates. |
+| share/weather-cache.tsv | Include only with `--history`. Validate a saved weather snapshot. No refresh occurs. |
 | share/usage.tsv | Include only with `--history`. Preserve legacy S scores and U/A ranking rows. |
 | share/calc-history.tsv | Include only with `--history`. Only compatible Calculator rows are supported. |
 | share/clipboard.tsv | Include only with `--history`. Require readable v2 history. External images are never opened or copied. |

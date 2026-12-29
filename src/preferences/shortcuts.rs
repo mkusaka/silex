@@ -1,0 +1,276 @@
+//! Item shortcut assignment is an explicit edit. Recorder input is scoped to this panel.
+use super::{Launcher, egui};
+use silex::settings::bindings::{self, Bindings};
+
+#[derive(Default)]
+pub(super) struct ItemShortcuts {
+    saved: Bindings,
+    filter: String,
+    selected: String,
+    draft: String,
+    message: String,
+    transfer: Option<String>,
+    recording: bool,
+}
+
+fn chord(key: egui::Key, m: egui::Modifiers) -> String {
+    let mut parts = Vec::new();
+    if m.ctrl {
+        parts.push("Ctrl");
+    }
+    if m.alt {
+        parts.push("Alt");
+    }
+    if m.shift {
+        parts.push("Shift");
+    }
+    if m.mac_cmd {
+        parts.push("Super");
+    }
+    parts.push(key.name());
+    parts.join("+")
+}
+
+impl ItemShortcuts {
+    pub(super) fn open(&mut self, app: &Launcher, selection: &str) {
+        self.filter.clear();
+        self.message.clear();
+        if !app.demo {
+            match bindings::load(&app.home.join("config")) {
+                Ok(saved) => self.saved = saved,
+                Err(e) => {
+                    self.saved.clear();
+                    self.message = e;
+                }
+            }
+        }
+        self.select(selection);
+    }
+    fn select(&mut self, key: &str) {
+        self.selected = key.to_owned();
+        self.draft = self.saved.get(key).cloned().unwrap_or_default();
+        self.transfer = None;
+        self.recording = false;
+    }
+    pub(super) fn example(&mut self, name: &str) {
+        self.saved.clear();
+        if name != "hotkeys-empty" {
+            self.saved
+                .insert("command:clipboard".into(), "Ctrl+Shift+V".into());
+            self.saved
+                .insert("command:emoji".into(), "Ctrl+Shift+E".into());
+        }
+        self.select("command:clipboard");
+        if matches!(
+            name,
+            "hotkeys-filter" | "hotkeys-replace" | "hotkeys-held" | "hotkeys-missing"
+        ) {
+            self.saved
+                .insert("app:Orbit.app".into(), "Ctrl+Alt+Shift+Super+O".into());
+        }
+        match name {
+            "hotkeys-conflict" => {
+                self.saved
+                    .insert("command:windows".into(), "Ctrl+Shift+V".into());
+                self.saved
+                    .insert("command:emoji".into(), "Ctrl+Alt+Space".into());
+                self.select("command:emoji");
+                self.message =
+                    "Emoji conflicts with Summon. Switch Window conflicts with Clipboard.".into();
+            }
+            "hotkeys-replace" => {
+                self.draft = "Ctrl+Alt+Shift+Super+O".into();
+                self.transfer = Some("app:Orbit.app".into());
+                self.message = "Transfer the shortcut from Orbit?".into();
+            }
+            "hotkeys-held" => {
+                self.draft = "Ctrl+Alt+Shift+Super".into();
+                self.recording = true;
+            }
+            "hotkeys-filter" => self.filter = "orbit".into(),
+            "hotkeys-missing" => self.select("app:Orbit.app"),
+            "hotkeys-actions" => self.message = "Change or remove the shortcut".into(),
+            "hotkeys-change" => self.recording = true,
+            "hotkey" => {
+                self.recording = true;
+                self.draft.clear();
+            }
+            _ => {}
+        }
+    }
+    fn change(&mut self, app: &Launcher, remove: bool) -> Result<(), String> {
+        let key = &self.selected;
+        self.recording = false;
+        if !remove && bindings::target(app, key).is_none() {
+            return Err("Item unavailable".into());
+        }
+        let raw = (!remove).then_some(self.draft.as_str());
+        if let Some(raw) = raw {
+            let spec = bindings::canonical(raw)?;
+            if let Some((owner, _)) = self.saved.iter().find(|(id, v)| *id != key && **v == spec)
+                && self.transfer.as_ref() != Some(owner)
+            {
+                self.transfer = Some(owner.clone());
+                let label = bindings::target(app, owner).map_or("another item", |row| &row.title);
+                return Err(format!("Already used by {label}. Transfer this shortcut?"));
+            }
+        }
+        if app.demo {
+            bindings::update(
+                &mut self.saved,
+                key,
+                raw,
+                self.transfer.as_deref(),
+                "Ctrl+Alt+Space",
+            )?;
+        } else {
+            self.saved = bindings::save(
+                &app.home.join("config"),
+                &self.saved,
+                key,
+                raw,
+                self.transfer.as_deref(),
+            )?;
+        }
+        self.transfer = None;
+        self.draft = self.saved.get(key).cloned().unwrap_or_default();
+        Ok(())
+    }
+    pub(super) fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
+        ui.heading("Item shortcuts");
+        ui.weak(if app.demo {
+            "Demo · assignments stay in memory"
+        } else if cfg!(feature = "hotkeys") {
+            "Assign explicitly to enable a global shortcut on next launch."
+        } else {
+            "This build cannot register global shortcuts."
+        });
+        ui.add(
+            egui::TextEdit::singleline(&mut self.filter)
+                .hint_text("Filter by item or shortcut")
+                .desired_width(f32::INFINITY),
+        );
+        let needle = self.filter.trim().to_lowercase();
+        let mut rows = Vec::new();
+        for (key, binding) in &self.saved {
+            let name = bindings::target(app, key)
+                .map_or_else(|| format!("Unavailable · {key}"), |r| r.title.clone());
+            rows.push((key.clone(), format!("{name}     {binding}")));
+        }
+        for row in app.preference_rows().iter().filter(|r| {
+            bindings::eligible(r)
+                && !app.profile.hidden().contains(&r.key)
+                && !self.saved.contains_key(&r.key)
+        }) {
+            rows.push((row.key.clone(), row.title.clone()));
+        }
+        rows.retain(|(_, label)| needle.is_empty() || label.to_lowercase().contains(&needle));
+        if !rows.iter().any(|(key, _)| key == &self.selected) {
+            self.select(rows.first().map_or("", |(key, _)| key.as_str()));
+        }
+        let height = ui.available_height();
+        ui.columns(2, |cols| {
+            egui::ScrollArea::vertical().max_height(height).show_rows(
+                &mut cols[0],
+                25.,
+                rows.len(),
+                |ui, range| {
+                    for (key, label) in &rows[range] {
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 25.],
+                                egui::Button::selectable(*key == self.selected, label).truncate(),
+                            )
+                            .clicked()
+                        {
+                            self.select(key);
+                            self.message.clear();
+                        }
+                    }
+                },
+            );
+            let ui = &mut cols[1];
+            if self.selected.is_empty() {
+                ui.weak("No matching items");
+                return;
+            }
+            let row = bindings::target(app, &self.selected);
+            ui.heading(row.map_or("Item unavailable", |r| &r.title));
+            if self.saved.is_empty() {
+                ui.weak("No custom shortcuts");
+            }
+            if self.recording {
+                ui.label("Press a shortcut");
+                let next = ui.input(|input| {
+                    input.events.iter().find_map(|event| match event {
+                        egui::Event::Key {
+                            key,
+                            pressed: true,
+                            repeat: false,
+                            modifiers,
+                            ..
+                        } => Some(chord(*key, *modifiers)),
+                        _ => None,
+                    })
+                });
+                if let Some(value) = next {
+                    self.draft = value;
+                    self.recording = false;
+                    self.transfer = None;
+                    self.message.clear();
+                }
+            }
+            let input = ui.add_enabled(
+                !self.recording && row.is_some(),
+                egui::TextEdit::singleline(&mut self.draft)
+                    .hint_text("Ctrl+Shift+V")
+                    .char_limit(80),
+            );
+            if input.changed() {
+                self.transfer = None;
+                self.message.clear();
+            }
+            ui.horizontal_wrapped(|ui| {
+                if row.is_some()
+                    && ui
+                        .button(if self.recording {
+                            "Stop recording"
+                        } else {
+                            "Record"
+                        })
+                        .clicked()
+                {
+                    self.recording = !self.recording;
+                    self.transfer = None;
+                }
+                let assign = row.is_some()
+                    && !self.recording
+                    && ui
+                        .button(if self.transfer.is_some() {
+                            "Replace"
+                        } else {
+                            "Assign shortcut"
+                        })
+                        .clicked();
+                let remove = self.saved.contains_key(&self.selected)
+                    && ui.button("Remove shortcut").clicked();
+                if remove || assign {
+                    self.message = match self.change(app, remove) {
+                        Ok(()) => if app.demo {
+                            "Preview updated"
+                        } else {
+                            "Saved · restart to apply"
+                        }
+                        .into(),
+                        Err(e) => e,
+                    };
+                }
+                if self.transfer.is_some() && ui.button("Cancel").clicked() {
+                    self.transfer = None;
+                    self.message.clear();
+                }
+            });
+            ui.label(&self.message);
+        });
+    }
+}

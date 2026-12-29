@@ -41,6 +41,7 @@ pub enum Action {
     Open(String),
     Copy(String),
     Mode(String),
+    Ask(String),
     Timer(String),
     Layout(&'static str),
     Native(&'static str),
@@ -71,7 +72,7 @@ impl Row {
             _ => "",
         };
         let copy = match &self.action {
-            Action::Copy(s) | Action::Timer(s) => s.as_str(),
+            Action::Ask(s) | Action::Copy(s) | Action::Timer(s) => s.as_str(),
             Action::Open(s) => s.as_str(),
             _ => "",
         };
@@ -379,6 +380,17 @@ impl Launcher {
         }
         s
     }
+    /// Extend an isolated benchmark catalog without walking a real filesystem.
+    pub fn seed_benchmark_files(&mut self, files: impl IntoIterator<Item = String>) {
+        if !self.demo {
+            return;
+        }
+        for path in files {
+            let title = path.rsplit(['/', '\\']).next().unwrap_or_default();
+            self.add("file", title, &path, Action::Open(path.clone()), "");
+        }
+    }
+
     fn add(&mut self, kind: &'static str, title: &str, detail: &str, action: Action, kw: &str) {
         if matches!(kind, "plugin" | "extension")
             && let Some(disabled) = self
@@ -545,7 +557,12 @@ impl Launcher {
             }
             hits.push(row);
         }
-        if root && hits.is_empty() && !q.trim().is_empty() && q.len() <= 4096 {
+        if root
+            && hits.is_empty()
+            && !q.trim().is_empty()
+            && !q.trim().contains(['\r', '\n'])
+            && q.len() <= 4096
+        {
             let word = q.trim();
             let lower = word.to_ascii_lowercase();
             if (3..=40).contains(&word.len())
@@ -585,6 +602,16 @@ impl Launcher {
             for key in providers {
                 if hits.len() >= limit {
                     break;
+                }
+                if key == "cmd:chat" && !self.profile.hidden().contains("command:ai") {
+                    hits.push(Row {
+                        title: format!("Ask AI \"{}\"", q.trim()),
+                        key: String::new(),
+                        kind: "command",
+                        detail: "OpenCode".into(),
+                        action: Action::Ask(q.trim().to_owned()),
+                    });
+                    continue;
                 }
                 let Some(kw) = key.strip_prefix("ql:") else {
                     continue;

@@ -1,0 +1,152 @@
+San Francisco	California	United States	US	37.7749	-122.4194
+Portland	Oregon	United States	US	45.5152	-122.6784
+Seattle	Washington	United States	US	47.6062	-122.3321
+New York	New York	United States	US	40.7128	-74.0060
+Austin	Texas	United States	US	30.2672	-97.7431
+Chicago	Illinois	United States	US	41.8781	-87.6298
+London	England	United Kingdom	GB	51.5072	-0.1276
+Paris	Île-de-France	France	FR	48.8566	2.3522
+Berlin	Berlin	Germany	DE	52.5200	13.4050
+Tokyo	Tokyo	Japan	JP	35.6762	139.6503
+Kyoto	Kyoto	Japan	JP	35.0116	135.7681
+Reykjavik	Capital Region	Iceland	IS	64.1466	-21.9426
+Sydney	New South Wales	Australia	AU	-33.8688	151.2093
+Zurich	Zurich	Switzerland	CH	47.3769	8.5417
+Toronto	Ontario	Canada	CA	43.6532	-79.3832
+Mexico City	Mexico City	Mexico	MX	19.4326	-99.1332
+Los Angeles	California	United States	US	34.0522	-118.2437
+San Diego	California	United States	US	32.7157	-117.1611
+San Jose	California	United States	US	37.3382	-121.8863
+Oakland	California	United States	US	37.8044	-122.2712
+Berkeley	California	United States	US	37.8715	-122.2730
+Sacramento	California	United States	US	38.5816	-121.4944
+Palo Alto	California	United States	US	37.4419	-122.1430
+Mountain View	California	United States	US	37.3861	-122.0839
+Santa Barbara	California	United States	US	34.4208	-119.6982
+South Lake Tahoe	California	United States	US	38.9399	-119.9772
+Reno	Nevada	United States	US	39.5296	-119.8138
+Las Vegas	Nevada	United States	US	36.1699	-115.1398
+Denver	Colorado	United States	US	39.7392	-104.9903
+Boulder	Colorado	United States	US	40.0150	-105.2705
+Phoenix	Arizona	United States	US	33.4484	-112.0740
+Tucson	Arizona	United States	US	32.2226	-110.9747
+Salt Lake City	Utah	United States	US	40.7608	-111.8910
+Boise	Idaho	United States	US	43.6150	-116.2023
+Albuquerque	New Mexico	United States	US	35.0844	-106.6504
+Santa Fe	New Mexico	United States	US	35.6870	-105.9378
+Houston	Texas	United States	US	29.7604	-95.3698
+Dallas	Texas	United States	US	32.7767	-96.7970
+San Antonio	Texas	United States	US	29.4241	-98.4936
+Miami	Florida	United States	US	25.7617	-80.1918
+Orlando	Florida	United States	US	28.5383	-81.3792
+Tampa	Florida	United States	US	27.9506	-82.4572
+Atlanta	Georgia	United States	US	33.7490	-84.3880
+Charlotte	North Carolina	United States	US	35.2271	-80.8431
+Raleigh	North Carolina	United States	US	35.7796	-78.6382
+Nashville	Tennessee	United States	US	36.1627	-86.7816
+New Orleans	Louisiana	United States	US	29.9511	-90.0715
+Washington	District of Columbia	United States	US	38.9072	-77.0369
+Richmond	Virginia	United States	US	37.5407	-77.4360
+Baltimore	Maryland	United States	US	39.2904	-76.6122
+Philadelphia	Pennsylvania	United States	US	39.9526	-75.1652
+Pittsburgh	Pennsylvania	United States	US	40.4406	-79.9959
+Boston	Massachusetts	United States	US	42.3601	-71.0589
+Providence	Rhode Island	United States	US	41.8240	-71.4128
+Portland	Maine	United States	US	43.6591	-70.2568
+Burlington	Vermont	United States	US	44.4759	-73.2121
+Detroit	Michigan	United States	US	42.3314	-83.0458
+Ann Arbor	Michigan	United States	US	42.2808	-83.7430
+Minneapolis	Minnesota	United States	US	44.9778	-93.2650
+Milwaukee	Wisconsin	United States	US	43.0389	-87.9065
+Madison	Wisconsin	United States	US	43.0731	-89.4012
+St. Louis	Missouri	United States	US	38.6270	-90.1994
+Kansas City	Missouri	United States	US	39.0997	-94.5786
+Indianapolis	Indiana	United States	US	39.7684	-86.1581
+Columbus	Ohio	United States	US	39.9612	-82.9988
+Cleveland	Ohio	United States	US	41.4993	-81.6944
+Cincinnati	Ohio	United States	US	39.1031	-84.5120
+Honolulu	Hawaii	United States	US	21.3069	-157.8583
+Anchorage	Alaska	United States	US	61.2181	-149.9003
+Vancouver	British Columbia	Canada	CA	49.2827	-123.1207
+Montreal	Quebec	Canada	CA	45.5017	-73.5673
+Calgary	Alberta	Canada	CA	51.0447	-114.0719
+Ottawa	Ontario	Canada	CA	45.4215	-75.6972
+Guadalajara	Jalisco	Mexico	MX	20.6597	-103.3496
+Monterrey	Nuevo León	Mexico	MX	25.6866	-100.3161
+São Paulo	São Paulo	Brazil	BR	-23.5505	-46.6333
+Rio de Janeiro	Rio de Janeiro	Brazil	BR	-22.9068	-43.1729
+Buenos Aires	Buenos Aires	Argentina	AR	-34.6037	-58.3816
+Santiago	Santiago Metropolitan	Chile	CL	-33.4489	-70.6693
+Bogotá	Bogotá	Colombia	CO	4.7110	-74.0721
+Lima	Lima	Peru	PE	-12.0464	-77.0428
+Dublin	Leinster	Ireland	IE	53.3498	-6.2603
+Edinburgh	Scotland	United Kingdom	GB	55.9533	-3.1883
+Manchester	England	United Kingdom	GB	53.4808	-2.2426
+Amsterdam	North Holland	Netherlands	NL	52.3676	4.9041
+Brussels	Brussels Capital	Belgium	BE	50.8503	4.3517
+Munich	Bavaria	Germany	DE	48.1351	11.5820
+Frankfurt	Hesse	Germany	DE	50.1109	8.6821
+Hamburg	Hamburg	Germany	DE	53.5511	9.9937
+Vienna	Vienna	Austria	AT	48.2082	16.3738
+Geneva	Geneva	Switzerland	CH	46.2044	6.1432
+Milan	Lombardy	Italy	IT	45.4642	9.1900
+Rome	Lazio	Italy	IT	41.9028	12.4964
+Florence	Tuscany	Italy	IT	43.7696	11.2558
+Venice	Veneto	Italy	IT	45.4408	12.3155
+Madrid	Madrid	Spain	ES	40.4168	-3.7038
+Barcelona	Catalonia	Spain	ES	41.3874	2.1686
+Lisbon	Lisbon	Portugal	PT	38.7223	-9.1393
+Porto	Porto	Portugal	PT	41.1579	-8.6291
+Copenhagen	Capital Region	Denmark	DK	55.6761	12.5683
+Stockholm	Stockholm	Sweden	SE	59.3293	18.0686
+Oslo	Oslo	Norway	NO	59.9139	10.7522
+Helsinki	Uusimaa	Finland	FI	60.1699	24.9384
+Prague	Prague	Czechia	CZ	50.0755	14.4378
+Warsaw	Masovia	Poland	PL	52.2297	21.0122
+Budapest	Budapest	Hungary	HU	47.4979	19.0402
+Athens	Attica	Greece	GR	37.9838	23.7275
+Istanbul	Istanbul	Turkey	TR	41.0082	28.9784
+Bucharest	Bucharest	Romania	RO	44.4268	26.1025
+Kyiv	Kyiv	Ukraine	UA	50.4501	30.5234
+Moscow	Moscow	Russia	RU	55.7558	37.6173
+Tel Aviv	Tel Aviv	Israel	IL	32.0853	34.7818
+Dubai	Dubai	United Arab Emirates	AE	25.2048	55.2708
+Abu Dhabi	Abu Dhabi	United Arab Emirates	AE	24.4539	54.3773
+Riyadh	Riyadh	Saudi Arabia	SA	24.7136	46.6753
+Doha	Doha	Qatar	QA	25.2854	51.5310
+Cairo	Cairo	Egypt	EG	30.0444	31.2357
+Cape Town	Western Cape	South Africa	ZA	-33.9249	18.4241
+Johannesburg	Gauteng	South Africa	ZA	-26.2041	28.0473
+Nairobi	Nairobi	Kenya	KE	-1.2921	36.8219
+Lagos	Lagos	Nigeria	NG	6.5244	3.3792
+Casablanca	Casablanca-Settat	Morocco	MA	33.5731	-7.5898
+Mumbai	Maharashtra	India	IN	19.0760	72.8777
+Delhi	Delhi	India	IN	28.6139	77.2090
+Bengaluru	Karnataka	India	IN	12.9716	77.5946
+Hyderabad	Telangana	India	IN	17.3850	78.4867
+Chennai	Tamil Nadu	India	IN	13.0827	80.2707
+Kolkata	West Bengal	India	IN	22.5726	88.3639
+Singapore	Singapore	Singapore	SG	1.3521	103.8198
+Bangkok	Bangkok	Thailand	TH	13.7563	100.5018
+Ho Chi Minh City	Ho Chi Minh City	Vietnam	VN	10.8231	106.6297
+Hanoi	Hanoi	Vietnam	VN	21.0278	105.8342
+Kuala Lumpur	Kuala Lumpur	Malaysia	MY	3.1390	101.6869
+Jakarta	Jakarta	Indonesia	ID	-6.2088	106.8456
+Manila	Metro Manila	Philippines	PH	14.5995	120.9842
+Hong Kong	Hong Kong	Hong Kong	HK	22.3193	114.1694
+Taipei	Taipei	Taiwan	TW	25.0330	121.5654
+Seoul	Seoul	South Korea	KR	37.5665	126.9780
+Busan	Busan	South Korea	KR	35.1796	129.0756
+Osaka	Osaka	Japan	JP	34.6937	135.5023
+Sapporo	Hokkaido	Japan	JP	43.0618	141.3545
+Fukuoka	Fukuoka	Japan	JP	33.5902	130.4017
+Beijing	Beijing	China	CN	39.9042	116.4074
+Shanghai	Shanghai	China	CN	31.2304	121.4737
+Shenzhen	Guangdong	China	CN	22.5431	114.0579
+Guangzhou	Guangdong	China	CN	23.1291	113.2644
+Chengdu	Sichuan	China	CN	30.5728	104.0668
+Melbourne	Victoria	Australia	AU	-37.8136	144.9631
+Brisbane	Queensland	Australia	AU	-27.4698	153.0251
+Perth	Western Australia	Australia	AU	-31.9505	115.8605
+Auckland	Auckland	New Zealand	NZ	-36.8485	174.7633
+Wellington	Wellington	New Zealand	NZ	-41.2865	174.7762

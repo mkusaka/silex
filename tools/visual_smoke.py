@@ -66,7 +66,7 @@ def image_digest(path):
     return hashlib.sha256(rows).digest()
 
 
-def smoke(binary, stage):
+def smoke(binary, stage, fixtures_only=False):
     profile = stage / "profile"
     env = dict(os.environ, HOME=str(stage), SILEX_HOME=str(profile),
                SILEX_NO_HOTKEY="1", XDG_RUNTIME_DIR=str(stage),
@@ -88,6 +88,8 @@ def smoke(binary, stage):
     require(b"--mode MODE" in run("CLI", "--help"), "Build a binary with screenshot mode support")
     shots = {mode: ("--mode", mode) for mode in MODES}
     shots["conversion"] = ("72 F to C",)
+    if fixtures_only:
+        shots.clear()
     seen = {}
     for label, args in shots.items():
         output = stage / f"{label}.png"
@@ -99,17 +101,47 @@ def smoke(binary, stage):
         seen[digest] = label
         print(f"{label}: {WIDTH}x{HEIGHT}, {output.stat().st_size} bytes", flush=True)
         output.unlink()
+    fixtures = {
+        "camera": ("--headless-mode", "camera"),
+        "camera-qr": ("--headless-mode", "camera", "--headless-camera-scan", "qr"),
+        "camera-ean": ("--headless-mode", "camera", "--headless-camera-scan", "barcode"),
+        "audio": ("--headless-mode", "audio"),
+        "bluetooth": ("--headless-mode", "bluetooth"),
+        "speedtest": ("--headless-mode", "speedtest"),
+        "held": ("--headless-cmd-held",),
+        "filtered": ("--headless-actions-query", "Copy"),
+        "light": ("--light",),
+        "celebrate": ("--headless-confetti", "500", "--confetti-seed", "12"),
+        "reduced": ("--headless-confetti", "100", "--reduced-motion"),
+        "timers-empty": ("--headless-mode", "timers", "--headless-timers", "empty"),
+        "timers-single": ("--headless-mode", "timers", "--headless-timers", "single"),
+        "monitor-empty": ("--headless-mode", "monitor", "--headless-monitor", "empty"),
+        "monitor-dense": ("--headless-mode", "monitor", "--headless-monitor", "dense"),
+        "quicklink": ("--headless-card", "new-quicklink"),
+        "snippet": ("--headless-card", "edit-snippet"),
+        "settings-search": ("--settings-tab", "search"),
+    }
+    for label, args in fixtures.items():
+        output = stage / f"{label}.png"
+        run(label, "--demo", "--headless-render", output, *args)
+        digest = image_digest(output)
+        require(digest not in seen, f"{label}: same image as {seen.get(digest)}")
+        seen[digest] = label
+        print(f"{label}: {WIDTH}x{HEIGHT}, {output.stat().st_size} bytes", flush=True)
+        output.unlink()
     require(not profile.exists(), "Demo created a launcher profile")
-    print(f"Passed {len(shots)} captures with {len(seen)} distinct images")
+    print(f"Passed {len(shots)+len(fixtures)} captures with {len(seen)} distinct images")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True, help="Existing capture-enabled executable")
-    binary = parser.parse_args().binary.resolve()
+    parser.add_argument("--fixtures-only", action="store_true", help="Run just the launch flag fixtures")
+    args = parser.parse_args()
+    binary = args.binary.resolve()
     require(binary.is_file() and os.access(binary, os.X_OK), "Missing executable")
     with tempfile.TemporaryDirectory(prefix="silex-visual-") as stage:
-        smoke(binary, Path(stage).resolve())
+        smoke(binary, Path(stage).resolve(), args.fixtures_only)
 
 
 if __name__ == "__main__":

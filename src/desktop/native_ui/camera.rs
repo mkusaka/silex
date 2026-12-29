@@ -93,7 +93,7 @@ pub(super) struct Camera {
     count: u32,
 }
 impl Camera {
-    pub(super) fn new(ctx: &egui::Context, demo: bool) -> Self {
+    pub(super) fn new(ctx: &egui::Context, demo: bool, scan: Option<&str>) -> Self {
         let mut panel = Self {
             demo,
             devices: Vec::new(),
@@ -109,8 +109,12 @@ impl Camera {
             shutter: None,
             count: 0,
         };
-        if demo {
-            let rgba = scan::fixture();
+        if demo && let Some(code) = scan {
+            let rgba = if code == "qr" {
+                scan::qr_fixture()
+            } else {
+                scan::fixture()
+            };
             panel.update(
                 ctx,
                 Frame {
@@ -348,56 +352,109 @@ impl Camera {
         }
         self.poll(ctx);
         let mut close = false;
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("Back").clicked() {
-                    close = true
-                }
-                ui.heading("Camera");
-                if self.preview.is_some() && ui.button("Stop preview").clicked() {
-                    self.stop();
-                }
-            });
-            if self.demo {
-                ui.label("Demo · synthetic frame · camera, clipboard and saving disabled");
-            } else if self.preview.is_none() {
-                ui.label("Find cameras lists local video devices.");
-                ui.label("Preview uses FFmpeg and may ask for camera access. Audio is off.");
-                ui.label("Frames and scans stay local. Only Save writes a photo to disk.");
-                ui.horizontal_wrapped(|ui| {
-                    if self.discovering.is_some() {
-                        ui.spinner();
-                    } else if ui.button("Find cameras").clicked() {
-                        self.discover(ctx);
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(if ctx.style().visuals.dark_mode {
+                        egui::Color32::from_rgb(15, 15, 16)
+                    } else {
+                        egui::Color32::from_gray(247)
+                    })
+                    .corner_radius(18)
+                    .inner_margin(14),
+            )
+            .show(ctx, |ui| {
+                if self.demo && self.frame.is_none() {
+                    if ui.button(" ‹ ").on_hover_text("Back").clicked() {
+                        close = true;
                     }
-                    if let Some(device) = self.devices.get(self.selected) {
-                        egui::ComboBox::from_id_salt("camera-device")
-                            .selected_text(&device.name)
-                            .show_ui(ui, |ui| {
-                                for (i, d) in self.devices.iter().enumerate() {
-                                    ui.selectable_value(&mut self.selected, i, &d.name);
-                                }
-                            });
-                        if self.discovering.is_none() && ui.button("Start preview").clicked() {
-                            self.start(ctx);
+                    let p = ui.painter();
+                    let c = ctx.content_rect().center() - egui::vec2(0., 12.);
+                    let stroke = egui::Stroke::new(1.6_f32, egui::Color32::from_gray(95));
+                    for x in [-1., 1.] {
+                        for y in [-1., 1.] {
+                            let corner = c + egui::vec2(109. * x, 109. * y);
+                            p.line_segment([corner, corner - egui::vec2(17. * x, 0.)], stroke);
+                            p.line_segment([corner, corner - egui::vec2(0., 17. * y)], stroke);
                         }
                     }
-                    if ui.button("Open system camera app").clicked() {
-                        self.message = silex::native::run("camera").unwrap_or_else(|e| e);
+                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Demo Camera");
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    for (label, qr) in [("Barcode", false), ("QR scan", true)] {
+                                        if ui.button(label).clicked() {
+                                            let rgba = if qr {
+                                                scan::qr_fixture()
+                                            } else {
+                                                scan::fixture()
+                                            };
+                                            self.update(
+                                                ctx,
+                                                Frame {
+                                                    hit: scan::detect(&rgba),
+                                                    rgba,
+                                                },
+                                            );
+                                        }
+                                    }
+                                },
+                            );
+                        });
+                    });
+                    return;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Back").clicked() {
+                        close = true
+                    }
+                    ui.heading("Camera");
+                    if self.preview.is_some() && ui.button("Stop preview").clicked() {
+                        self.stop();
                     }
                 });
-            } else if self.frame.is_none() {
-                ui.spinner();
-                ui.label("Waiting for a camera frame…");
-            }
-            if !self.message.is_empty() {
-                ui.label(&self.message);
-            }
-            if self.frame.is_some() {
-                self.controls(ui, home);
-                ui.vertical_centered(|ui| self.viewfinder(ui));
-            }
-        });
+                if self.demo {
+                    ui.label("Demo · synthetic frame · camera, clipboard and saving disabled");
+                } else if self.preview.is_none() {
+                    ui.label("Find cameras lists local video devices.");
+                    ui.label("Preview uses FFmpeg and may ask for camera access. Audio is off.");
+                    ui.label("Frames and scans stay local. Only Save writes a photo to disk.");
+                    ui.horizontal_wrapped(|ui| {
+                        if self.discovering.is_some() {
+                            ui.spinner();
+                        } else if ui.button("Find cameras").clicked() {
+                            self.discover(ctx);
+                        }
+                        if let Some(device) = self.devices.get(self.selected) {
+                            egui::ComboBox::from_id_salt("camera-device")
+                                .selected_text(&device.name)
+                                .show_ui(ui, |ui| {
+                                    for (i, d) in self.devices.iter().enumerate() {
+                                        ui.selectable_value(&mut self.selected, i, &d.name);
+                                    }
+                                });
+                            if self.discovering.is_none() && ui.button("Start preview").clicked() {
+                                self.start(ctx);
+                            }
+                        }
+                        if ui.button("Open system camera app").clicked() {
+                            self.message = silex::native::run("camera").unwrap_or_else(|e| e);
+                        }
+                    });
+                } else if self.frame.is_none() {
+                    ui.spinner();
+                    ui.label("Waiting for a camera frame…");
+                }
+                if !self.message.is_empty() {
+                    ui.label(&self.message);
+                }
+                if self.frame.is_some() {
+                    self.controls(ui, home);
+                    ui.vertical_centered(|ui| self.viewfinder(ui));
+                }
+            });
         close
     }
 }
@@ -413,7 +470,7 @@ mod tests {
             getrandom::u64().unwrap()
         ));
         for demo in [true, false] {
-            let mut camera = Camera::new(&ctx, demo);
+            let mut camera = Camera::new(&ctx, demo, Some("barcode"));
             let frame = ctx.run(Default::default(), |ctx| {
                 assert!(!camera.show(ctx, &home, false));
             });

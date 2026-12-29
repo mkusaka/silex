@@ -2,15 +2,37 @@
 
 ## Desktop
 
-Open **Preferences** from the launcher. In Applications or Commands, type a name or alias, then use the arrow keys or click a row. Save an alias with Enter or **Save alias**. The item editor also lets you clear the alias, pin the item first, unpin it, change its visibility, or reset its learned usage. Hidden items remain visible here so you can restore them. If the Preferences command itself is hidden, run `silex settings unhide command:settings` while the launcher is closed.
+Open **Preferences** from the launcher. Use Tab and Shift+Tab to cycle through the sections. Type to filter across sections, then use the arrow keys and Enter to open a row. Back or Escape returns to the overview. Platform-specific options appear only on the corresponding systems. Select a value, choose **Save** to apply the validated option, or use **Restore default** to remove an override. In a list, add items individually and use the arrows to reorder them.
 
-The Shortcut tab validates and saves a global shortcut for the next launch. Ranking clears all learned preferences after confirmation. Item edits update the live session immediately. Demo edits affect only memory, and the Shortcut tab is disabled in demo mode.
+In **Search → Applications** or **Search → Commands**, type a name or alias, then use the arrow keys or click a row. Save an alias with Enter or **Save alias**. The item editor also lets you clear the alias, pin the item first, unpin it, change its visibility, or reset its learned usage. Hidden items remain visible here so you can restore them. If the Preferences command itself is hidden, run `silex settings unhide command:settings` while the launcher is closed.
+
+**Hotkeys → Shortcut** validates and saves a global shortcut for the next launch. Ranking clears all learned preferences after confirmation. Item edits update the live session immediately. Demo edits affect only memory, and the Shortcut tab is disabled in demo mode.
 
 The desktop tests drive egui with synthetic pointer and text events using an isolated profile. They cover filtering, alias editing, pinning, visibility, confirmation before clearing usage, saving a shortcut and avoiding writes during a demo.
 
+## Launching a settings view
+
+Use `--settings-tab` with `general`, `search`, `appearance`, `hotkeys`,
+`clipboard`, `extensions`, `opencode`, `permissions`, `updates` or `labs`.
+The permissions section is hidden on Linux. Use `--settings-page` with
+`--demo` for one of the 30 synthetic subviews listed in
+[startup.rs](../src/startup.rs). Neither flag changes the initial view of
+future launches. The demo password page displays fixed masking characters.
+Hotkey conflict, Hyperkey permissions and personal AI examples demonstrate
+states without registering system shortcuts, requesting permissions or
+contacting a provider.
+
+```sh
+silex --demo --settings-tab clipboard
+silex --demo --headless-render currency.png --settings-page currency
+silex --demo --headless-render ignored.png --settings-page ignored-patterns
+```
+
+For an existing installation see [profile migration](profile-migration.md).
+
 ## Login
 
-On macOS and Windows, select **Preferences → Login** to record a startup
+On macOS and Windows, select **Preferences → General → Login** to record a startup
 preference in the profile or open the relevant system panel. These are
 separate actions. The `launch_at_login` value records a preference only.
 The operating system determines whether Silex runs at login.
@@ -56,6 +78,35 @@ The desktop, shortcut editor and `settings hotkey` command use an active
 typed `summon_hotkey` override first. If one exists, saving a shortcut or
 restoring the default updates that override and preserves the old shortcut
 file. Without an override they use `config/hotkey.txt`. The default chord is Ctrl+Alt+Space. Combine Ctrl, Alt, Shift or Super with one letter, digit, Space, Tab, Enter, Escape or F1 through F24. The editor validates syntax. The desktop requires the hotkeys feature and an available OS binding. Platform shortcut registration can still fail if the chord is reserved or in use.
+
+## Per-item global shortcuts
+
+Choose **Hotkeys → Item shortcuts**. Select a visible application or a
+command that opens a launcher view. Type a chord such as `Ctrl+Shift+V`
+or click **Record** and press the chord with the editor focused.
+Only **Assign shortcut** saves it. If another item owns the chord, review
+the owner, then choose **Replace** to transfer it. Use **Remove shortcut**
+to clear an assignment, including one for a missing application.
+
+Assignments live in `config/item-hotkeys.json` and store the item key and
+chord only. Edits use the settings lock and reject stale snapshots.
+A maximum of 128 assignments can be saved. The matcher normalizes modifier
+order, rejects duplicate modifiers, reserves the summon chord and rejects
+common system shortcuts. Scripts, media controls, external URLs and
+destructive commands cannot be assigned from this editor.
+
+Restart to activate new bindings and release old chords. At startup the
+desktop attempts to register available assignments with the global
+shortcut manager. A busy system binding, an unavailable summon listener
+or the `SILEX_NO_HOTKEY` environment variable can prevent registration.
+Before dispatch, Silex checks the saved chord and resolves its current
+catalog entry again. A hidden or removed target cannot run. Holding a key
+produces one action until release. Demo edits stay in memory.
+
+Tests simulate recorder and assignment events, transfer and removal,
+stale edits, visibility changes and held keys. They never register a
+shortcut with a host OS. Platform registration and focus behavior still
+need interactive checks.
 
 ## Reset learned ranking
 

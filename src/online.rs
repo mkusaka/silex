@@ -1,4 +1,6 @@
 //! Explicit lookups. Search only reads fresh local rate snapshots.
+pub mod places;
+pub mod weather_cache;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -102,7 +104,7 @@ fn weather_url(lat: f64, lon: f64, imperial: bool) -> String {
         ("celsius", "kmh")
     };
     format!(
-        "{WEATHER}?latitude={lat:.4}&longitude={lon:.4}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&temperature_unit={temp}&wind_speed_unit={wind}&forecast_days=7&timezone=auto"
+        "{WEATHER}?latitude={lat:.4}&longitude={lon:.4}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability,is_day,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&temperature_unit={temp}&wind_speed_unit={wind}&forecast_days=7&timezone=auto"
     )
 }
 fn forecast(data: &Value, name: &str, imperial: bool) -> Option<Value> {
@@ -127,6 +129,10 @@ fn forecast(data: &Value, name: &str, imperial: bool) -> Option<Value> {
             Some(json!({
                 "time": timestamp, "temperature": temp, "weather_code": code,
                 "is_day": hours["is_day"][i].as_u64().map(|v| v!=0),
+                "apparent_temperature":hours["apparent_temperature"][i].as_f64(),
+                "humidity_percent":hours["relative_humidity_2m"][i].as_u64(),
+                "wind_speed":hours["wind_speed_10m"][i].as_f64(),
+                "wind_direction":hours["wind_direction_10m"][i].as_u64(),
                 "rain_percent": hours["precipitation_probability"][i].as_u64()
             }))
         })
@@ -160,7 +166,7 @@ fn forecast(data: &Value, name: &str, imperial: bool) -> Option<Value> {
     }
     Some(
         json!({"location":name,"source":WX_SOURCE,"temperature_unit":if imperial{"°F"}else{"°C"},"wind_unit":if imperial{"mph"}else{"km/h"},
-        "current":{"time":at,"temperature":temp,"weather_code":code,"apparent_temperature":current["apparent_temperature"].as_f64(),"humidity_percent":current["relative_humidity_2m"].as_u64(),"wind_speed":current["wind_speed_10m"].as_f64(),"wind_direction":current["wind_direction_10m"].as_u64()},
+        "current":{"time":at,"is_day":current["is_day"].as_u64().map(|v|v!=0),"temperature":temp,"weather_code":code,"apparent_temperature":current["apparent_temperature"].as_f64(),"humidity_percent":current["relative_humidity_2m"].as_u64(),"wind_speed":current["wind_speed_10m"].as_f64(),"wind_direction":current["wind_direction_10m"].as_u64()},
         "hourly":hourly,"daily":daily}),
     )
 }

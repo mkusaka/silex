@@ -1,5 +1,6 @@
 //! Desktop views for optional provider requests and local media.
 mod chat;
+mod dictionary;
 use eframe::egui::{self, Color32, RichText};
 use silex::{
     Launcher,
@@ -44,6 +45,7 @@ pub struct ServicesPanel {
     selection: bool,
     chat_focus: bool,
     dictionary: Option<Entry>,
+    providers: [bool; 3],
     recent: Vec<Entry>,
     tab: usize,
     gifs: Vec<Gif>,
@@ -133,6 +135,7 @@ impl ServicesPanel {
     fn enter(&mut self, app: &Launcher, ctx: &egui::Context) {
         *self = Self {
             mode: app.mode.clone(),
+            providers: [true; 3],
             demo: app.demo,
             ..Default::default()
         };
@@ -153,33 +156,47 @@ impl ServicesPanel {
                 ));
             }
             "dictionary" if self.demo => {
-                self.query = "brisk".into();
-                self.remember(Entry {
-                    word: "brisk".into(),
-                    pronunciation: "/brɪsk/".into(),
-                    definitions: vec![
-                        "adjective  Quick and energetic. — Take a brisk walk.".into(),
-                        "adjective  Cool and refreshing. — A brisk breeze.".into(),
-                    ],
-                    synonyms: vec!["lively".into(), "energetic".into(), "quick".into()],
-                    antonyms: vec!["sluggish".into()],
-                    etymology: vec!["Compare the French word brusque.".into()],
-                });
+                self.query = "ephemeral".into();
+                self.remember(dictionary::sample());
             }
             "gif" if self.demo => {
-                self.gifs = [
-                    ("all done", "success finished"),
-                    ("ship it", "launch deploy"),
-                    ("waiting for coffee", "morning break"),
-                ]
-                .into_iter()
-                .map(|(name, tags)| Gif {
-                    name: name.into(),
-                    tags: tags.into(),
-                    ..Default::default()
-                })
-                .collect();
-                self.selected = Some(1);
+                let card = app
+                    .options
+                    .get("_card")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                let rows = [
+                    ("ship it", "launch deploy celebrate"),
+                    ("this is fine", "fire incident calm"),
+                    ("cat typing", "work busy keyboard"),
+                    ("mind blown", "wow amazed explode"),
+                    ("thumbs up", "approve lgtm yes"),
+                    ("facepalm", "oops mistake ugh"),
+                    ("party parrot", "dance party celebrate"),
+                    ("deal with it", "sunglasses cool"),
+                    ("slow clap", "applause sarcastic"),
+                    ("nodding", "agree yes ok"),
+                    ("shrug", "dunno whatever"),
+                    ("mic drop", "done finished boom"),
+                ];
+                let count = match card {
+                    "gif-long" => 40,
+                    "gif-empty" => 0,
+                    _ => rows.len(),
+                };
+                self.gifs=(0..count).map(|i|{
+                    let (stem,tags)=rows[i%rows.len()];
+                    let name=if card=="gif-long"&&i%3==0{format!("when the release build finally goes green after three days of flaky tests {i}")}else if i>=rows.len(){format!("{stem} {}",i/rows.len()+1)}else{stem.to_owned()};
+                    Gif{name,tags:tags.into(),..Default::default()}
+                }).collect();
+                self.selected = (!self.gifs.is_empty()).then_some(0);
+                self.notice = match card {
+                    "gif-empty" => "Your GIF library is empty.",
+                    "gif-converting" => "Converting · Reducing size to meet the 2 MiB target…",
+                    "gif-failed" => "Conversion failed · FFmpeg unavailable.",
+                    _ => "",
+                }
+                .into();
             }
             "gif" => self.scan(ctx, app),
             _ => (),
@@ -190,6 +207,10 @@ impl ServicesPanel {
             self.enter(app, ui.ctx());
         }
         self.poll();
+        if self.mode == "dictionary" && self.demo {
+            self.dictionary_demo(ui, app);
+            return;
+        }
         if self.mode == "ai" {
             self.chat(ui, app);
             return;
@@ -319,10 +340,19 @@ impl ServicesPanel {
             });
         }
     }
+    pub fn prefill_prompt(&mut self, app: &Launcher, ctx: &egui::Context, prompt: &str) {
+        self.enter(app, ctx);
+        self.query = prompt.trim().to_owned();
+        self.chat_focus = true;
+    }
     pub fn prefill_dictionary(&mut self, app: &Launcher, ctx: &egui::Context, word: &str) {
         self.enter(app, ctx);
         self.query = word.into();
-        self.dictionary = None;
+        self.dictionary = if app.demo {
+            Some(dictionary::sample())
+        } else {
+            None
+        };
         if !app.demo
             && let Ok(entry) = services::local_dictionary(&app.home, word)
         {
@@ -350,17 +380,30 @@ impl ServicesPanel {
                 }
             }
             if ui
-                .add_enabled(!self.demo, egui::Button::new("Look up online"))
+                .add_enabled(
+                    !self.demo && self.providers.contains(&true),
+                    egui::Button::new("Look up online"),
+                )
                 .clicked()
             {
                 self.tab = services::dictionary_query(&self.query).0;
                 let q = self.query.clone();
+                let providers = self.providers;
                 self.start(ui.ctx(), move |stop| {
-                    services::lookup(&q, stop).map(Reply::Word)
+                    services::lookup_with(&q, providers, stop).map(Reply::Word)
                 });
             }
         });
-        ui.weak("Online lookup sends the word to Dictionary API, Datamuse and Wiktionary.");
+        ui.horizontal_wrapped(|ui| {
+            ui.weak("Send to");
+            for (flag, name) in
+                self.providers
+                    .iter_mut()
+                    .zip(["Dictionary API", "Datamuse", "Wiktionary"])
+            {
+                ui.checkbox(flag, name);
+            }
+        });
         ui.horizontal_wrapped(|ui| {
             for item in &self.recent {
                 if ui.small_button(&item.word).clicked() {
@@ -378,7 +421,9 @@ impl ServicesPanel {
         let Some(item) = &self.dictionary else { return };
         ui.horizontal_wrapped(|ui| {
             ui.heading(RichText::new(&item.word).color(ACCENT));
+            ui.weak(&item.syllables);
             ui.weak(&item.pronunciation);
+            ui.weak(&item.source);
         });
         egui::ScrollArea::vertical().show(ui, |ui| {
             if self.tab == 1 {
@@ -407,7 +452,13 @@ impl ServicesPanel {
                 if lines.is_empty() {
                     ui.weak("No details available for this tab.");
                 }
-                for line in lines {
+                if self.tab == 0 && !item.derivatives.is_empty() {
+                    ui.weak(format!("Derivatives · {}", item.derivatives.join(" · ")));
+                }
+                for line in lines
+                    .iter()
+                    .chain(item.notes.iter().filter(|_| self.tab == 0))
+                {
                     ui.add(egui::Label::new(line).wrap().selectable(true));
                     if ui
                         .add_enabled(!self.demo, egui::Button::new("Copy"))
@@ -576,7 +627,7 @@ mod tests {
             assert!(panel.task.is_none());
             assert_eq!(panel.history.is_empty(), !mode.starts_with("ai"));
         }
-        assert_eq!(panel.gifs.len(), 3);
+        assert_eq!(panel.gifs.len(), 12);
     }
     #[test]
     fn cancellation_disconnects_and_late_results_cannot_be_delivered() {

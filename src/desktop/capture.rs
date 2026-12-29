@@ -30,6 +30,9 @@ pub fn render_with(
     let mut renderer = Renderer::new(&device, format, Default::default());
     let ctx = egui::Context::default();
     super::fonts::configure(&ctx);
+    if app.options.get("appearance").is_some_and(|v| v == "light") {
+        ctx.set_visuals(egui::Visuals::light());
+    }
     let mut panel = Panel::new(app);
     panel.query = query;
     panel.refresh();
@@ -43,6 +46,12 @@ pub fn render_with(
         panel.refresh();
     }
     panel.actions = start.actions;
+    panel.actions_query.clone_from(&start.actions_query);
+    if let Some(query) = crate::preferences::prepare_card(&mut panel.app) {
+        panel.query = query;
+        panel.refresh();
+        panel.actions = panel.app.options["_card"] == "alias-deleted";
+    }
     let mut jobs = Vec::new();
     let ticks = start.ticks.unwrap_or(2).max(2);
     let setup_us = begin.elapsed().as_micros();
@@ -68,7 +77,14 @@ pub fn render_with(
             .get_mut(&egui::ViewportId::ROOT)
             .unwrap()
             .native_pixels_per_point = Some(2.);
-        let frame = ctx.run(input, |c| panel.draw(c));
+        input.modifiers.command = start.command;
+        let frame = ctx.run(input, |c| {
+            panel.draw(c);
+            crate::preferences::draw_card(c, &panel.app);
+            if let Some(ms) = start.confetti {
+                super::studio::paint_at(c, ms as f32 / 1000., start.seed, start.reduced);
+            }
+        });
         if trace
             && frame.viewport_output[&egui::ViewportId::ROOT]
                 .repaint_delay

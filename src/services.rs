@@ -405,6 +405,10 @@ fn answer(v: &Value) -> Res<String> {
 
 #[derive(Default, Clone, Debug)]
 pub struct Entry {
+    pub source: String,
+    pub syllables: String,
+    pub derivatives: Vec<String>,
+    pub notes: Vec<String>,
     pub word: String,
     pub pronunciation: String,
     pub definitions: Vec<String>,
@@ -458,8 +462,12 @@ fn parse_tsv(raw: &str) -> Res<Entry> {
     for line in raw.lines().take(2048) {
         let f: Vec<_> = line.splitn(10, '\t').collect();
         match f.as_slice() {
-            ["DICT_V1", status, ..] => ready = *status == "OK",
-            ["HEAD", head, _, ipa, ..] => {
+            ["DICT_V1", status, tail @ ..] => {
+                ready = *status == "OK";
+                item.source = clean(tail.first().copied().unwrap_or_default());
+            }
+            ["HEAD", head, syllables, ipa, ..] => {
+                item.syllables = clean(syllables);
                 item.word = clean(head);
                 item.pronunciation = clean(ipa)
             }
@@ -473,6 +481,8 @@ fn parse_tsv(raw: &str) -> Res<Entry> {
                     .unwrap_or_default();
                 add(&mut item.definitions, &format!("{pos}  {meaning}{example}"))
             }
+            ["DERIV", details @ ..] => add(&mut item.derivatives, &details.join(" ")),
+            ["NOTE", _, details @ ..] => add(&mut item.notes, &details.join(" — ")),
             ["SYN", _, _, _, syn, ..] => add(&mut item.synonyms, syn),
             ["ANT", ant, ..] => add(&mut item.antonyms, ant),
             ["ETYM" | "ROOT", rest @ ..] => add(&mut item.etymology, &rest.join(" ")),
@@ -576,49 +586,80 @@ fn origin(v: &Value) -> Option<String> {
     (!lines.is_empty()).then(|| clean(&lines.join(" ")))
 }
 pub fn lookup(raw: &str, stop: &Cancel) -> Res<Entry> {
+    lookup_with(raw, [true; 3], stop)
+}
+pub fn lookup_with(raw: &str, providers: [bool; 3], stop: &Cancel) -> Res<Entry> {
+    lookup_from(raw, providers, stop, |url| http(url, None, stop))
+}
+fn lookup_from(
+    raw: &str,
+    providers: [bool; 3],
+    stop: &Cancel,
+    mut fetch: impl FnMut(&str) -> Res<Value>,
+) -> Res<Entry> {
     let word = word(raw)?;
-    let q: String = url::form_urlencoded::byte_serialize(word.as_bytes())
+    let q = url::form_urlencoded::byte_serialize(word.as_bytes())
         .collect::<String>()
         .replace('+', "%20");
-    let mut item = lexicon(
-        &http(
-            &format!("https://api.dictionaryapi.dev/api/v2/entries/en/{q}"),
-            None,
-            stop,
-        )
-        .unwrap_or_default(),
-        &word,
-    );
-    if let Ok(v) = http(
-        &format!("https://api.datamuse.com/words?ml={q}&max=20"),
-        None,
-        stop,
-    ) {
-        for s in v
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|x| x["word"].as_str())
-        {
-            add(&mut item.synonyms, s)
-        }
-    }
-    if let Ok(v) = http(
-        &format!(
+    let mut item = Entry {
+        word: word.clone(),
+        ..Default::default()
+    };
+    let mut sources = vec![];
+    let urls = [
+        format!("https://api.dictionaryapi.dev/api/v2/entries/en/{q}"),
+        format!("https://api.datamuse.com/words?ml={q}&max=20"),
+        format!(
             "https://en.wiktionary.org/w/api.php?action=query&titles={q}&prop=extracts&explaintext=1&format=json"
         ),
-        None,
-        stop,
-    ) && let Some(t) = origin(&v)
-    {
-        add(&mut item.etymology, &t);
+    ];
+    for (i, url) in urls.iter().enumerate() {
+        if stop.load(Ordering::Relaxed) {
+            return Err(STOP.into());
+        }
+        if !providers[i] {
+            continue;
+        }
+        let Ok(data) = fetch(url) else { continue };
+        match i {
+            0 => {
+                item = lexicon(&data, &word);
+                if !item.definitions.is_empty()
+                    || !item.synonyms.is_empty()
+                    || !item.etymology.is_empty()
+                {
+                    sources.push("Dictionary API");
+                }
+            }
+            1 => {
+                let before = item.synonyms.len();
+                for term in data
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v["word"].as_str())
+                {
+                    add(&mut item.synonyms, term);
+                }
+                if before != item.synonyms.len() {
+                    sources.push("Datamuse");
+                }
+            }
+            _ => {
+                if let Some(text) = origin(&data) {
+                    add(&mut item.etymology, &text);
+                    sources.push("Wiktionary");
+                }
+            }
+        }
     }
     if stop.load(Ordering::Relaxed) {
         return Err(STOP.into());
     }
-    if item.definitions.is_empty() && item.synonyms.is_empty() && item.etymology.is_empty() {
-        return Err("No entry found or services unavailable.".into());
+    if sources.is_empty() {
+        return Err("No entry found or selected services unavailable.".into());
     }
+    item.source = sources.join(" · ");
     Ok(item)
 }
 
@@ -905,6 +946,20 @@ mod tests {
         fs::create_dir_all(t.0.join("share/dict")).unwrap();
         fs::write(t.0.join("share/dict/sea_ice.tsv"),"DICT_V1\tOK\tExample\r\nHEAD\tsea ice\t\tphonetics\nPOS\tnoun\nDEF\t1\t0\t\tfrozen seawater\nSYN\t1\t1\t\tice\nANT\twater\nETYM\tmodern\tcompound").unwrap();
         let e = local_dictionary(&t.0, "syn Sea Ice").unwrap();
+        assert_eq!(e.source, "Example");
+        let terms = lookup_from("ice", [false, true, false], &Cancel::default(), |url| {
+            assert!(url.starts_with("https://api.datamuse.com/"));
+            Ok(json!([{"word":"snow"}]))
+        })
+        .unwrap();
+        assert_eq!(terms.source, "Datamuse");
+        assert_eq!(terms.synonyms, ["snow"]);
+        assert!(
+            lookup_from("ice", [false; 3], &Cancel::default(), |_| panic!(
+                "all disabled"
+            ))
+            .is_err()
+        );
         assert_eq!(e.synonyms, ["ice"]);
         assert_eq!(e.antonyms, ["water"]);
         assert_eq!(e.etymology, ["modern compound"]);

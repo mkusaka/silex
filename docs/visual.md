@@ -220,3 +220,33 @@ used isolated homes and the same software Vulkan backend.
 | speedtest | 4.18% | 4.56 | 1.64 |
 | studio3d | 4.15% | 2.84 | 2.11 |
 | actions | 32.70% | 14.60 | 13.30 |
+
+## Settings overview and actions overlays
+
+The integrated Linux settings frame after adding the tab strip and typed
+editors differs in 65,607 pixels out of 1,380,000 at tolerance 8 (4.75%).
+RGB MAE was 3.3392 and tile MAE was 2.0483. This comparison covers the
+initial General section. The isolated egui tests open all ten tab slugs and
+thirty demo subpages and check that demo navigation leaves no files behind.
+The tests also save and reset a currency override in a disposable live
+profile. The tabs and row glyphs still differ from the reference.
+
+The capture feature accepts the following actions overlays in demo root
+mode. Use a new output filename for each render.
+
+```sh
+silex --demo --headless-render edit.png --headless-card alias
+silex --demo --headless-render conflict.png --headless-card alias-error
+silex --demo --headless-render chord.png --headless-card hotkey-hyper
+```
+
+- `alias`, `alias-hover`, `alias-new` and `alias-error` prepare an alias
+  on the demo Terminal and use Safari for the new item. The synthetic
+  catalog uses these applications on all platforms. The duplicate error
+  comes from the same profile validation as a live edit.
+- `alias-deleted` clears the demo Clipboard alias and reopens Actions.
+- `hotkey`, `hotkey-hyper` and `hotkey-error` draw the Switch Window
+  recorder with an empty prompt, a chord or a reserved shortcut message.
+
+These overlays are capture fixtures. They never register global shortcuts
+or write aliases to the live profile.

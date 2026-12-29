@@ -10,6 +10,7 @@ use toml::Value;
 mod registry;
 mod runtime;
 pub mod speedtest;
+pub(crate) use registry::disabled;
 pub use registry::{command, installed};
 pub use runtime::{Inputs, Plan};
 

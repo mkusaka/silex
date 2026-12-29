@@ -186,7 +186,25 @@ fn metric_icon(p: &egui::Painter, center: egui::Pos2, i: usize, r: f32) {
     }
 }
 
-pub(super) fn demo(ui: &mut egui::Ui) -> bool {
+pub(super) fn demo(ui: &mut egui::Ui, scenario: &str, timer: &mut Option<Instant>) -> bool {
+    let scenario = if let Some(at) = *timer {
+        if at.elapsed().as_secs() < 3 {
+            ui.ctx().request_repaint_after(Duration::from_millis(150));
+        }
+        match at.elapsed().as_secs() {
+            0 => "speedtest-start",
+            1..=2 => "speedtest-running",
+            _ => "speedtest-result",
+        }
+    } else {
+        scenario
+    };
+    let running = matches!(scenario, "speedtest-start" | "speedtest-running");
+    let show_metrics = !matches!(scenario, "speedtest-idle" | "speedtest-failed");
+    let finished = !running && show_metrics;
+    let ookla = scenario == "speedtest-ookla";
+    let partial = scenario == "speedtest-partial";
+
     use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, pos2, vec2};
     let rect = ui.max_rect().expand(8.);
     let p = ui.painter();
@@ -210,52 +228,118 @@ pub(super) fn demo(ui: &mut egui::Ui) -> bool {
     p.line_segment([pt(30., 24.), pt(26., 28.)], Stroke::new(1.4_f32, muted));
     p.line_segment([pt(26., 28.), pt(30., 32.)], Stroke::new(1.4_f32, muted));
     label(90., 28., 16., "Speed Test", bright);
-    for x in [257., 494.] {
-        p.line_segment([pt(x, 102.), pt(x, 214.)], line);
-    }
-    let sample = Metrics {
-        download: Some(523.46),
-        upload: Some(41.23),
-        latency: Some(12.3),
-    };
-    for (i, (title, value)) in sample.labels().iter().enumerate() {
-        let x = [137.5, 375., 612.5][i];
-        metric_icon(p, pt(x, 101.), i, 9.4 * s);
-        label(x, 132., 15., title, bright);
-        let (number, unit) = value
-            .as_deref()
-            .unwrap_or_default()
-            .split_once(' ')
-            .unwrap_or_default();
-        label(x, 177., 46., number, bright);
-        label(x, 218., 14., unit, muted);
-        label(
-            x,
-            270.,
-            14.,
-            ["Network (ASN)", "Test server", "Server location"][i],
-            muted,
-        );
-        label(
-            x,
-            294.,
-            15.,
-            ["Example Fiber", "edge.example.com", "Not reported"][i],
-            if i == 2 {
-                Color32::from_gray(139)
-            } else {
-                bright
+    if show_metrics {
+        for x in [257., 494.] {
+            p.line_segment([pt(x, 102.), pt(x, 214.)], line);
+        }
+        let sample = match scenario {
+            "speedtest-start" => Metrics::default(),
+            "speedtest-running" => Metrics {
+                download: Some(438.62),
+                latency: Some(12.3),
+                ..Default::default()
             },
-        );
+            "speedtest-partial" => Metrics {
+                download: Some(87.2),
+                ..Default::default()
+            },
+            _ => Metrics {
+                download: Some(523.46),
+                upload: Some(41.23),
+                latency: Some(12.3),
+            },
+        };
+        let captions = if ookla {
+            ["ISP", "Test server", "Server location"]
+        } else if running || partial {
+            ["ISP", "Test provider", "Server location"]
+        } else {
+            ["Network (ASN)", "Test server", "Server location"]
+        };
+        let details = if ookla {
+            ["Example Fiber", "Metro Exchange", "Barcelona"]
+        } else if running {
+            ["—", "Apple", "—"]
+        } else if partial {
+            ["Not reported", "Apple", "Not reported"]
+        } else {
+            ["Example Fiber", "edge.example.com", "Not reported"]
+        };
+        for (i, (title, value)) in sample.labels().iter().enumerate() {
+            let x = [137.5, 375., 612.5][i];
+            metric_icon(p, pt(x, 101.), i, 9.4 * s);
+            label(x, 132., 15., title, bright);
+            let (number, unit) = value
+                .as_deref()
+                .unwrap_or_default()
+                .split_once(' ')
+                .unwrap_or(("—", if running { "Pending" } else { "Unavailable" }));
+            label(x, 177., 46., number, bright);
+            label(x, 218., 14., unit, muted);
+            label(x, 270., 14., captions[i], muted);
+            label(
+                x,
+                294.,
+                15.,
+                details[i],
+                if matches!(details[i], "—" | "Not reported") {
+                    Color32::from_gray(139)
+                } else {
+                    bright
+                },
+            );
+        }
+    } else {
+        metric_icon(p, pt(375., 201.), 2, 18. * s);
     }
+    let warn = Color32::from_rgb(250, 180, 110);
+    let blue = Color32::from_rgb(120, 177, 255);
+    let (status, detail, tint) = match scenario {
+        "speedtest-idle" => (
+            "Ready to test",
+            "Measure download speed, upload speed and idle latency.",
+            bright,
+        ),
+        "speedtest-start" => (
+            "Waiting for measurements",
+            "0 s elapsed · This can take up to two minutes.",
+            blue,
+        ),
+        "speedtest-running" => (
+            "Measuring your connection",
+            "8 s elapsed · 2 of 3 readings available",
+            blue,
+        ),
+        "speedtest-partial" => (
+            "Partial results",
+            "Upload and idle latency were not reported.",
+            warn,
+        ),
+        "speedtest-failed" => (
+            "Test failed",
+            "The Internet connection appears to be offline.",
+            warn,
+        ),
+        _ => (
+            "Test complete",
+            "Finished in 17 s",
+            Color32::from_rgb(145, 228, 180),
+        ),
+    };
     label(
         375.,
-        355.,
-        15.,
-        "Test complete",
-        Color32::from_rgb(145, 228, 180),
+        if show_metrics { 355. } else { 249. },
+        if show_metrics { 15. } else { 20. },
+        status,
+        tint,
     );
-    label(375., 379., 14., "Finished in 17 s", muted);
+    label(
+        375.,
+        if show_metrics { 379. } else { 279. },
+        14.,
+        detail,
+        muted,
+    );
     let footer = |x, text: &str| label(x, 439., 12., text, muted);
     let key = |x, text: &str, width| {
         p.rect_filled(
@@ -277,24 +361,48 @@ pub(super) fn demo(ui: &mut egui::Ui) -> bool {
         Stroke::new(1_f32, muted),
     ));
     footer(60., "Network");
-    footer(435., "Copy");
-    key(
-        474.,
-        if cfg!(target_os = "macos") {
-            "Cmd"
-        } else {
-            "Ctrl"
-        },
-        30.,
-    );
-    key(503., "C", 20.);
-    footer(556., "Run Again");
-    key(601., "", 20.);
-    let stroke = Stroke::new(1_f32, muted);
-    p.line_segment([pt(597., 440.), pt(605., 440.)], stroke);
-    p.line_segment([pt(605., 440.), pt(605., 435.)], stroke);
-    for y in [437., 443.] {
-        p.line_segment([pt(597., 440.), pt(600., y)], stroke);
+    if finished {
+        footer(435., "Copy");
+        key(
+            474.,
+            if cfg!(target_os = "macos") {
+                "Cmd"
+            } else {
+                "Ctrl"
+            },
+            30.,
+        );
+        key(503., "C", 20.);
+    }
+    if !running {
+        footer(
+            556.,
+            match scenario {
+                "speedtest-idle" => "Run Test",
+                "speedtest-failed" => "Retry",
+                _ => "Run Again",
+            },
+        );
+        key(601., "", 20.);
+        let stroke = Stroke::new(1_f32, muted);
+        p.line_segment([pt(597., 440.), pt(605., 440.)], stroke);
+        p.line_segment([pt(605., 440.), pt(605., 435.)], stroke);
+        for y in [437., 443.] {
+            p.line_segment([pt(597., 440.), pt(600., y)], stroke);
+        }
+        if ui
+            .interact(
+                Rect::from_center_size(pt(566., 439.), vec2(97., 28.) * s),
+                ui.id().with("speed-demo-run"),
+                Sense::click(),
+            )
+            .on_hover_text("Replay simulated readings")
+            .clicked()
+            || ui.input(|i| i.key_pressed(egui::Key::Enter))
+        {
+            *timer = Some(Instant::now());
+            ui.ctx().request_repaint();
+        }
     }
     footer(660., "Actions");
     key(
@@ -314,4 +422,31 @@ pub(super) fn demo(ui: &mut egui::Ui) -> bool {
     )
     .on_hover_text("Back")
     .clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn synthetic_speed_states_do_not_dispatch_a_tool() {
+        let ctx = egui::Context::default();
+        for scenario in [
+            "speedtest-idle",
+            "speedtest-start",
+            "speedtest-running",
+            "speedtest-partial",
+            "speedtest-ookla",
+            "speedtest-failed",
+            "speedtest-result",
+        ] {
+            let mut timer = None;
+            let frame = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    assert!(!demo(ui, scenario, &mut timer));
+                });
+            });
+            assert!(!frame.shapes.is_empty());
+            assert!(timer.is_none());
+        }
+    }
 }

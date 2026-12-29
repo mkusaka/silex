@@ -1,8 +1,8 @@
 //! Translation is explicit. Only the provider command reads stdin and contacts Google.
 use serde_json::{Value, json};
 use std::{
-    io::{self, Read, Write},
-    process::{Command, Stdio},
+    io::{self, Read},
+    process::Command,
 };
 
 const LANGUAGES: [&str; 25] = [
@@ -15,53 +15,46 @@ const USAGE: &str =
     "expected translate languages or translate google SOURCE TARGET with text on stdin";
 
 fn request(mut curl: Command, url: &str, text: &str) -> Result<Vec<u8>, String> {
-    // curl reads the value from stdin, so process listings omit the source text.
-    let mut child = curl
-        .args([
-            "--disable",
-            "--silent",
-            "--fail",
-            "--globoff",
-            "--proto",
-            "=https",
-            "--max-redirs",
-            "0",
-            "--connect-timeout",
-            "4",
-            "--max-time",
-            "8",
-            "--max-filesize",
-            "65536",
-            "--write-out",
-            "\n%{http_code}",
-            "--get",
-            "--data-urlencode",
-            "q@-",
-            "--url",
-            url,
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "curl unavailable")?;
-    let mut bytes = Vec::new();
-    let result = (|| -> io::Result<()> {
-        child.stdin.take().unwrap().write_all(text.as_bytes())?;
-        child
-            .stdout
-            .take()
-            .unwrap()
-            .take(MAX_REPLY + 5)
-            .read_to_end(&mut bytes)?;
-        Ok(())
-    })();
-    if result.is_err() || bytes.len() as u64 > MAX_REPLY + 4 {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err("translation response unreadable or too large".into());
-    }
-    if !child.wait().is_ok_and(|status| status.success()) || !bytes.ends_with(b"\n200") {
+    request_with_cancel(&mut curl, url, text, &Default::default())
+}
+
+fn request_with_cancel(
+    curl: &mut Command,
+    url: &str,
+    text: &str,
+    stop: &crate::services::Cancel,
+) -> Result<Vec<u8>, String> {
+    curl.args([
+        "--disable",
+        "--silent",
+        "--fail",
+        "--globoff",
+        "--proto",
+        "=https",
+        "--max-redirs",
+        "0",
+        "--connect-timeout",
+        "4",
+        "--max-time",
+        "8",
+        "--max-filesize",
+        "65536",
+        "--write-out",
+        "\n%{http_code}",
+        "--get",
+        "--data-urlencode",
+        "q@-",
+        "--url",
+        url,
+    ]);
+    let mut bytes = crate::services::checked(
+        curl,
+        Some(text.as_bytes().to_vec()),
+        MAX_REPLY as usize + 4,
+        stop,
+        9,
+    )?;
+    if !bytes.ends_with(b"\n200") {
         return Err("translation request failed or timed out".into());
     }
     bytes.truncate(bytes.len() - 4);
@@ -119,6 +112,21 @@ pub fn cli(args: &[String]) -> Result<String, String> {
 fn send(url: &str, text: &str) -> Result<Vec<u8>, String> {
     let curl = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
     request(curl, url, text)
+}
+pub fn google_cancelable(
+    source: &str,
+    target: &str,
+    text: &str,
+    stop: &crate::services::Cancel,
+) -> Result<String, String> {
+    translate(
+        &["google".into(), source.into(), target.into()],
+        text.as_bytes(),
+        |url, text| {
+            let mut curl = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
+            request_with_cancel(&mut curl, url, text, stop)
+        },
+    )
 }
 pub fn google(source: &str, target: &str, text: &str) -> Result<String, String> {
     translate(

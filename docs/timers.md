@@ -30,4 +30,15 @@ The state machine reports an expiration once while running. Expirations during d
 
 The timer dashboard offers six presets, free-form duration entry, pause, resume, reset, removal and clearing completed timers. Set the signed seconds control and select Adjust on a running or paused timer to change its duration. The panel refreshes once a second while visible. The live panel and CLI share the same profile.
 
-Demo mode starts two synthetic timers in memory. It shares parsing and transitions with the live profile and never opens the timer store. Changes survive navigation within the demo session and disappear on exit.
+Demo mode starts four synthetic timers in memory. Espresso is complete, Roast is paused, and Pasta and Tea are running. It shares parsing and transitions with the live profile and never opens the timer store. Changes survive navigation within the demo session and disappear on exit.
+
+
+### Timer captures
+
+Use `--headless-timers empty` for an empty dashboard or `single` for Pasta
+with 462 seconds left out of 720. These two capture fixtures use a fixed clock
+so repeated frames agree. Normal interactive demo timers continue to tick.
+
+```sh
+silex --demo --headless-render timers.png --headless-mode timers --headless-timers single
+```

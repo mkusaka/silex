@@ -8,6 +8,10 @@ type Entry = (String, String, String);
 pub struct Editor {
     mode: String,
     demo: bool,
+    card: String,
+    picker: bool,
+    hover: bool,
+    browser: String,
     entries: Vec<Entry>,
     filter: String,
     draft: Option<Entry>,
@@ -21,12 +25,31 @@ pub struct Editor {
 fn list(config: &Path, mode: &str, demo: bool) -> Result<Vec<Entry>, String> {
     if demo {
         return Ok(if mode == "quicklinks" {
-            productivity::builtins()
+            let mut rows = productivity::builtins();
+            rows.extend([
+                (
+                    "docs".into(),
+                    "Blood Docs".into(),
+                    "https://docs.example.com/search?q={query}".into(),
+                ),
+                (
+                    "board".into(),
+                    "Team Board".into(),
+                    "https://board.example.com/sprint".into(),
+                ),
+            ]);
+            rows
         } else {
-            vec![
-                (";hello".into(), "Welcome".into(), "Hello from Silex".into()),
-                (";date".into(), "Current date".into(), "{date}".into()),
-            ]
+            [
+                (";date","Today's Date","{date}"),
+                (";standup","Standup Update","Standup · {day}, {date}\n\nYesterday:\n- \n\nToday:\n- \n\nBlockers:\n- None"),
+                (";sig","Email Sign-off","Thanks so much,\n\nBest regards"),
+                (";bug","Bug Report","**Steps to reproduce**\n1. \n\n**Expected**\n\n**Actual**\n{clipboard}\n\nReported {date} at {time}"),
+                (";meet","Meeting Notes","# Meeting Notes · {day} {date} · {time}\n\nAttendees:\n\nNotes:\n- \n\nAction items:\n- [ ] "),
+                (";due","Follow-up Note",r#"Follow up · {date format="EEE, MMM d" offset=+1w} at {time format="h:mm a"}
+- {cursor}
+- Context: {clipboard}"#),
+            ].into_iter().map(|(k,n,v)|(k.into(),n.into(),v.into())).collect()
         });
     }
     let data = productivity::cli(&[mode.to_owned(), "list".into()], config)?;
@@ -54,6 +77,40 @@ impl Editor {
         match list(&app.home.join("config"), &self.mode, self.demo) {
             Ok(entries) => self.entries = entries,
             Err(e) => self.notice = e,
+        }
+        if self.demo
+            && let Some(card) = app.options.get("_card").and_then(|s| s.as_str())
+        {
+            self.card = card.into();
+            match (self.mode.as_str(), card) {
+                ("snippets", "snippets-empty") => self.entries.clear(),
+                ("snippets", "create-snippet") => self.begin(None),
+                ("snippets", "edit-snippet") => self.begin(self.entries.last().cloned()),
+                ("snippets", "save-snippet") => {
+                    self.begin(None);
+                    self.draft = Some((
+                        String::new(),
+                        "Clipboard text".into(),
+                        "A sample from the demo clipboard".into(),
+                    ));
+                }
+                ("quicklinks", "new-quicklink") => {
+                    self.begin(None);
+                    self.draft = Some((
+                        "orders".into(),
+                        "Your Orders".into(),
+                        "https://www.amazon.com/gp/css/order-history".into(),
+                    ));
+                    self.browser = "Default browser".into();
+                }
+                ("quicklinks", "edit-quicklink" | "quicklink-apps" | "quicklink-apps-hover") => {
+                    self.begin(self.entries.iter().find(|e| e.0 == "docs").cloned());
+                    self.browser = "Safari".into();
+                    self.picker = card.starts_with("quicklink-apps");
+                    self.hover = card.ends_with("-hover");
+                }
+                _ => {}
+            }
         }
     }
     fn begin(&mut self, row: Option<Entry>) {
@@ -178,7 +235,15 @@ impl Editor {
                 });
             }
             if !any {
-                ui.weak("No matching items");
+                if self.mode == "snippets" && self.entries.is_empty() {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(56.);
+                        ui.heading("No snippets yet");
+                        ui.weak("Save text you use often and give it a keyword.");
+                    });
+                } else {
+                    ui.weak("No matching items");
+                }
             }
         });
         if let Some(row) = selected {
@@ -194,6 +259,40 @@ impl Editor {
             self.draft = None;
             self.original = None;
             self.notice.clear();
+            return;
+        }
+        if self.demo && link && self.picker {
+            ui.heading("Open with");
+            ui.weak("Choose an app for this demo quicklink");
+            for (index, name) in [
+                "Default browser",
+                "Safari",
+                "Brave Browser",
+                "Firefox",
+                "Google Chrome",
+                "Microsoft Edge",
+            ]
+            .iter()
+            .enumerate()
+            {
+                let selected = self.browser == *name;
+                let text = if selected {
+                    format!("✓  {name}")
+                } else {
+                    (*name).into()
+                };
+                let button = egui::Button::selectable(selected, text);
+                let button = if self.hover && index == 3 {
+                    button.fill(ui.visuals().widgets.hovered.bg_fill)
+                } else {
+                    button
+                };
+                if ui.add_sized([ui.available_width(), 30.], button).clicked() {
+                    self.browser = (*name).into();
+                    self.picker = false;
+                    self.hover = false;
+                }
+            }
             return;
         }
         if let Some(remove) = self.confirm {
@@ -238,6 +337,14 @@ impl Editor {
         let Some((key, title, body)) = self.draft.as_mut() else {
             return;
         };
+        if self.demo {
+            ui.strong(match (link, creating) {
+                (true, true) => "New Quicklink",
+                (true, false) => "Edit Quicklink",
+                (false, true) => "Create Snippet",
+                (false, false) => "Edit Snippet",
+            });
+        }
         let edit = !self.demo && (creating || !key.is_empty());
         ui.horizontal(|ui| {
             ui.label("Keyword");
@@ -259,6 +366,17 @@ impl Editor {
                 .desired_rows(if link { 2 } else { 4 }),
         );
         if link {
+            if self.demo && !self.browser.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.label("Open with");
+                    if ui.button(&self.browser).clicked() {
+                        self.picker = true;
+                    }
+                    if creating {
+                        ui.weak("From Brave Browser");
+                    }
+                });
+            }
             ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .hint_text("Query for {query}")
@@ -313,7 +431,12 @@ impl Editor {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
-        if self.mode != app.mode || self.demo != app.demo {
+        let fixture = app
+            .options
+            .get("_card")
+            .and_then(|s| s.as_str())
+            .unwrap_or_default();
+        if self.mode != app.mode || self.demo != app.demo || (app.demo && self.card != fixture) {
             self.load(app);
         }
         ui.horizontal(|ui| {
@@ -378,6 +501,45 @@ mod tests {
         std::fs::remove_dir_all(config).unwrap();
     }
     #[test]
+    fn editor_cards_open_in_read_only_demo_state() {
+        let ctx = egui::Context::default();
+        let mut app = Launcher::new(Default::default(), true);
+        let mut panel = Editor::default();
+        for card in [
+            "snippets-empty",
+            "create-snippet",
+            "edit-snippet",
+            "save-snippet",
+            "new-quicklink",
+            "edit-quicklink",
+            "quicklink-apps",
+            "quicklink-apps-hover",
+        ] {
+            app.mode = if card.contains("snippet") {
+                "snippets".into()
+            } else {
+                "quicklinks".into()
+            };
+            app.options.insert("_card".into(), card.into());
+            let frame = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
+            });
+            assert!(!frame.shapes.is_empty());
+            assert_eq!(panel.entries.is_empty(), card == "snippets-empty");
+            assert_eq!(panel.picker, card.starts_with("quicklink-apps"));
+            assert_eq!(panel.hover, card == "quicklink-apps-hover");
+            assert_eq!(panel.draft.is_some(), card != "snippets-empty");
+            if card == "edit-snippet" {
+                assert_eq!(panel.original.as_ref().unwrap().0, ";due");
+            }
+            if card == "edit-quicklink" {
+                assert_eq!(panel.browser, "Safari");
+            }
+            assert!(panel.commit(Path::new("."), false).is_err());
+        }
+    }
+
+    #[test]
     fn demo_read_only() {
         let mut app = Launcher::new(std::path::PathBuf::new(), true);
         app.mode = "snippets".into();
@@ -386,7 +548,7 @@ mod tests {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
         });
-        assert!(matches_filter(&panel.entries[0], "welcome ;hello"));
+        assert!(matches_filter(&panel.entries[0], "date ;date"));
         panel.begin(Some(panel.entries[0].clone()));
         assert!(panel.commit(Path::new("."), false).is_err());
         assert!(panel.expanded(Path::new(".")).is_err());

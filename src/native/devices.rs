@@ -40,20 +40,31 @@ impl Snapshot {
         match key {
             "audio" => Self {
                 devices: vec![
-                    row(Kind::Output, "Studio headphones", true, None),
-                    row(Kind::Output, "Built-in speakers", false, None),
-                    row(Kind::Input, "Built-in microphone", true, None),
-                    row(Kind::Input, "USB microphone", false, None),
+                    row(Kind::Output, "Studio Display Speakers 1", true, None),
+                    row(Kind::Output, "Studio Display Speakers 2", false, None),
+                    row(Kind::Output, "Mac Studio Speakers", false, None),
+                    row(Kind::Output, "AirPods Pro", false, None),
+                    row(Kind::Input, "Shure MV7", true, None),
+                    row(Kind::Input, "Studio Display Microphone 1", false, None),
+                    row(Kind::Input, "Studio Display Microphone 2", false, None),
                 ],
-                volume: Some(60),
+                volume: Some(65),
                 muted: Some(false),
                 microphone_muted: Some(false),
             },
             "bluetooth" => Self {
                 devices: vec![
-                    row(Kind::Bluetooth, "Studio headphones", true, Some(78)),
-                    row(Kind::Bluetooth, "Wireless keyboard", true, Some(92)),
-                    row(Kind::Bluetooth, "Travel mouse", false, None),
+                    row(Kind::Bluetooth, "AirPods Pro", true, Some(79)),
+                    row(Kind::Bluetooth, "Magic Keyboard", true, Some(64)),
+                    row(Kind::Bluetooth, "MX Master 3S", true, Some(24)),
+                    row(Kind::Bluetooth, "Sony WH-1000XM5", false, None),
+                    row(Kind::Bluetooth, "Keychron Q1 Pro", false, Some(12)),
+                    row(
+                        Kind::Bluetooth,
+                        "DualSense Wireless Controller",
+                        false,
+                        None,
+                    ),
                 ],
                 ..Self::default()
             },

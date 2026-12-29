@@ -1,10 +1,20 @@
 //! Desktop settings. Demo edits affect only the in-memory profile.
+#[cfg(feature = "capture")]
+mod cards;
+mod sections;
+mod shortcuts;
+#[cfg(feature = "capture")]
+pub use cards::{draw_card, prepare_card};
 use eframe::egui::{self, Color32, RichText};
 use silex::{Launcher, search::Profile, settings};
 
 #[derive(Default, PartialEq, Eq, Copy, Clone)]
 enum Page {
     #[default]
+    Overview,
+    Option,
+    Proof,
+    Bindings,
     Apps,
     Commands,
     Shortcut,
@@ -15,6 +25,8 @@ enum Page {
 #[derive(Default)]
 pub struct Preferences {
     page: Page,
+    nav: sections::Nav,
+    bindings: shortcuts::ItemShortcuts,
     filter: String,
     selected: String,
     alias: String,
@@ -98,6 +110,23 @@ impl Preferences {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
+        self.init_settings(app);
+        if self.page == Page::Overview {
+            self.overview(ui, app);
+            return;
+        }
+        if self.page == Page::Option {
+            self.option(ui, app);
+            return;
+        }
+        if self.page == Page::Bindings {
+            self.bindings.show(ui, app);
+            return;
+        }
+        if self.page == Page::Proof {
+            self.proof(ui, app);
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             ui.heading("Settings");
             if app.demo {
@@ -130,6 +159,7 @@ impl Preferences {
             ui.colored_label(color, &self.message);
         }
         match self.page {
+            Page::Overview | Page::Option | Page::Proof | Page::Bindings => {}
             Page::Apps | Page::Commands => self.items(ui, app),
             Page::Shortcut => self.shortcut(ui, app),
             Page::Login => self.login(ui, app),
@@ -315,6 +345,12 @@ impl Preferences {
                             );
                         }
                     });
+                    if settings::bindings::target(app, &key).is_some()
+                        && ui.button("Edit item shortcut").clicked()
+                    {
+                        self.bindings.open(app, &key);
+                        self.page = Page::Bindings;
+                    }
                     if self.confirm {
                         ui.label("Clear learning for this item?");
                         ui.horizontal_wrapped(|ui| {
@@ -445,8 +481,11 @@ mod tests {
     }
     impl Fixture {
         fn new(demo: bool) -> Self {
-            let path =
-                std::env::temp_dir().join(format!("silex-prefs-{demo}-{}", std::process::id()));
+            let path = std::env::temp_dir().join(format!(
+                "silex-prefs-{demo}-{}-{}",
+                std::process::id(),
+                getrandom::u64().unwrap()
+            ));
             fs::create_dir(&path).unwrap();
             let mut app = Launcher::new(path.clone(), true);
             app.demo = demo;
@@ -514,8 +553,113 @@ mod tests {
     }
 
     #[test]
+    fn demo_settings_tabs_and_pages_render_without_disk() {
+        for (flag, names) in [
+            ("--settings-tab", crate::startup::SETTINGS_TABS),
+            ("--settings-page", crate::startup::SETTINGS_PAGES),
+        ] {
+            for &name in names {
+                let mut f = Fixture::new(true);
+                let mut start = crate::startup::Start::default();
+                let mut args = vec![flag.to_string(), name.to_string()];
+                assert!(start.parse(&mut args).unwrap());
+                assert!(args.is_empty());
+                start.apply(&mut f.app).unwrap();
+                assert_eq!(f.app.mode, "settings");
+                assert!(!f.frame(vec![]).shapes.is_empty(), "{name}");
+                if flag == "--settings-page" {
+                    assert!(f.panel.back(), "{name}");
+                }
+                assert_eq!(f.path.read_dir().unwrap().count(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn settings_start_checks_values_and_rejects_fixtures_in_live_mode() {
+        let mut start = crate::startup::Start::default();
+        assert!(
+            start
+                .parse(&mut vec!["--settings-tab".into(), "oops".into()])
+                .is_err()
+        );
+        assert!(start.parse(&mut vec!["--settings-page".into()]).is_err());
+        assert!(
+            start
+                .parse(&mut vec!["--settings-page".into(), "currency".into()])
+                .unwrap()
+        );
+        let mut f = Fixture::new(false);
+        assert!(start.apply(&mut f.app).is_err());
+        assert_eq!(f.path.read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn item_shortcut_round_trip_and_explicit_transfer() {
+        let mut f = Fixture::new(false);
+        let config = f.path.join("config");
+        f.click("Hotkeys");
+        f.click("Item shortcuts");
+        f.click("Filter by item or shortcut");
+        f.type_text("Clipboard");
+        f.click("Record");
+        f.frame(vec![Event::Key {
+            key: egui::Key::V,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                ctrl: true,
+                shift: true,
+                ..Default::default()
+            },
+        }]);
+        f.click("Assign shortcut");
+        let saved = settings::bindings::load(&config).unwrap();
+        assert_eq!(saved["command:clipboard"], "Ctrl+Shift+V");
+        assert!(f.panel.back());
+        f.click("Item shortcuts");
+        f.click("Filter by item or shortcut");
+        f.type_text("Emoji");
+        f.click("Ctrl+Shift+V");
+        f.type_text("Ctrl+Shift+V");
+        f.click("Assign shortcut");
+        assert_eq!(settings::bindings::load(&config).unwrap(), saved);
+        f.click("Replace");
+        let moved = settings::bindings::load(&config).unwrap();
+        assert!(!moved.contains_key("command:clipboard"));
+        assert_eq!(moved["command:emoji"], "Ctrl+Shift+V");
+        assert!(settings::bindings::save(&config, &saved, "command:emoji", None, None).is_err());
+        f.click("Remove shortcut");
+        assert!(settings::bindings::load(&config).unwrap().is_empty());
+    }
+
+    #[test]
+    fn settings_typed_option_persistence() {
+        let mut f = Fixture::new(false);
+        f.click("Default Currency");
+        f.click("JPY");
+        f.click("Save");
+        let config = f.path.join("config");
+        assert_eq!(
+            settings::registry::overrides(&config).unwrap()["default_currency"],
+            "JPY"
+        );
+        assert_eq!(f.app.options["default_currency"], "JPY");
+        f.click("Restore default");
+        assert!(
+            !settings::registry::overrides(&config)
+                .unwrap()
+                .contains_key("default_currency")
+        );
+        assert!(!f.app.options.contains_key("default_currency"));
+    }
+
+    #[test]
     fn demo_preview_uses_only_synthetic_state() {
         let mut f = Fixture::new(true);
+        f.click("Search");
+        f.click("Applications");
         f.click("Filter by name or alias");
         f.type_text("safari");
         assert_eq!(f.panel.filter, "safari");
@@ -552,6 +696,7 @@ mod tests {
     #[test]
     fn settings_clicks_persist_in_an_isolated_profile() {
         let mut f = Fixture::new(false);
+        f.click("Search");
         f.click("Commands");
         f.click("Pin first");
         let id = f.panel.selected.clone();

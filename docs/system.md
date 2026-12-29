@@ -36,3 +36,20 @@ Open Processes for a read-only snapshot of the same 64 highest-resident-memory e
 Filter by name or part of a PID. Choose Resident memory, PID or CPU, then change the sort direction. CPU is shown only when the provider supplies per-process measurements (currently macOS and synthetic demo data). Missing CPU values sort last in both directions. Sorting and filtering apply only to the bounded sample. Processes outside the sample cannot be recovered by sorting.
 
 Select a name to see the full name, PID, memory, available CPU and share of total system memory. A refreshed PID may refer to a new process. Selection never sends signals, starts programs or terminates tasks. Demo displays four fixed examples and does not start the sampling worker.
+
+
+## Monitor captures
+
+```sh
+silex --demo --headless-render monitor.png --headless-mode monitor --headless-monitor spikes
+```
+
+| Fixture | Synthetic monitor state |
+| --- | --- |
+| `spikes` | Seven alternating extrema, critical memory pressure and 9% battery |
+| `dense` | Sixty alternating extrema on all four graph channels |
+| `desktop` | Standard monitor without battery data |
+| `empty` | No samples, sensors or processes |
+
+These fixtures never start a sampling worker. Omit the override for the
+standard 60-sample demo with smooth activity and a charging battery.

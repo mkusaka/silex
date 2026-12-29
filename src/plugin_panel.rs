@@ -58,6 +58,7 @@ struct Worker {
 
 #[derive(Default)]
 pub struct PluginPanel {
+    demo_timer: Option<std::time::Instant>,
     pack: Option<pack::PackPanel>,
     worker: Option<Worker>,
     root_permission: Option<(plugin::Storage, bool)>,
@@ -198,7 +199,16 @@ fn draw_form(ui: &mut egui::Ui, fields: &mut [Value], label: &str) -> Option<Mes
 
 impl PluginPanel {
     pub fn speed_demo(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
-        if app.demo && speed::demo(ui) {
+        if app.demo
+            && speed::demo(
+                ui,
+                app.options
+                    .get("_card")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                &mut self.demo_timer,
+            )
+        {
             let _ = app.set_mode("root");
         }
     }

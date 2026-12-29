@@ -2,7 +2,9 @@
 //! lookup happens on a worker so it cannot stall the window event loop.
 use super::{Context, Id, ViewportCommand};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
+use silex::{Launcher, Row, settings::bindings};
 use std::{
+    collections::{HashMap, HashSet},
     path::Path,
     sync::{Arc, Mutex, Weak, mpsc},
     time::{Duration, Instant},
@@ -33,6 +35,7 @@ struct Session {
     retry: Option<Instant>,
     previous: Option<focus::Target>,
     generation: u64,
+    pending: Option<(String, String)>,
 }
 impl Session {
     fn new() -> Self {
@@ -44,11 +47,13 @@ impl Session {
             retry: None,
             previous: None,
             generation: 0,
+            pending: None,
         }
     }
     fn record(&mut self, show: bool, summoned: bool, now: Instant) {
         self.generation = self.generation.wrapping_add(1);
         self.visible = show;
+        self.pending = None;
         self.retry = show.then_some(now + RETRY);
         self.elapsed = None;
         if show {
@@ -88,23 +93,26 @@ pub(super) fn sync_visibility(ctx: &Context, show: bool) {
     }
 }
 
-fn toggle(ctx: &Context, state: &Shared) {
+fn toggle(ctx: &Context, state: &Shared, item: Option<(String, String)>) {
     let (hide, generation) = {
         let Ok(s) = state.lock() else { return };
         (s.visible && s.focused, s.generation)
     };
-    if hide {
+    if hide && item.is_none() {
         dismiss(ctx, state, true);
         return;
     }
-    let target = focus::capture();
+    let target = if hide { None } else { focus::capture() };
     {
         let Ok(mut s) = state.lock() else { return };
         if generation != s.generation {
             return;
         }
-        s.previous = target;
-        s.record(true, true, Instant::now());
+        if !hide {
+            s.previous = target;
+        }
+        s.record(true, item.is_none(), Instant::now());
+        s.pending = item;
     }
     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
     ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -128,9 +136,34 @@ fn dismiss(ctx: &Context, state: &Shared, restore: bool) {
     ctx.request_repaint();
 }
 
+fn pressed_once(down: &mut HashSet<u32>, id: u32, pressed: bool) -> bool {
+    if pressed {
+        down.insert(id)
+    } else {
+        down.remove(&id);
+        false
+    }
+}
+
+#[test]
+fn held_chords_debounce_independently_and_pending_items_expire() {
+    let mut down = HashSet::new();
+    assert!(pressed_once(&mut down, 1, true));
+    assert!(pressed_once(&mut down, 2, true));
+    assert!(!pressed_once(&mut down, 1, true));
+    assert!(!pressed_once(&mut down, 2, false));
+    assert!(!pressed_once(&mut down, 1, true));
+    assert!(pressed_once(&mut down, 2, true));
+    let mut session = Session::new();
+    session.pending = Some(("command:clipboard".into(), "Ctrl+Shift+V".into()));
+    session.record(false, false, Instant::now());
+    assert!(session.pending.is_none());
+}
+
 pub struct Shortcut {
     manager: GlobalHotKeyManager,
     key: HotKey,
+    items: Vec<HotKey>,
     state: Shared,
 }
 fn configured(config: &Path) -> Result<HotKey, String> {
@@ -148,9 +181,13 @@ fn configured(config: &Path) -> Result<HotKey, String> {
 impl Shortcut {
     pub fn register(
         ctx: &Context,
-        config: &Path,
+        app: &Launcher,
         override_spec: Option<&str>,
     ) -> Result<Self, String> {
+        if app.demo {
+            return Err("Shortcuts disabled in demo mode".into());
+        }
+        let config = &app.home.join("config");
         let key = if let Some(s) = override_spec {
             s.to_ascii_lowercase()
                 .replace("opt+", "alt+")
@@ -169,6 +206,21 @@ impl Shortcut {
             }
         }));
         manager.register(key).map_err(|e| e.to_string())?;
+        let mut dispatch = HashMap::new();
+        let mut items = Vec::new();
+        if let Ok(saved) = bindings::load(config) {
+            for (id, chord) in saved {
+                if bindings::target(app, &id).is_some()
+                    && let Ok(binding) = chord.parse::<HotKey>()
+                    && binding.id() != key.id()
+                    && !dispatch.contains_key(&binding.id())
+                    && manager.register(binding).is_ok()
+                {
+                    dispatch.insert(binding.id(), (id, chord));
+                    items.push(binding);
+                }
+            }
+        }
         let state = Arc::new(Mutex::new(Session::new()));
         ctx.data_mut(|d| d.insert_temp(id(), Arc::downgrade(&state)));
         let weak = Arc::downgrade(&state);
@@ -178,24 +230,35 @@ impl Shortcut {
             .lock()
             .map_err(|_| "Shortcut listener unavailable")? = Some(tx);
         std::thread::spawn(move || {
-            let mut down = false;
+            let mut down = HashSet::new();
             for event in rx {
-                if event.id() != key.id() {
+                let id = event.id();
+                let item = dispatch.get(&id);
+                if id != key.id() && item.is_none() {
                     continue;
                 }
-                let pressed = event.state() == HotKeyState::Pressed;
-                if pressed && !down {
-                    let Some(state) = weak.upgrade() else { break };
-                    toggle(&ctx, &state);
+                if !pressed_once(&mut down, id, event.state() == HotKeyState::Pressed) {
+                    continue;
                 }
-                down = pressed;
+                let Some(state) = weak.upgrade() else { break };
+                toggle(&ctx, &state, item.cloned());
             }
         });
         Ok(Self {
             manager,
             key,
+            items,
             state,
         })
+    }
+
+    /// Resolve at dispatch time. A removal, hide or reassignment disables the old target.
+    pub fn take_item(&self, app: &Launcher) -> Option<Row> {
+        let (id, chord) = self.state.lock().ok()?.pending.take()?;
+        if app.demo || bindings::load(&app.home.join("config")).ok()?.get(&id) != Some(&chord) {
+            return None;
+        }
+        bindings::target(app, &id).cloned()
     }
 
     pub fn observe(&self, ctx: &Context, mode: &str, allow_blur: bool) -> bool {
@@ -253,6 +316,9 @@ impl Drop for Shortcut {
     fn drop(&mut self) {
         if let Ok(mut listener) = LISTENER.lock() {
             *listener = None;
+        }
+        for item in self.items.drain(..) {
+            let _ = self.manager.unregister(item);
         }
         let _ = self.manager.unregister(self.key);
     }

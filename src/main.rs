@@ -1,5 +1,6 @@
 use silex::{Launcher, control};
 use std::{env, path::PathBuf};
+mod bench_root;
 #[cfg(feature = "desktop")]
 mod browser_panel;
 #[cfg(feature = "desktop")]
@@ -56,13 +57,27 @@ fn run() -> Result<(), String> {
                 args.remove(0);
                 continue;
             }
+            #[cfg(feature = "desktop")]
+            "--bench-screens" | "--bench-screens-json" => {
+                return desktop::bench::run(flag == "--bench-screens-json");
+            }
+            "--bench" | "--bench-json" | "--bench-summon" => {
+                #[cfg(feature = "desktop")]
+                if args
+                    .iter()
+                    .any(|a| matches!(a.as_str(), "--bench-screens" | "--bench-screens-json"))
+                {
+                    return desktop::bench::run(args.iter().any(|a| a == "--bench-screens-json"));
+                }
+                return bench_root::run(&args);
+            }
             "--version" => {
                 println!("silex {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
             "--help" | "-h" => {
                 println!(
-                    "silex [--demo] [COMMAND]\n\nSearch: ctl search QUERY [--limit N], ctl commands, ctl status, ctl inspect\nProfile: migrate-profile SOURCE [--history] [--replace] [--apply], settings, clipboard, quicklinks, snippets, import, timers\nSystem: windows, monitor, storage, schedule, contacts\nOnline: weather, rates, translate\nExtensions: ext, plugin\nOffline update rehearsal: update init | init-signed PUBLIC_KEY | stage | stage-signed PROFILE FILE SHA256 SIGNATURE | status | recover PROFILE | rollback\nAutomation: mcp, --headless-daemon --socket PATH, ctl --socket PATH COMMAND\nDev: --demo --dev-session NAME [inspect | clear | set MODE QUERY [BYTE_CURSOR [SELECTED]] ]\nDesktop: --mode MODE, --onboarding-step N, --root DIR, --glass PRESET, --hotkey CHORD, --background, --resident\nCapture: --demo screenshot OUTPUT.png [QUERY | --mode MODE], --demo --headless-render PNG [--headless-query TEXT] [--headless-downs N] [--headless-pin] [--headless-actions] [--headless-ticks N]\n\nRun without a command to open the launcher. Set SILEX_HOME for an isolated profile."
+                    "silex [--demo] [COMMAND]\n\nSearch: ctl search QUERY [--limit N], ctl commands, ctl status, ctl inspect\nProfile: migrate-profile SOURCE [--history] [--replace] [--apply], settings, clipboard, quicklinks, snippets, import, timers\nSystem: windows, monitor, storage, schedule, contacts\nOnline: weather, rates, translate\nExtensions: ext, plugin\nOffline update rehearsal: update init | init-signed PUBLIC_KEY | stage | stage-signed PROFILE FILE SHA256 SIGNATURE | status | recover PROFILE | rollback\nAutomation: mcp, --headless-daemon --socket PATH, ctl --socket PATH COMMAND\nDev: --demo --dev-session NAME [inspect | clear | set MODE QUERY [BYTE_CURSOR [SELECTED]] ]\nDesktop: --mode MODE, --onboarding-step N, --root DIR, --glass PRESET, --hotkey CHORD, --background, --resident\nBenchmark: --bench, --bench-json, --bench-summon, --bench-screens, --bench-screens-json\nCapture: --demo screenshot OUTPUT.png [QUERY | --mode MODE], --demo --headless-render PNG [--headless-query TEXT] [--headless-downs N] [--headless-pin] [--headless-actions] [--headless-ticks N]\n\nRun without a command to open the launcher. Set SILEX_HOME for an isolated profile."
                 );
                 return Ok(());
             }

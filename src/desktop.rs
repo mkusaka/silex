@@ -1,3 +1,4 @@
+pub mod bench;
 mod bridge;
 #[cfg(feature = "capture")]
 pub mod capture;
@@ -73,7 +74,7 @@ fn run(
             if !p.app.demo && std::env::var_os("SILEX_NO_HOTKEY").is_none() {
                 match crate::hotkeys::Shortcut::register(
                     &cc.egui_ctx,
-                    &p.app.home.join("config"),
+                    &p.app,
                     p.app.options.get("_hotkey").and_then(|v| v.as_str()),
                 ) {
                     Ok(key) => p.shortcut = Some(key),
@@ -107,6 +108,7 @@ struct Panel {
     rows: Vec<Row>,
     selected: usize,
     actions: bool,
+    actions_query: String,
     notice: String,
     vision: crate::vision::Vision,
     studio: studio::Studio,
@@ -154,6 +156,7 @@ impl Panel {
             rows,
             selected: 0,
             actions: false,
+            actions_query: String::new(),
             notice: String::new(),
             vision: Default::default(),
             studio,
@@ -213,6 +216,9 @@ impl Panel {
         let Some(row) = self.rows.get(self.selected).cloned() else {
             return;
         };
+        self.activate_row(ctx, row);
+    }
+    fn activate_row(&mut self, ctx: &egui::Context, row: Row) {
         self.actions = false;
         if self.app.mode == "root" && self.query.starts_with("uninstall ") {
             if row.kind == "app" {
@@ -342,6 +348,14 @@ impl Panel {
                 }
                 return;
             }
+            Action::Ask(prompt) => {
+                if self.app.set_mode("ai").is_ok() {
+                    self.services.prefill_prompt(&self.app, ctx, prompt);
+                    self.query.clear();
+                    self.refresh();
+                }
+                return;
+            }
             Action::Mode(mode) => {
                 if self.app.set_mode(mode).is_ok() {
                     self.query.clear();
@@ -415,6 +429,19 @@ impl Panel {
             self.query.clear();
             self.refresh();
         }
+        #[cfg(feature = "hotkeys")]
+        if let Some(row) = self
+            .shortcut
+            .as_ref()
+            .and_then(|key| key.take_item(&self.app))
+            && self.layout.is_none()
+            && self.script.is_none()
+            && self.bridge.is_none()
+            && !self.native.busy()
+        {
+            self.query.clear();
+            self.activate_row(ctx, row);
+        }
         crate::hotkeys::guard_ime(ctx);
         self.monitor.tick(ctx, &self.app);
         if self.app.mode != "root" {
@@ -440,6 +467,18 @@ impl Panel {
                 i.modifiers.command && key(Key::K),
             )
         });
+        if self.app.demo
+            && self
+                .app
+                .options
+                .get("_card")
+                .and_then(|s| s.as_str())
+                .is_some_and(|s| s.starts_with("uninstall"))
+            && let Some(card) = self.app.options.remove("_card")
+        {
+            self.native
+                .preview_uninstall(card.as_str().unwrap_or_default());
+        }
         if let Some(mode) = self.app.options.remove("_overlay") {
             match mode.as_str() {
                 Some("camera") => self.start_native("camera", ctx, false),
@@ -463,6 +502,9 @@ impl Panel {
             return;
         }
         if self.layout_tick(ctx, esc) {
+            return;
+        }
+        if esc && self.app.mode == "settings" && self.preferences.back() {
             return;
         }
         if esc && self.app.mode == "shell" && self.shell.dismiss_actions() {
@@ -597,9 +639,14 @@ impl Panel {
                 )
                 .show(ctx, |ui| {
                     if self.app.mode != "ai"
+                        && !(self.app.demo
+                            && matches!(self.app.mode.as_str(), "translate" | "dictionary"))
                         && !self.app.options.contains_key("_speed_demo")
                         && ui.button("Back").clicked()
                     {
+                        if self.app.mode == "settings" && self.preferences.back() {
+                            return;
+                        }
                         let _ = self.app.set_mode("root");
                         self.refresh();
                         return;
@@ -640,7 +687,7 @@ impl Panel {
                             self.plugin.show(ui, &self.app);
                         }
                     } else if self.app.mode == "translate" {
-                        self.translator.show(ui, &self.app);
+                        self.translator.show(ui, &mut self.app);
                     } else if self.app.mode == "weather" {
                         self.forecast.show(ui, &self.app);
                     } else if self.app.mode == "timers" {
@@ -653,12 +700,22 @@ impl Panel {
                     } else if self.app.mode == "settings" {
                         self.preferences.show(ui, &mut self.app);
                     } else {
-                        self.inspector.show(ui, &self.app.mode, self.app.demo);
+                        self.inspector.show(
+                            ui,
+                            &self.app.mode,
+                            self.app.demo,
+                            self.app
+                                .options
+                                .get("_monitor")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or_default(),
+                        );
                     }
                 });
             return;
         }
         if menu {
+            self.actions_query.clear();
             self.actions = !self.actions
         }
         if up {
@@ -667,7 +724,27 @@ impl Panel {
         if down {
             self.selected = (self.selected + 1).min(self.rows.len().saturating_sub(1))
         }
-        let mut activate = enter;
+        let mut activate = enter && !self.actions;
+        let held = ctx.input(|i| i.modifiers.command) && !self.actions && self.inspection.is_none();
+        if held
+            && let Some(n) = [
+                Key::Num1,
+                Key::Num2,
+                Key::Num3,
+                Key::Num4,
+                Key::Num5,
+                Key::Num6,
+                Key::Num7,
+                Key::Num8,
+                Key::Num9,
+            ]
+            .iter()
+            .take(self.rows.len())
+            .position(|&k| ctx.input(|i| i.key_pressed(k)))
+        {
+            self.selected = n;
+            activate = true;
+        }
         let mut pin = None;
         egui::CentralPanel::default()
             .frame(
@@ -685,18 +762,50 @@ impl Panel {
                     if self.app.mode != "root" {
                         ui.label(RichText::new(&self.app.mode).color(accent));
                     }
-                    let response = ui.add(
-                        egui::TextEdit::singleline(&mut self.query)
-                            .font(egui::FontId::proportional(19.))
-                            .frame(false)
-                            .hint_text(
-                                RichText::new("Search apps, files, and commands...")
-                                    .color(Color32::from_rgb(147, 153, 165)),
-                            )
-                            .desired_width(f32::INFINITY),
-                    );
-                    response.request_focus();
+                    let field = egui::TextEdit::singleline(&mut self.query)
+                        .font(egui::FontId::proportional(19.))
+                        .frame(false)
+                        .hint_text(
+                            RichText::new("Search apps, files, and commands...")
+                                .color(Color32::from_rgb(147, 153, 165)),
+                        )
+                        .desired_width(f32::INFINITY)
+                        .show(ui);
+                    let response = field.response;
+                    if !self.actions {
+                        response.request_focus();
+                    }
                     self.search_view.edit(&response, &self.query);
+                    if self.app.mode == "root"
+                        && !self.actions
+                        && !response.changed()
+                        && self
+                            .app
+                            .options
+                            .get("search.inline_autocomplete")
+                            .is_none_or(|v| v != false)
+                        && !ctx
+                            .data(|d| d.get_temp::<bool>(egui::Id::new("silex-ime-preedit")))
+                            .unwrap_or(false)
+                        && let Some(caret) = field.cursor_range
+                        && caret.is_empty()
+                        && caret.primary.index == self.query.chars().count()
+                        && let Some(top) = self.rows.first()
+                        && !matches!(
+                            top.kind,
+                            "calculator" | "datetime" | "color" | "transform" | "convert"
+                        )
+                        && let Some(suffix) = results::completion(&self.query, &top.title)
+                    {
+                        let pos = field.galley_pos + egui::vec2(field.galley.size().x, 0.);
+                        ui.painter().with_clip_rect(response.rect).text(
+                            pos,
+                            egui::Align2::LEFT_TOP,
+                            suffix,
+                            egui::FontId::proportional(19.),
+                            ui.visuals().weak_text_color(),
+                        );
+                    }
                     if response.changed() {
                         self.notice.clear();
                         self.refresh();
@@ -776,14 +885,23 @@ impl Panel {
                     && let Some(row) = self.rows.get(self.selected)
                 {
                     ui.horizontal(|ui| {
-                        if ui.button("Pin first").clicked() {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.actions_query)
+                                .hint_text("Filter actions…")
+                                .desired_width(140.),
+                        )
+                        .request_focus();
+                        let filter = self.actions_query.to_ascii_lowercase();
+                        if "pin first".contains(&filter) && ui.button("Pin first").clicked() {
                             pin = Some(true)
                         }
-                        if ui.button("Unpin").clicked() {
+                        if "unpin".contains(&filter) && ui.button("Unpin").clicked() {
                             pin = Some(false)
                         }
-                        self.native.uninstall_action(ui, row, self.app.demo);
-                        if ui.button("Copy title").clicked() {
+                        if "uninstall".contains(&filter) {
+                            self.native.uninstall_action(ui, row, self.app.demo);
+                        }
+                        if "copy title".contains(&filter) && ui.button("Copy title").clicked() {
                             ctx.copy_text(row.title.clone());
                             self.actions = false;
                         }
@@ -862,7 +980,17 @@ impl Panel {
                                 .options
                                 .get("search.hide_row_types")
                                 .is_some_and(|v| v == false);
-                            let response = results::row(ui, row, selected, types, &self.query);
+                            let response =
+                                results::row(ui, row, selected, types && !held, &self.query);
+                            if held && i < 9 {
+                                ui.painter().text(
+                                    response.rect.right_center() - egui::vec2(14., 0.),
+                                    egui::Align2::RIGHT_CENTER,
+                                    format!("Ctrl {}", i + 1),
+                                    egui::FontId::proportional(13.),
+                                    ui.visuals().text_color(),
+                                );
+                            }
                             if selected && (up || down) {
                                 response.scroll_to_me(None);
                             }

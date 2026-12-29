@@ -356,22 +356,24 @@ pub struct Inspector {
     filter: String,
     history: VecDeque<Sample>,
     demo: bool,
+    fixture: String,
     expanded: Option<usize>,
     storage_filter: String,
     path: String,
     scanned: String,
 }
 impl Inspector {
-    pub fn show(&mut self, ui: &mut egui::Ui, mode: &str, demo: bool) {
+    pub fn show(&mut self, ui: &mut egui::Ui, mode: &str, demo: bool, fixture: &str) {
         let mut background = ui.clip_rect();
         background.min.y = ui.cursor().min.y;
         ui.painter()
             .rect_filled(background, 0., Color32::from_gray(15));
         ui.visuals_mut().weak_text_color = Some(Color32::from_gray(156));
         ui.visuals_mut().override_text_color = Some(Color32::from_gray(215));
-        if self.demo != demo {
+        if self.demo != demo || (demo && self.fixture != fixture) {
             *self = Self {
                 demo,
+                fixture: fixture.to_string(),
                 ..Default::default()
             };
             if demo {
@@ -395,11 +397,54 @@ impl Inspector {
                     ]);
                 }
                 self.remember();
+                self.variant(fixture);
             }
         }
         match mode {
             "monitor" => self.monitor(ui),
             "storage" => self.storage(ui),
+            _ => {}
+        }
+    }
+    fn variant(&mut self, fixture: &str) {
+        let Some(data) = self.monitor.data.as_mut() else {
+            return;
+        };
+        match fixture {
+            "empty" => {
+                *data = json!({});
+                self.history.clear();
+            }
+            "desktop" => {
+                data["battery_percent"] = Value::Null;
+                data["battery_status"] = Value::Null;
+            }
+            "spikes" | "dense" => {
+                let spikes = fixture == "spikes";
+                let samples = if spikes { 7 } else { 60 };
+                self.history = (0..samples)
+                    .map(|i| {
+                        if i % 2 == 0 {
+                            [Some(0.), Some(1.), Some(98_400_000.), Some(0.)]
+                        } else {
+                            [Some(1.), Some(0.), Some(0.), Some(12_500_000.)]
+                        }
+                    })
+                    .collect();
+                data["cpu_percent"] = json!(if spikes { 0 } else { 100 });
+                data["memory_used_bytes"] = if spikes {
+                    data["memory_total_bytes"].clone()
+                } else {
+                    json!(0)
+                };
+                data["rx_bytes_per_sec"] = json!(if spikes { 98_400_000 } else { 0 });
+                data["tx_bytes_per_sec"] = json!(if spikes { 0 } else { 12_500_000 });
+                if spikes {
+                    data["battery_percent"] = json!(9);
+                    data["battery_status"] = json!("Discharging");
+                    data["pressure"] = json!("Critical");
+                }
+            }
             _ => {}
         }
     }
@@ -471,6 +516,9 @@ impl Inspector {
         let cpu = data["cpu_percent"]
             .as_f64()
             .map_or_else(|| "—".into(), |v| format!("{v:.1}%"));
+        if data["pressure"] == "Critical" {
+            ui.colored_label(AMBER, "Critical memory pressure");
+        }
         ui.add_space(8.);
         ui.columns(3, |cols| {
             let stats = [
@@ -746,7 +794,7 @@ mod tests {
         let ctx = egui::Context::default();
         for mode in ["monitor", "storage"] {
             let output = ctx.run(Default::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, mode, false));
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, mode, false, ""));
             });
             assert!(!output.shapes.is_empty());
         }
@@ -783,7 +831,7 @@ mod tests {
                 ..Default::default()
             };
             let run = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| inspector.show(ui, mode, true));
+                egui::CentralPanel::default().show(ctx, |ui| inspector.show(ui, mode, true, ""));
             });
             assert!(run.shapes.len() > 25);
             assert!(inspector.storage.pending.is_none() && inspector.monitor.pending.is_none());
@@ -800,6 +848,32 @@ mod tests {
         assert_eq!(inspector.history.len(), 60);
         assert_eq!(inspector.history[59][2], Some(1258291.));
         assert_eq!(storage_size(data["bytes"].as_u64().unwrap()), "274.0 GB");
+    }
+    #[test]
+    fn demo_variants_use_the_reported_last_sample_and_no_workers() {
+        let ctx = egui::Context::default();
+        let mut inspector = Inspector::default();
+        for (fixture, samples) in [("empty", 0), ("spikes", 7), ("dense", 60), ("desktop", 60)] {
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default()
+                    .show(ctx, |ui| inspector.show(ui, "monitor", true, fixture));
+            });
+            assert_eq!(inspector.history.len(), samples);
+            assert!(inspector.monitor.pending.is_none());
+            let data = inspector.monitor.data.as_ref().unwrap();
+            match fixture {
+                "empty" => assert!(data["cpu_percent"].is_null()),
+                "desktop" => assert!(data["battery_percent"].is_null()),
+                "spikes" => {
+                    assert_eq!(data["battery_percent"], 9);
+                    assert_eq!(inspector.history[6][2], Some(98_400_000.));
+                }
+                _ => {
+                    assert_eq!(data["cpu_percent"], 100);
+                    assert_eq!(inspector.history[59][3], Some(12_500_000.));
+                }
+            }
+        }
     }
     #[test]
     fn sizes() {

@@ -1,6 +1,9 @@
 //! Weather stays offline until the user explicitly requests a forecast.
 use eframe::egui::{self, Color32};
 use serde_json::{Value, json};
+use silex::online::places::{self, Place, Suggestions};
+use silex::online::weather_cache;
+type SearchResult = Receiver<Result<Vec<Place>, String>>;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 const WARM: Color32 = Color32::from_rgb(255, 200, 115);
 const COOL: Color32 = Color32::from_rgb(142, 194, 242);
@@ -8,6 +11,14 @@ const COOL: Color32 = Color32::from_rgb(142, 194, 242);
 #[derive(Default)]
 pub struct Forecast {
     city: String,
+    home: Option<std::path::PathBuf>,
+    saved: bool,
+    hour: usize,
+    week: bool,
+    suggestions: Suggestions,
+    searching: Option<SearchResult>,
+    editing: bool,
+    selected: Option<Place>,
     imperial: bool,
     demo: bool,
     pending: Option<Receiver<Result<Value, String>>>,
@@ -55,6 +66,21 @@ fn demo(imperial: bool) -> Value {
         "wind_speed":if imperial{11.4}else{18.35},"wind_direction":295},"hourly":hourly,"daily":daily})
 }
 
+fn selected_demo(imperial: bool, index: usize, week: bool) -> Value {
+    let mut weather = demo(imperial);
+    let i = index.min(7);
+    let hour = weather["hourly"][i].clone();
+    let wind = 11.4 - i as f64 * 0.6;
+    weather["selected_hour"] = json!(i);
+    weather["week"] = json!(week);
+    weather["current"]["temperature"] = hour["temperature"].clone();
+    weather["current"]["weather_code"] = hour["weather_code"].clone();
+    weather["current"]["humidity_percent"] = json!(62 + 2 * i);
+    weather["current"]["apparent_temperature"] =
+        json!(hour["temperature"].as_f64().unwrap() - if imperial { 1.4 } else { 1.4 / 1.8 });
+    weather["current"]["wind_speed"] = json!(if imperial { wind } else { wind * 1.609344 });
+    weather
+}
 fn sky(ui: &egui::Ui) {
     let mut area = ui.clip_rect();
     area.min.y = ui.cursor().min.y;
@@ -134,10 +160,27 @@ fn direction(v: &Value) -> &'static str {
     ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][((angle * 2 + 45) / 90 % 8) as usize]
 }
 impl Forecast {
+    fn find(&mut self, ctx: &egui::Context) {
+        let city = self.city.clone();
+        let (tx, rx) = mpsc::sync_channel(1);
+        let ctx = ctx.clone();
+        self.searching = Some(rx);
+        self.error = None;
+        std::thread::spawn(move || {
+            let _ = tx.send(places::search(&city));
+            ctx.request_repaint();
+        });
+    }
     fn request(&mut self, ctx: &egui::Context) {
         if self.pending.is_some() || self.city.trim().is_empty() {
             return;
         }
+        let place = self
+            .selected
+            .clone()
+            .or_else(|| self.suggestions.exact(&self.city));
+        let unit = self.imperial;
+        self.editing = false;
         let mut args = vec!["weather".into(), self.city.trim().to_owned()];
         if self.imperial {
             args.push("--fahrenheit".into())
@@ -145,13 +188,18 @@ impl Forecast {
         let (tx, rx) = mpsc::sync_channel(1);
         let ctx = ctx.clone();
         self.error = None;
-        self.data = None;
+        self.selected = place.clone();
         match std::thread::Builder::new()
             .name("silex-weather".into())
             .spawn(move || {
-                let data = silex::online::cli(&args).and_then(|s| {
-                    serde_json::from_str(&s).map_err(|_| "Unexpected forecast response.".to_owned())
-                });
+                let data = if let Some(place) = place {
+                    place.forecast(unit)
+                } else {
+                    silex::online::cli(&args).and_then(|s| {
+                        serde_json::from_str(&s)
+                            .map_err(|_| "Unexpected forecast response.".to_owned())
+                    })
+                };
                 let _ = tx.send(data);
                 ctx.request_repaint();
             }) {
@@ -160,6 +208,21 @@ impl Forecast {
         }
     }
     fn poll(&mut self) {
+        if let Some(rx) = &self.searching {
+            match rx.try_recv() {
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => self.error = Some("City worker stopped.".into()),
+                Ok(Err(e)) => self.error = Some(e),
+                Ok(Ok(items)) => {
+                    if items.is_empty() {
+                        self.error = Some("No matching cities.".into());
+                    }
+                    self.suggestions.put(&self.city, items);
+                    self.editing = true;
+                }
+            }
+            self.searching = None;
+        }
         let Some(rx) = &self.pending else { return };
         let response = match rx.try_recv() {
             Err(TryRecvError::Empty) => return,
@@ -168,17 +231,49 @@ impl Forecast {
         };
         self.pending = None;
         match response {
-            Ok(data) => {
+            Ok(mut data) => {
+                self.saved = false;
+                self.hour = 0;
+                data["fetched_s"] = json!(chrono::Utc::now().timestamp());
                 self.data = Some(data);
                 self.error = None
             }
-            Err(error) => {
-                self.data = None;
-                self.error = Some(error)
-            }
+            Err(error) => self.error = Some(error),
         }
     }
     pub fn show(&mut self, ui: &mut egui::Ui, app: &silex::Launcher) {
+        if app.demo && !self.demo {
+            let arg = app
+                .options
+                .get("_weather")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            *self = Self {
+                demo: true,
+                imperial: app.options.get("_weather_units").and_then(Value::as_str) != Some("c"),
+                hour: arg
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|i| *i < 8)
+                    .unwrap_or_default(),
+                week: arg == "week",
+                ..Default::default()
+            };
+        }
+        if !app.demo && self.home.as_ref() != Some(&app.home) {
+            let (prefs, data) = weather_cache::load(&app.home);
+            *self = Self {
+                home: Some(app.home.clone()),
+                city: prefs.city,
+                selected: prefs.place,
+                imperial: prefs.imperial.unwrap_or_else(|| {
+                    data.as_ref().is_some_and(|d| d["temperature_unit"] == "°F")
+                }),
+                saved: data.is_some(),
+                data,
+                ..Default::default()
+            };
+        }
         self.draw(ui, app.demo)
     }
     fn draw(&mut self, ui: &mut egui::Ui, is_demo: bool) {
@@ -194,23 +289,46 @@ impl Forecast {
         }
         sky(ui);
         ui.visuals_mut().weak_text_color = Some(Color32::from_gray(180));
-        let busy = !is_demo && self.pending.is_some();
+        let busy = !is_demo && (self.pending.is_some() || self.searching.is_some());
         let mut fetch = false;
         ui.add_enabled_ui(!busy, |ui| {
             ui.horizontal(|ui| {
-                let width = (ui.available_width() - if is_demo { 90. } else { 215. }).max(120.);
-                ui.add_enabled(
-                    !is_demo,
-                    egui::TextEdit::singleline(&mut self.city)
-                        .desired_width(width)
-                        .char_limit(128)
-                        .hint_text("Search for a city…")
-                        .font(egui::FontId::proportional(17.))
-                        .frame(false),
-                );
+                let width = (ui.available_width() - if is_demo { 90. } else { 315. }).max(120.);
+                if ui
+                    .add_enabled(
+                        !is_demo,
+                        egui::TextEdit::singleline(&mut self.city)
+                            .desired_width(width)
+                            .char_limit(128)
+                            .hint_text("Search for a city…")
+                            .font(egui::FontId::proportional(17.))
+                            .frame(false),
+                    )
+                    .changed()
+                {
+                    self.editing = true;
+                    self.selected = None;
+                    self.data = None;
+                    self.saved = false;
+                    self.error = None;
+                }
+                let before = self.imperial;
                 ui.selectable_value(&mut self.imperial, true, "°F");
                 ui.selectable_value(&mut self.imperial, false, "°C");
+                if before != self.imperial {
+                    self.saved = false;
+                }
                 if !is_demo {
+                    if ui
+                        .add_enabled(
+                            self.city.trim().chars().count() >= 2,
+                            egui::Button::new("Find cities"),
+                        )
+                        .on_hover_text("Search Open-Meteo for this name")
+                        .clicked()
+                    {
+                        self.find(ui.ctx());
+                    }
                     fetch = ui
                         .add_enabled(
                             !self.city.trim().is_empty(),
@@ -221,8 +339,30 @@ impl Forecast {
             });
         });
         if is_demo {
-            render(ui, &demo(self.imperial));
+            if let Some(hour) = render(ui, &selected_demo(self.imperial, self.hour, self.week)) {
+                self.hour = hour.min(7);
+                self.week = false;
+            }
             return;
+        }
+        if self.searching.is_some() {
+            ui.spinner();
+            ui.label("Finding cities…");
+            return;
+        }
+        if self.editing && self.pending.is_none() && !fetch {
+            ui.horizontal_wrapped(|ui| {
+                for place in self.suggestions.matching(&self.city) {
+                    if ui.button(&place.label).clicked() {
+                        self.city = place.label.clone();
+                        self.data = None;
+                        self.saved = false;
+                        self.selected = Some(place);
+                        self.editing = false;
+                        self.error = None;
+                    }
+                }
+            });
         }
         if fetch {
             self.request(ui.ctx())
@@ -237,17 +377,72 @@ impl Forecast {
         if let Some(error) = &self.error {
             ui.colored_label(WARM, error);
         }
-        if let Some(data) = &self.data {
-            render(ui, data);
+        if let Some(data) = &mut self.data {
+            weather_cache::convert(data, self.imperial);
+            let mut view = data.clone();
+            if self.hour > 0
+                && let Some(hour) = data["hourly"][self.hour].as_object()
+            {
+                view["current"] = Value::Object(hour.clone());
+                view["selected_hour"] = json!(self.hour);
+            }
+            ui.horizontal(|ui| {
+                if let Some(home) = &self.home
+                    && ui
+                        .add_enabled(
+                            !self.saved,
+                            egui::Button::new(if self.saved { "Saved" } else { "Save offline" }),
+                        )
+                        .on_hover_text(
+                            "Keep this city, coordinates, units and forecast in this profile",
+                        )
+                        .clicked()
+                {
+                    match weather_cache::save(home, self.city.trim(), self.selected.as_ref(), data)
+                    {
+                        Ok(()) => self.saved = true,
+                        Err(_) => self.error = Some("Could not save this forecast.".into()),
+                    }
+                }
+                if data["cached"] == true {
+                    let age = chrono::Utc::now()
+                        .timestamp()
+                        .saturating_sub(data["fetched_s"].as_i64().unwrap_or_default())
+                        .max(0);
+                    ui.weak(format!("Cached {} min ago", age / 60));
+                }
+                if ui.button("Copy summary").clicked() {
+                    let c = &view["current"];
+                    ui.ctx().copy_text(format!(
+                        "{}: {} {} (Feels like {}, Humidity {}, Wind {} {})",
+                        data["location"].as_str().unwrap_or_default(),
+                        measure(
+                            &c["temperature"],
+                            data["temperature_unit"].as_str().unwrap_or("°")
+                        ),
+                        condition(&c["weather_code"]),
+                        measure(&c["apparent_temperature"], "°"),
+                        measure(&c["humidity_percent"], "%"),
+                        measure(&c["wind_speed"], data["wind_unit"].as_str().unwrap_or("")),
+                        direction(&c["wind_direction"])
+                    ));
+                }
+                ui.toggle_value(&mut self.week, "Week");
+            });
+            view["week"] = json!(self.week);
+            if let Some(hour) = render(ui, &view) {
+                self.hour = hour;
+            }
         } else {
             ui.add_space(8.);
             ui.weak(
-                "Get forecast sends this city to Open-Meteo. The first matching location is used.",
+                "Find cities sends a name to Open-Meteo. Get forecast sends known coordinates or looks up the name first.",
             );
         }
     }
 }
-fn render(ui: &mut egui::Ui, data: &Value) {
+fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
+    let mut chosen = None;
     let current = &data["current"];
     let wind = data["wind_unit"].as_str().unwrap_or("");
     let today = &data["daily"][0];
@@ -337,11 +532,15 @@ fn render(ui: &mut egui::Ui, data: &Value) {
                 for (i, hour) in data["hourly"].as_array().into_iter().flatten().enumerate() {
                     let (rect, hover) = ui.allocate_exact_size(
                         egui::vec2((width / 8.).max(60.), 79.),
-                        egui::Sense::hover(),
+                        egui::Sense::click(),
                     );
+                    if hover.clicked() {
+                        chosen = Some(i);
+                    }
                     let p = ui.painter_at(rect);
                     let center = rect.center();
-                    if i == 0 || hover.hovered() {
+                    if i == data["selected_hour"].as_u64().unwrap_or(0) as usize || hover.hovered()
+                    {
                         p.rect_filled(
                             rect.shrink2(egui::vec2(10., 0.)),
                             10.,
@@ -384,9 +583,7 @@ fn render(ui: &mut egui::Ui, data: &Value) {
             })
         });
     ui.separator();
-    let Some(days) = data["daily"].as_array() else {
-        return;
-    };
+    let days = data["daily"].as_array()?;
     let low = days
         .iter()
         .filter_map(|d| d["min"].as_f64())
@@ -398,13 +595,18 @@ fn render(ui: &mut egui::Ui, data: &Value) {
         .reduce(f64::max)
         .unwrap_or_default();
     let limit = (ui.available_height() - 25.).max(50.);
+    let row_height = if data["week"] == true {
+        (limit / 7. - ui.spacing().item_spacing.y).max(17.)
+    } else {
+        28.
+    };
     egui::ScrollArea::vertical()
         .id_salt("week")
         .max_height(limit)
         .show(ui, |ui| {
             for (i, d) in days.iter().enumerate() {
                 let (rect, hover) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), 28.),
+                    egui::vec2(ui.available_width(), row_height),
                     egui::Sense::hover(),
                 );
                 let p = ui.painter_at(rect);
@@ -500,6 +702,7 @@ fn render(ui: &mut egui::Ui, data: &Value) {
     } else {
         ui.weak("Weather     ·     Demo");
     }
+    chosen
 }
 #[cfg(test)]
 mod tests {
@@ -523,6 +726,16 @@ mod tests {
         assert_eq!(measure(&demo(true)["current"]["temperature"], "°F"), "64°F");
     }
     #[test]
+    fn selected_hour_changes_all_header_metrics() {
+        let view = selected_demo(true, 3, false);
+        assert_eq!(view["current"]["temperature"], 67.);
+        assert_eq!(view["current"]["humidity_percent"], 68);
+        assert_eq!(view["current"]["weather_code"], 0);
+        let week = selected_demo(false, 0, true);
+        assert_eq!(week["temperature_unit"], "°C");
+        assert_eq!(week["week"], true);
+    }
+    #[test]
     fn successful_failed_and_disconnected_jobs() {
         let mut panel = Forecast::default();
         for value in [Ok(demo(false)), Err("Offline".into())] {
@@ -533,7 +746,7 @@ mod tests {
             let success = value.is_ok();
             tx.send(value).unwrap();
             panel.poll();
-            assert_eq!(panel.data.is_some(), success);
+            assert!(panel.data.is_some());
             assert_eq!(panel.error.is_some(), !success);
         }
         let (tx, rx) = mpsc::sync_channel(1);

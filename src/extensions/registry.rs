@@ -20,7 +20,7 @@ fn has_program(name: &str) -> bool {
 fn registry(config: &Path) -> Vec<Pack> {
     let mut packs = discover(config);
     let mut seen: HashSet<_> = packs.iter().map(|p| p.slug.clone()).collect();
-    for id in crate::plugin::installed(config.parent().unwrap_or(config)) {
+    for id in crate::plugin::catalog(config.parent().unwrap_or(config)) {
         if let Some((name, _)) = id.0.trim_start_matches("ext:").split_once('/') {
             seen.insert(name.to_owned());
         }
@@ -105,7 +105,7 @@ fn registry(config: &Path) -> Vec<Pack> {
     packs
 }
 
-fn disabled(config: &Path) -> std::collections::BTreeSet<String> {
+pub(crate) fn disabled(config: &Path) -> std::collections::BTreeSet<String> {
     let file = config.join("extensions-disabled.txt");
     if !file
         .symlink_metadata()
@@ -126,8 +126,13 @@ pub(super) fn toggle(config: &Path, key: &str, on: bool) -> Result<String, Strin
         .map_or((key, None), |(p, c)| (p, Some(c)));
     if !slug(name)
         || command.is_some_and(|c| !slug(c))
-        || !registry(config).iter().any(|p| {
-            p.slug == name && command.is_none_or(|c| p.commands.iter().any(|v| v.name == c))
+        || !list(config).iter().any(|p| {
+            p["slug"] == name
+                && command.is_none_or(|_| {
+                    p["commands"].as_array().is_some_and(|rows| {
+                        rows.iter().any(|row| row["id"] == format!("ext:{key}"))
+                    })
+                })
         })
     {
         return Err("Unknown pack or command.".into());
@@ -164,18 +169,18 @@ pub(super) fn list(config: &Path) -> Vec<Json> {
         items.push(summary)
     }
     let mut plugins = std::collections::BTreeMap::<String, Vec<Json>>::new();
-    for (id, title, _) in crate::plugin::installed(config.parent().unwrap_or(config)) {
+    for (id, title, _) in crate::plugin::catalog(config.parent().unwrap_or(config)) {
         if let Some((slug, _)) = id.trim_start_matches("ext:").split_once('/') {
             plugins
                 .entry(slug.into())
                 .or_default()
-                .push(json!({"id":id,"title":title,"target":"wasm"}));
+                .push(json!({"id":id,"title":title,"target":"wasm","enabled":!off.contains(slug)&&!off.contains(id.trim_start_matches("ext:"))}));
         }
     }
     items.extend(
         plugins
             .into_iter()
-            .map(|(slug, commands)| json!({"slug":slug,"schema":2,"commands":commands})),
+            .map(|(slug, commands)| json!({"slug":slug,"schema":2,"commands":commands,"enabled":!off.contains(&slug)})),
     );
     items
 }

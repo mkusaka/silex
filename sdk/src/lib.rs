@@ -116,6 +116,10 @@ fn effect(op: u32, prefix: &[u8], text: &str) -> Result {
 pub fn toast(message: &str) -> Result {
     effect(30, b"\xa1\x61m", message)
 }
+/// Append a non-sensitive diagnostic message to the plugin's info log.
+pub fn log_info(message: &str) -> Result {
+    effect(70, b"\xa2\x61l\x64info\x61m", message)
+}
 /// Request a plain-text copy. Requires clipboard write permission.
 pub fn copy(text: &str) -> Result {
     effect(11, b"\xa1\x61c\xa1\x61t", text)

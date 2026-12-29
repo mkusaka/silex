@@ -1,0 +1,48 @@
+name: Reference SDK
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'sdk/**'
+      - 'tools/reference_sdk.py'
+      - '.github/workflows/reference-sdk.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  sdk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: anomalyco/switchblade
+          ref: 879c5aacf2e1ba1237c913aee35e36ca29a96b40
+          path: upstream
+          persist-credentials: false
+      - name: Build SDK guest
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo build --locked --manifest-path sdk/Cargo.toml --target wasm32-unknown-unknown --example smoke --release
+      - name: Install reference Linux build and runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld mold pkg-config unzip wayland-protocols libwayland-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev libfreetype-dev \
+            libharfbuzz-dev libfontconfig-dev libcairo2-dev libpng-dev libvulkan-dev \
+            mesa-vulkan-drivers xvfb xauth
+          curl -fsSL https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip -o "$RUNNER_TEMP/wgpu.zip"
+          echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  $RUNNER_TEMP/wgpu.zip" | sha256sum -c -
+          unzip -qo "$RUNNER_TEMP/wgpu.zip" -d "$RUNNER_TEMP/wgpu"
+      - name: Build reference launcher
+        working-directory: upstream
+        run: |
+          bash scripts/install-toolchain.sh linux-x86_64
+          WGPU_NATIVE_PREFIX="$RUNNER_TEMP/wgpu" bash scripts/build-linux.sh
+      - name: Run guest inside isolated reference launcher
+        run: python3 tools/reference_sdk.py upstream/.build/switchblade sdk/target/wasm32-unknown-unknown/release/examples/smoke.wasm

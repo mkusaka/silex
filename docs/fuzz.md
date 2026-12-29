@@ -34,3 +34,13 @@ done
 ```
 
 For a failing synthetic case, run `cargo +nightly fuzz run history PATH_TO_CASE`, substituting the matching target. Reduce to a minimal semantic regression and add it to the corresponding unit suite. A passing deterministic run does not establish coverage-guided execution.
+
+### History round-trip regression
+
+The first extended history campaign found a source label containing carriage
+returns that fit within the decoded 256-byte budget but grew past it after
+escaping. A second decode discarded that field. The parser and recording
+path now limit decoded labels and the link metadata path applies the same
+rule. Embedded image references pass through the ordinary unescape routine.
+The exact CI reproducer and 259 local cases passed after the change.
+The deterministic harness checks both sides of the metadata limits.

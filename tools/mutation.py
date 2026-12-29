@@ -1,4 +1,4 @@
-"""Offline mutation check of the clipboard preferences and wildcard rules."""
+"""Offline mutation checks for clipboard policy and ranking."""
 
 import os
 from pathlib import Path
@@ -105,5 +105,48 @@ def main():
             raise SystemExit("At least one mutation survived")
 
 
+
+
+
+def check_rank_mutants():
+    """Compile the production expression with one changed field at a time."""
+    source = (SOURCE / "search/matcher.rs").read_text()
+    body = "pub fn rank_key(" + source.split("pub fn rank_key(", 1)[1].split("}", 1)[0] + "}"
+    tests = (SOURCE.parent / "tests/rank_fields.rs").read_text()
+    tests = tests.replace("use silex::search::rank_key;", "")
+    mutations = {
+        "tier": ("stratum & 15", "stratum & 7"),
+        "minimum": ("-32768", "-32767"),
+        "maximum": ("32767", "32766"),
+        "posterior": ("<< 44", "<< 43"),
+        "lexical": ("<< 28", "<< 27"),
+        "health": ("<< 16", "<< 17"),
+        "health_ceiling": ("4095", "4094"),
+        "lexical_ceiling": ("65535", "65534"),
+        "tie": ("u64::from(tie)", "u64::from(tie / 2)"),
+    }
+    variants = {"baseline": body}
+    for name, (old, new) in mutations.items():
+        if body.count(old) != 1:
+            raise SystemExit(f"Review rank mutation {name}")
+        variants[name] = body.replace(old, new)
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "ranks.rs").write_text("\n".join(
+            f"mod {name} {{\n{src}\n{tests}\n}}" for name, src in variants.items()
+        ))
+        subprocess.run(["rustc", "--edition=2024", "--test", "-C", "link-arg=-fuse-ld=mold",
+                        "ranks.rs", "-o", "ranks"], cwd=root, check=True, timeout=180)
+        for name in variants:
+            case = name + "::fields_saturate_and_round_trip"
+            run = subprocess.run(["./ranks", "--exact", case], cwd=root, text=True,
+                                 capture_output=True, timeout=15)
+            expected = (0, "ok") if name == "baseline" else (101, "FAILED")
+            if run.returncode != expected[0] or f"test {case} ... {expected[1]}" not in run.stdout.splitlines():
+                raise SystemExit(f"Unexpected mutation result for {case}")
+        print(f"Rank field tests detected {len(mutations)}/{len(mutations)}")
+
+
 if __name__ == "__main__":
     main()
+    check_rank_mutants()

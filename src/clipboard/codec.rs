@@ -57,13 +57,8 @@ pub(super) fn parse(line: &str) -> Option<Clip> {
         return None;
     }
     let field = |i: usize| v.get(i).copied().unwrap_or_default();
-    let source = |i| {
-        if field(i).len() <= 256 {
-            read(field(i), 256).unwrap_or_default()
-        } else {
-            String::new()
-        }
-    };
+    // Limits apply to decoded bytes. Escaped fields can be twice as long.
+    let source = |i| read(field(i), 256).unwrap_or_default();
     let pinned = match v[0] {
         "1" => true,
         "0" => false,
@@ -102,14 +97,12 @@ pub(super) fn parse(line: &str) -> Option<Clip> {
         if w == 0 || h == 0 {
             return None;
         }
-        clip.text = if v[5].starts_with(super::PNG_PREFIX) {
-            if v[5].len() > super::PNG_FIELD {
-                return None;
-            }
-            v[5].to_owned()
+        let cap = if v[5].starts_with(super::PNG_PREFIX) {
+            super::PNG_FIELD
         } else {
-            read(v[5], LIMIT)?
+            LIMIT
         };
+        clip.text = read(v[5], cap)?;
         if clip.text.is_empty() {
             return None;
         }
@@ -122,7 +115,7 @@ pub(super) fn parse(line: &str) -> Option<Clip> {
         if clip.text.trim_ascii().is_empty() {
             return None;
         }
-        if kind == Kind::Link && v[5].len() <= 8192 && v[5].starts_with("LP1:") {
+        if kind == Kind::Link && v[5].starts_with("LP1:") {
             clip.link = read(v[5], 8192).unwrap_or_default();
         }
         if v.len() >= 12 {

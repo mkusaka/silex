@@ -22,3 +22,8 @@ The two existing history insertion tests detected **6 of 8** changes. Adding two
 The existing tests are `privacy_precedes_insertion` and `denied_writes_leave_history_unchanged`. Their anchored example matches the full string, so relaxing either end still accepts the same match. The additional controls pair `^row` and `row$` with both `row one` and `new row`. Each checks that the specified end is fixed and the other end is free. The controls run only in this script.
 
 This measurement covers the listed mutations and selected tests. It does not estimate detection rates for unrelated changes or other modules.
+
+The rank suite separately compiles the current packing expression with nine
+single changes to masks, saturation, shifts or tie precision. The boundary
+product test detected all nine and passed against the unchanged expression.
+This uses the same test source as the normal Rust integration suite.

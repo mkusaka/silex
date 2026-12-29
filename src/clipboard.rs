@@ -167,8 +167,8 @@ impl History {
                 }
             || clip.text.trim_ascii().is_empty()
             || clip.at.unsigned_abs() >= 1_000_000_000_000_000_000
-            || codec::escaped(&clip.app).len() > 256
-            || codec::escaped(&clip.bundle).len() > 256
+            || clip.app.len() > 256
+            || clip.bundle.len() > 256
         {
             return false;
         }

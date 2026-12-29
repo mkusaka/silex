@@ -109,6 +109,16 @@ pub fn inspector(data: &[u8]) {
 mod tests {
     use super::*;
     #[test]
+    fn escaped_metadata_boundaries() {
+        for n in [128, 129, 255, 256, 257] {
+            let value = "\r".repeat(n);
+            history(format!("0\t100\t0\t0\t0\t\tvalue\t{value}\t{value}\n").as_bytes());
+        }
+        let link = "\r".repeat(5000);
+        history(format!("0\t100\t1\t0\t0\tLP1:{link}\thttps://example.org/\n").as_bytes());
+        history(b"0\t100\t4\t1\t1\tPNG1:abc\\q\t\n");
+    }
+    #[test]
     fn smoke() {
         let checks: [fn(&[u8]); 4] = [history, answers, links, inspector];
         for seed in [

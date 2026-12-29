@@ -139,7 +139,10 @@ pub fn wrap(r: Result<Value, String>) -> Value {
         Err(e) => json!({"ok":false,"error":e}),
     }
 }
-fn rpc(app: &mut Launcher, msg: Value) -> Option<Value> {
+pub fn rpc(
+    execute: &mut impl FnMut(&[String]) -> Result<Value, String>,
+    msg: Value,
+) -> Option<Value> {
     let id = msg.get("id")?;
     let error = |code: i32, message: &str| {
         Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}))
@@ -153,12 +156,12 @@ fn rpc(app: &mut Launcher, msg: Value) -> Option<Value> {
         }
         "ping" => json!({}),
         "tools/list" => json!({"tools":[
-            {"name":"switchblade_switch_mode","description":"Change the search view","inputSchema":{"type":"object","properties":{"mode":{"type":"string"}},"required":["mode"],"additionalProperties":false}},
+            {"name":"switchblade_switch_mode","description":"Change the search view","inputSchema":{"type":"object","properties":{"mode":{"type":"string"},"reveal":{"type":"boolean"}},"required":["mode"],"additionalProperties":false}},
             {"name":"switchblade_config_get","description":"Read a setting","inputSchema":{"type":"object","properties":{"key":{"type":"string"}},"required":["key"],"additionalProperties":false}},
             {"name":"switchblade_config_list","description":"List settings","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
             {"name":"switchblade_quicklinks_list","description":"List quicklinks","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
             {"name":"switchblade_snippets_list","description":"List snippets","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
-            {"name":"switchblade_inspect","description":"Inspect current results","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+            {"name":"switchblade_inspect","description":"Inspect current results","inputSchema":{"type":"object","properties":{"mode":{"type":"string"}},"additionalProperties":false}},
             {"name":"switchblade_search","description":"Search the launcher","inputSchema":{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":0}},"required":["query"],"additionalProperties":false}},
             {"name":"switchblade_snippets_add","description":"Add a local snippet by keyword","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"},"name":{"type":"string"},"content":{"type":"string"}},"required":["keyword","name","content"],"additionalProperties":false}},
             {"name":"switchblade_snippets_remove","description":"Remove a local snippet by keyword","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"}},"required":["keyword"],"additionalProperties":false}},
@@ -167,6 +170,15 @@ fn rpc(app: &mut Launcher, msg: Value) -> Option<Value> {
             {"name":"switchblade_import","description":"Preview or apply a local collection import","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"dry_run":{"type":"boolean"}},"required":["path","dry_run"],"additionalProperties":false}},
             {"name":"switchblade_config_set","description":"Set the global hotkey for next launch","inputSchema":{"type":"object","properties":{"key":{"type":"string","enum":["hotkey"]},"value":{"type":"string"}},"required":["key","value"],"additionalProperties":false}},
             {"name":"switchblade_config_reset","description":"Restore the default hotkey","inputSchema":{"type":"object","properties":{"key":{"type":"string","enum":["hotkey"]}},"required":["key"],"additionalProperties":false}},
+            {"name":"switchblade_active_tab","description":"Read the active browser tab","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+            {"name":"switchblade_quicklinks_save_active_tab","description":"Save the active tab as a Quicklink","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"},"name":{"type":"string"}},"additionalProperties":false}},
+            {"name":"switchblade_screenshot","description":"Render a launcher PNG at a new path","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false,"required":["path"]}},
+            {"name":"switchblade_show","description":"Reveal the launcher","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+            {"name":"switchblade_hide","description":"Hide the launcher","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+            {"name":"switchblade_quit","description":"Stop this launcher session","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+            {"name":"switchblade_logs_tail","description":"Read operation names and outcomes from this session","inputSchema":{"type":"object","properties":{"limit":{"type":"integer"},"clear":{"type":"boolean"}},"additionalProperties":false}},
+            {"name":"switchblade_toast","description":"Display a short message","inputSchema":{"type":"object","properties":{"message":{"type":"string"},"reveal":{"type":"boolean"}},"additionalProperties":false,"required":["message"]}},
+            {"name":"switchblade_run","description":"Open a launcher view or launch an application or Quicklink","inputSchema":{"type":"object","properties":{"command":{"type":"string"},"reveal":{"type":"boolean"}},"additionalProperties":false,"required":["command"]}},
             {"name":"switchblade_status","description":"Read status","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}
         ]}),
         "tools/call" => {
@@ -251,7 +263,56 @@ fn rpc(app: &mut Launcher, msg: Value) -> Option<Value> {
                 {
                     vec!["config.reset".into(), "hotkey".into()]
                 }
-                Some("switchblade_inspect") => vec!["inspect".into()],
+                Some("switchblade_inspect") => match a.get("mode") {
+                    None => vec!["inspect".into()],
+                    Some(Value::String(mode)) => vec!["inspect".into(), mode.clone()],
+                    _ => return error(-32602, "Expected mode"),
+                },
+                Some("switchblade_active_tab") => vec!["active_tab".into()],
+                Some("switchblade_quicklinks_save_active_tab") => {
+                    if ["keyword", "name"]
+                        .iter()
+                        .any(|&k| a.get(k).is_some_and(|v| !v.is_string()))
+                    {
+                        return error(-32602, "Expected strings");
+                    }
+                    vec![
+                        "quicklinks.save_tab".into(),
+                        a["keyword"].as_str().unwrap_or_default().into(),
+                        a["name"].as_str().unwrap_or_default().into(),
+                    ]
+                }
+                Some("switchblade_logs_tail") => {
+                    if a.get("limit").is_some_and(|v| !v.is_u64())
+                        || a.get("clear").is_some_and(|v| !v.is_boolean())
+                    {
+                        return error(-32602, "Invalid log options");
+                    }
+                    vec![
+                        "logs.tail".into(),
+                        a["limit"].as_u64().unwrap_or(50).to_string(),
+                        a["clear"].as_bool().unwrap_or(false).to_string(),
+                    ]
+                }
+                Some("switchblade_screenshot") => match a["path"].as_str() {
+                    Some(path) => vec!["screenshot".into(), path.into()],
+                    _ => return error(-32602, "Expected path"),
+                },
+                Some(name @ ("switchblade_show" | "switchblade_hide" | "switchblade_quit")) => {
+                    vec![name.trim_start_matches("switchblade_").into()]
+                }
+                Some(name @ ("switchblade_run" | "switchblade_toast")) => {
+                    let op = name.trim_start_matches("switchblade_");
+                    let Some(text) = a[if op == "run" { "command" } else { "message" }].as_str()
+                    else {
+                        return error(-32602, "Expected text");
+                    };
+                    vec![
+                        op.into(),
+                        text.into(),
+                        a["reveal"].as_bool().unwrap_or(false).to_string(),
+                    ]
+                }
                 Some("switchblade_config_list") => vec!["config.list".into()],
                 Some("switchblade_snippets_list") => vec!["snippets.list".into()],
                 Some("switchblade_quicklinks_list") => vec!["quicklinks.list".into()],
@@ -260,25 +321,40 @@ fn rpc(app: &mut Launcher, msg: Value) -> Option<Value> {
                     None => return error(-32602, "Expected key"),
                 },
                 Some("switchblade_switch_mode") => match a["mode"].as_str() {
-                    Some(mode) => vec!["mode".into(), mode.into()],
+                    Some(mode) => vec![
+                        "mode".into(),
+                        mode.into(),
+                        a["reveal"].as_bool().unwrap_or(false).to_string(),
+                    ],
                     None => return error(-32602, "Expected mode"),
                 },
                 Some("switchblade_status") => vec!["status".into()],
                 _ => return error(-32602, "Unknown tool"),
             };
-            let data = wrap(dispatch(app, &args));
+            let data = wrap(execute(&args));
             json!({"content":[{"type":"text","text":data.to_string()}],"isError":data["ok"]!=true})
         }
         _ => return error(-32601, "Method not found"),
     };
     Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
 }
-pub fn mcp(app: &mut Launcher) -> std::io::Result<()> {
+pub fn mcp(app: &mut Launcher, session: &mut crate::automation::Session) -> std::io::Result<()> {
+    stdio(|args| session.execute(app, args))
+}
+pub fn stdio(mut execute: impl FnMut(&[String]) -> Result<Value, String>) -> std::io::Result<()> {
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stdout().lock();
     while let Some(line) = read_line(&mut input)? {
+        let mut quit = false;
         let reply = match serde_json::from_str(&line) {
-            Ok(msg) => rpc(app, msg),
+            Ok(msg) => rpc(
+                &mut |args| {
+                    let result = execute(args);
+                    quit = result.is_ok() && args[0] == "quit";
+                    result
+                },
+                msg,
+            ),
             Err(_) => Some(
                 json!({"id":null,"jsonrpc":"2.0","error":{"code":-32700,"message":"Parse error"}}),
             ),
@@ -286,6 +362,9 @@ pub fn mcp(app: &mut Launcher) -> std::io::Result<()> {
         if let Some(reply) = reply {
             writeln!(output, "{reply}")?;
             output.flush()?
+        }
+        if quit {
+            break;
         }
     }
     Ok(())
@@ -313,6 +392,7 @@ pub mod socket {
     pub fn serve(app: &mut Launcher, path: &Path) -> io::Result<()> {
         let listener = UnixListener::bind(path)?;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        let mut session = crate::automation::Session::default();
         for conn in listener.incoming() {
             let mut stream = conn?;
             stream.set_read_timeout(Some(Duration::from_secs(2)))?;
@@ -327,7 +407,7 @@ pub mod socket {
             } else {
                 wrap(
                     args.map_err(|_| "invalid request".to_string())
-                        .and_then(|a| dispatch(app, &a)),
+                        .and_then(|a| session.execute(app, &a)),
                 )
             };
             let _ = writeln!(stream, "{reply}");

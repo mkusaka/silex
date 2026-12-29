@@ -1,0 +1,136 @@
+use super::{Panel, egui};
+use silex::native;
+use std::sync::mpsc::{self, Receiver};
+
+#[derive(Default)]
+pub(super) struct NativeUi {
+    pending: Option<&'static str>,
+    task: Option<Receiver<Result<String, String>>>,
+    copy: bool,
+    download: Option<native::DownloadChoice>,
+}
+impl Panel {
+    pub(super) fn start_native(&mut self, key: &'static str, ctx: &egui::Context, confirmed: bool) {
+        if self.app.demo {
+            self.notice = "Demo · system actions disabled".into();
+            return;
+        }
+        if self.native.task.is_some() {
+            self.notice = "Another action is running".into();
+            return;
+        }
+        if !confirmed && native::requires_confirmation(key) {
+            if key == "latest-open" {
+                match native::DownloadChoice::resolve() {
+                    Ok(choice) => self.native.download = Some(choice),
+                    Err(e) => {
+                        self.notice = e;
+                        return;
+                    }
+                }
+            }
+            self.native.pending = Some(key);
+            return;
+        }
+        if key == "hide-others" && !confirmed {
+            self.layout = Some(super::layout::Pending {
+                command: key.into(),
+                deadline: std::time::Instant::now() + std::time::Duration::from_secs(3),
+            });
+            ctx.request_repaint();
+            return;
+        }
+        self.native.copy = matches!(key, "pick-color" | "copy-now-playing");
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.native.task = Some(rx);
+        self.notice = "Waiting for system…".into();
+        let ctx = ctx.clone();
+        let choice = self.native.download.take();
+        std::thread::spawn(move || {
+            let result = if key == "latest-open" {
+                choice
+                    .ok_or_else(|| String::from("Select a download first"))
+                    .and_then(|c| c.open())
+            } else if native::requires_confirmation(key) && confirmed {
+                native::run_confirmed(key)
+            } else {
+                native::run(key)
+            };
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
+    pub(super) fn poll_native(&mut self, ctx: &egui::Context, escape: bool) -> bool {
+        if let Some(rx) = &self.native.task {
+            let result = match rx.try_recv() {
+                Ok(v) => Some(v),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Some(Err("System action interrupted".into()))
+                }
+                _ => None,
+            };
+            if let Some(outcome) = result {
+                self.notice = match outcome {
+                    Ok(text) if self.native.copy => {
+                        ctx.copy_text(text);
+                        "Copied".into()
+                    }
+                    Ok(text) | Err(text) => text,
+                };
+                self.native.task = None;
+            }
+        }
+        let Some(key) = self.native.pending else {
+            return false;
+        };
+        let title = native::COMMANDS.iter().find(|(k, _)| *k == key).unwrap().1;
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(80.);
+                ui.heading(format!("{title}?"));
+                if let Some(c) = &self.native.download {
+                    ui.strong(c.name());
+                }
+                ui.label(match key {
+                    "empty-trash" => "All items in the trash will be permanently removed.",
+                    "latest-open" => "Open the most recent download using its default application.",
+                    "eject-all" => {
+                        "Mounted volumes will be ejected. Finish any file transfers first."
+                    }
+                    _ => "This may interrupt your session. Save all open work first.",
+                });
+                ui.add_space(22.);
+                if ui.button("Cancel").clicked() || escape {
+                    self.native.pending = None;
+                    self.native.download = None;
+                } else if ui.button(format!("Confirm {title}")).clicked() {
+                    self.native.pending = None;
+                    if key == "restart-frontmost" {
+                        self.layout = Some(super::layout::Pending {
+                            command: key.into(),
+                            deadline: std::time::Instant::now() + std::time::Duration::from_secs(3),
+                        });
+                        ctx.request_repaint();
+                    } else {
+                        self.start_native(key, ctx, true);
+                    }
+                }
+            });
+        });
+        true
+    }
+}
+#[test]
+fn confirmation_never_runs_on_enter_or_in_demo() {
+    let ctx = egui::Context::default();
+    let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+    panel.start_native("empty-trash", &ctx, true);
+    assert!(panel.native.task.is_none());
+    panel.app.demo = false;
+    panel.start_native("empty-trash", &ctx, false);
+    assert_eq!(panel.native.pending, Some("empty-trash"));
+    let _ = ctx.run(Default::default(), |ctx| {
+        panel.poll_native(ctx, true);
+    });
+    assert!(panel.native.pending.is_none() && panel.native.task.is_none());
+}

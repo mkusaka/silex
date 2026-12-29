@@ -19,13 +19,13 @@ without the corresponding user flow does not close a phase.
 | P9 | Settings and reversible migrations | Preferences UI, usage, shortcut, pins and overrides covered by synthetic UI tests. Full profile migration remains. |
 | P10 | Clipboard and Paste Deck | Text history, retention and Paste Deck implemented. Native monitoring, rich formats, OCR and paste-back outstanding. |
 | P11 | Productivity and imports | Editors, templates, timers, emoji, agenda, contacts, arithmetic history and import review available. Missing native account integrations. |
-| P12 | Window and desktop control | 25 desktop layouts and six media actions wired to platform adapters. Real sessions, browser tabs and menus outstanding. |
+| P12 | Window and desktop control | 29 desktop window commands and six media actions wired to platform adapters. Browser tabs, menus and focus transfer implemented. Real sessions outstanding. |
 | P13 | System utilities | Process list, monitor and storage available. Devices and confirmed uninstall still outstanding. |
 | P14 | Online features | Weather, rates and explicit translation covered by offline tests. Live providers and cancellation remain. |
 | P15 | Command packs | Local manifests and URL actions. Complete remaining actions and registry. |
 | P16 | WASM host | Four unchanged guests exercised across seven triggers. Network and OS capabilities are denied in preview. |
 | P17 | Rust SDK | Rust guest executed in Silex and installed in the reference. Reference execution remains unverified. |
-| P18 | Automation | CLI, fifteen MCP operations and Unix transport. Complete protocol, persistent UI attachment and Windows transport remain. |
+| P18 | Automation | All 24 MCP names, desktop event loop, standard I/O and Unix transport. Complete schema parity and Windows daemon transport remain. |
 | P19 | OS parity | Track each command against the platform matrix. |
 | P20 | Independent Rust build | Rust application builds without Blood. Recheck after parity. |
 | P21 | Differential suite | Reject unexplained differences across the complete inventory. |

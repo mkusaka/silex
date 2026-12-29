@@ -1,6 +1,8 @@
 //! Shared launcher state and side-effect-free search.
 pub mod agenda;
 pub mod answers;
+pub mod automation;
+pub mod browser;
 pub mod clipboard;
 pub mod control;
 pub mod emoji;
@@ -8,11 +10,14 @@ pub mod extensions;
 pub mod links;
 pub mod media;
 pub mod migration;
+pub mod native;
 pub mod online;
 pub mod platform;
 pub mod plugin;
 pub mod productivity;
+pub mod scripts;
 pub mod search;
+pub mod services;
 pub mod settings;
 pub mod system;
 pub mod timers;
@@ -34,6 +39,12 @@ pub enum Action {
     Mode(String),
     Timer(String),
     Layout(&'static str),
+    Native(&'static str),
+    Script(std::sync::Arc<scripts::Script>),
+    ScriptsDir,
+    Calendar(String),
+    Celebrate,
+    Unhide,
     Media(&'static str),
     Shortcut(&'static str),
     Reload,
@@ -173,6 +184,20 @@ impl Launcher {
             ("Calculator", "calculator"),
             ("Schedule", "schedule"),
             ("Weather", "weather"),
+            ("Screen OCR", "ocr"),
+            ("Search Screenshots", "screenshots"),
+            ("Join Next Meeting", "join-meeting"),
+            ("Create Event", "create-event"),
+            ("Widgets", "widgets"),
+            ("Glass Settings", "glass"),
+            ("Browser Tabs", "tabs"),
+            ("Switch Window", "windows"),
+            ("Save Current Page as Quicklink", "save-tab"),
+            ("Search Menu Items", "menus"),
+            ("Ask AI", "ai"),
+            ("Set Default AI Command Model", "ai-model"),
+            ("Dictionary & Thesaurus", "dictionary"),
+            ("GIF", "gif"),
             ("Translate", "translate"),
             ("Timers", "timers"),
             ("Contacts", "contacts"),
@@ -186,6 +211,50 @@ impl Launcher {
         ] {
             s.add("command", title, mode, Action::Mode(mode.into()), "");
         }
+        s.add(
+            "command",
+            "Open Scripts Folder",
+            "scripts-dir",
+            Action::ScriptsDir,
+            "",
+        );
+        s.add(
+            "command",
+            "Reload Scripts",
+            "reload-scripts",
+            Action::Reload,
+            "",
+        );
+        s.add(
+            "command",
+            "Unhide Hidden Items",
+            "unhide",
+            Action::Unhide,
+            "",
+        );
+        if !demo {
+            for script in scripts::catalog(&s.home) {
+                let script = std::sync::Arc::new(script);
+                s.add(
+                    "script",
+                    &script.title,
+                    &script.file,
+                    Action::Script(script.clone()),
+                    script.aliases.trim(),
+                );
+            }
+        }
+        s.add("command", "Confetti", "confetti", Action::Celebrate, "");
+        for &(key, title) in native::COMMANDS {
+            s.add("command", title, key, Action::Native(key), "");
+        }
+        s.add(
+            "command",
+            "Reload Applications",
+            "reload-apps",
+            Action::Reload,
+            "",
+        );
         for &(key, title) in media::COMMANDS {
             s.add("command", title, key, Action::Media(key), "");
         }
@@ -286,6 +355,20 @@ impl Launcher {
                 | "file"
                 | "app"
                 | "weather"
+                | "ocr"
+                | "screenshots"
+                | "join-meeting"
+                | "create-event"
+                | "widgets"
+                | "glass"
+                | "tabs"
+                | "windows"
+                | "save-tab"
+                | "menus"
+                | "ai"
+                | "ai-model"
+                | "dictionary"
+                | "gif"
                 | "translate"
                 | "schedule"
                 | "timers"
@@ -343,6 +426,20 @@ impl Launcher {
                 key: "timer:inline".into(),
                 detail: "Start timer".into(),
                 action: Action::Timer(copy),
+            });
+        }
+        if self.mode == "root"
+            && let Some(text) = ["cal ", "create event ", "add event ", "new event "]
+                .into_iter()
+                .find_map(|prefix| q.strip_prefix(prefix))
+            && let Ok(evt) = agenda::draft(text)
+        {
+            hits.push(Row {
+                title: format!("Create event · {}", evt.title),
+                kind: "calendar",
+                detail: evt.start.to_string(),
+                key: "calendar:draft".into(),
+                action: Action::Calendar(text.into()),
             });
         }
         let (query, arg) = q

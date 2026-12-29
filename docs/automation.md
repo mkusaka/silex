@@ -38,7 +38,7 @@ directory. A process with access to it can modify collections.
 
 ## Offline MCP smoke check
 
-Run the check against an existing binary. A headless build is sufficient.
+Run the check against the default binary with a working GPU or software Vulkan adapter.
 Python 3.9 or later and its standard library are the only test dependencies.
 
 ```sh
@@ -46,7 +46,7 @@ python3 tools/offline_mcp.py --binary target/debug/silex
 ```
 
 On Windows use `python tools/offline_mcp.py --binary target/debug/silex.exe`.
-The script creates a temporary profile shared by four short-lived server
+The script creates a temporary profile shared by five short-lived server
 processes. It sends JSON-RPC messages over standard input and validates the
 reply IDs, initialization handshake, ping, tool discovery, required arguments
 and results. A notification must produce no reply. The check fails if the
@@ -60,3 +60,32 @@ that the preview added nothing, that applying the import refreshes the catalog,
 and that the imported snippet, hotkey reset and deletions persist after a
 restart. No URL is opened and the script never prints response bodies or
 retains the profile.
+
+## Desktop sessions
+
+Run `silex --demo mcp --desktop` to start a visible demo launcher and handle
+standard input requests on its event loop. Normal `mcp` has a private
+session. Its visibility is logical. On Unix, `silex --socket PATH mcp`
+forwards calls to a Silex daemon instead. Quit ends a session. Closing
+standard input also ends the linked desktop session.
+
+The remaining tools are show, hide, quit, run, toast, logs_tail, screenshot,
+active_tab and quicklinks_save_active_tab. Run prefers an exact key, then a
+command title before an application with the same title. System changes and
+scripts require explicit activation in the desktop. The diagnostic ring
+keeps 256 operation names and success indicators. It excludes arguments
+and output. Logs can be cleared on read.
+
+Screenshot renders a synthetic launcher panel to a new absolute PNG path
+in the capture-enabled demo. It does not read the screen. The headless
+build and live profiles return an error. The offscreen image uses RGBA
+without an embedded Display P3 profile. Browser access is platform-specific.
+See [browser controls](browser.md).
+
+The smoke test uses five disposable sessions and exercises all 24 advertised
+tools, including demo refusal of the active-tab write. Run the additional
+desktop lifecycle check on an interactive host or under Xvfb.
+
+```sh
+xvfb-run -a python3 tools/offline_mcp.py --binary target/debug/silex --desktop
+```

@@ -112,6 +112,11 @@ pub fn cli(args: &[String], home: &Path) -> Result<String, String> {
             let p=Profile::from_tsv("",&read(&overrides)?);
             Ok(json!({"hotkey":value,"pins":p.pins(),"aliases":p.aliases(),"hidden":p.hidden()}).to_string())
         }
+        ["unhide-all"]=>edit(&overrides,|raw|{
+            let mut p=Profile::from_tsv("",raw);
+            for key in p.hidden().clone(){p.hide(&key,false);}
+            Ok(p.overrides_tsv())
+        }),
         ["hotkey",spec]=>{
             let value=shortcut(spec)?;
             edit(&hotkey,|_|Ok(format!("{value}\n")))

@@ -1,0 +1,78 @@
+# Desktop actions
+
+Type a command title into the launcher and review the selected action before
+activating it. Demo mode suppresses these requests. System services and
+installed desktop utilities determine availability. Registration in the
+catalog does not establish that a device or permission is available.
+
+## Confirmation and focus
+
+Empty Trash, Restart, Shut Down, Log Out, Sleep, Eject All Disks, Restart
+Frontmost App, Dismiss Notifications and Open Latest Download show a separate
+confirmation screen. Cancel or Escape discards the request. Empty Trash
+permanently clears the system trash. Restarting an app can interrupt work.
+Save documents and finish transfers first.
+
+For Hide All Apps Except Frontmost and Restart Frontmost App, switch to the
+target window before the countdown ends. The OS resolves the foreground
+application at execution time. Another application taking focus can change
+the target. Restart asks the target to quit normally and waits up to five
+seconds before giving up on the relaunch. It does not replay the original
+command line or restore a previous document.
+
+## Platform requirements
+
+| Action | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| Audio & Volume, Bluetooth | GNOME Control Center | System Settings | Settings |
+| Camera | GNOME Snapshot | Photo Booth | Camera application |
+| Next Input Device, Next Output Device | pactl, excluding output monitors | SwitchAudioSource | AudioDeviceCmdlets module |
+| Toggle Microphone Mute | wpctl | Input volume toggles between zero and 75 percent | AudioDeviceCmdlets module |
+| Copy Now Playing | playerctl | Running Music or Spotify | Windows media session |
+| Pick Color | Zenity | System color dialog | Windows Forms color dialog |
+| Lock Screen, Start Screen Saver | loginctl, xdg-screensaver | System Events, ScreenSaverEngine | Workstation lock, system command |
+| Sleep Displays | xset on X11 | pmset | System command |
+| Toggle Dark Mode | GNOME color scheme | Appearance preferences | App and system theme settings |
+| Toggle Hidden Files | GTK file chooser | Finder shortcut | Explorer settings |
+| Keep Awake | systemd-inhibit | caffeinate | Execution state request |
+| Show Desktop, Unhide All Apps | wmctrl on X11 | F11 shortcut, System Events | Shell minimize, undo minimize |
+| Hide All Apps Except Frontmost, Restart Frontmost App | Unavailable | System Events, AppKit | Desktop window APIs |
+| Open Trash, Empty Trash | xdg-open and GIO | Finder | Recycle Bin |
+| Eject All Disks | Unavailable | Finder ejectable disks | Removable logical disks |
+| Dismiss Notifications | Unavailable | Notification Center accessibility controls in English | Unavailable |
+| Restart, Shut Down, Sleep, Log Out | systemd, GNOME session | System Events | Windows session commands |
+| Copy Latest Download | wl-copy or xclip | Finder file reference | File drop clipboard |
+| Open Latest Download | xdg-open | open | Explorer |
+
+The launcher neither installs optional tools nor requests elevated execution.
+On macOS, System Events actions can require Accessibility and Automation
+permission. Some operating systems apply preferences only after reopening
+the relevant app. App and device commands hand off to the native OS tools.
+The camera, Bluetooth and audio settings shortcuts do not embed the reference
+device views. The color dialog returns the selected color as uppercase
+hexadecimal. Track copying uses a title and optional artist. The system
+clipboard receives these results only after a successful selection.
+
+Keep Awake toggles a dedicated child process. A pipe closes when the
+launcher exits, allowing the child to release its request. Availability of
+an inhibitor does not override OS power policy.
+
+Download selection scans the user's Downloads directory under HOME or
+USERPROFILE. Hidden entries, directories, symlinks, desktop metadata and
+common incomplete downloads are excluded. Modification time wins, then the
+lexicographically greater filename. Confirm only trusted files. Open checks
+that the same file path, modification time and byte count are still selected.
+This check does not authenticate a file or prevent a concurrent replacement
+after the check. Redirected Downloads folders are not detected.
+
+Send Feedback and Check for Updates open the project's issue form and latest
+release page. They do not submit data, install a release or authenticate a
+publisher. See [offline staging](updates.md) for digest verification.
+
+## Verification
+
+The native module tests validate the catalog and command mappings, confirmation
+classification, display color formats, media titles, device cycling, download
+ordering and URI encoding. They use disposable files and never dispatch system
+actions. A desktop test checks demo suppression and cancelling an armed action.
+Interactive native service checks remain necessary on each OS.

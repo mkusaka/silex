@@ -1,6 +1,6 @@
 # Calendar and contacts
 
-Both panels use explicit, read-only local exports. Place a UTF-8 calendar at `config/calendar.ics` and a vCard collection at `config/contacts.vcf` under the profile. Use the CLI's `--file` option to read a different regular file without copying it. Files are limited to 8 MiB and 100,000 unfolded lines. The demo data is synthetic and ignores profile files.
+Schedule and Contacts read explicit local exports. Silex saves new events separately. Place a UTF-8 calendar at `config/calendar.ics` and a vCard collection at `config/contacts.vcf` under the profile. Use the CLI's `--file` option to read a different regular file without copying it. Files are limited to 8 MiB and 100,000 unfolded lines. The demo data is synthetic and ignores profile files.
 
 ```sh
 silex schedule upcoming
@@ -21,3 +21,43 @@ Search matches all terms across the title, location and recognized provider. The
 Search includes formatted and structured names, nicknames, organization, title, email and telephone. Phone searches also match normalized digits. The reader unfolds continuation lines, handles grouped vCard fields and standard text escapes, and skips images and encoded fields. It does not connect to a native address book. Select Refresh after changing an export.
 
 The tests use synthetic records to cover midnight boundaries, all-day and ongoing events, date filters, rejected provider lookalikes, line folding, nested alarms and formatted phone numbers.
+
+## Join Next Meeting
+
+Silex displays ongoing meetings first, prioritizing the latest start and
+the earliest end on ties. If none is running, the first upcoming start
+time wins. Different rooms active now or starting at the same upcoming
+time stay visible so you can choose. Multiple invitations to the same
+room collapse into one choice. Expired, all-day and zero-duration items
+are excluded. Check the title and provider before clicking **Join**.
+Refresh to recalculate after a calendar or clock change.
+
+## Create Event
+
+Review the interpreted appointment and its optional location, then select
+**Create event**. No event is created by typing. Examples include
+
+- `Design review tomorrow 10am for 45m`
+- `Team lunch next Friday 12:30 to 1:30pm`
+- `Offsite 2027-06-01 all day`
+
+A time without a date rolls forward to tomorrow if it has already
+passed. The default duration is one hour. One-time appointments use the
+local clock, reject ambiguous or nonexistent local times on save, and
+store timed boundaries in UTC. Recurrence needs the system calendar.
+
+The new event lives in a separate randomly named file under
+`config/events`. Files are plain UTF-8 iCalendar records with escaped
+text, folded lines, and exclusive end times. Creation requires a local
+filesystem supporting hard links. An existing event or calendar export
+is never replaced. Default Schedule and Join Next Meeting reads merge
+these files with the original export, up to 4,096 local events and 8 MiB
+total. A CLI query with an explicit `--file` reads that export alone.
+**Open in calendar app** hands one created file to the OS association.
+Finish importing in the calendar app if required. No remote invitation
+is sent. Demo mode disables saving and opening.
+
+Tests cover conflict selection, duration and time-range parsing,
+invalid dates and intervals, Unicode folding, preserving existing
+exports, and synthetic meeting and creation panels. Live system calendar
+imports and meeting launches require interactive checks.

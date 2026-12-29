@@ -35,12 +35,24 @@ REMOVE = {
 TOOLS = {op for op, _ in {**COMMON, **LIST}.values()} | WRITES
 
 
+SESSION = {
+    "show": ("show", {}), "tab": ("active_tab", {}),
+    "save": ("quicklinks_save_active_tab", {}),
+    "run": ("run", {"command":"Calculator", "reveal":True}),
+    "toast": ("toast", {"message":"private fixture text"}),
+    "logs": ("logs_tail", {"limit":10, "clear":True}),
+    "hide": ("hide", {}), "hidden": ("status", {}),
+}
+TOOLS.update(op for op, _ in SESSION.values())
+TOOLS.update(["quit","screenshot"])
+WRITES.add("quicklinks_save_active_tab")
+
 def require(ok, message):
     if not ok:
         raise SystemExit(message)
 
 
-def exchange(binary, stage, demo, calls):
+def exchange(binary, stage, demo, calls, desktop=False):
     """Batch requests in one process, including a notification with no reply."""
     messages = [
         {"id": "init", "method": "initialize", "params": {
@@ -59,6 +71,8 @@ def exchange(binary, stage, demo, calls):
                XDG_DATA_HOME=str(stage), XDG_DATA_DIRS=str(stage), APPDATA=str(stage),
                ProgramData=str(stage), USERPROFILE=str(stage))
     command = [binary, "--demo", "mcp"] if demo else [binary, "mcp"]
+    if desktop:
+        command.append("--desktop")
     try:
         result = subprocess.run(command, input=wire.encode(), capture_output=True,
                                 cwd=stage, env=env, timeout=60)
@@ -175,6 +189,13 @@ def smoke(binary, stage):
     demo = exchange(binary, stage, True, {
         **COMMON, "set": SET, "reset": RESET, "apply": apply, **REMOVE, **LIST,
     })
+    target=stage/"mcp.png"
+    panel=exchange(binary,stage,True,{**SESSION,"image":("screenshot",{"path":str(target)}),"quit":("quit",{})})
+    require(panel["show"]["visible"] and not panel["hidden"]["visible"],"Visibility mismatch")
+    require(panel["tab"]["found"] and panel["run"]["mode"]=="calculator","Activation mismatch")
+    require(panel["toast"]["shown"] and not panel["quit"]["running"],"Lifecycle mismatch")
+    require(panel["logs"]["lines"] and "private fixture" not in str(panel["logs"]),"Log data mismatch")
+    require(target.read_bytes().startswith(bytes.fromhex("89504e470d0a1a0a")),"Invalid PNG")
     check_common(demo, True)
     check_collections(demo, False)
     restored = exchange(binary, stage, False, {
@@ -192,17 +213,29 @@ def smoke(binary, stage):
     check_collections(final, False)
     check_imported(final["snippets"], True)
     require(final["shortcut"] == live["shortcut"], "Reset did not persist")
-    print(f"Passed {len(TOOLS)} MCP tools across four sessions, including demo write protection")
+    print(f"Passed {len(TOOLS)} MCP tools across five sessions, including demo write protection")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--desktop", action="store_true")
     parser.add_argument("--binary", type=Path, required=True, help="Existing Silex executable")
-    binary = parser.parse_args().binary.resolve()
+    args = parser.parse_args()
+    binary = args.binary.resolve()
     require(binary.is_file(), "Missing executable")
     with tempfile.TemporaryDirectory(prefix="silex-mcp-") as stage:
         try:
-            smoke(binary, Path(stage).resolve())
+            if args.desktop:
+                values = exchange(binary, Path(stage).resolve(), True, {
+                    "show": ("show", {}), "run": ("run", {"command":"Emoji"}),
+                    "state": ("status", {}), "toast": ("toast", {"message":"Demo"}),
+                    "hide": ("hide", {}), "again": ("show", {}), "exit": ("quit", {}),
+                }, desktop=True)
+                require(values["state"]["mode"] == "emoji" and values["again"]["visible"]
+                        and not values["exit"]["running"], "Window session failed")
+                print("Desktop control session passed")
+            else:
+                smoke(binary, Path(stage).resolve())
         except (UnicodeError, ValueError, TypeError, KeyError, IndexError):
             raise SystemExit("Malformed MCP response") from None
 

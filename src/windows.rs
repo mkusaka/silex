@@ -2,6 +2,9 @@
 use serde_json::{Value, json};
 use std::process::{Command, Stdio};
 
+#[path = "window_extra.rs"]
+mod extra;
+
 pub const COMMANDS: &[&str] = &[
     "left-half",
     "right-half",
@@ -28,6 +31,10 @@ pub const COMMANDS: &[&str] = &[
     "move-down",
     "move-left",
     "move-right",
+    "restore",
+    "next-display",
+    "previous-display",
+    "toggle-fullscreen",
 ];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Rect {
@@ -181,20 +188,50 @@ mod native {
             .flatten()
             .find(|w| w["focused"] == true)
             .ok_or("missing focused sway workspace")?;
-        let r = plan(cmd, rect(&workspace["rect"])?, rect(&node["rect"])?, gap)?;
-        let command = format!(
-            "[con_id={id}] floating enable, resize set width {} px height {} px, move absolute position {} px {} px",
-            r.w, r.h, r.x, r.y
-        );
-        let result: Value = serde_json::from_str(&run("swaymsg", &["-r", &command])?)
-            .map_err(|_| "invalid sway result")?;
-        if !result
+        let outputs = read("get_outputs")?;
+        let mut screens = outputs
             .as_array()
-            .is_some_and(|a| !a.is_empty() && a.iter().all(|v| v["success"] == true))
-        {
-            return Err("sway rejected the requested position".into());
+            .into_iter()
+            .flatten()
+            .filter(|o| o["active"] == true)
+            .filter_map(|o| {
+                if o["name"] == workspace["output"] {
+                    rect(&workspace["rect"]).ok()
+                } else {
+                    rect(&o["rect"]).ok()
+                }
+            })
+            .collect::<Vec<_>>();
+        if screens.is_empty() {
+            screens.push(rect(&workspace["rect"])?)
         }
-        Ok(r)
+        let pid = node["pid"].as_u64().unwrap_or_default();
+        extra::change(
+            &format!("sway:{pid}:{id}"),
+            cmd,
+            &screens,
+            rect(&node["rect"])?,
+            gap,
+            |r| {
+                let command = if cmd == "toggle-fullscreen" {
+                    format!("[con_id={id}] fullscreen toggle")
+                } else {
+                    format!(
+                        "[con_id={id}] floating enable, resize set width {} px height {} px, move absolute position {} px {} px",
+                        r.w, r.h, r.x, r.y
+                    )
+                };
+                let result: Value = serde_json::from_str(&run("swaymsg", &["-r", &command])?)
+                    .map_err(|_| "invalid sway result")?;
+                if !result
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty() && a.iter().all(|v| v["success"] == true))
+                {
+                    return Err("sway rejected the requested position".into());
+                }
+                Ok(())
+            },
+        )
     }
     fn hypr(cmd: &str, gap: i64) -> Result<Rect, String> {
         let read = |kind: &str| -> Result<Value, String> {
@@ -209,55 +246,77 @@ mod native {
             .filter(|n| *n > 0)
             .ok_or("no active Hyprland window")?;
         let monitors = read("monitors")?;
-        let m = monitors
+        let num = |v: &Value| v.as_i64().ok_or("missing Hyprland geometry");
+        let frame = |m: &Value| -> Result<Rect, String> {
+            let scale = m["scale"]
+                .as_f64()
+                .filter(|s| *s >= 0.1)
+                .ok_or("missing monitor scale")?;
+            let (mut w, mut h) = (num(&m["width"])?, num(&m["height"])?);
+            if m["transform"].as_i64().unwrap_or_default() % 2 != 0 {
+                std::mem::swap(&mut w, &mut h)
+            }
+            let base = Rect::checked([
+                num(&m["x"])?,
+                num(&m["y"])?,
+                (w as f64 / scale).round() as i64,
+                (h as f64 / scale).round() as i64,
+            ])?;
+            let reserved = |i: usize| m["reserved"][i].as_i64().unwrap_or(0).clamp(0, 1_000_000);
+            Rect::checked([
+                base.x + reserved(0),
+                base.y + reserved(1),
+                base.w - reserved(0) - reserved(2),
+                base.h - reserved(1) - reserved(3),
+            ])
+        };
+        let screens = monitors
             .as_array()
             .into_iter()
             .flatten()
-            .find(|m| m["id"] == win["monitor"])
-            .ok_or("missing active monitor")?;
-        let num = |v: &Value| v.as_i64().ok_or("missing Hyprland geometry");
-        let scale = m["scale"]
-            .as_f64()
-            .filter(|s| *s >= 0.1)
-            .ok_or("missing monitor scale")?;
-        let (mut w, mut h) = (num(&m["width"])?, num(&m["height"])?);
-        if m["transform"].as_i64().unwrap_or_default() % 2 != 0 {
-            std::mem::swap(&mut w, &mut h)
-        }
-        let base = Rect::checked([
-            num(&m["x"])?,
-            num(&m["y"])?,
-            (w as f64 / scale).round() as i64,
-            (h as f64 / scale).round() as i64,
-        ])?;
-        let reserved = |i: usize| m["reserved"][i].as_i64().unwrap_or(0).clamp(0, 1_000_000);
-        let v = Rect::checked([
-            base.x + reserved(0),
-            base.y + reserved(1),
-            base.w - reserved(0) - reserved(2),
-            base.h - reserved(1) - reserved(3),
-        ])?;
+            .filter(|m| m["disabled"] != true)
+            .map(frame)
+            .collect::<Result<Vec<_>, _>>()?;
         let current = Rect::checked([
             num(&win["at"][0])?,
             num(&win["at"][1])?,
             num(&win["size"][0])?,
             num(&win["size"][1])?,
         ])?;
-        let r = plan(cmd, v, current, gap)?;
-        let target = format!("address:0x{id:x}");
-        for (op, arg) in [
-            ("setfloating", target.clone()),
-            (
-                "resizewindowpixel",
-                format!("exact {} {},{target}", r.w, r.h),
-            ),
-            ("movewindowpixel", format!("exact {} {},{target}", r.x, r.y)),
-        ] {
-            if run("hyprctl", &["dispatch", op, &arg])? != "ok" {
-                return Err("Hyprland rejected the requested position".into());
-            }
-        }
-        Ok(r)
+        let pid = win["pid"].as_u64().unwrap_or_default();
+        extra::change(
+            &format!("hypr:{pid}:{id}"),
+            cmd,
+            &screens,
+            current,
+            gap,
+            |r| {
+                let target = format!("address:0x{id:x}");
+                if cmd == "toggle-fullscreen" {
+                    if read("activewindow")?["address"] != win["address"] {
+                        return Err("Focus changed".into());
+                    }
+                    return if run("hyprctl", &["dispatch", "fullscreen", "0"])? == "ok" {
+                        Ok(())
+                    } else {
+                        Err("Fullscreen request rejected".into())
+                    };
+                }
+                for (op, arg) in [
+                    ("setfloating", target.clone()),
+                    (
+                        "resizewindowpixel",
+                        format!("exact {} {},{target}", r.w, r.h),
+                    ),
+                    ("movewindowpixel", format!("exact {} {},{target}", r.x, r.y)),
+                ] {
+                    if run("hyprctl", &["dispatch", op, &arg])? != "ok" {
+                        return Err("Hyprland rejected the requested position".into());
+                    }
+                }
+                Ok(())
+            },
+        )
     }
     fn x11(cmd: &str, gap: i64) -> Result<Rect, String> {
         let id = run("xdotool", &["getactivewindow"])?
@@ -287,21 +346,44 @@ mod native {
         };
         let (x, y) = pair(words.next(), ',').ok_or("invalid X11 work area origin")?;
         let (w, h) = pair(words.next(), 'x').ok_or("invalid X11 work area size")?;
-        let r = plan(cmd, Rect::checked([x, y, w, h])?, current, gap)?;
-        run(
-            "wmctrl",
-            &["-ir", &id, "-b", "remove,maximized_vert,maximized_horz"],
-        )?;
-        run(
-            "wmctrl",
-            &[
-                "-ir",
-                &id,
-                "-e",
-                &format!("0,{},{},{},{}", r.x, r.y, r.w, r.h),
-            ],
-        )?;
-        Ok(r)
+        let area = Rect::checked([x, y, w, h])?;
+        let mut screens = run("xrandr", &["--listmonitors"])
+            .map(|s| extra::xrandr(&s))
+            .unwrap_or_default();
+        if screens.len() <= 1 {
+            screens = vec![area];
+        }
+        let pid = run("xdotool", &["getwindowpid", &id])
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or_default();
+        extra::change(
+            &format!("x11:{pid}:{id}"),
+            cmd,
+            &screens,
+            current,
+            gap,
+            |r| {
+                if cmd == "toggle-fullscreen" {
+                    run("wmctrl", &["-ir", &id, "-b", "toggle,fullscreen"])?;
+                    return Ok(());
+                }
+                run(
+                    "wmctrl",
+                    &["-ir", &id, "-b", "remove,maximized_vert,maximized_horz"],
+                )?;
+                run(
+                    "wmctrl",
+                    &[
+                        "-ir",
+                        &id,
+                        "-e",
+                        &format!("0,{},{},{},{}", r.x, r.y, r.w, r.h),
+                    ],
+                )?;
+                Ok(())
+            },
+        )
     }
     pub(super) fn apply(cmd: &str, gap: i64) -> Result<Rect, String> {
         use std::env::var_os;
@@ -325,50 +407,61 @@ function run(args) {
  const p = Application('System Events').processes.whose({frontmost:true})[0];
  const w = p.windows[0], pos = w.position(), size = w.size();
  const pid = p.unixId();
+ let key;
+ try { key=w.attributes.byName("AXWindowNumber").value(); } catch (_) {}
+ if (!Number.isInteger(key)) {
+   const title=String(w.name() || "");
+   key=0;
+   for(let i=0; i<title.length; i++) key=(key*31 + title.charCodeAt(i))|0;
+ }
  if (args.length) {
-   if (Number(args[0]) !== pid) throw Error('focus changed');
-   w.size = [Number(args[3]),Number(args[4])];
-   w.position = [Number(args[1]),Number(args[2])];
+   if (Number(args[0]) !== pid || Number(args[1]) !== key) throw Error('focus changed');
+   if(args[2]==='fullscreen'){
+      const attribute=w.attributes.byName("AXFullScreen");
+      attribute.value=!attribute.value();
+   } else {
+      w.size = [Number(args[4]),Number(args[5])];
+      w.position = [Number(args[2]),Number(args[3])];
+   }
    return 'ok';
  }
  const screens = $.NSScreen.screens, height = screens.objectAtIndex(0).frame.size.height;
- let best = -1, area;
+ const data = [pid,key].concat(pos,size);
  for(let i=0;i<screens.count;i++){
    const f = screens.objectAtIndex(i).visibleFrame;
-   const x=f.origin.x,y=height-f.origin.y-f.size.height;
-   const overlap=Math.max(0,Math.min(x+f.size.width,pos[0]+size[0])-Math.max(x,pos[0]))*Math.max(0,Math.min(y+f.size.height,pos[1]+size[1])-Math.max(y,pos[1]));
-   if(overlap>best){best=overlap;area=[x,y,f.size.width,f.size.height]}
+   data.push(f.origin.x,height-f.origin.y-f.size.height,f.size.width,f.size.height);
  }
- return [pid].concat(area,pos,size).map(Math.round).join(' ');
+ return data.map(Math.round).join(' ');
 }"#;
     pub(super) fn apply(cmd: &str, gap: i64) -> Result<Rect, String> {
         let error = "macOS window access needs an active window and Accessibility permission";
         let raw =
             run("/usr/bin/osascript", &["-l", "JavaScript", "-e", SCRIPT]).map_err(|_| error)?;
-        let data = raw
-            .split_whitespace()
-            .map(str::parse::<i64>)
-            .collect::<Result<Vec<_>, _>>()
+        let (pid, id, w, screens) = extra::snapshot(&raw)?;
+        extra::change(&format!("macos:{pid}:{id}"), cmd, &screens, w, gap, |r| {
+            let x = if cmd == "toggle-fullscreen" {
+                "fullscreen".to_owned()
+            } else {
+                r.x.to_string()
+            };
+            run(
+                "/usr/bin/osascript",
+                &[
+                    "-l",
+                    "JavaScript",
+                    "-e",
+                    SCRIPT,
+                    &pid.to_string(),
+                    &id.to_string(),
+                    &x,
+                    &r.y.to_string(),
+                    &r.w.to_string(),
+                    &r.h.to_string(),
+                ],
+            )
             .map_err(|_| error)?;
-        let (pid, rest) = data.split_first().ok_or(error)?;
-        let (v, w) = frames(rest)?;
-        let r = plan(cmd, v, w, gap)?;
-        run(
-            "/usr/bin/osascript",
-            &[
-                "-l",
-                "JavaScript",
-                "-e",
-                SCRIPT,
-                &pid.to_string(),
-                &r.x.to_string(),
-                &r.y.to_string(),
-                &r.w.to_string(),
-                &r.h.to_string(),
-            ],
-        )
-        .map_err(|_| error)?;
-        Ok(r)
+            Ok(())
+        })
     }
 }
 #[cfg(windows)]
@@ -382,6 +475,7 @@ using System.Runtime.InteropServices;
 public static class ActiveWindow {
  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int x,y,right,bottom; }
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint processId);
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int w,int h,uint flags);
 }
@@ -390,7 +484,8 @@ $h=[ActiveWindow]::GetForegroundWindow()
 if ($h -eq [IntPtr]::Zero) {throw 'no active window'}
 $r=New-Object ActiveWindow+Rect
 if (-not [ActiveWindow]::GetWindowRect($h,[ref]$r)){throw 'no frame'}
-$a=[System.Windows.Forms.Screen]::FromHandle($h).WorkingArea
+$ownerId=[uint32]0
+[void][ActiveWindow]::GetWindowThreadProcessId($h,[ref]$ownerId)
 "#;
     pub(super) fn apply(cmd: &str, gap: i64) -> Result<Rect, String> {
         let shell = |tail: &str| {
@@ -405,21 +500,30 @@ $a=[System.Windows.Forms.Screen]::FromHandle($h).WorkingArea
             )
         };
         let raw = shell(
-            "Write-Output (@($h.ToInt64(),$a.X,$a.Y,$a.Width,$a.Height,$r.x,$r.y,($r.right-$r.x),($r.bottom-$r.y)) -join ' ')",
+            r#"$data=@($ownerId,$h.ToInt64(),$r.x,$r.y,($r.right-$r.x),($r.bottom-$r.y))
+foreach ($screen in [System.Windows.Forms.Screen]::AllScreens){
+    $a=$screen.WorkingArea
+    $data+=@($a.X,$a.Y,$a.Width,$a.Height)
+}
+Write-Output ($data -join ' ')"#,
         )?;
-        let data = raw
-            .split_whitespace()
-            .map(str::parse::<i64>)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| "invalid Windows geometry")?;
-        let (id, rest) = data.split_first().ok_or("no foreground window")?;
-        let (v, w) = frames(rest)?;
-        let r = plan(cmd, v, w, gap)?;
-        shell(&format!(
-            "if ($h.ToInt64() -ne {id}) {{throw 'focus changed'}}; if (-not [ActiveWindow]::SetWindowPos($h,[IntPtr]::Zero,{},{},{},{},20)) {{throw 'position refused'}}",
-            r.x, r.y, r.w, r.h
-        ))?;
-        Ok(r)
+        let (pid, id, w, screens) = extra::snapshot(&raw)?;
+        extra::change(&format!("windows:{pid}:{id}"), cmd, &screens, w, gap, |r| {
+            let verify = format!(
+                "if ($h.ToInt64() -ne {id} -or $ownerId -ne {pid}) {{throw 'focus changed'}};"
+            );
+            if cmd == "toggle-fullscreen" {
+                shell(&format!(
+                    "{verify} [System.Windows.Forms.SendKeys]::SendWait('{{F11}}')"
+                ))?;
+            } else {
+                shell(&format!(
+                    "{verify} if (-not [ActiveWindow]::SetWindowPos($h,[IntPtr]::Zero,{},{},{},{},20)) {{throw 'position refused'}}",
+                    r.x, r.y, r.w, r.h
+                ))?;
+            }
+            Ok(())
+        })
     }
 }
 
@@ -451,6 +555,12 @@ pub fn cli(args: &[String]) -> Result<String, String> {
         return Err("unknown positioning command".into());
     }
     let rect = if let Some(values) = geometry {
+        if matches!(
+            name.as_str(),
+            "restore" | "toggle-fullscreen" | "next-display" | "previous-display"
+        ) {
+            return Err("This action needs live window history or a display session".into());
+        }
         let nums = values
             .iter()
             .map(|s| s.parse::<i64>())
@@ -468,6 +578,9 @@ pub fn cli(args: &[String]) -> Result<String, String> {
             return Err("unsupported window system".into());
         }
     };
+    if name == "toggle-fullscreen" {
+        return Ok(json!({"command":name,"requested":true}).to_string());
+    }
     Ok(rect.json().to_string())
 }
 #[cfg(test)]
@@ -521,6 +634,12 @@ mod tests {
                 h: 900,
             };
             for &cmd in COMMANDS {
+                if matches!(
+                    cmd,
+                    "next-display" | "previous-display" | "restore" | "toggle-fullscreen"
+                ) {
+                    continue;
+                }
                 for gap in [0, 8, 24, 64] {
                     let r = plan(cmd, v, W, gap).unwrap();
                     assert!(

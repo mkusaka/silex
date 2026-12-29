@@ -1,6 +1,8 @@
 use silex::{Launcher, control};
 use std::{env, path::PathBuf};
 #[cfg(feature = "desktop")]
+mod browser_panel;
+#[cfg(feature = "desktop")]
 mod calc_history;
 #[cfg(feature = "desktop")]
 mod countdown;
@@ -25,7 +27,11 @@ mod preferences;
 #[cfg(feature = "desktop")]
 mod processes;
 #[cfg(feature = "desktop")]
+mod services_panel;
+#[cfg(feature = "desktop")]
 mod translate_panel;
+#[cfg(feature = "desktop")]
+mod vision;
 fn run() -> Result<(), String> {
     let mut args: Vec<String> = env::args().skip(1).collect();
     let mut socket = None;
@@ -82,6 +88,17 @@ fn run() -> Result<(), String> {
     if let Some(path) = socket {
         #[cfg(unix)]
         {
+            if args == ["mcp"] {
+                return control::stdio(|args| {
+                    let r = control::socket::request(&path, args).map_err(|e| e.to_string())?;
+                    if r["ok"] == true {
+                        Ok(r["data"].clone())
+                    } else {
+                        Err(r["error"].as_str().unwrap_or("daemon error").into())
+                    }
+                })
+                .map_err(|e| e.to_string());
+            }
             let data = control::socket::request(&path, &args).map_err(|e| e.to_string())?;
             println!("{data}");
             return if data["ok"] == true {
@@ -186,7 +203,11 @@ fn run() -> Result<(), String> {
         return desktop::show(app, q);
     }
     match args.first().map(String::as_str) {
-        Some("mcp") => control::mcp(&mut app).map_err(|e| e.to_string()),
+        #[cfg(feature = "desktop")]
+        Some("mcp") if args.get(1).is_some_and(|s| s == "--desktop") => {
+            desktop::launch(app, String::new(), true)
+        }
+        Some("mcp") => control::mcp(&mut app, &mut control_session()).map_err(|e| e.to_string()),
         None => {
             #[cfg(feature = "desktop")]
             {
@@ -198,7 +219,7 @@ fn run() -> Result<(), String> {
             }
         }
         _ => {
-            let r = control::dispatch(&mut app, &args);
+            let r = control_session().execute(&mut app, &args);
             let failed = r.is_err();
             println!("{}", control::wrap(r));
             if failed {
@@ -216,5 +237,20 @@ fn main() -> std::process::ExitCode {
             eprintln!("silex: {e}");
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+fn control_session() -> silex::automation::Session {
+    silex::automation::Session {
+        #[cfg(feature = "capture")]
+        capture: Some(|app, path| {
+            if !app.demo {
+                return Err("capture requires --demo".into());
+            }
+            let mut scene = Launcher::new(app.home.clone(), true);
+            scene.set_mode(&app.mode)?;
+            desktop::capture::render(scene, String::new(), path).map_err(|e| e.to_string())
+        }),
+        ..Default::default()
     }
 }

@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y mold mesa-vulkan-drivers
+        run: sudo apt-get update && sudo apt-get install -y mold mesa-vulkan-drivers xvfb xauth
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: cargo +stable fmt --all --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
@@ -31,6 +31,8 @@ jobs:
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           cargo +stable run --locked -- --demo screenshot "$RUNNER_TEMP/silex.png" "72 F to C"
           test -s "$RUNNER_TEMP/silex.png"
+          python3 tools/offline_mcp.py --binary target/debug/silex
+          xvfb-run -a python3 tools/offline_mcp.py --binary target/debug/silex --desktop
           python3 tools/visual_smoke.py --binary target/debug/silex
       - if: runner.os == 'Linux'
         name: Compare search and quick answers against the pinned release
@@ -43,7 +45,6 @@ jobs:
           cargo +stable build --locked --no-default-features
           python3 tools/differential.py "$ref" target/debug/silex
           python3 tools/coverage.py --check
-          python3 tools/offline_mcp.py --binary target/debug/silex
       - if: runner.os == 'Linux'
         name: Build and execute Rust guest
         run: |

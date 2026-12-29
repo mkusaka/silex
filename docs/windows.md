@@ -24,8 +24,38 @@ The planner implements halves, thirds, two-thirds, quarters, maximize variants, 
 
 Unsupported Wayland sessions return an error. An adapter can make more than one request and a compositor may constrain the result. The response describes the requested frame. The current implementation does not verify the final geometry or roll back an earlier request after a partial failure.
 
-The automated tests exercise pure geometry, including 3,481 display widths, negative origins, gap handling and a command preview. No test moves a real window. Native adapters still need interactive validation, particularly for mixed-DPI displays. Persistent restore history, repeated half cycling, display switching and fullscreen are pending.
+The automated tests exercise pure geometry, including 3,481 display widths, negative origins, gap handling and a command preview. No test moves a real window. Native adapters still need interactive validation, particularly for mixed-DPI displays. Per-monitor scaling and asynchronous compositor behavior need hardware checks.
 
+
+## Restore, cycling and multiple displays
+
+The resident launcher keeps up to 16 frames for each of 64 recently changed
+windows. Restore takes the newest frame for the foreground window and clamps
+it into a visible work area. A failed request leaves the history untouched.
+History disappears when the process exits, so separate one-shot CLI calls
+cannot share restore history. The macOS adapter uses a process and window
+identifier, with a title hash fallback. Changing titles or identical titles
+can affect matching when a window has no usable accessibility identifier.
+
+Repeating the same half layout on the same window cycles between one half,
+two thirds and one third. Moving or resizing the window more than eight
+geometry units away from its expected frame restarts the cycle.
+
+Next Display and Previous Display preserve relative position and size across
+different work areas. The source display is selected by greatest overlap,
+then nearest center. Display order follows the OS and wraps at each end.
+X11 uses xrandr for multiple monitors. A single workspace falls back to the
+wmctrl work area. Reserved bars on secondary outputs can affect the result.
+
+Toggle Fullscreen uses the compositor or WM fullscreen request on Linux,
+the accessibility fullscreen attribute on macOS and F11 on Windows. F11
+behavior depends on the foreground application. The JSON response records
+the request because no final size is available. These four actions require
+live context and cannot be simulated using the two-rectangle plan command.
+
+Tests cover relative transfers, disconnected displays, restore history
+eviction and failure handling, cycling on each axis, X11 monitor geometry
+and incomplete adapter responses. No test sends a desktop command.
 
 ## Desktop activation
 

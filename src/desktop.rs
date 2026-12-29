@@ -1,18 +1,26 @@
+mod bridge;
 #[cfg(feature = "capture")]
 pub mod capture;
 mod fonts;
 mod layout;
+mod native_ui;
 mod results;
+mod script_ui;
+mod studio;
 mod tour;
 use eframe::egui::{self, Color32, Key, RichText, ViewportCommand};
 use silex::{Action, Launcher, Row};
 
 pub fn show(app: Launcher, query: String) -> Result<(), String> {
+    launch(app, query, false)
+}
+pub fn launch(app: Launcher, query: String, mcp: bool) -> Result<(), String> {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([750., 460.])
             .with_min_inner_size([400., 280.])
             .with_always_on_top()
+            .with_transparent(true)
             .with_decorations(false),
         centered: true,
         ..Default::default()
@@ -30,6 +38,9 @@ pub fn show(app: Launcher, query: String) -> Result<(), String> {
                     Err(_) => p.notice = "Hotkey unavailable".into(),
                 }
             }
+            if mcp {
+                p.bridge = Some(bridge::Bridge::start(&cc.egui_ctx));
+            }
             p.query = query;
             p.refresh();
             Ok(Box::new(p))
@@ -44,6 +55,13 @@ struct Panel {
     selected: usize,
     actions: bool,
     notice: String,
+    vision: crate::vision::Vision,
+    studio: studio::Studio,
+    script: Option<script_ui::ScriptUi>,
+    bridge: Option<bridge::Bridge>,
+    native: native_ui::NativeUi,
+    browser: crate::browser_panel::BrowserPanel,
+    services: crate::services_panel::ServicesPanel,
     lesson: usize,
     calc_history: crate::calc_history::CalcHistory,
     imports: crate::import_panel::ImportPanel,
@@ -62,6 +80,7 @@ struct Panel {
 }
 impl Panel {
     fn new(app: Launcher) -> Self {
+        let studio = studio::Studio::load(&app);
         let rows = app.search("", 50);
         Self {
             app,
@@ -70,6 +89,13 @@ impl Panel {
             selected: 0,
             actions: false,
             notice: String::new(),
+            vision: Default::default(),
+            studio,
+            script: None,
+            bridge: None,
+            native: Default::default(),
+            browser: Default::default(),
+            services: Default::default(),
             lesson: 0,
             calc_history: Default::default(),
             imports: Default::default(),
@@ -106,6 +132,53 @@ impl Panel {
         };
         self.actions = false;
         match &row.action {
+            Action::Native(key) => {
+                self.start_native(key, ctx, false);
+                return;
+            }
+            Action::Calendar(text) => {
+                let _ = self.app.set_mode("create-event");
+                self.people.prefill(text, self.app.demo);
+                self.query.clear();
+                self.refresh();
+                return;
+            }
+            Action::Celebrate => {
+                self.studio.celebrate(ctx);
+                return;
+            }
+            Action::ScriptsDir => {
+                if self.app.demo {
+                    self.notice = "Demo · folder disabled".into();
+                    return;
+                }
+                let path = self.app.home.join("config/scripts");
+                self.notice = match silex::private_dir(&path).and_then(|_| path.canonicalize()) {
+                    Ok(dir) => silex::platform::open(&dir.to_string_lossy())
+                        .map_or_else(|e| e, |_| "Opened".into()),
+                    Err(_) => "Could not create scripts directory".into(),
+                };
+                return;
+            }
+            Action::Unhide => {
+                if !self.app.demo
+                    && let Err(e) = silex::settings::cli(&["unhide-all".into()], &self.app.home)
+                {
+                    self.notice = e;
+                    return;
+                }
+                let hidden = self.app.profile.hidden().clone();
+                self.notice = format!("Restored {} items", hidden.len());
+                for key in hidden {
+                    self.app.profile.hide(&key, false);
+                }
+                self.refresh();
+                return;
+            }
+            Action::Script(item) => {
+                self.script = Some(script_ui::ScriptUi::review((**item).clone()));
+                return;
+            }
             Action::Media(key) => {
                 self.notice = if self.app.demo {
                     "Demo · media disabled".into()
@@ -217,6 +290,12 @@ impl Panel {
                 i.modifiers.command && key(Key::K),
             )
         });
+        if self.script_tick(ctx, esc) {
+            return;
+        }
+        if self.poll_native(ctx, esc) {
+            return;
+        }
         if self.layout_tick(ctx, esc) {
             return;
         }
@@ -233,6 +312,27 @@ impl Panel {
         }
         if !matches!(self.app.mode.as_str(), "snippets" | "quicklinks") {
             self.editor = Default::default();
+        }
+        if !matches!(
+            self.app.mode.as_str(),
+            "tabs" | "windows" | "save-tab" | "menus"
+        ) {
+            self.browser = Default::default();
+        }
+        if !matches!(
+            self.app.mode.as_str(),
+            "ai" | "ai-model" | "gif" | "dictionary"
+        ) {
+            self.services = Default::default();
+        }
+        if !matches!(self.app.mode.as_str(), "ocr" | "screenshots") {
+            self.vision = Default::default();
+        }
+        if !matches!(
+            self.app.mode.as_str(),
+            "contacts" | "schedule" | "create-event" | "join-meeting"
+        ) {
+            self.people = Default::default();
         }
         if self.app.mode != "history" {
             self.calc_history = Default::default();
@@ -255,6 +355,20 @@ impl Panel {
                 | "quicklinks"
                 | "clipboard"
                 | "weather"
+                | "ocr"
+                | "screenshots"
+                | "join-meeting"
+                | "create-event"
+                | "widgets"
+                | "glass"
+                | "tabs"
+                | "windows"
+                | "save-tab"
+                | "menus"
+                | "ai"
+                | "ai-model"
+                | "dictionary"
+                | "gif"
                 | "translate"
                 | "timers"
                 | "monitor"
@@ -275,6 +389,20 @@ impl Panel {
                 }
                 if matches!(self.app.mode.as_str(), "snippets" | "quicklinks") {
                     self.editor.show(ui, &mut self.app);
+                } else if matches!(
+                    self.app.mode.as_str(),
+                    "tabs" | "windows" | "save-tab" | "menus"
+                ) {
+                    self.browser.show(ui, &mut self.app);
+                } else if matches!(
+                    self.app.mode.as_str(),
+                    "ai" | "ai-model" | "gif" | "dictionary"
+                ) {
+                    self.services.show(ui, &mut self.app);
+                } else if matches!(self.app.mode.as_str(), "glass" | "widgets") {
+                    self.studio_ui(ui);
+                } else if matches!(self.app.mode.as_str(), "ocr" | "screenshots") {
+                    self.vision.show(ui, &self.app);
                 } else if self.app.mode == "tour" {
                     self.tour(ui);
                 } else if self.app.mode == "import" {
@@ -291,7 +419,10 @@ impl Panel {
                     self.forecast.show(ui, &self.app);
                 } else if self.app.mode == "timers" {
                     self.countdown.show(ui, &self.app);
-                } else if matches!(self.app.mode.as_str(), "contacts" | "schedule") {
+                } else if matches!(
+                    self.app.mode.as_str(),
+                    "contacts" | "schedule" | "create-event" | "join-meeting"
+                ) {
                     self.people.show(ui, &self.app);
                 } else if self.app.mode == "settings" {
                     self.preferences.show(ui, &mut self.app);
@@ -317,7 +448,7 @@ impl Panel {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(24, 27, 33))
+                    .fill(self.studio.color())
                     .inner_margin(16),
             )
             .show(ctx, |ui| {
@@ -354,7 +485,7 @@ impl Panel {
                 };
                 egui::TopBottomPanel::bottom("status")
                     .exact_height(36.)
-                    .frame(egui::Frame::new().fill(Color32::from_rgb(24, 27, 33)))
+                    .frame(egui::Frame::new().fill(self.studio.color()))
                     .show_inside(ui, |ui| {
                         ui.horizontal_centered(|ui| {
                             ui.label(RichText::new("SILEX").strong().color(accent));
@@ -441,8 +572,16 @@ impl Panel {
     }
 }
 impl eframe::App for Panel {
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        [0.; 4]
+    }
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        self.draw(ctx)
+        if let Some(mut bridge) = self.bridge.take() {
+            bridge.poll(ctx, self);
+            self.bridge = Some(bridge);
+        }
+        self.draw(ctx);
+        self.studio.paint(ctx)
     }
 }
 #[cfg(test)]

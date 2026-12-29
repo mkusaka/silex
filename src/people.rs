@@ -1,4 +1,4 @@
-//! The agenda and contacts share a read-only, refreshable panel.
+//! Calendar, meeting and contact panels. Creating an event requires explicit activation.
 use eframe::egui::{self, Color32, RichText};
 use serde_json::Value;
 use silex::Launcher;
@@ -6,6 +6,8 @@ use silex::Launcher;
 #[derive(Default)]
 pub struct People {
     mode: String,
+    location: String,
+    created: Option<std::path::PathBuf>,
     demo: bool,
     query: String,
     filter: usize,
@@ -30,11 +32,61 @@ fn target(item: &Value, demo: bool) -> Option<&str> {
 }
 
 impl People {
+    pub fn prefill(&mut self, text: &str, demo: bool) {
+        *self = Self {
+            mode: "create-event".into(),
+            demo,
+            query: text.to_owned(),
+            focus: true,
+            ..Default::default()
+        }
+    }
+    fn creator(&mut self, ui: &mut egui::Ui, app: &Launcher) {
+        egui::ScrollArea::vertical().show(ui,|ui|{
+            ui.heading("Create Event");
+            ui.weak("Local time · one-time appointment");
+            ui.add_space(10.);
+            ui.label("Event, date and time");
+            let input=ui.add(egui::TextEdit::singleline(&mut self.query).desired_width(f32::INFINITY).char_limit(2048).hint_text("Design review tomorrow 10am for 45m"));
+            if self.focus{input.request_focus();self.focus=false;}
+            ui.label("Location or meeting URL");
+            let location=ui.add(egui::TextEdit::singleline(&mut self.location).desired_width(f32::INFINITY).char_limit(2048).hint_text("Optional"));
+            if input.changed()||location.changed(){self.created=None; self.notice.clear();}
+            ui.add_space(12.);
+            ui.separator();
+            match silex::agenda::draft(&self.query){
+                Ok(event)=>{
+                    ui.label(RichText::new(&event.title).strong().color(Color32::from_rgb(155,220,204)));
+                    if event.all_day{
+                        ui.label(format!("{} · All day",event.start.date()));
+                    }else{
+                        ui.label(format!("{} – {}",event.start.format("%Y-%m-%d %H:%M"),event.end.format("%Y-%m-%d %H:%M")));
+                    }
+                    ui.weak("Creates one .ics file in your Silex profile. Your original calendar stays unchanged.");
+                    if ui.add_enabled(!app.demo&&self.created.is_none(),egui::Button::new("Create event")).clicked(){
+                        match silex::agenda::create(&app.home.join("config"),&event,&self.location){
+                            Ok(path)=>{self.created=Some(path);self.notice="Saved in Schedule".into();}
+                            Err(e)=>self.notice=e
+                        }
+                    }
+                    if let Some(path)=&self.created && !app.demo && ui.button("Open in calendar app").clicked() && !path.to_str().is_some_and(|p|silex::platform::open(p).is_ok()){
+                        self.notice="Cannot open this event in the system calendar".into();
+                    }
+                }
+                Err(e)=>{ui.weak(e);}
+            }
+            if app.demo{ui.weak("Demo · saving disabled");}
+            if !self.notice.is_empty(){ui.label(&self.notice);}
+        });
+    }
+
     fn refresh(&mut self, app: &Launcher) {
         self.rows.clear();
         self.notice.clear();
         let mut args = vec![app.mode.clone()];
-        if app.mode == "schedule" {
+        if app.mode == "join-meeting" {
+            args = vec!["schedule".into(), "upcoming".into(), "meetings".into()];
+        } else if app.mode == "schedule" {
             args.push(["upcoming", "today", "tomorrow"][self.filter].into());
             if self.meetings {
                 args.push("meetings".into());
@@ -53,13 +105,17 @@ impl People {
             serde_json::from_str::<Value>(&s).map_err(|_| "Could not read records".to_owned())
         }) {
             Ok(mut data) => {
-                let key = if app.mode == "schedule" {
+                let key = if app.mode != "contacts" {
                     "events"
                 } else {
                     "contacts"
                 };
                 if let Value::Array(rows) = data[key].take() {
-                    self.rows = rows;
+                    self.rows = if app.mode == "join-meeting" {
+                        silex::agenda::join_choices(rows)
+                    } else {
+                        rows
+                    };
                 }
                 if let Some(n) = data["skipped"].as_u64().filter(|&n| n > 0) {
                     self.notice = format!("Skipped {n} canceled or unsupported events");
@@ -80,9 +136,24 @@ impl People {
                 ..Self::default()
             };
         }
+        if app.mode == "create-event" {
+            if first && app.demo {
+                self.query = "Design review tomorrow 10am for 45m".into();
+                self.location = "Studio".into();
+            }
+            self.creator(ui, app);
+            return;
+        }
+        let joining = app.mode == "join-meeting";
         let mut refresh = first;
         ui.horizontal(|ui| {
-            ui.heading(if contacts { "Contacts" } else { "Schedule" });
+            ui.heading(if contacts {
+                "Contacts"
+            } else if joining {
+                "Join Next Meeting"
+            } else {
+                "Schedule"
+            });
             if app.demo {
                 ui.weak("Demo");
             }
@@ -96,28 +167,30 @@ impl People {
             });
         });
         ui.add_space(6.);
-        let search = ui.add(
-            egui::TextEdit::singleline(&mut self.query)
-                .desired_width(f32::INFINITY)
-                .hint_text(if contacts {
-                    "Search name, email or phone"
-                } else {
-                    "Search event or location"
-                }),
-        );
-        if self.focus {
-            search.request_focus();
-            self.focus = false;
-        }
-        refresh |= search.changed();
-        if !contacts {
-            ui.horizontal_wrapped(|ui| {
-                for (i, label) in ["Upcoming", "Today", "Tomorrow"].iter().enumerate() {
-                    refresh |= ui.selectable_value(&mut self.filter, i, *label).changed();
-                }
-                ui.separator();
-                refresh |= ui.checkbox(&mut self.meetings, "Video meetings").changed();
-            });
+        if !joining {
+            let search = ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .desired_width(f32::INFINITY)
+                    .hint_text(if contacts {
+                        "Search name, email or phone"
+                    } else {
+                        "Search event or location"
+                    }),
+            );
+            if self.focus {
+                search.request_focus();
+                self.focus = false;
+            }
+            refresh |= search.changed();
+            if !contacts {
+                ui.horizontal_wrapped(|ui| {
+                    for (i, label) in ["Upcoming", "Today", "Tomorrow"].iter().enumerate() {
+                        refresh |= ui.selectable_value(&mut self.filter, i, *label).changed();
+                    }
+                    ui.separator();
+                    refresh |= ui.checkbox(&mut self.meetings, "Video meetings").changed();
+                });
+            }
         }
         if refresh {
             self.refresh(app);
@@ -125,9 +198,16 @@ impl People {
         if !self.notice.is_empty() {
             ui.weak(&self.notice);
         }
+        if joining && self.rows.len() > 1 {
+            ui.label("Meetings overlap · Choose one to join");
+        }
         ui.separator();
         if self.rows.is_empty() {
-            ui.weak("No matches");
+            ui.weak(if joining {
+                "No upcoming meetings with a link"
+            } else {
+                "No matches"
+            });
             return;
         }
         let accent = Color32::from_rgb(155, 220, 204);
@@ -234,5 +314,16 @@ mod tests {
             });
             assert_eq!(people.rows.len(), 2);
         }
+        app.mode = "join-meeting".into();
+        people.refresh(&app);
+        assert_eq!(people.rows.len(), 1);
+        assert_eq!(people.rows[0]["title"], "Design review");
+        app.mode = "create-event".into();
+        people.prefill("Lunch tomorrow 1pm", true);
+        let _ = context.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| people.show(ui, &app));
+        });
+        assert_eq!(people.query, "Lunch tomorrow 1pm");
+        assert!(people.created.is_none());
     }
 }

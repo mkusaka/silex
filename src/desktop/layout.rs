@@ -27,6 +27,14 @@ impl Panel {
         match pending.decision(now, focused, esc) {
             Some(apply) => {
                 let pending = self.layout.take().unwrap();
+                if apply && pending.command == "hide-others" {
+                    self.start_native("hide-others", ctx, true);
+                    return true;
+                }
+                if apply && pending.command == "restart-frontmost" {
+                    self.start_native("restart-frontmost", ctx, true);
+                    return true;
+                }
                 self.notice = if apply && !self.app.demo {
                     match silex::windows::cli(&[pending.command]) {
                         Ok(_) => "Layout requested".into(),

@@ -1,4 +1,4 @@
-//! Read-only, explicit local iCalendar and vCard sources.
+//! Local iCalendar and vCard exports with separately stored Silex appointments.
 use chrono::{Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde_json::{Value, json};
 use std::{fs::File, io::Read, path::Path};
@@ -351,6 +351,7 @@ fn render(raw: &str, verb: &str, args: &[&str], now: NaiveDateTime) -> Result<Va
 
 pub fn cli(args: &[String], config: &Path) -> Result<String, String> {
     let (verb, rest) = args.split_first().ok_or("missing command")?;
+    let mut explicit = false;
     let mut file = config.join(if verb == "contacts" {
         "contacts.vcf"
     } else {
@@ -360,20 +361,46 @@ pub fn cli(args: &[String], config: &Path) -> Result<String, String> {
     let mut it = rest.iter();
     while let Some(word) = it.next() {
         if word == "--file" {
+            explicit = true;
             file = it.next().ok_or("expected export path")?.into();
         } else {
             words.push(word.as_str());
         }
     }
-    if !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
-        return Err("provide a local export with --file PATH".into());
+    let mut paths = vec![file.clone()];
+    if !explicit && verb == "schedule" {
+        let folder = config.join("events");
+        if folder.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            for entry in std::fs::read_dir(folder).map_err(|_| "Unable to list local events")? {
+                let path = entry.map_err(|_| "Cannot read local event")?.path();
+                if path.extension().is_some_and(|s| s == "ics") {
+                    paths.push(path);
+                    if paths.len() > 4097 {
+                        return Err("Too many local events".into());
+                    }
+                }
+            }
+            paths[1..].sort();
+            if paths.len() > 1 && !file.exists() {
+                paths.remove(0);
+            }
+        }
     }
     let mut text = String::new();
-    File::open(file)
-        .and_then(|f| f.take(8 * 1024 * 1024 + 1).read_to_string(&mut text))
-        .map_err(|_| "cannot read UTF-8 export")?;
-    if text.len() > 8 * 1024 * 1024 {
-        return Err("export exceeds 8 MiB".into());
+    for path in paths {
+        if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            return Err("provide a local export with --file PATH".into());
+        }
+        let limit = 8 * 1024 * 1024 + 1 - text.len() as u64;
+        File::open(path)
+            .and_then(|f| f.take(limit).read_to_string(&mut text))
+            .map_err(|_| "cannot read UTF-8 export")?;
+        if text.len() > 8 * 1024 * 1024 {
+            return Err("export exceeds 8 MiB".into());
+        }
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
     }
     Ok(render(&text, verb, &words, Local::now().naive_local())?.to_string())
 }
@@ -395,6 +422,437 @@ pub fn demo(args: &[String]) -> Result<String, String> {
     Ok(render(&text, verb, &terms, now)?.to_string())
 }
 
+/// Select the most recent ongoing meeting, or the first upcoming time slot.
+/// Conflicting rooms stay visible. Duplicate invitations share a single choice.
+pub fn join_choices(mut events: Vec<Value>) -> Vec<Value> {
+    events.retain(|e| {
+        e["all_day"] == false
+            && e["meeting"]["url"].as_str().is_some_and(|s| !s.is_empty())
+            && e["start"] != e["end"]
+    });
+    events.sort_by(|a, b| {
+        let running = a["ongoing"] == true;
+        let other = b["ongoing"] == true;
+        other.cmp(&running).then_with(|| {
+            let order = a["start"].as_str().cmp(&b["start"].as_str());
+            if running {
+                order
+                    .reverse()
+                    .then_with(|| a["end"].as_str().cmp(&b["end"].as_str()))
+            } else {
+                order
+            }
+        })
+    });
+    let Some(first) = events.first() else {
+        return events;
+    };
+    let now = first["ongoing"] == true;
+    let start = first["start"].clone();
+    let mut rooms = std::collections::HashSet::new();
+    events.retain(|e| {
+        ((now && e["ongoing"] == true) || e["start"] == start)
+            && rooms.insert(e["meeting"]["url"].as_str().unwrap_or("").to_owned())
+    });
+    events
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Draft {
+    pub title: String,
+    pub start: NaiveDateTime,
+    pub end: NaiveDateTime,
+    pub all_day: bool,
+}
+
+fn clock(token: &str, bare: bool) -> Option<u32> {
+    match token {
+        "noon" => return Some(720),
+        "midnight" => return Some(0),
+        _ => {}
+    }
+    let am = token.ends_with("am");
+    let pm = token.ends_with("pm");
+    let s = if am || pm {
+        &token[..token.len() - 2]
+    } else {
+        token
+    };
+    let (h, m) = if let Some((h, m)) = s.split_once(':') {
+        if m.len() != 2 {
+            return None;
+        }
+        (h, m.parse::<u32>().ok()?)
+    } else if bare || am || pm {
+        (s, 0)
+    } else {
+        return None;
+    };
+    if h.is_empty() || h.len() > 2 || !h.bytes().all(|c| c.is_ascii_digit()) || m > 59 {
+        return None;
+    }
+    let mut hour = h.parse::<u32>().ok()?;
+    if am || pm {
+        if !(1..=12).contains(&hour) {
+            return None;
+        }
+        hour = hour % 12 + if pm { 12 } else { 0 };
+    }
+    (hour < 24).then_some(hour * 60 + m)
+}
+
+fn period(parts: &[String]) -> Option<(u32, usize)> {
+    let mut minutes = 0u32;
+    let mut used = 0;
+    for _ in 0..2 {
+        let mut cursor = used;
+        if cursor > 0 && parts.get(cursor).is_some_and(|s| s == "and") {
+            cursor += 1;
+        }
+        let Some(piece) = parts.get(cursor) else {
+            break;
+        };
+        let split = piece.bytes().take_while(|b| b.is_ascii_digit()).count();
+        let (n, unit) = if matches!(piece.as_str(), "a" | "an") {
+            (1, "")
+        } else if split > 0 {
+            (piece[..split].parse::<u32>().ok()?, &piece[split..])
+        } else {
+            break;
+        };
+        cursor += 1;
+        let unit = if unit.is_empty() {
+            let Some(word) = parts.get(cursor) else { break };
+            cursor += 1;
+            word.as_str()
+        } else {
+            unit
+        };
+        let factor = match unit {
+            "hours" | "hour" | "hr" | "hrs" | "h" => 60,
+            "minutes" | "minute" | "min" | "mins" | "m" => 1,
+            _ => break,
+        };
+        minutes = minutes.checked_add(n.checked_mul(factor)?)?;
+        used = cursor;
+    }
+    (1..=1440).contains(&minutes).then_some((minutes, used))
+}
+
+fn date_word(words: &[String], today: NaiveDate) -> Result<Option<(NaiveDate, usize)>, String> {
+    use chrono::Datelike;
+    let Some(first) = words.first() else {
+        return Ok(None);
+    };
+    let invalid = "Invalid event date";
+    if first == "today" {
+        return Ok(Some((today, 1)));
+    }
+    if first == "tomorrow" {
+        return Ok(Some((today.succ_opt().ok_or(invalid)?, 1)));
+    }
+    if first.len() == 10 && first.as_bytes()[4] == b'-' && first.as_bytes()[7] == b'-' {
+        let date = NaiveDate::parse_from_str(first, "%Y-%m-%d").map_err(|_| invalid)?;
+        if !(1..=9999).contains(&date.year()) {
+            return Err(invalid.into());
+        }
+        return Ok(Some((date, 1)));
+    }
+    let prefix = usize::from(matches!(first.as_str(), "this" | "next"));
+    if let Some(word) = words.get(prefix)
+        && let Ok(day) = word.parse::<chrono::Weekday>()
+    {
+        let mut delta =
+            (day.num_days_from_monday() + 7 - today.weekday().num_days_from_monday()) % 7;
+        if delta == 0 && first == "next" {
+            delta = 7;
+        }
+        return Ok(Some((
+            today
+                .checked_add_days(chrono::Days::new(delta.into()))
+                .ok_or(invalid)?,
+            1 + prefix,
+        )));
+    }
+    if let Ok(month) = first.parse::<chrono::Month>()
+        && let Some(day) = words.get(1)
+    {
+        let digits = day.trim_end_matches(',').trim_end_matches(
+            ["st", "nd", "rd", "th"]
+                .iter()
+                .find(|s| day.trim_end_matches(',').ends_with(**s))
+                .copied()
+                .unwrap_or(""),
+        );
+        if let Ok(d) = digits.parse::<u32>() {
+            let year = words
+                .get(2)
+                .filter(|s| s.len() == 4)
+                .and_then(|s| s.parse::<i32>().ok());
+            let start = year.unwrap_or(today.year());
+            let date = (start..=start.saturating_add(8))
+                .filter_map(|y| NaiveDate::from_ymd_opt(y, month.number_from_month(), d))
+                .find(|d| year.map_or(*d >= today, |y| d.year() == y))
+                .ok_or(invalid)?;
+            return Ok(Some((date, 2 + usize::from(year.is_some()))));
+        }
+    }
+    Ok(None)
+}
+
+/// Build a reviewed local wall-clock appointment. No file or host is accessed.
+pub fn draft_at(text: &str, now: NaiveDateTime) -> Result<Draft, String> {
+    if text.len() > 2048 || text.contains(char::is_control) {
+        return Err("Use one line of up to 2048 bytes".into());
+    }
+    let mut raw: Vec<String> = Vec::new();
+    for token in text.split_whitespace() {
+        if matches!(token.to_ascii_lowercase().as_str(), "am" | "pm")
+            && let Some(prev) = raw.last_mut()
+            && prev.ends_with(|c: char| c.is_ascii_digit())
+        {
+            prev.push_str(token);
+        } else {
+            raw.push(token.to_owned());
+        }
+    }
+    let words = raw
+        .iter()
+        .map(|s| s.to_ascii_lowercase())
+        .collect::<Vec<_>>();
+    let mut title: Vec<&str> = Vec::new();
+    let mut start = None;
+    let mut date = None;
+    let mut duration = None;
+    let mut all_day = false;
+    let mut i = match words.as_slice() {
+        [cmd, event, ..]
+            if matches!(cmd.as_str(), "create" | "add" | "new") && event == "event" =>
+        {
+            2
+        }
+        [cmd, ..] if cmd == "cal" => 1,
+        _ => 0,
+    };
+    while i < words.len() {
+        let part = &words[i];
+        let next = words.get(i + 1).map_or("", String::as_str);
+        if matches!(
+            part.as_str(),
+            "every" | "weekdays" | "daily" | "weekly" | "monthly" | "yearly"
+        ) {
+            return Err("Recurring events require the system calendar".into());
+        }
+        if part == "for"
+            && let Some((length, n)) = period(&words[i + 1..])
+        {
+            if duration.replace(length).is_some() {
+                return Err("Choose either a time range or a duration".into());
+            }
+            i += 1 + n;
+            continue;
+        }
+        if (part == "all" && next == "day") || part == "all-day" {
+            all_day = true;
+            i += if part == "all" { 2 } else { 1 };
+            continue;
+        }
+        if let Some((d, n)) = date_word(&words[i..], now.date())? {
+            if date.replace(d).is_some() {
+                return Err("Use one event date".into());
+            }
+            if title.last().is_some_and(|s| s.eq_ignore_ascii_case("on")) {
+                title.pop();
+            }
+            i += n;
+            continue;
+        }
+        let range = part
+            .split_once(['-', '–'])
+            .map(|(a, b)| (a, b, 1))
+            .or_else(|| {
+                if matches!(next, "to" | "until" | "-" | "–") {
+                    Some((part.as_str(), words.get(i + 2)?.as_str(), 3))
+                } else {
+                    None
+                }
+            });
+        let mut length = 1;
+        let mut time = clock(part, false);
+        if let Some((a, b, n)) = range
+            && let Some(end) = clock(b, false)
+            && let Some(mut begin) = clock(a, true)
+        {
+            if !a.ends_with("am")
+                && !a.ends_with("pm")
+                && b.ends_with("pm")
+                && begin < 720
+                && begin + 720 < end
+            {
+                begin += 720;
+            }
+            if end <= begin || duration.replace(end - begin).is_some() {
+                return Err("Use a later end time and no extra duration".into());
+            }
+            time = Some(begin);
+            length = n;
+        }
+        if let Some(time) = time {
+            if start.replace(time).is_some() {
+                return Err("Use one start time".into());
+            }
+            if title
+                .last()
+                .is_some_and(|s| s.eq_ignore_ascii_case("at") || s.eq_ignore_ascii_case("from"))
+            {
+                title.pop();
+            }
+            i += length;
+            continue;
+        }
+        title.push(&raw[i]);
+        i += 1;
+    }
+    let title = title.join(" ");
+    if title.is_empty() {
+        return Err("Give the event a title".into());
+    }
+    if all_day && (start.is_some() || duration.is_some()) {
+        return Err("Remove the time from an all-day event".into());
+    }
+    let start = if all_day {
+        0
+    } else {
+        start.ok_or("Include a time such as 10am, or all day")?
+    };
+    let mut start = date
+        .unwrap_or(now.date())
+        .and_hms_opt(start / 60, start % 60, 0)
+        .ok_or("Invalid time")?;
+    if !all_day && date.is_none() && start <= now {
+        start = start
+            .checked_add_days(chrono::Days::new(1))
+            .ok_or("Date out of range")?;
+    }
+    let end = start
+        .checked_add_signed(chrono::Duration::minutes(if all_day {
+            1440
+        } else {
+            duration.unwrap_or(60).into()
+        }))
+        .ok_or("Date out of range")?;
+    Ok(Draft {
+        title,
+        start,
+        end,
+        all_day,
+    })
+}
+
+pub fn draft(text: &str) -> Result<Draft, String> {
+    draft_at(text, Local::now().naive_local())
+}
+
+fn folded(field: &str) -> String {
+    let mut remaining = field;
+    let mut result = String::new();
+    while remaining.len() > 75 {
+        let n = remaining.floor_char_boundary(if result.is_empty() { 75 } else { 74 });
+        result.push_str(&remaining[..n]);
+        result.push_str("\r\n ");
+        remaining = &remaining[n..];
+    }
+    if !result.is_empty() && remaining.len() == 75 {
+        let n = remaining.floor_char_boundary(74);
+        result.push_str(&remaining[..n]);
+        result.push_str("\r\n ");
+        remaining = &remaining[n..];
+    }
+    result.push_str(remaining);
+    result.push_str("\r\n");
+    result
+}
+
+fn ical(event: &Draft, location: &str, id: &str) -> Result<String, String> {
+    use chrono::Datelike;
+    if location.len() > 2048
+        || location.contains(char::is_control)
+        || event.title.contains(char::is_control)
+        || event.title.trim().is_empty()
+        || event.title.len() > 2048
+        || event.end <= event.start
+        || !(1..=9999).contains(&event.start.year())
+        || event.end.year() > 9999
+    {
+        return Err("Check title, location and time".into());
+    }
+    let escape = |s: &str| {
+        s.replace('\\', "\\\\")
+            .replace(',', "\\,")
+            .replace(';', "\\;")
+    };
+    let stamp = |label: &str, dt: NaiveDateTime| -> Result<String, String> {
+        if event.all_day {
+            return Ok(format!("{label};VALUE=DATE:{}\r\n", dt.format("%Y%m%d")));
+        }
+        let instant = Local
+            .from_local_datetime(&dt)
+            .single()
+            .ok_or("The local clock time is ambiguous or does not exist")?;
+        Ok(format!(
+            "{label}:{}\r\n",
+            instant.to_utc().format("%Y%m%dT%H%M%SZ")
+        ))
+    };
+    let mut out = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Silex//Calendar//EN\r\nBEGIN:VEVENT\r\nUID:{id}@silex.invalid\r\nDTSTAMP:{}\r\n",
+        Utc::now().format("%Y%m%dT%H%M%SZ")
+    );
+    out += &stamp("DTSTART", event.start)?;
+    out += &stamp("DTEND", event.end)?;
+    out += &folded(&format!("SUMMARY:{}", escape(&event.title)));
+    if !location.trim().is_empty() {
+        out += &folded(&format!("LOCATION:{}", escape(location.trim())));
+    }
+    out += "END:VEVENT\r\nEND:VCALENDAR\r\n";
+    Ok(out)
+}
+
+/// Publish one new event atomically. Never change a calendar export or replace another event.
+pub fn create(config: &Path, event: &Draft, location: &str) -> Result<std::path::PathBuf, String> {
+    use std::io::Write;
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce).map_err(|_| "Unable to allocate event ID")?;
+    let id = format!("{:032x}", u128::from_le_bytes(nonce));
+    let rendered = ical(event, location, &id)?;
+    let folder = config.join("events");
+    crate::private_dir(config)
+        .and_then(|_| crate::private_dir(&folder))
+        .map_err(|_| "Cannot create local calendar folder")?;
+    let folder = folder
+        .canonicalize()
+        .map_err(|_| "Cannot find calendar folder")?;
+    let file = folder.join(format!("{id}.ics"));
+    let temp = folder.join(format!("{id}.tmp"));
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut f = options
+        .create_new(true)
+        .write(true)
+        .open(&temp)
+        .map_err(|_| "Cannot create local event")?;
+    let result = f.write_all(rendered.as_bytes()).and_then(|_| f.sync_all());
+    drop(f);
+    let result = result.and_then(|_| std::fs::hard_link(&temp, &file));
+    let _ = std::fs::remove_file(temp);
+    result.map_err(|_| "Local event was not saved")?;
+    Ok(file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,6 +863,107 @@ mod tests {
             .unwrap()
     }
     const ICS: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Folded mee\r\n ting\r\nDTSTART:20260102T094500\r\nDTEND:20260102T103000\r\nDESCRIPTION:Call https://meet.google.com/example\\nOther notes\r\nBEGIN:VALARM\r\nDESCRIPTION:Reminder\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:All day\r\nDTSTART;VALUE=DATE:20260103\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:Yesterday\r\nDTSTART:20260101T230000\r\nDTEND:20260102T000000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSTATUS:CANCELLED\r\nDTSTART:20260102T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    #[test]
+    fn meeting_priority_and_same_room() {
+        let rows = vec![
+            json!({"start":"12:00","end":"13:00","meeting":{"url":"A"},"ongoing":false,"all_day":false}),
+            json!({"start":"09:30","end":"11:00","meeting":{"url":"B"},"ongoing":true,"all_day":false}),
+            json!({"start":"09:45","end":"11:00","meeting":{"url":"C"},"ongoing":true,"all_day":false}),
+            json!({"start":"09:45","end":"10:30","meeting":{"url":"C"},"ongoing":true,"all_day":false}),
+        ];
+        let chosen = join_choices(rows);
+        assert_eq!(chosen.len(), 2);
+        assert_eq!(chosen[0]["end"], "10:30");
+        assert_eq!(chosen[1]["meeting"]["url"], "B");
+    }
+    #[test]
+    fn appointment_input_and_ranges() {
+        let anchor = NaiveDate::from_ymd_opt(2027, 3, 15)
+            .unwrap()
+            .and_hms_opt(10, 0, 0)
+            .unwrap();
+        for (input, title, stamp, length) in [
+            (
+                "cal lunch with Ana tomorrow 1pm for 1h",
+                "lunch with Ana",
+                "2027-03-16 13:00:00",
+                60,
+            ),
+            (
+                "1:1 with Bob next friday at 3:30pm for 45m",
+                "1:1 with Bob",
+                "2027-03-19 15:30:00",
+                45,
+            ),
+            (
+                "design review tomorrow 14:00-15:30",
+                "design review",
+                "2027-03-16 14:00:00",
+                90,
+            ),
+            ("pairing 1-2pm", "pairing", "2027-03-15 13:00:00", 60),
+            (
+                "review 2pm for 1 hour and 30 minutes",
+                "review",
+                "2027-03-15 14:00:00",
+                90,
+            ),
+            (
+                "dentist Dec 18th, 9:30am",
+                "dentist",
+                "2027-12-18 09:30:00",
+                60,
+            ),
+            (
+                "offsite 2027-01-15 all day",
+                "offsite",
+                "2027-01-15 00:00:00",
+                1440,
+            ),
+            ("trip feb 29 9am", "trip", "2028-02-29 09:00:00", 60),
+        ] {
+            let event = draft_at(input, anchor).unwrap();
+            assert_eq!(event.title, title);
+            assert_eq!(event.start.to_string(), stamp);
+            assert_eq!((event.end - event.start).num_minutes(), length);
+        }
+        for text in [
+            "",
+            "at 3pm",
+            "tomorrow 1pm",
+            "sync 3pm to 2pm",
+            "party feb 30 9am",
+            "bad\n9am",
+            "meeting 25:00",
+        ] {
+            assert!(draft_at(text, anchor).is_err(), "{text}");
+        }
+    }
+    #[test]
+    fn local_event_roundtrip_preserves_exports() {
+        let folder = std::env::temp_dir().join(format!("silex-agenda-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("calendar.ics");
+        let orig = "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n";
+        std::fs::write(&file, orig).unwrap();
+        let title = "打ち合わせ, a; b ".repeat(9);
+        let event = draft_at(&format!("{title}2028-02-29 10:30"), now()).unwrap();
+        let path = create(&folder, &event, "https://meet.google.com/example").unwrap();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .lines()
+                .all(|s| s.len() <= 75)
+        );
+        let data: Value =
+            serde_json::from_str(&cli(&["schedule".into(), "2028-02-29".into()], &folder).unwrap())
+                .unwrap();
+        assert_eq!(data["events"][0]["title"], title.trim());
+        assert_eq!(data["events"][0]["meeting"]["provider"], "Google Meet");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), orig);
+        assert!(create(&folder, &event, "foo\nEND:VEVENT").is_err());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
     #[test]
     fn day_boundaries_and_status() {
         let result = render(ICS, "schedule", &[], now()).unwrap();

@@ -119,6 +119,15 @@ mod tests {
         history(b"0\t100\t4\t1\t1\tPNG1:abc\\q\t\n");
     }
     #[test]
+    fn inspector_preserves_long_decimal_round_trips() {
+        // A default fast parse previously drifted by one ULP after formatting.
+        let input = format!("[     {}.{}]", "6".repeat(109), "6".repeat(77));
+        inspector(input.as_bytes());
+        for value in ["1.2345678901234567", "5e-324", "-1.7976931348623157e308"] {
+            inspector(format!("[{value}]").as_bytes());
+        }
+    }
+    #[test]
     fn smoke() {
         let checks: [fn(&[u8]); 4] = [history, answers, links, inspector];
         for seed in [

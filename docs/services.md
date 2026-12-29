@@ -56,3 +56,19 @@ Run the `services` test filter with the default desktop features. Synthetic data
 The integration suite in `tests/services.rs` uses a loopback HTTP listener and a real curl process. It checks model listing, body schemas, session isolation, interruption, cleanup, cancellation during a stalled response, model reset and demo write refusal.
 
 With FFmpeg and drawtext installed, the ignored `services::clip::tests::synthetic_clip` test creates a blue fixture, trims and captions it, and verifies library discovery and animated preview.
+
+## GIF comparison with Switchblade v0.1.3
+
+The Linux headless run used a disposable profile, the pinned demo, and the same 1500 × 920 capture size for each implementation. No library, network, clipboard or video encoder participated. The first grid pass produced these normalized mean absolute pixel differences.
+
+| Scenario | Difference |
+| --- | ---: |
+| Default grid | 0.01577 |
+| Empty library | 0.00649 |
+| Long labels | 0.01828 |
+| Converting | 0.01514 |
+| Failed conversion | 0.00996 |
+
+The comparison identified a five-point grid offset and an unsupported Return glyph. The follow-up moves the grid down and draws keycaps using the same shapes as the chat footer. These figures describe the earlier pass. Font metrics, highlights and platform chrome can still differ. Demo conversion is a painted state. It does not exercise a live provider.
+
+For the interaction checks, the demo starts at the first of twelve items. Down and Right select the sixth, End selects the twelfth, and Home returns to the first. Filtering by `keyboard` selects the third fixture. Separate tests cover duplicate local names, invalid ranges, X media selection among photos, failed resolution and temporary file cleanup. The opt-in encoder test uses a generated fixture. No live social post is needed.

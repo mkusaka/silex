@@ -10,7 +10,7 @@ const CHIP: Color32 = Color32::from_gray(52);
 const BLUE: Color32 = Color32::from_rgb(139, 185, 255);
 const CONTEXT: &str = "Selection · Brave · 137 chars";
 
-fn shortcut(ui: &mut Ui, key: &str) {
+pub(super) fn shortcut(ui: &mut Ui, key: &str) {
     let width = if key.len() > 1 { 30. } else { 20. };
     let (rect, _) = ui.allocate_exact_size(vec2(width, 20.), egui::Sense::hover());
     let center = rect.center();

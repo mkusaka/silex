@@ -200,10 +200,15 @@ impl People {
             match silex::agenda::draft(&self.query){
                 Ok(event)=>{
                     ui.label(RichText::new(&event.title).strong().color(Color32::from_rgb(155,220,204)));
-                    if event.all_day{
-                        ui.label(format!("{} · All day",event.start.date()));
+                    let when=if event.all_day{
+                        format!("{} · All day",event.start.date())
                     }else{
-                        ui.label(format!("{} – {}",event.start.format("%Y-%m-%d %H:%M"),event.end.format("%Y-%m-%d %H:%M")));
+                        format!("{} – {}",event.start.format("%Y-%m-%d %H:%M"),event.end.format("%Y-%m-%d %H:%M"))
+                    };
+                    let hover=app.demo && app.options.get("_card").is_some_and(|v|v=="create-event-hover");
+                    let button=egui::Button::selectable(hover,format!("When       {when}")).truncate();
+                    if ui.add_sized([ui.available_width(),36.],button).on_hover_text("Edit in the event sentence").clicked(){
+                        input.request_focus();
                     }
                     ui.weak("Creates one .ics file in your Silex profile. Your original calendar stays unchanged.");
                     if ui.add_enabled(!app.demo&&self.created.is_none(),egui::Button::new("Create event")).clicked(){
@@ -524,7 +529,12 @@ impl People {
         }
         if app.mode == "create-event" {
             if first && app.demo {
-                self.query = "Design review tomorrow 10am for 45m".into();
+                self.query = app
+                    .options
+                    .get("_event_query")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Design review tomorrow 10am for 45m")
+                    .into();
                 self.location = "Studio".into();
             }
             self.creator(ui, app);
@@ -713,6 +723,26 @@ mod tests {
         assert_eq!(entries[2], ("Email", "two@example.test"));
         assert_eq!(entries[4], ("Address", "Example Ave"));
     }
+    #[test]
+    fn create_event_cards_keep_input_and_preview_without_writes() {
+        let mut app = Launcher::new(Default::default(), true);
+        app.mode = "create-event".into();
+        app.options
+            .insert("_event_query".into(), "Lunch tomorrow 1pm".into());
+        let mut scenes = std::collections::BTreeSet::new();
+        for card in ["create-event", "create-event-hover"] {
+            app.options.insert("_card".into(), card.into());
+            let mut people = People::default();
+            let context = egui::Context::default();
+            let frame = context.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| people.show(ui, &app));
+            });
+            assert_eq!(people.query, "Lunch tomorrow 1pm");
+            assert!(people.created.is_none());
+            assert!(scenes.insert(format!("{:?}", frame.shapes)));
+        }
+    }
+
     #[test]
     fn synthetic_people_panel() {
         let mut app = Launcher::new(std::path::PathBuf::new(), true);

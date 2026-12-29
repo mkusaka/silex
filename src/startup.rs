@@ -258,12 +258,26 @@ impl Start {
             }
         } else {
             let mode = if app.demo
+                && matches!(mode, "root" | "schedule" | "create-event")
+                && self
+                    .overrides
+                    .get("_card")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| matches!(s, "create-event" | "create-event-hover"))
+            {
+                if !self.query.trim().is_empty() {
+                    app.options
+                        .insert("_event_query".into(), self.query.clone().into());
+                }
+                "create-event"
+            } else if app.demo
                 && matches!(mode, "root" | "clipboard" | "emoji")
                 && let Some(card) = self.overrides.get("_card").and_then(|v| v.as_str())
                 && matches!(
                     card,
                     "ask-clip" | "save-snippet" | "combo" | "combo-new" | "combo-offer"
-                ) {
+                )
+            {
                 match card {
                     "ask-clip" => "ai",
                     "save-snippet" => "snippets",
@@ -391,6 +405,8 @@ fn widget_flags_do_not_override_live_preferences() {
 #[test]
 fn clipboard_and_combo_proofs_route_even_with_explicit_mode() {
     for (mode, card, expected) in [
+        ("root", "create-event", "create-event"),
+        ("schedule", "create-event-hover", "create-event"),
         ("clipboard", "ask-clip", "ai"),
         ("clipboard", "save-snippet", "snippets"),
         ("root", "combo", "emoji"),

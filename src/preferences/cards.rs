@@ -30,9 +30,167 @@ pub fn prepare_card(app: &mut Launcher) -> Option<String> {
         _ => None,
     }
 }
+/// Accessibility and application-picker captures are inert previews. No OS permissions
+/// are requested and the synthetic filename is never resolved.
+fn modal(ctx: &egui::Context, name: &str) {
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("permission-card"),
+    ));
+    let screen = ctx.content_rect();
+    let picker = name == "open-with";
+    let size = if picker {
+        vec2(404., 276.)
+    } else {
+        vec2(344., 174.)
+    };
+    let rect = Rect::from_center_size(screen.center(), size);
+    let at = |x, y| rect.min + vec2(x, y);
+    let title = ctx.style().visuals.strong_text_color();
+    let subtle = ctx.style().visuals.text_color();
+    let light = !ctx.style().visuals.dark_mode;
+    let base = if light {
+        Color32::from_rgb(246, 246, 248)
+    } else {
+        Color32::from_rgb(33, 34, 38)
+    };
+    let accent = Color32::from_rgb(102, 155, 239);
+    let line = |y, text: &str, font, color| {
+        painter.text(
+            at(size.x * 0.5, y),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::proportional(font),
+            color,
+        );
+    };
+    painter.rect_filled(screen, 18., Color32::from_black_alpha(74));
+    painter.rect_filled(
+        rect.translate(vec2(0., 6.)).expand(3.),
+        20.,
+        Color32::from_black_alpha(28),
+    );
+    painter.rect(
+        rect,
+        18.,
+        base,
+        Stroke::new(1_f32, title.gamma_multiply(0.12)),
+        StrokeKind::Inside,
+    );
+    if picker {
+        line(24., "Open In…", 17., title);
+        line(46., "main.blood", 13., subtle);
+        painter.rect_filled(
+            Rect::from_min_size(at(16., 62.), vec2(372., 32.)),
+            7.,
+            title.gamma_multiply(0.07),
+        );
+        painter.circle_stroke(at(32., 77.), 4.5, Stroke::new(1.2_f32, subtle));
+        painter.line_segment([at(35., 80.), at(39., 84.)], Stroke::new(1.2_f32, subtle));
+        painter.text(
+            at(48., 78.),
+            Align2::LEFT_CENTER,
+            "Filter apps…",
+            FontId::proportional(13.),
+            subtle,
+        );
+        for (i, label) in ["Text Editor", "Code", "Notes", "Preview"]
+            .into_iter()
+            .enumerate()
+        {
+            let y = 120. + i as f32 * 32.;
+            if i == 0 {
+                painter.rect_filled(
+                    Rect::from_min_size(at(10., y - 16.), vec2(384., 32.)),
+                    9.,
+                    accent.gamma_multiply(0.24),
+                );
+                painter.text(
+                    at(382., y),
+                    Align2::RIGHT_CENTER,
+                    "Default",
+                    FontId::proportional(12.),
+                    subtle,
+                );
+            }
+            painter.rect_filled(
+                Rect::from_center_size(at(31., y), vec2(18., 18.)),
+                4.,
+                [
+                    accent,
+                    Color32::from_rgb(98, 174, 184),
+                    Color32::from_rgb(228, 172, 81),
+                    Color32::from_rgb(144, 147, 198),
+                ][i],
+            );
+            painter.text(
+                at(49., y),
+                Align2::LEFT_CENTER,
+                label,
+                FontId::proportional(14.),
+                title,
+            );
+        }
+        line(
+            255.,
+            "Cancel   Esc                     Open   ↵",
+            12.,
+            subtle,
+        );
+        return;
+    }
+    let windows = name == "ax-windows";
+    let x = size.x * 0.5;
+    painter.circle_filled(at(x, 33.), 16., accent.gamma_multiply(0.18));
+    painter.circle_filled(at(x, 26.), 2.4, accent);
+    for points in [
+        [at(x - 9., 30.), at(x + 9., 30.)],
+        [at(x, 30.), at(x, 36.)],
+        [at(x, 36.), at(x - 5., 43.)],
+        [at(x, 36.), at(x + 5., 43.)],
+    ] {
+        painter.line_segment(points, Stroke::new(2_f32, accent));
+    }
+    line(
+        64.,
+        if windows {
+            "Allow Accessibility for Windows"
+        } else {
+            "Allow Accessibility to Paste"
+        },
+        17.,
+        title,
+    );
+    line(
+        90.,
+        if windows {
+            "Enable Silex in Privacy → Accessibility"
+        } else {
+            "Copied 😅  ·  Needed to paste into other apps"
+        },
+        13.,
+        subtle,
+    );
+    for (x, w, label, fill) in [
+        (16., 118., "Not Now", title.gamma_multiply(0.07)),
+        (142., 186., "Open Settings   ↵", accent.gamma_multiply(0.35)),
+    ] {
+        let button = Rect::from_min_size(at(x, 122.), vec2(w, 32.));
+        painter.rect_filled(button, 8., fill);
+        painter.text(
+            button.center(),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(14.),
+            title,
+        );
+    }
+}
+
 pub fn draw_card(ctx: &egui::Context, app: &Launcher) {
     let Some(name) = card(app) else { return };
     let height = match name {
+        "ax" | "ax-windows" | "open-with" => return modal(ctx, name),
         "alias" | "alias-hover" | "alias-new" => 112.,
         "alias-error" => 134.,
         "hotkey" | "hotkey-error" | "hotkey-hyper" => 132.,
@@ -179,6 +337,9 @@ pub fn draw_card(ctx: &egui::Context, app: &Launcher) {
 fn card_fixtures_are_distinct_and_demo_only() {
     let mut seen = std::collections::BTreeSet::new();
     for card in [
+        "ax",
+        "ax-windows",
+        "open-with",
         "alias",
         "alias-hover",
         "alias-error",

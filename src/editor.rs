@@ -286,12 +286,19 @@ impl Editor {
                     (*name).into()
                 };
                 let button = egui::Button::selectable(selected, text);
-                let button = if self.hover && index == 3 {
-                    button.fill(ui.visuals().widgets.hovered.bg_fill)
-                } else {
-                    button
-                };
-                if ui.add_sized([ui.available_width(), 30.], button).clicked() {
+                let response = ui.add_sized([ui.available_width(), 30.], button);
+                if response.hovered() || (self.hover && index == 3) {
+                    let fill = ui.visuals().strong_text_color().gamma_multiply(0.08);
+                    ui.painter().rect_filled(response.rect, 7., fill);
+                    ui.painter().text(
+                        response.rect.right_center() - egui::vec2(10., 0.),
+                        egui::Align2::RIGHT_CENTER,
+                        "↵",
+                        egui::FontId::proportional(14.),
+                        ui.visuals().strong_text_color(),
+                    );
+                }
+                if response.clicked() {
                     self.browser = (*name).into();
                     self.picker = false;
                     self.hover = false;

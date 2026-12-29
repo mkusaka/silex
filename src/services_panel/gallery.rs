@@ -139,7 +139,10 @@ impl ServicesPanel {
             }
             submit = input.consume_key(egui::Modifiers::NONE, Key::Enter);
         });
+        ui.visuals_mut().weak_text_color = Some(Color32::from_rgb(139, 145, 154));
+        ui.visuals_mut().selection.stroke.color = Color32::from_rgb(66, 133, 245);
         let mut back = false;
+        let mut hits = Vec::new();
         ui.horizontal(|ui| {
             back = ui
                 .add_sized(
@@ -169,7 +172,8 @@ impl ServicesPanel {
                 self.notice.clear();
                 self.gallery.scenario.clear();
             }
-            let n = services::filter(&self.gifs, &self.query).len();
+            hits = services::filter(&self.gifs, &self.query);
+            let n = hits.len();
             if n > 0 {
                 ui.weak(format!("{n}"));
             }
@@ -180,9 +184,9 @@ impl ServicesPanel {
             }
             return;
         }
-        let hits = services::filter(&self.gifs, &self.query);
+        ui.add_space(5.);
         let width = ((ui.available_width() - 32.) / COLS as f32).max(50.);
-        let height = (width * 0.75).max(72.);
+        let height = (width * 0.75).round().max(72.);
         let current = self
             .selected
             .and_then(|i| hits.iter().position(|&v| v == i))
@@ -205,6 +209,7 @@ impl ServicesPanel {
         let mut folder = false;
         egui::TopBottomPanel::bottom("gif-actions")
             .exact_height(35.)
+            .show_separator_line(false)
             .frame(egui::Frame::NONE)
             .show_inside(ui, |ui| {
                 ui.horizontal_centered(|ui| {
@@ -224,6 +229,18 @@ impl ServicesPanel {
                     } else {
                         "GIF".into()
                     };
+                    ui.add_space(11.);
+                    let (icon, _) = ui.allocate_exact_size(vec2(12., 12.), Sense::hover());
+                    let center = icon.center();
+                    ui.painter().add(egui::Shape::convex_polygon(
+                        vec![
+                            center + vec2(-3., -4.),
+                            center + vec2(4., 0.),
+                            center + vec2(-3., 4.),
+                        ],
+                        MUTED,
+                        egui::Stroke::NONE,
+                    ));
                     ui.weak(truncate(
                         &text,
                         ((ui.available_width() - 243.).max(80.) / 7.) as usize,
@@ -233,13 +250,32 @@ impl ServicesPanel {
                         return;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Actions   Ctrl K").clicked() {
+                        ui.spacing_mut().item_spacing.x = 4.;
+                        super::chat::shortcut(ui, "K");
+                        super::chat::shortcut(
+                            ui,
+                            if cfg!(target_os = "macos") {
+                                "Cmd"
+                            } else {
+                                "Ctrl"
+                            },
+                        );
+                        if ui.add(egui::Button::new("Actions").frame(false)).clicked() {
                             self.gallery.actions = !self.gallery.actions;
                         }
-                        if request.is_some() || failed {
-                            submit |= ui.button("Convert  ↵").clicked();
-                        } else if chosen.is_some() {
-                            submit |= ui.button("Copy GIF  ↵").clicked();
+                        if request.is_some() || failed || chosen.is_some() {
+                            ui.add_space(9.);
+                            super::chat::shortcut(ui, "");
+                            submit |= ui
+                                .add(
+                                    egui::Button::new(if request.is_some() || failed {
+                                        "Convert"
+                                    } else {
+                                        "Copy GIF"
+                                    })
+                                    .frame(false),
+                                )
+                                .clicked();
                         }
                     });
                 });
@@ -315,7 +351,7 @@ impl ServicesPanel {
                 p.text(
                     center + vec2(0., 64.),
                     Align2::CENTER_CENTER,
-                    "Convert   ↵",
+                    "Convert   Enter",
                     FontId::proportional(13.),
                     MUTED,
                 );
@@ -463,6 +499,38 @@ mod tests {
             services::Clip::parse(&path.to_string_lossy()).unwrap().name,
             "sample clip"
         );
+    }
+    #[test]
+    fn demo_keyboard_moves_across_rows_and_filters() {
+        let mut app = Launcher::new(Default::default(), true);
+        app.mode = "gif".into();
+        let mut panel = ServicesPanel::default();
+        let ctx = egui::Context::default();
+        for (key, selected) in [
+            (Key::ArrowDown, 4),
+            (Key::ArrowRight, 5),
+            (Key::End, 11),
+            (Key::Home, 0),
+        ] {
+            let mut input = egui::RawInput::default();
+            input.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
+            });
+            assert_eq!(panel.selected, Some(selected));
+        }
+        panel.query = "keyboard".into();
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
+        });
+        assert_eq!(panel.selected, Some(2));
+        assert!(panel.task.is_none());
     }
     #[test]
     fn scenarios_select_and_close_without_external_actions() {

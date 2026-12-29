@@ -89,6 +89,7 @@ impl Quotes {
         let mut send = activate;
         egui::TopBottomPanel::bottom("quote-footer")
             .exact_height(35.)
+            .show_separator_line(false)
             .frame(egui::Frame::NONE)
             .show_inside(ui, |ui| {
                 ui.horizontal_centered(|ui| {
@@ -129,6 +130,7 @@ impl Quotes {
         if !self.error.is_empty() {
             ui.colored_label(RED, &self.error);
         }
+        ui.add_space(if coin { 13. } else { 18. });
         if coin {
             self.coin(ui, mixed);
         } else {
@@ -179,7 +181,7 @@ impl Quotes {
             ui.ctx().copy_text(copy.into());
         }
         if mixed {
-            ui.add_space(14.);
+            ui.add_space(20.);
             ui.weak("  Results");
             ui.horizontal(|ui| {
                 if ui.selectable_label(false, " ▤   $BTC watchlist").clicked() {
@@ -272,6 +274,8 @@ impl Quotes {
                     .add_enabled(
                         self.pending.is_none(),
                         egui::Button::new(*label)
+                            .min_size(vec2(38., 23.))
+                            .frame(i == self.range)
                             .selected(i == self.range)
                             .corner_radius(10.),
                     )

@@ -1,5 +1,7 @@
 //! Preview-first migration from local launcher exports. No script evaluation.
 use serde_json::{Value, json};
+#[path = "migration/alfred.rs"]
+mod alfred;
 use std::{collections::HashSet, fs, io::Read, path::Path};
 
 const MAX: usize = 1024 * 1024;
@@ -626,6 +628,18 @@ fn rows(path: &Path, format: &str) -> Res<Vec<Value>> {
             items.push(row);
         }
         return Ok(items);
+    }
+    if matches!(format, "auto" | "alfred") && path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        let mut file = fs::File::open(path).map_err(|_| "cannot open export")?;
+        let mut signature = [0; 4];
+        if file.read_exact(&mut signature).is_ok() && signature == *b"PK\x03\x04" {
+            let mut bytes = signature.to_vec();
+            file.take((alfred::ARCHIVE_LIMIT - 3) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|_| "cannot read archive")?;
+            return alfred::archive(&bytes)
+                .ok_or_else(|| "invalid or oversized Alfred archive".into());
+        }
     }
     match read(path, &mut budget, format)? {
         Value::Array(a) => Ok(a),

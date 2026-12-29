@@ -31,7 +31,7 @@ Use `silex import FILE --format FORMAT --dry-run` to override detection. Formats
 | Source | Accepted fields |
 | --- | --- |
 | Raycast JSON | Single objects, arrays and wrappers named snippets, quicklinks or quickLinks. Name or title, text or content, link or url, keyword or alias. |
-| Alfred | A single alfredsnippet JSON object or a directory of extracted JSON files. Optional XML info.plist supplies snippetkeywordprefix and snippetkeywordsuffix. The dontautoexpand flag clears the keyword. |
+| Alfred | A single alfredsnippet JSON object, a .alfredsnippets archive or a directory of extracted JSON files. Optional info.plist supplies snippetkeywordprefix and snippetkeywordsuffix. The dontautoexpand flag clears the keyword. |
 | macOS replacements | Arrays or NSUserReplacementItems in JSON or XML plist. Accept shortcut and phrase, or replace and with. Disabled rows are skipped. |
 | Espanso YAML | A top-level matches list. Single triggers and multiple triggers in inline or indented lists, labels, quoted and plain text and literal or folded blocks. Each trigger produces one snippet. |
 | CSV and TSV | Headers for title, keyword, text, URL or app with common aliases including label, trigger, abbreviation, body, content and link. Quoted fields can contain a delimiter, doubled quote or newline. Two-column files without headers map to keyword and text. |
@@ -41,4 +41,10 @@ The Espanso reader handles a limited YAML subset. It does not evaluate variables
 
 Quicklinks require HTTP or HTTPS without credentials. The importer normalizes the Query placeholder and derives a missing keyword from up to 24 ASCII letters or digits of the title. Named browser overrides, unsupported placeholders and ambiguous field aliases are skipped. Snippets accept date, day, time, cursor, clipboard and basic named argument templates. Clipboard expansion requires a supplied value. Unrecognized brace syntax can cause a row to be skipped. Empty snippet keywords remain searchable by name. Keywords containing whitespace or exceeding 32 UTF-16 units are rejected.
 
-Limits are 1 MiB total input, 4,096 records (2,000 for tables, Espanso and TextExpander), 64 table columns, 1 MiB of expanded Espanso text and labels, 24 levels of plist nesting, and regular input files. XML supports dictionaries, arrays, strings, integers and booleans. DTD subsets, custom entities and binary plists are unsupported. Extract an Alfred archive before selecting the directory. Encrypted Raycast backups, archives, scripts and automatic undo are outside this importer.
+For non-archive inputs, limits are 1 MiB total input, 4,096 records (2,000 for tables, Espanso and TextExpander), 64 table columns, 1 MiB of expanded Espanso text and labels, 24 levels of plist nesting, and regular input files. XML supports dictionaries, arrays, strings, integers and booleans. DTD subsets and custom entities are unsupported. Standalone binary plists, encrypted Raycast backups, scripts and automatic undo are outside this importer.
+
+## Alfred archives
+
+Choose an Alfred archive directly in the desktop or CLI. Silex checks the ZIP directory and local headers, reads root-level JSON files in filename order, and verifies sizes and CRC-32 in memory. No archive member is written to disk. Stored files and raw DEFLATE streams are supported. The parser rejects unsafe paths, symbolic links, duplicate root names, encrypted snippets, multi-disk archives and ZIP64. Nested files and Apple metadata sidecars are ignored. The archive's optional info.plist may use XML or a binary property list with direct string values for the two affixes.
+
+The input cap is 8 MiB. The directory can contain up to 8,192 members totaling 16 MiB of declared uncompressed data. At most 2,000 snippets can contribute up to 2 MiB of normalized output. Each JSON file is capped at 1 MiB and info.plist at 64 KiB. Synthetic tests cover both compression methods, CRC damage, every truncated prefix of a small archive, duplicate and unsafe names, UTF-16 metadata, a dry run, an append and a repeated append.

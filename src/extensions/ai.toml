@@ -1,0 +1,46 @@
+# Source: Switchblade v0.1.3 ext_bundled.blood (MIT).
+schema = 1
+slug = "ai"
+title = "AI Commands"
+subtitle = "Rewrite or explain selected text with OpenCode"
+icon = "text.cursor"
+tint = "purple"
+
+[[commands]]
+name = "fix-spelling-grammar"
+title = "Fix Grammar"
+subtitle = "Correct the selected text in place"
+icon = "checkmark.circle"
+keywords = ["ai", "spelling", "grammar", "typo", "proofread", "correct", "fix"]
+mode = "paste"
+input = "selection"
+prompt = '''
+Fix the spelling and grammar of the text below. Keep its meaning, tone, language and formatting. Reply with only the corrected text: no explanations, no quotes.
+
+{selection}'''
+
+[[commands]]
+name = "make-shorter"
+title = "Make Shorter"
+subtitle = "Rewrite the selected text more concisely"
+icon = "textformat.size.smaller"
+keywords = ["ai", "shorter", "shorten", "concise", "condense", "rewrite"]
+mode = "paste"
+input = "selection"
+prompt = '''
+Rewrite the text below so it is shorter and more concise. Keep its meaning, tone and language. Reply with only the rewritten text: no explanations, no quotes.
+
+{selection}'''
+
+[[commands]]
+name = "explain"
+title = "Explain"
+subtitle = "Explain the selected text in plain words"
+icon = "questionmark.bubble"
+keywords = ["ai", "explain", "meaning", "what", "understand", "describe"]
+mode = "result"
+input = "selection"
+prompt = '''
+Explain the text below in plain words. Be concise.
+
+{selection}'''

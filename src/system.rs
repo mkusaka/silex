@@ -183,6 +183,18 @@ mod platform {
             .ok()?;
         Some(text)
     }
+    pub(super) fn battery() -> Option<(u64, String)> {
+        ["BAT0", "BAT1", "BAT2"].into_iter().find_map(|name| {
+            let dir = Path::new("/sys/class/power_supply").join(name);
+            let pct = read(dir.join("capacity"))?.trim().parse::<u64>().ok()?;
+            let status = read(dir.join("status"))?;
+            let status = match status.trim() {
+                "Charging" | "Discharging" | "Full" | "Not charging" => status.trim(),
+                _ => "Unknown",
+            };
+            (pct <= 100).then(|| (pct, status.into()))
+        })
+    }
     fn memory(text: &str, key: &str) -> Option<u64> {
         text.lines()
             .find_map(|line| line.strip_prefix(key))?
@@ -297,13 +309,50 @@ mod platform {
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn parse_volume(text: &str) -> Option<(u64, u64)> {
+    let mut fields = text.lines().last()?.split_whitespace().rev();
+    if fields.next()? != "/" {
+        return None;
+    }
+    fields.next()?.strip_suffix('%')?;
+    let free = fields.next()?.parse::<u64>().ok()?.checked_mul(1024)?;
+    fields.next()?;
+    let total = fields.next()?.parse::<u64>().ok()?.checked_mul(1024)?;
+    (free <= total && total > 0).then_some((total, free))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn volume() -> Option<(u64, u64)> {
+    read_command("/bin/df", &["-kP", "/"])
+        .ok()
+        .and_then(|s| parse_volume(&s))
+}
+#[cfg(any(target_os = "macos", test))]
+fn parse_battery(sample: &str) -> Option<(u64, String)> {
+    let (before, after) = sample.split_once("%;")?;
+    let pct = before.split_whitespace().next_back()?.parse::<u64>().ok()?;
+    let state = match after.split(';').next()?.trim() {
+        "charging" => "Charging",
+        "discharging" => "Discharging",
+        "charged" => "Full",
+        _ => "Connected",
+    };
+    (pct <= 100).then(|| (pct, state.into()))
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn read_command(program: &str, args: &[&str]) -> Result<String, String> {
     use std::{
         io::Read,
         process::{Command, Stdio},
     };
     let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
     command
         .args(args)
         .stdin(Stdio::null())
@@ -402,7 +451,10 @@ mod platform {
 $os=Get-CimInstance Win32_OperatingSystem
 $cpu=(Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
 $p=@(Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 64 | ForEach-Object { @{pid=$_.Id;name=$_.ProcessName;rss_bytes=$_.WorkingSet64} })
-@{cpu_percent=$cpu;memory_total_bytes=1024L*$os.TotalVisibleMemorySize;memory_used_bytes=1024L*($os.TotalVisibleMemorySize-$os.FreePhysicalMemory);processes=$p} | ConvertTo-Json -Depth 4 -Compress"#;
+$drive=[IO.DriveInfo]::new($env:SystemDrive)
+$bat=Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
+$status=switch($bat.BatteryStatus){1 {'Discharging'} 3 {'Full'} 6 {'Charging'} default {'Connected'}}
+@{disk_total_bytes=$drive.TotalSize;disk_free_bytes=$drive.AvailableFreeSpace;battery_percent=$bat.EstimatedChargeRemaining;battery_status=$status;cpu_percent=$cpu;memory_total_bytes=1024L*$os.TotalVisibleMemorySize;memory_used_bytes=1024L*($os.TotalVisibleMemorySize-$os.FreePhysicalMemory);processes=$p} | ConvertTo-Json -Depth 4 -Compress"#;
         let text = read_command(
             "powershell.exe",
             &["-NoProfile", "-NonInteractive", "-Command", script],
@@ -422,7 +474,29 @@ mod platform {
 /// A structured snapshot for desktop workers. Never run a scan on the UI thread.
 pub fn snapshot(args: &[String]) -> Result<Value, String> {
     match args {
-        [verb] if verb == "monitor" => platform::monitor(),
+        [verb] if verb == "monitor" => {
+            let sample = platform::monitor()?;
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            let sample = {
+                let mut sample = sample;
+                if let Some((total, free)) = volume() {
+                    sample["disk_total_bytes"] = json!(total);
+                    sample["disk_free_bytes"] = json!(free);
+                }
+                #[cfg(target_os = "linux")]
+                let battery = platform::battery();
+                #[cfg(target_os = "macos")]
+                let battery = read_command("/usr/bin/pmset", &["-g", "batt"])
+                    .ok()
+                    .and_then(|s| parse_battery(&s));
+                if let Some((pct, status)) = battery {
+                    sample["battery_percent"] = json!(pct);
+                    sample["battery_status"] = json!(status);
+                }
+                sample
+            };
+            Ok(sample)
+        }
         [verb, path] if verb == "storage" => storage(Path::new(path), MAX_ENTRIES),
         _ => Err("expected monitor or storage DIRECTORY".into()),
     }
@@ -434,6 +508,20 @@ pub fn cli(args: &[String]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn optional_sensors_skip_bad_values() {
+        assert_eq!(
+            parse_volume("Filesystem ...\nDisk 100 40 60 40% /\n"),
+            Some((102400, 61440))
+        );
+        assert_eq!(parse_volume("Disk 10 20 30 40% /"), None);
+        assert_eq!(
+            parse_battery("Battery-0 84%; charging; 0:52 remaining"),
+            Some((84, "Charging".into()))
+        );
+        assert_eq!(parse_battery("battery 120%; charging;"), None);
+        assert_eq!(parse_battery("AC Power"), None);
+    }
     #[test]
     fn storage_accounting_and_limits() {
         let root = std::env::temp_dir().join(format!("silex-storage-{}", std::process::id()));

@@ -1,0 +1,362 @@
+//! Enumerate on demand. Device identities never come from a free-form query.
+use super::{Result, apply, cmd, osascript, powershell, read};
+use serde_json::Value;
+use std::{env::consts::OS, process::Command};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Input,
+    Output,
+    Bluetooth,
+}
+
+#[derive(Clone, Debug)]
+pub struct Device {
+    id: String,
+    pub label: String,
+    pub kind: Kind,
+    pub active: bool,
+    pub battery: Option<u8>,
+}
+
+#[derive(Default)]
+pub struct Snapshot {
+    pub devices: Vec<Device>,
+    pub volume: Option<u8>,
+    pub muted: Option<bool>,
+    pub microphone_muted: Option<bool>,
+}
+
+fn valid(id: &str) -> bool {
+    !id.is_empty() && !id.starts_with('-') && id.len() <= 512 && !id.chars().any(char::is_control)
+}
+fn address(id: &str) -> bool {
+    let parts = id.split([':', '-']).collect::<Vec<_>>();
+    parts.len() == 6
+        && parts
+            .iter()
+            .all(|part| part.len() == 2 && part.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+fn number(value: &Value) -> Option<u8> {
+    let n = value
+        .as_u64()
+        .or_else(|| value.as_str()?.trim_end_matches('%').parse().ok())?;
+    (n <= 100).then_some(n as u8)
+}
+fn array(raw: &str) -> Result<Vec<Value>> {
+    serde_json::from_str(raw).map_err(|_| "Invalid device response".to_string())
+}
+
+impl Device {
+    pub fn can_switch(&self) -> bool {
+        self.kind != Kind::Bluetooth || OS != "windows"
+    }
+    fn command(&self, os: &str) -> Result<Command> {
+        if !valid(&self.id) {
+            return Err("Invalid device identifier".into());
+        }
+        if self.kind == Kind::Bluetooth {
+            if !address(&self.id) {
+                return Err("Invalid Bluetooth address".into());
+            }
+            let op = if self.active { "disconnect" } else { "connect" };
+            return match os {
+                "linux" => Ok(cmd("bluetoothctl", &[op, &self.id])),
+                "macos" => Ok(cmd("blueutil", &[&format!("--{op}"), &self.id])),
+                _ => Err("Use Windows Bluetooth Settings to change the connection.".into()),
+            };
+        }
+        let input = self.kind == Kind::Input;
+        match os {
+            "linux" => Ok(cmd(
+                "pactl",
+                &[
+                    if input {
+                        "set-default-source"
+                    } else {
+                        "set-default-sink"
+                    },
+                    &self.id,
+                ],
+            )),
+            "macos" => Ok(cmd(
+                "SwitchAudioSource",
+                &["-t", if input { "input" } else { "output" }, "-s", &self.id],
+            )),
+            "windows" => {
+                let mut command = powershell("Set-AudioDevice -ID $env:SILEX_DEVICE_ID");
+                command.env("SILEX_DEVICE_ID", &self.id);
+                Ok(command)
+            }
+            _ => Err("No audio provider".into()),
+        }
+    }
+    pub fn switch(&self) -> Result<String> {
+        apply(self.command(OS)?)
+    }
+}
+pub fn volume(value: u8) -> Result<String> {
+    if value > 100 {
+        return Err("Volume exceeds 100%".into());
+    }
+    apply(match OS {
+        "linux" => cmd(
+            "pactl",
+            &["set-sink-volume", "@DEFAULT_SINK@", &format!("{value}%")],
+        ),
+        "macos" => osascript(&format!("set volume output volume {value}")),
+        "windows" => powershell(&format!("Set-AudioDevice -PlaybackVolume {value}")),
+        _ => return Err("No volume provider".into()),
+    })
+}
+fn linux_audio(snapshot: &mut Snapshot, rows: Vec<Value>, kind: Kind, default: &str) {
+    for device in rows {
+        let id = device["name"].as_str().unwrap_or_default();
+        if !valid(id) || id.ends_with(".monitor") {
+            continue;
+        }
+        let active = default.trim_end() == id;
+        if active {
+            if kind == Kind::Input {
+                snapshot.microphone_muted = device["mute"].as_bool()
+            } else {
+                snapshot.muted = device["mute"].as_bool();
+                snapshot.volume = device["volume"].as_object().and_then(|channels| {
+                    channels
+                        .values()
+                        .filter_map(|c| number(&c["value_percent"]))
+                        .max()
+                });
+            }
+        }
+        snapshot.devices.push(Device {
+            id: id.into(),
+            label: device["description"].as_str().unwrap_or(id).into(),
+            kind,
+            active,
+            battery: None,
+        });
+    }
+}
+fn audio(os: &str) -> Result<Snapshot> {
+    let mut snapshot = Snapshot::default();
+    match os {
+        "linux" => {
+            for (kind, list, default) in [
+                (Kind::Output, "sinks", "get-default-sink"),
+                (Kind::Input, "sources", "get-default-source"),
+            ] {
+                let devices = read(cmd("pactl", &["-f", "json", "list", list]))?;
+                linux_audio(
+                    &mut snapshot,
+                    array(&devices)?,
+                    kind,
+                    &read(cmd("pactl", &[default]))?,
+                );
+            }
+        }
+        "macos" => {
+            let settings = read(osascript(
+                "set s to get volume settings\nreturn {output volume of s, output muted of s, input volume of s}",
+            ))?;
+            let mut settings = settings.trim().split(',').map(str::trim);
+            snapshot.volume = settings.next().and_then(|v| v.parse().ok());
+            snapshot.muted = settings.next().and_then(|v| v.parse().ok());
+            snapshot.microphone_muted = settings.next().map(|v| v == "0");
+            for (kind, arg) in [(Kind::Output, "output"), (Kind::Input, "input")] {
+                let list = read(cmd("SwitchAudioSource", &["-a", "-t", arg]))?;
+                let current = read(cmd("SwitchAudioSource", &["-c", "-t", arg]))?;
+                for name in list.lines().filter(|name| valid(name)) {
+                    snapshot.devices.push(Device {
+                        id: name.into(),
+                        label: name.into(),
+                        kind,
+                        active: name == current.trim_end(),
+                        battery: None,
+                    });
+                }
+            }
+        }
+        "windows" => {
+            let json = read(powershell(
+                r#"
+$all = @(Get-AudioDevice -List | Select-Object ID,Name,Type,Default)
+@{ Devices=$all; Volume=(Get-AudioDevice -PlaybackVolume); Muted=(Get-AudioDevice -PlaybackMute); Mic=(Get-AudioDevice -RecordingMute) } | ConvertTo-Json -Depth 4 -Compress"#,
+            ))?;
+            let data: Value = serde_json::from_str(&json).map_err(|_| "Invalid audio response")?;
+            snapshot.volume = number(&data["Volume"]);
+            snapshot.muted = data["Muted"].as_bool();
+            snapshot.microphone_muted = data["Mic"].as_bool();
+            for d in data["Devices"].as_array().ok_or("Invalid audio devices")? {
+                let id = d["ID"].as_str().unwrap_or_default();
+                if !valid(id) {
+                    continue;
+                }
+                snapshot.devices.push(Device {
+                    id: id.into(),
+                    label: d["Name"].as_str().unwrap_or(id).into(),
+                    kind: if d["Type"] == "Playback" {
+                        Kind::Output
+                    } else {
+                        Kind::Input
+                    },
+                    active: d["Default"] == true,
+                    battery: None,
+                });
+            }
+        }
+        _ => return Err("No audio provider".into()),
+    }
+    Ok(snapshot)
+}
+fn paired_json(rows: Vec<Value>) -> Vec<Device> {
+    rows.iter()
+        .filter_map(|d| {
+            let id = d["address"].as_str()?;
+            if !address(id) {
+                return None;
+            }
+            Some(Device {
+                id: id.into(),
+                label: d["name"].as_str().unwrap_or(id).into(),
+                kind: Kind::Bluetooth,
+                active: d["connected"] == true || d["connected"] == 1,
+                battery: number(&d["battery"]),
+            })
+        })
+        .collect()
+}
+fn paired_linux(raw: &str, mut describe: impl FnMut(&str) -> String) -> Vec<Device> {
+    raw.lines()
+        .filter_map(|line| line.strip_prefix("Device ")?.split_once(' '))
+        .filter(|(id, _)| address(id))
+        .take(32)
+        .map(|(id, label)| {
+            let info = describe(id);
+            let battery = info
+                .lines()
+                .find_map(|line| {
+                    line.trim()
+                        .strip_prefix("Battery Percentage: ")?
+                        .split_once('(')?
+                        .1
+                        .strip_suffix(')')?
+                        .parse::<u8>()
+                        .ok()
+                })
+                .filter(|v| *v <= 100);
+            Device {
+                id: id.into(),
+                label: label.into(),
+                kind: Kind::Bluetooth,
+                active: info.lines().any(|l| l.trim() == "Connected: yes"),
+                battery,
+            }
+        })
+        .collect()
+}
+fn bluetooth(os: &str) -> Result<Vec<Device>> {
+    match os {
+        "macos" => Ok(paired_json(array(&read(cmd(
+            "blueutil",
+            &["--paired", "--format", "json"],
+        ))?)?)),
+        "linux" => {
+            let raw = read(cmd("bluetoothctl", &["devices", "Paired"]))
+                .or_else(|_| read(cmd("bluetoothctl", &["paired-devices"])))?;
+            Ok(paired_linux(&raw, |id| {
+                read(cmd("bluetoothctl", &["info", id])).unwrap_or_default()
+            }))
+        }
+        "windows" => {
+            let json = read(powershell(
+                r#"
+$rows = @(Get-PnpDevice -Class Bluetooth | ForEach-Object {
+    if ($_.InstanceId -match '^BTH(?:LE|ENUM|LEENUM)\\DEV_([A-F0-9]{12})\\') {
+        $address=$Matches[1] -replace '(..)(?=.)','$1:'
+        $battery=(Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2' -ErrorAction SilentlyContinue).Data
+        $active=(Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName 'DEVPKEY_Device_IsConnected' -ErrorAction SilentlyContinue).Data
+        @{ address=$address; name=$_.FriendlyName; connected=$active; battery=$battery }
+    }
+})
+ConvertTo-Json -InputObject $rows -Compress"#,
+            ))?;
+            Ok(paired_json(array(&json)?))
+        }
+        _ => Err("No Bluetooth provider".into()),
+    }
+}
+pub fn load(key: &str) -> Result<Snapshot> {
+    match key {
+        "audio" => audio(OS),
+        "bluetooth" => Ok(Snapshot {
+            devices: bluetooth(OS)?,
+            ..Default::default()
+        }),
+        _ => Err("Unknown devices panel".into()),
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn audio_excludes_monitors_and_captures_current_state() {
+        let mut state = Snapshot::default();
+        linux_audio(&mut state,array(r#"[{"name":"dev.monitor"},{"name":"dev","description":"Speakers","mute":false,"volume":{"left":{"value_percent":"64%"},"right":{"value_percent":"72%"}}}]"#).unwrap(),Kind::Output,"dev\n");
+        assert_eq!(state.devices.len(), 1);
+        assert!(state.devices[0].active);
+        assert_eq!((state.volume, state.muted), (Some(72), Some(false)));
+        assert_eq!(
+            state.devices[0]
+                .command("linux")
+                .unwrap()
+                .get_args()
+                .next()
+                .unwrap(),
+            "set-default-sink"
+        );
+    }
+    #[test]
+    fn bluetooth_address_and_action_are_bound_to_discovery() {
+        let rows = paired_linux(
+            "Device 11:22:33:44:55:66 My Keyboard\nDevice --help Not a device",
+            |_| "Connected: yes\nBattery Percentage: 0x50 (80)".into(),
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].battery, Some(80));
+        assert_eq!(
+            rows[0].command("macos").unwrap().get_args().next().unwrap(),
+            "--disconnect"
+        );
+        assert!(rows[0].command("windows").is_err());
+        let paired=paired_json(array(r#"[{"name":"Audio","address":"aa-bb-cc-dd-ee-ff","connected":0},{"address":"oops"}]"#).unwrap());
+        assert_eq!(paired.len(), 1);
+        assert!(!paired[0].active);
+        assert_eq!(
+            paired[0]
+                .command("linux")
+                .unwrap()
+                .get_args()
+                .next()
+                .unwrap(),
+            "connect"
+        );
+    }
+    #[test]
+    fn names_are_never_inserted_into_powershell() {
+        let mut device = Device {
+            id: "a'; unexpected".into(),
+            kind: Kind::Input,
+            label: String::new(),
+            active: false,
+            battery: None,
+        };
+        let win = device.command("windows").unwrap();
+        assert!(
+            !win.get_args()
+                .any(|arg| arg.to_string_lossy().contains("unexpected"))
+        );
+        device.id = "--help".into();
+        assert!(device.command("macos").is_err());
+    }
+}

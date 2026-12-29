@@ -1,0 +1,21 @@
+# Source: Switchblade v0.1.3 ext_bundled.blood (MIT).
+schema = 1
+slug = "speedtest"
+title = "Speedtest"
+subtitle = "Measure network download, upload & latency"
+icon = "network"
+tint = "blue"
+
+[capabilities]
+exec = true
+
+[[commands]]
+name = "run"
+title = "Run Speedtest"
+subtitle = "Measure download, upload & idle latency"
+icon = "network"
+tint = "blue"
+keyword = "speedtest"
+keywords = ["speed", "bandwidth", "latency", "ping", "mbps", "network", "internet", "networkquality"]
+mode = "silent"
+argv = ["/usr/bin/networkQuality", "-c"]

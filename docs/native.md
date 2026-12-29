@@ -24,7 +24,8 @@ command line or restore a previous document.
 
 | Action | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| Audio & Volume, Bluetooth | GNOME Control Center | System Settings | Settings |
+| Audio & Volume | pactl | SwitchAudioSource and AppleScript | AudioDeviceCmdlets module |
+| Bluetooth | bluetoothctl | blueutil | PowerShell PnP inventory and Settings |
 | Camera | GNOME Snapshot | Photo Booth | Camera application |
 | Next Input Device, Next Output Device | pactl, excluding output monitors | SwitchAudioSource | AudioDeviceCmdlets module |
 | Toggle Microphone Mute | wpctl | Input volume toggles between zero and 75 percent | AudioDeviceCmdlets module |
@@ -47,9 +48,8 @@ command line or restore a previous document.
 The launcher neither installs optional tools nor requests elevated execution.
 On macOS, System Events actions can require Accessibility and Automation
 permission. Some operating systems apply preferences only after reopening
-the relevant app. App and device commands hand off to the native OS tools.
-The camera, Bluetooth and audio settings shortcuts do not embed the reference
-device views. The color dialog returns the selected color as uppercase
+the relevant app. Camera opens the operating system camera app.
+The color dialog returns the selected color as uppercase
 hexadecimal. Track copying uses a title and optional artist. The system
 clipboard receives these results only after a successful selection.
 
@@ -68,6 +68,29 @@ after the check. Redirected Downloads folders are not detected.
 Send Feedback and Check for Updates open the project's issue form and latest
 release page. They do not submit data, install a release or authenticate a
 publisher. See [offline staging](updates.md) for digest verification.
+
+## Device panels
+
+**Audio & Volume** reads the current default devices and available audio
+endpoints in a background worker. Search by display name, select an input
+or output, drag the volume slider or use the microphone and output mute
+controls. The slider appears when the backend reports a percentage. Linux
+omits PulseAudio monitor sources. The separate volume buttons call the
+same media controls as the launcher commands.
+
+**Bluetooth** lists paired devices and shows battery readings when the provider
+returns them. Linux checks up to 32 addresses through BlueZ. On Linux and
+macOS, connect directly or review a disconnect before acting. Windows provides
+a read-only inventory and a link to Bluetooth Settings for connection changes.
+Names and addresses stay in memory. Refresh repeats discovery after a hardware
+change. System Settings remains available if a provider cannot start.
+
+Both panels open only after selecting the corresponding command. Changing a
+device queues a fresh snapshot. Escape cancels a pending disconnect or closes
+the panel. Closing a panel drops its receiver. A command already sent to the
+OS may still finish. Demo mode never starts discovery or changes a device.
+
+For application removal, see [Uninstall review](uninstall.md).
 
 ## Verification
 

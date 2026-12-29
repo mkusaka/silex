@@ -9,9 +9,7 @@ The tools use the upstream switchblade_ prefix. Discovery via tools/list
 returns the accepted fields. Status, inspect, switch_mode, search, config_get,
 config_list, snippets_list and quicklinks_list are available. The add and
 remove operations for snippets and quicklinks update the local profile and
-refresh the session catalog. Demo sessions reject these writes. Both
-collections require explicit keywords. Link updates do not support renaming,
-browser selection or icon metadata through MCP.
+refresh the session catalog. Demo sessions reject these writes. Snippet creation accepts an optional keyword. Quicklink writes accept orig_keyword for renaming and store symbol and app metadata. Activation currently uses the default browser.
 
 Example requests for a disposable profile
 
@@ -27,8 +25,7 @@ The writable setting is `hotkey`. Both operations report the previous value,
 the resulting value and whether it changed. A reset restores
 `Ctrl+Alt+Space`. The global shortcut takes effect on the next desktop launch.
 
-`switchblade_import` requires an absolute local export `path` and a boolean
-`dry_run`. Send `true` first and review the accepted and skipped rows. Send
+`switchblade_import` requires an absolute local export `path` and supports optional `format` and `dry_run`. Omitting `dry_run` applies changes. Send `true` first and review the accepted and skipped rows. Send
 `false` with the same path to apply the import and refresh the current session.
 Demo sessions reject configuration edits and both import variants.
 

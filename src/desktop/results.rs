@@ -1,6 +1,6 @@
 use super::Row;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Stroke, vec2};
-const TEXT: Color32 = Color32::from_rgb(235, 238, 244);
+const TEXT: Color32 = Color32::from_rgb(216, 219, 224);
 const SUB: Color32 = Color32::from_rgb(157, 167, 185);
 const MINT: Color32 = Color32::from_rgb(137, 226, 203);
 
@@ -14,6 +14,101 @@ pub(super) fn lens(ui: &mut egui::Ui) -> egui::Response {
     response
 }
 fn badge(p: &egui::Painter, c: Pos2, row: &Row) {
+    if row.kind == "app" {
+        let tile = egui::Rect::from_center_size(c, vec2(24., 24.));
+        let white = Color32::from_gray(235);
+        let dark = Color32::from_gray(40);
+        match row.title.as_str() {
+            "Notes" | "Calendar" => {
+                p.rect_filled(tile, 5., white);
+                let notes = row.title == "Notes";
+                let mut strip = tile;
+                strip.max.y -= 18.;
+                p.rect_filled(
+                    strip,
+                    egui::CornerRadius {
+                        nw: 5,
+                        ne: 5,
+                        sw: 0,
+                        se: 0,
+                    },
+                    if notes {
+                        Color32::from_rgb(250, 208, 71)
+                    } else {
+                        Color32::from_rgb(233, 82, 78)
+                    },
+                );
+                for y in [-1., 4., 9.] {
+                    p.line_segment(
+                        [c + vec2(-10., y), c + vec2(10., y)],
+                        Stroke::new(0.8_f32, Color32::from_gray(181)),
+                    );
+                }
+                if !notes {
+                    for x in [-6., 0., 6.] {
+                        p.line_segment(
+                            [c + vec2(x, -5.), c + vec2(x, 9.)],
+                            Stroke::new(0.7_f32, Color32::GRAY),
+                        );
+                    }
+                }
+                return;
+            }
+            "Terminal" | "Activity Monitor" => {
+                p.rect_filled(tile, 5., dark);
+                p.rect_filled(tile.shrink(1.), 4., Color32::from_gray(19));
+                if row.title == "Terminal" {
+                    p.text(
+                        c + vec2(-2., -3.),
+                        Align2::CENTER_CENTER,
+                        ">_",
+                        FontId::monospace(12.),
+                        white,
+                    );
+                } else {
+                    p.add(egui::Shape::line(
+                        vec![
+                            c + vec2(-11., 1.),
+                            c + vec2(-5., 1.),
+                            c + vec2(-3., -6.),
+                            c + vec2(0., 6.),
+                            c + vec2(3., -2.),
+                            c + vec2(4., 1.),
+                            c + vec2(11., 1.),
+                        ],
+                        Stroke::new(1.0_f32, MINT),
+                    ));
+                }
+                return;
+            }
+            "Clock" => {
+                p.circle_filled(c, 11., white);
+                for v in [vec2(0., -8.), vec2(5., 3.)] {
+                    p.line_segment([c, c + v], Stroke::new(1.5_f32, dark));
+                }
+                return;
+            }
+            "Calculator" => {
+                p.rect_filled(tile, 5., white);
+                p.rect_filled(tile.shrink2(vec2(4., 2.)), 3., dark);
+                for x in [-5., 0., 5.] {
+                    for y in [-2., 2., 6.] {
+                        p.circle_filled(
+                            c + vec2(x, y),
+                            1.5,
+                            if x > 0. {
+                                Color32::from_rgb(238, 160, 53)
+                            } else {
+                                white
+                            },
+                        );
+                    }
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
     let hash = row
         .title
         .bytes()
@@ -43,14 +138,14 @@ fn badge(p: &egui::Painter, c: Pos2, row: &Row) {
         c,
         Align2::CENTER_CENTER,
         label,
-        FontId::proportional(16.),
+        FontId::proportional(14.),
         tone,
     );
 }
 pub(super) fn row(ui: &mut egui::Ui, row: &Row, selected: bool) -> egui::Response {
     let answer = matches!(row.kind, "calculator" | "convert" | "datetime" | "color");
     let (rect, response) = ui.allocate_exact_size(
-        vec2(ui.available_width(), if answer { 100. } else { 42. }),
+        vec2(ui.available_width(), if answer { 100. } else { 40. }),
         egui::Sense::click(),
     );
     if !ui.is_rect_visible(rect) {
@@ -63,17 +158,10 @@ pub(super) fn row(ui: &mut egui::Ui, row: &Row, selected: bool) -> egui::Respons
             rect,
             8.,
             if selected {
-                Color32::from_rgb(43, 54, 64)
+                Color32::from_rgb(37, 37, 39)
             } else {
-                Color32::from_rgb(34, 39, 48)
+                Color32::from_rgb(28, 28, 30)
             },
-        );
-    }
-    if selected {
-        p.rect_filled(
-            egui::Rect::from_center_size(rect.left_center() + vec2(1.5, 0.), vec2(3., 22.)),
-            2.,
-            MINT,
         );
     }
     let label = match row.kind {
@@ -118,14 +206,17 @@ pub(super) fn row(ui: &mut egui::Ui, row: &Row, selected: bool) -> egui::Respons
             SUB,
         );
     } else {
-        badge(p, left + vec2(26., 0.), row);
+        badge(p, left + vec2(20., 0.), row);
         p.with_clip_rect(clip).text(
-            left + vec2(51., 0.),
+            left + vec2(42., 0.),
             Align2::LEFT_CENTER,
             title,
-            FontId::proportional(16.),
+            FontId::proportional(14.),
             TEXT,
         );
+    }
+    if row.kind == "app" {
+        return response;
     }
     p.text(
         egui::pos2(rect.right() - 14., center.y),

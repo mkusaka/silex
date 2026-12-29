@@ -8,6 +8,8 @@ Linux takes two reads of CPU and network counters about 120 ms apart. The CPU fi
 
 The macOS implementation estimates total CPU usage from process percentages normalized to the number of logical CPUs. Memory usage counts all pages other than free pages. Windows uses CIM for processor load and visible memory, and working sets for individual processes. Each OS command has a five-second timeout and one MiB output cap. Network rates are currently Linux-only. These OS-specific readings can differ from Activity Monitor or Task Manager.
 
+Optional fields report total and free space for the root volume on Linux and macOS or the system drive on Windows. Unix uses POSIX df output in KiB. Windows reads DriveInfo. Battery percentage and status come from BAT0 through BAT2 in Linux power supply data, pmset on macOS or Win32_Battery on Windows. Missing sensors are omitted or null. Each Windows or Unix command is bounded to five seconds.
+
 ## Storage
 
 `silex storage DIRECTORY` prints a JSON report with totals and the largest children. Unix reports allocated file blocks and logical lengths separately. Unix hard links count only once and attribution follows the first path encountered. The scanner stays on the root device and omits symlinks. Windows reports logical lengths and omits reparse points. Directory metadata is excluded.
@@ -19,9 +21,11 @@ Neither command modifies processes or files. Cleanup and uninstall are separate 
 
 ## Desktop inspector
 
-The Monitor samples while its view is displayed. CPU and memory charts retain up to 60 samples. Select Pause to stop scheduling new work, or enter a process name or ID to filter the current snapshot. Meter colors distinguish CPU and memory. Missing measurements produce a gap in the chart.
+The Monitor samples while its view is displayed. CPU, memory and network charts retain up to 60 samples. Network download and upload share a peak scale. Disk usage and battery meters appear when the corresponding counters are available. Select Pause to stop scheduling new work, or enter a process name or ID to filter the current snapshot. Meter colors distinguish CPU and memory. Missing measurements produce a gap in the chart.
 
-Storage waits for an explicit directory and Scan action. The result retains its original directory label even while editing the next path. The size bars compare each top-level entry against the full measured total. Expand a directory to inspect the largest child entries from the same scan.
+Storage waits for an explicit directory and Scan action. The result retains its original directory label even while editing the next path. The inner ring shows each top-level entry as a share of the full measured total. The outer ring divides a directory into its largest children. Unreported shares and very small segments leave gaps. Filter the list without changing the chart denominator. Hover a row to highlight its segment. Select a row or sector with retained children to inspect them, then choose Parent to return. This uses the existing snapshot and never opens a file. Storage labels use decimal GB for large values. Hover for binary units.
+
+Both views have deterministic demo data. The Home chart uses the nine rows and 274 GB total from the reference demo. The monitor shows synthetic 60-sample histories for CPU, memory and both network directions, a 32 GiB machine, disk usage and a charging battery. Demo views never launch a worker. Switching out of demo discards the fixtures. Tests cover the root total, bounded history, demo worker isolation, missing counters, malformed sensor output, partial scans and hard links.
 
 Each tool owns one background job at a time. Workers return values through a channel and request a repaint when the result is available. The UI never waits for a worker to finish. Leaving a view stops further scheduling while an already-started job can complete.
 

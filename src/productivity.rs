@@ -409,7 +409,10 @@ pub fn resolve(template: &str, query: &str) -> Option<String> {
     allowed(&result).then_some(result)
 }
 fn edit(raw: &str, is_link: bool, key: &str, set: Option<(&str, &str)>) -> Result<String, String> {
-    if key.is_empty() || key.starts_with(['#', '-']) || key.contains(char::is_whitespace) {
+    if (key.is_empty() && (is_link || set.is_none()))
+        || key.starts_with(['#', '-'])
+        || key.contains(char::is_whitespace)
+    {
         return Err("invalid keyword".into());
     }
     if !is_link && key.encode_utf16().count() > 32 {
@@ -430,7 +433,7 @@ fn edit(raw: &str, is_link: bool, key: &str, set: Option<(&str, &str)>) -> Resul
         let matches = if is_link {
             current.trim_start_matches('-').eq_ignore_ascii_case(key)
         } else {
-            snippet(line).is_some_and(|(k, _, _)| k.eq_ignore_ascii_case(key))
+            !key.is_empty() && snippet(line).is_some_and(|(k, _, _)| k.eq_ignore_ascii_case(key))
         };
         if !matches {
             result.push_str(record);
@@ -501,6 +504,48 @@ fn edit(raw: &str, is_link: bool, key: &str, set: Option<(&str, &str)>) -> Resul
     Ok(result)
 }
 
+fn customize_link(
+    raw: &str,
+    key: &str,
+    name: &str,
+    body: &str,
+    symbol: &str,
+    app: &str,
+    old: &str,
+) -> Result<String, String> {
+    if [symbol, app, old]
+        .iter()
+        .any(|x| x.chars().any(char::is_control))
+    {
+        return Err("invalid quicklink metadata".into());
+    }
+    let renamed = if !old.is_empty() && !key.eq_ignore_ascii_case(old) {
+        if merged(raw)
+            .iter()
+            .any(|(k, _, _)| k.eq_ignore_ascii_case(key))
+        {
+            return Err("destination keyword is in use".into());
+        }
+        edit(raw, true, old, None)?
+    } else {
+        raw.to_owned()
+    };
+    let text = edit(&renamed, true, key, Some((name, body)))?;
+    let (start, last) = text
+        .trim_end_matches(['\r', '\n'])
+        .rsplit_once('\n')
+        .unwrap_or(("", text.trim_end_matches(['\r', '\n'])));
+    let prefix = last.split('\t').take(3).collect::<Vec<_>>().join("\t");
+    let glyph = if symbol.is_empty() { "globe" } else { symbol };
+    let mut result = String::new();
+    if !start.is_empty() {
+        result.push_str(start);
+        result.push('\n');
+    }
+    result.push_str(&format!("{prefix}\t{glyph}\t{app}"));
+    result.push_str(if text.ends_with("\r\n") { "\r\n" } else { "\n" });
+    Ok(result)
+}
 pub fn cli(args: &[String], config: &Path) -> Result<String, String> {
     let (kind, rest) = args.split_first().ok_or("missing collection")?;
     let is_link = match kind.as_str() {
@@ -531,6 +576,9 @@ pub fn cli(args: &[String], config: &Path) -> Result<String, String> {
     };
     if write {
         let updated = match rest {
+            [verb, key, name, body, symbol, app, old] if is_link && verb == "set" => {
+                customize_link(&raw, key, name, body, symbol, app, old)?
+            }
             [verb, key, name, body] if verb == "set" => {
                 edit(&raw, is_link, key, Some((name, body)))?
             }
@@ -710,4 +758,36 @@ mod tests {
         assert_eq!(quicklinks(&config).len(), 10);
         fs::remove_dir_all(config).unwrap()
     }
+}
+
+#[test]
+fn optional_keywords_and_renamed_link_metadata() {
+    let raw = edit("", false, "", Some(("Note", "one"))).unwrap();
+    let more = edit(&raw, false, "", Some(("Next", "two"))).unwrap();
+    assert_eq!(more.lines().filter_map(snippet).count(), 2);
+    let link = "test\tTitle\thttps://example.org\tglobe\n";
+    let renamed = customize_link(
+        link,
+        "other",
+        "New",
+        "https://example.org",
+        "star",
+        "Safari",
+        "test",
+    )
+    .unwrap();
+    assert!(renamed.ends_with("\tstar\tSafari\n"));
+    assert!(!merged(&renamed).iter().any(|(k, _, _)| k == "test"));
+    assert!(
+        customize_link(
+            link,
+            "other",
+            "New",
+            "https://example.org",
+            "star\n",
+            "Safari",
+            "test"
+        )
+        .is_err()
+    );
 }

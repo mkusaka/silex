@@ -1,9 +1,13 @@
+mod devices;
+mod uninstall;
 use super::{Panel, egui};
 use silex::native;
 use std::sync::mpsc::{self, Receiver};
 
 #[derive(Default)]
 pub(super) struct NativeUi {
+    devices: Option<devices::Devices>,
+    review: Option<uninstall::Review>,
     pending: Option<&'static str>,
     task: Option<Receiver<Result<String, String>>>,
     copy: bool,
@@ -17,6 +21,10 @@ impl Panel {
         }
         if self.native.task.is_some() {
             self.notice = "Another action is running".into();
+            return;
+        }
+        if matches!(key, "audio" | "bluetooth") {
+            self.native.devices = Some(devices::Devices::open(key, ctx));
             return;
         }
         if !confirmed && native::requires_confirmation(key) {
@@ -61,6 +69,32 @@ impl Panel {
         });
     }
     pub(super) fn poll_native(&mut self, ctx: &egui::Context, escape: bool) -> bool {
+        if let Some(devices) = &mut self.native.devices {
+            if devices.show(ctx, escape) {
+                self.native.devices = None;
+            }
+            return true;
+        }
+        if let Some(review) = &mut self.native.review {
+            match review.show(ctx, escape) {
+                uninstall::Event::Waiting => {}
+                uninstall::Event::Back => {
+                    self.native.review = None;
+                    self.actions = false;
+                }
+                uninstall::Event::Done(report) => {
+                    self.native.review = None;
+                    self.actions = false;
+                    self.notice = report.message;
+                    if report.app_removed {
+                        self.app = silex::Launcher::new(self.app.home.clone(), self.app.demo);
+                        self.query.clear();
+                        self.refresh();
+                    }
+                }
+            }
+            return true;
+        }
         if let Some(rx) = &self.native.task {
             let result = match rx.try_recv() {
                 Ok(v) => Some(v),
@@ -133,4 +167,30 @@ fn confirmation_never_runs_on_enter_or_in_demo() {
         panel.poll_native(ctx, true);
     });
     assert!(panel.native.pending.is_none() && panel.native.task.is_none());
+}
+
+#[test]
+fn demo_never_queries_devices_or_scans_an_application() {
+    let ctx = egui::Context::default();
+    let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+    for key in ["audio", "bluetooth"] {
+        panel.start_native(key, &ctx, false);
+        assert!(panel.native.devices.is_none());
+    }
+    let row = silex::Row {
+        kind: "app",
+        title: "Example".into(),
+        key: "app:example".into(),
+        detail: String::new(),
+        action: silex::Action::Open("/Applications/Example.app".into()),
+    };
+    panel.native.review_uninstall(&row, true);
+    assert!(matches!(
+        panel.native.review,
+        Some(uninstall::Review::Failed(_))
+    ));
+    let _ = ctx.run(Default::default(), |ctx| {
+        assert!(panel.poll_native(ctx, true));
+    });
+    assert!(panel.native.review.is_none());
 }

@@ -139,6 +139,38 @@ pub fn wrap(r: Result<Value, String>) -> Value {
         Err(e) => json!({"ok":false,"error":e}),
     }
 }
+fn tool_specs() -> &'static Value {
+    static TOOLS: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    TOOLS.get_or_init(|| serde_json::from_str(include_str!("mcp.json")).expect("valid MCP schema"))
+}
+fn accepts(spec: &Value, value: &Value) -> bool {
+    if let Some(choices) = spec["oneOf"].as_array() {
+        return choices.iter().any(|c| accepts(c, value));
+    }
+    if let Some(choices) = spec["enum"].as_array() {
+        return choices.contains(value);
+    }
+    match spec["type"].as_str() {
+        Some("string") => value.is_string(),
+        Some("boolean") => value.is_boolean(),
+        Some("array") => value
+            .as_array()
+            .is_some_and(|a| a.iter().all(|v| accepts(&spec["items"], v))),
+        Some("integer") if spec.get("maximum").is_some() => {
+            value.as_u64().is_some_and(|n| u32::try_from(n).is_ok())
+        }
+        Some("integer") => value.is_i64() || value.is_u64(),
+        Some("object") => value.as_object().is_some_and(|a| {
+            a.iter().all(|(k, v)| accepts(&spec["properties"][k], v))
+                && spec["required"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .all(|k| k.as_str().is_some_and(|k| a.contains_key(k)))
+        }),
+        _ => false,
+    }
+}
 pub fn rpc(
     execute: &mut impl FnMut(&[String]) -> Result<Value, String>,
     msg: Value,
@@ -155,34 +187,20 @@ pub fn rpc(
             json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"silex","version":env!("CARGO_PKG_VERSION")}})
         }
         "ping" => json!({}),
-        "tools/list" => json!({"tools":[
-            {"name":"switchblade_switch_mode","description":"Change the search view","inputSchema":{"type":"object","properties":{"mode":{"type":"string"},"reveal":{"type":"boolean"}},"required":["mode"],"additionalProperties":false}},
-            {"name":"switchblade_config_get","description":"Read a setting","inputSchema":{"type":"object","properties":{"key":{"type":"string"}},"required":["key"],"additionalProperties":false}},
-            {"name":"switchblade_config_list","description":"List settings","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
-            {"name":"switchblade_quicklinks_list","description":"List quicklinks","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
-            {"name":"switchblade_snippets_list","description":"List snippets","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
-            {"name":"switchblade_inspect","description":"Inspect current results","inputSchema":{"type":"object","properties":{"mode":{"type":"string"}},"additionalProperties":false}},
-            {"name":"switchblade_search","description":"Search the launcher","inputSchema":{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":0}},"required":["query"],"additionalProperties":false}},
-            {"name":"switchblade_snippets_add","description":"Add a local snippet by keyword","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"},"name":{"type":"string"},"content":{"type":"string"}},"required":["keyword","name","content"],"additionalProperties":false}},
-            {"name":"switchblade_snippets_remove","description":"Remove a local snippet by keyword","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"}},"required":["keyword"],"additionalProperties":false}},
-            {"name":"switchblade_quicklinks_add","description":"Add a local quicklink by keyword","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"},"name":{"type":"string"},"url":{"type":"string"}},"required":["keyword","url"],"additionalProperties":false}},
-            {"name":"switchblade_quicklinks_remove","description":"Remove a local quicklink by keyword","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"}},"required":["keyword"],"additionalProperties":false}},
-            {"name":"switchblade_import","description":"Preview or apply a local collection import","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"dry_run":{"type":"boolean"},"format":{"type":"string"}},"required":["path","dry_run"],"additionalProperties":false}},
-            {"name":"switchblade_config_set","description":"Set the global hotkey for next launch","inputSchema":{"type":"object","properties":{"key":{"type":"string","enum":["hotkey"]},"value":{"type":"string"}},"required":["key","value"],"additionalProperties":false}},
-            {"name":"switchblade_config_reset","description":"Restore the default hotkey","inputSchema":{"type":"object","properties":{"key":{"type":"string","enum":["hotkey"]}},"required":["key"],"additionalProperties":false}},
-            {"name":"switchblade_active_tab","description":"Read the active browser tab","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
-            {"name":"switchblade_quicklinks_save_active_tab","description":"Save the active tab as a Quicklink","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"},"name":{"type":"string"}},"additionalProperties":false}},
-            {"name":"switchblade_screenshot","description":"Render a launcher PNG at a new path","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false,"required":["path"]}},
-            {"name":"switchblade_show","description":"Reveal the launcher","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
-            {"name":"switchblade_hide","description":"Hide the launcher","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
-            {"name":"switchblade_quit","description":"Stop this launcher session","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
-            {"name":"switchblade_logs_tail","description":"Read operation names and outcomes from this session","inputSchema":{"type":"object","properties":{"limit":{"type":"integer"},"clear":{"type":"boolean"}},"additionalProperties":false}},
-            {"name":"switchblade_toast","description":"Display a short message","inputSchema":{"type":"object","properties":{"message":{"type":"string"},"reveal":{"type":"boolean"}},"additionalProperties":false,"required":["message"]}},
-            {"name":"switchblade_run","description":"Open a launcher view or launch an application or Quicklink","inputSchema":{"type":"object","properties":{"command":{"type":"string"},"reveal":{"type":"boolean"}},"additionalProperties":false,"required":["command"]}},
-            {"name":"switchblade_status","description":"Read status","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}
-        ]}),
+        "tools/list" => tool_specs().clone(),
         "tools/call" => {
-            let a = &msg["params"]["arguments"];
+            let empty = json!({});
+            let a = msg["params"].get("arguments").unwrap_or(&empty);
+            let Some(spec) = tool_specs()["tools"]
+                .as_array()?
+                .iter()
+                .find(|t| t["name"] == msg["params"]["name"])
+            else {
+                return error(-32602, "Unknown tool");
+            };
+            if !accepts(&spec["inputSchema"], a) {
+                return error(-32602, "Invalid tool arguments");
+            }
             let args = match msg["params"]["name"].as_str() {
                 Some("switchblade_search") => {
                     let Some(q) = a["query"].as_str() else {
@@ -211,9 +229,7 @@ pub fn rpc(
                     let Some(fields) = a.as_object() else {
                         return error(-32602, "Expected object");
                     };
-                    let Some(keyword) = a["keyword"].as_str() else {
-                        return error(-32602, "Expected keyword");
-                    };
+                    let keyword = a["keyword"].as_str().unwrap_or_default();
                     let op = name.trim_start_matches("switchblade_").replace('_', ".");
                     let mut values = vec![op, keyword.into()];
                     let mut allowed = vec!["keyword"];
@@ -230,6 +246,16 @@ pub fn rpc(
                         };
                         allowed.extend(["name", field]);
                         values.extend([title.into(), body.into()]);
+                        if link
+                            && ["symbol", "app", "orig_keyword"]
+                                .iter()
+                                .any(|k| fields.contains_key(*k))
+                        {
+                            for k in ["symbol", "app", "orig_keyword"] {
+                                allowed.push(k);
+                                values.push(a[k].as_str().unwrap_or_default().into());
+                            }
+                        }
                     }
                     if fields.keys().any(|k| !allowed.contains(&k.as_str())) {
                         return error(-32602, "Unsupported field");
@@ -237,10 +263,8 @@ pub fn rpc(
                     values
                 }
                 Some("switchblade_import") => {
-                    let (Some(path), Some(preview)) = (a["path"].as_str(), a["dry_run"].as_bool())
-                    else {
-                        return error(-32602, "Expected path and dry_run");
-                    };
+                    let path = a["path"].as_str()?;
+                    let preview = a["dry_run"].as_bool().unwrap_or(false);
                     if !std::path::Path::new(path).is_absolute()
                         || a.as_object()?
                             .keys()
@@ -270,7 +294,8 @@ pub fn rpc(
                     vec!["config.set".into(), "hotkey".into(), spec.into()]
                 }
                 Some("switchblade_config_reset")
-                    if a["key"] == "hotkey" && a.as_object()?.len() == 1 =>
+                    if (a["key"] == "hotkey" && a["all"] != true)
+                        || (a["all"] == true && a.get("key").is_none()) =>
                 {
                     vec!["config.reset".into(), "hotkey".into()]
                 }
@@ -388,51 +413,5 @@ fn read_line(input: &mut impl BufRead) -> std::io::Result<Option<String>> {
     }
     Ok((n != 0).then_some(line))
 }
-#[cfg(unix)]
-pub mod socket {
-    use super::*;
-    use std::{
-        io::{self, BufReader},
-        os::unix::{
-            fs::PermissionsExt,
-            net::{UnixListener, UnixStream},
-        },
-        path::Path,
-        time::Duration,
-    };
-    pub fn serve(app: &mut Launcher, path: &Path) -> io::Result<()> {
-        let listener = UnixListener::bind(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-        let mut session = crate::automation::Session::default();
-        for conn in listener.incoming() {
-            let mut stream = conn?;
-            stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-            stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-            let Ok(Some(line)) = read_line(&mut BufReader::new(&stream)) else {
-                continue;
-            };
-            let args = serde_json::from_str::<Vec<String>>(&line);
-            let quit = args.as_ref().is_ok_and(|a| a == &["quit"]);
-            let reply = if quit {
-                wrap(Ok(Value::Null))
-            } else {
-                wrap(
-                    args.map_err(|_| "invalid request".to_string())
-                        .and_then(|a| session.execute(app, &a)),
-                )
-            };
-            let _ = writeln!(stream, "{reply}");
-            if quit {
-                break;
-            }
-        }
-        std::fs::remove_file(path)
-    }
-    pub fn request(path: &Path, args: &[String]) -> io::Result<Value> {
-        let mut stream = UnixStream::connect(path)?;
-        stream.set_read_timeout(Some(Duration::from_secs(4)))?;
-        writeln!(stream, "{}", json!(args))?;
-        let line = read_line(&mut BufReader::new(stream))?.ok_or(io::ErrorKind::UnexpectedEof)?;
-        Ok(serde_json::from_str(&line)?)
-    }
-}
+#[cfg(any(unix, windows))]
+pub mod socket;

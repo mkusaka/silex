@@ -75,11 +75,11 @@ fn run() -> Result<(), String> {
         .ok_or("missing home directory")?;
     if args.first().is_some_and(|s| s == "--headless-daemon") {
         args.remove(0);
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         if args.len() == 2 && args[0] == "--socket" {
             socket = Some(PathBuf::from(&args[1]));
         }
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             silex::private_dir(&home).map_err(|e| e.to_string())?;
             return control::socket::serve(
@@ -88,11 +88,11 @@ fn run() -> Result<(), String> {
             )
             .map_err(|e| e.to_string());
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         return Err("daemon requires Unix sockets".into());
     }
     if let Some(path) = socket {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             if args == ["mcp"] {
                 return control::stdio(|args| {
@@ -113,7 +113,7 @@ fn run() -> Result<(), String> {
                 Err("request failed".into())
             };
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             drop(path);
             return Err("Unix sockets unavailable".into());

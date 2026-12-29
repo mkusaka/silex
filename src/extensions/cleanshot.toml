@@ -1,0 +1,74 @@
+# Source: Switchblade v0.1.3 ext_bundled.blood (MIT).
+schema = 1
+slug = "cleanshot"
+title = "CleanShot X"
+subtitle = "Screen capture, OCR & recording deep links"
+app = "pl.maketheweb.cleanshotx"
+icon = "camera.viewfinder"
+tint = "blue"
+legacy_ids = ["ext:cleanshot-x"]
+
+[[commands]]
+name = "capture-area"
+title = "Capture Area"
+subtitle = "Snap a rectangular region"
+icon = "viewfinder"
+keyword = "csa"
+keywords = ["cleanshot", "screenshot", "region", "snap", "area"]
+mode = "silent"
+url = "cleanshot://capture-area"
+
+[[commands]]
+name = "capture-window"
+title = "Capture Window"
+subtitle = "Capture a single window without desktop clutter"
+icon = "macwindow"
+keywords = ["cleanshot", "screenshot", "window"]
+mode = "silent"
+url = "cleanshot://capture-window"
+
+[[commands]]
+name = "capture-fullscreen"
+title = "Capture Fullscreen"
+subtitle = "Capture the entire active display"
+icon = "rectangle.dashed"
+keywords = ["cleanshot", "screenshot", "fullscreen", "screen"]
+mode = "silent"
+url = "cleanshot://capture-fullscreen"
+
+[[commands]]
+name = "record-screen"
+title = "Record Screen"
+subtitle = "Record a video or GIF"
+icon = "video.fill"
+tint = "red"
+keywords = ["cleanshot", "record", "video", "gif", "screen"]
+mode = "silent"
+url = "cleanshot://record-screen"
+
+[[commands]]
+name = "capture-text"
+title = "Capture Text (OCR)"
+subtitle = "Extract text from any screen region"
+icon = "text.viewfinder"
+keywords = ["cleanshot", "ocr", "text", "extract"]
+mode = "silent"
+url = "cleanshot://capture-text"
+
+[[commands]]
+name = "scrolling-capture"
+title = "Scrolling Capture"
+subtitle = "Capture a tall scrolling page or conversation"
+icon = "arrow.up.and.down.text.horizontal"
+keywords = ["cleanshot", "scrolling", "long", "screenshot"]
+mode = "silent"
+url = "cleanshot://scrolling-capture"
+
+[[commands]]
+name = "all-in-one"
+title = "All-In-One Mode"
+subtitle = "Open the interactive capture HUD"
+icon = "square.stack.3d.up"
+keywords = ["cleanshot", "hud", "all-in-one", "capture"]
+mode = "silent"
+url = "cleanshot://all-in-one"

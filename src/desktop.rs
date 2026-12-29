@@ -124,7 +124,18 @@ impl Panel {
     fn refresh(&mut self) {
         self.selected = 0;
         self.actions = false;
-        self.rows = self.app.search(&self.query, 50);
+        if self.app.mode == "root"
+            && let Some(term) = self.query.strip_prefix("uninstall ")
+        {
+            let _ = self.app.set_mode("app");
+            self.rows = self.app.search(term.trim(), 50);
+            let _ = self.app.set_mode("root");
+            for r in &mut self.rows {
+                r.title = format!("Review uninstall · {}", r.title);
+            }
+        } else {
+            self.rows = self.app.search(&self.query, 50);
+        }
     }
     fn dismiss(&self, ctx: &egui::Context) {
         #[cfg(feature = "hotkeys")]
@@ -139,6 +150,12 @@ impl Panel {
             return;
         };
         self.actions = false;
+        if self.app.mode == "root" && self.query.starts_with("uninstall ") {
+            if row.kind == "app" {
+                self.native.review_uninstall(&row, self.app.demo);
+            }
+            return;
+        }
         match &row.action {
             Action::Native(key) => {
                 self.start_native(key, ctx, false);
@@ -459,10 +476,8 @@ impl Panel {
                     self.people.show(ui, &self.app);
                 } else if self.app.mode == "settings" {
                     self.preferences.show(ui, &mut self.app);
-                } else if self.app.demo {
-                    ui.label("Live data is disabled in demo mode.");
                 } else {
-                    self.inspector.show(ui, &self.app.mode);
+                    self.inspector.show(ui, &self.app.mode, self.app.demo);
                 }
             });
             return;
@@ -482,11 +497,13 @@ impl Panel {
             .frame(
                 egui::Frame::new()
                     .fill(self.studio.color())
-                    .inner_margin(16),
+                    .corner_radius(18)
+                    .inner_margin(12),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if results::lens(ui).drag_started() {
+                    ui.add_space(6.);
+                    if self.app.mode != "root" && results::lens(ui).drag_started() {
                         ctx.send_viewport_cmd(ViewportCommand::StartDrag);
                     }
                     if self.app.mode != "root" {
@@ -494,9 +511,12 @@ impl Panel {
                     }
                     let response = ui.add(
                         egui::TextEdit::singleline(&mut self.query)
-                            .font(egui::FontId::proportional(22.))
+                            .font(egui::FontId::proportional(19.))
                             .frame(false)
-                            .hint_text("Search or calculate…")
+                            .hint_text(
+                                RichText::new("Search apps, files, and commands...")
+                                    .color(Color32::from_rgb(147, 153, 165)),
+                            )
                             .desired_width(f32::INFINITY),
                     );
                     response.request_focus();
@@ -505,8 +525,7 @@ impl Panel {
                         self.refresh();
                     }
                 });
-                ui.add_space(8.);
-                ui.separator();
+                ui.add_space(13.);
                 let current = self.rows.get(self.selected);
                 let action = match current.map(|r| &r.action) {
                     Some(Action::Copy(_)) => "Copy",
@@ -521,14 +540,13 @@ impl Panel {
                     .frame(egui::Frame::new().fill(self.studio.color()))
                     .show_inside(ui, |ui| {
                         ui.horizontal_centered(|ui| {
-                            ui.label(RichText::new("SILEX").strong().color(accent));
+                            if results::lens(ui).drag_started() {
+                                ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                            }
                             ui.label(&self.notice);
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.button("Quit").clicked() {
-                                        ctx.send_viewport_cmd(ViewportCommand::Close);
-                                    }
                                     let chord = if cfg!(target_os = "macos") {
                                         "Cmd K"
                                     } else {
@@ -544,10 +562,19 @@ impl Panel {
                             );
                         });
                     });
+                let pinned = self
+                    .rows
+                    .iter()
+                    .take_while(|r| {
+                        self.query.is_empty() && self.app.profile.pins().contains(&r.key)
+                    })
+                    .count();
                 ui.add_space(4.);
                 ui.label(
-                    RichText::new(if self.query.is_empty() {
-                        "Suggestions"
+                    RichText::new(if pinned > 0 {
+                        "  Pinned"
+                    } else if self.query.is_empty() {
+                        "  Suggestions"
                     } else {
                         "Results"
                     })
@@ -564,13 +591,14 @@ impl Panel {
                         if ui.button("Unpin").clicked() {
                             pin = Some(false)
                         }
+                        self.native.uninstall_action(ui, row, self.app.demo);
                         if ui.button("Copy title").clicked() {
                             ctx.copy_text(row.title.clone());
                             self.actions = false;
                         }
                     });
                 }
-                ui.separator();
+                ui.add_space(2.);
                 if self.rows.is_empty() {
                     ui.centered_and_justified(|ui| ui.weak("No results"));
                     return;
@@ -578,7 +606,17 @@ impl Panel {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.;
                         for (i, row) in self.rows.iter().enumerate() {
+                            if pinned > 0 && i == pinned {
+                                ui.add_space(14.);
+                                ui.label(
+                                    RichText::new("  Suggestions")
+                                        .size(13.)
+                                        .color(Color32::from_rgb(154, 166, 188)),
+                                );
+                                ui.add_space(3.);
+                            }
                             let selected = i == self.selected;
                             let response = results::row(ui, row, selected);
                             if selected && (up || down) {

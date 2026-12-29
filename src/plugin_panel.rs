@@ -1,4 +1,5 @@
 //! One worker per active command. Closing the panel disconnects both channels.
+mod pack;
 use eframe::egui::{self, Color32};
 use serde_json::Value;
 use silex::{
@@ -11,6 +12,8 @@ use std::{
 };
 
 enum Message {
+    Field(Value),
+    Submit(Vec<Value>),
     Query(String),
     Select(String),
     Action(String, String),
@@ -22,6 +25,8 @@ enum Message {
 impl Message {
     fn event(&self) -> Event<'_> {
         match self {
+            Self::Field(row) => Event::Field(row),
+            Self::Submit(rows) => Event::Submit(rows),
             Self::Query(q) => Event::Query(q),
             Self::Select(id) => Event::Select(id),
             Self::Action(id, row) => Event::Action(id, row),
@@ -40,6 +45,7 @@ struct Worker {
 
 #[derive(Default)]
 pub struct PluginPanel {
+    pack: Option<pack::PackPanel>,
     worker: Option<Worker>,
     permission: Option<(plugin::Storage, bool)>,
     busy: bool,
@@ -93,6 +99,67 @@ fn actions(
     });
     result
 }
+fn draw_form(ui: &mut egui::Ui, fields: &mut [Value], label: &str) -> Option<Message> {
+    let mut next = None;
+    let mut denied = false;
+    for row in fields.iter_mut() {
+        ui.push_id(field(row, "id").to_owned(), |ui| {
+            ui.strong(field(row, "label"));
+            let mut text = field(row, "value").to_owned();
+            match field(row, "type") {
+                "check" => {
+                    let mut checked = row["value"].as_bool().unwrap_or(false);
+                    if ui.checkbox(&mut checked, "Enabled").changed() {
+                        row["value"] = Value::Bool(checked)
+                    }
+                }
+                "drop" => {
+                    egui::ComboBox::from_id_salt("option")
+                        .selected_text(&text)
+                        .show_ui(ui, |ui| {
+                            for option in row["options"].as_array().into_iter().flatten() {
+                                ui.selectable_value(
+                                    &mut text,
+                                    field(option, "value").to_owned(),
+                                    field(option, "label"),
+                                );
+                            }
+                        });
+                    row["value"] = Value::String(text);
+                }
+                "text" | "area" => {
+                    let edit = if row["type"] == "area" {
+                        egui::TextEdit::multiline(&mut text).desired_rows(3)
+                    } else {
+                        egui::TextEdit::singleline(&mut text)
+                    };
+                    ui.add(edit.char_limit(4096).hint_text(field(row, "placeholder")));
+                    row["value"] = Value::String(text);
+                }
+                _ => {
+                    ui.weak("Secret fields are unavailable in offline previews.");
+                    denied = true;
+                    return;
+                }
+            }
+            if !field(row, "error").is_empty() {
+                ui.colored_label(Color32::LIGHT_RED, field(row, "error"));
+            }
+            if ui.small_button("Apply field").clicked() {
+                next = Some(Message::Field(row.clone()))
+            }
+        });
+    }
+    if !denied
+        && ui
+            .button(if label.is_empty() { "Submit" } else { label })
+            .clicked()
+    {
+        next = Some(Message::Submit(fields.to_vec()))
+    }
+    next
+}
+
 impl PluginPanel {
     pub fn open(&mut self, app: &Launcher, id: &str) {
         *self = Self::default();
@@ -102,6 +169,10 @@ impl PluginPanel {
         }
         let home = app.home.clone();
         self.key = id.to_owned();
+        if let Some(command) = silex::extensions::command(&app.home.join("config"), id) {
+            self.pack = Some(pack::PackPanel::new(command));
+            return;
+        }
         let key = self.key.clone();
         let (input, rx) = mpsc::sync_channel::<Message>(1);
         let (tx, output) = mpsc::sync_channel(1);
@@ -189,14 +260,16 @@ impl PluginPanel {
             ui.label("Plugin execution is disabled in demo mode.");
             return;
         }
-        ui.weak("Offline preview · Clipboard changes require a separate Copy click.");
+
         if self.key.is_empty() {
             if ui.button("Reload installed commands").clicked() {
                 self.catalog = None
             }
-            let catalog = self
-                .catalog
-                .get_or_insert_with(|| plugin::installed(&app.home));
+            let catalog = self.catalog.get_or_insert_with(|| {
+                let mut rows = silex::extensions::installed(&app.home.join("config"));
+                rows.extend(plugin::installed(&app.home));
+                rows
+            });
             if catalog.is_empty() {
                 ui.label("Install a local plugin with silex plugin install DIR.");
             }
@@ -218,6 +291,11 @@ impl PluginPanel {
             return;
         }
         ui.strong(&self.key);
+        if let Some(panel) = &mut self.pack {
+            panel.show(ui, app);
+            return;
+        }
+        ui.weak("Offline preview · Clipboard changes require a separate Copy click.");
         self.poll(ui);
         if !self.busy
             && let Some((storage, enabled)) = &self.permission
@@ -259,6 +337,19 @@ impl PluginPanel {
                 self.confirmation = None
             }
             return;
+        }
+        if self.view["view"] == "form" {
+            let label = field(&self.view["metadata"], "submit").to_owned();
+            if let Some(rows) = self.view["metadata"]["fields"].as_array_mut()
+                && let Some(msg) = egui::ScrollArea::vertical()
+                    .id_salt("form")
+                    .max_height(ui.available_height() * 0.65)
+                    .show(ui, |ui| draw_form(ui, rows, &label))
+                    .inner
+            {
+                self.submit(ui, msg);
+                return;
+            }
         }
         let meta = &self.view["metadata"];
         let host = field(meta, "filter") == "host";

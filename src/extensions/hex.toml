@@ -1,0 +1,60 @@
+# Source: Switchblade v0.1.3 ext_bundled.blood (MIT).
+schema = 1
+slug = "hex"
+title = "Hex"
+subtitle = "Voice dictation, meeting recording & transcripts"
+app = "anomaly.hex"
+icon = "waveform"
+tint = "amber"
+legacy_ids = ["ext:hex-voice"]
+
+[capabilities]
+exec = true
+clipboard_write = true
+
+[[commands]]
+name = "toggle-dictation"
+title = "Toggle Dictation"
+subtitle = "Start or stop voice dictation"
+icon = "mic.fill"
+tint = "amber"
+keyword = "dictate"
+keywords = ["hex", "voice", "speech", "microphone", "dictation"]
+mode = "silent"
+argv = ["hex", "dictation", "toggle"]
+
+[[commands]]
+name = "record-meeting"
+title = "Record Meeting"
+subtitle = "Record microphone and system audio"
+icon = "record.circle"
+tint = "red"
+keyword = "rec"
+keywords = ["hex", "meeting", "transcribe", "call", "huddle", "audio"]
+mode = "compact"
+argv = ["hex", "meetings", "record", "--title", "{title}"]
+
+[[commands.arguments]]
+name = "title"
+placeholder = "Meeting title (optional)"
+optional = true
+
+[[commands]]
+name = "stop-recording"
+title = "Stop Recording"
+subtitle = "Stop and transcribe the current meeting"
+icon = "stop.circle.fill"
+tint = "red"
+keywords = ["hex", "meeting", "stop", "finish", "transcribe"]
+mode = "compact"
+argv = ["hex", "meetings", "stop"]
+
+[[commands]]
+name = "latest-transcript"
+title = "Latest Transcript"
+subtitle = "Copy the latest meeting transcript"
+icon = "doc.on.clipboard"
+tint = "amber"
+keywords = ["hex", "transcript", "notes", "copy", "meeting"]
+mode = "compact"
+argv = ["hex", "meetings", "copy-last"]

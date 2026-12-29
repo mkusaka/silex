@@ -395,7 +395,7 @@ impl Snapshot {
             return None;
         }
         let mut buf = Vec::with_capacity(data.len() / 2);
-        for pair in data.chunks_exact(2) {
+        for pair in data.as_chunks::<2>().0 {
             let hi = (pair[0] as char).to_digit(16)?;
             let lo = (pair[1] as char).to_digit(16)?;
             buf.push((hi * 16 + lo) as u8);
@@ -869,7 +869,106 @@ fn read_items(d: &mut Decoder<'_>, items: &mut Vec<Json>, sections: bool) -> Was
     Ok(())
 }
 
+fn form_fields(d: &mut Decoder<'_>, options: bool) -> Wasm<Vec<Json>> {
+    let n = d
+        .array()
+        .ok()
+        .flatten()
+        .filter(|n| *n <= 64)
+        .ok_or_else(invalid)?;
+    let mut output = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..n {
+        let mut field = json!({});
+        for _ in 0..pairs(d)? {
+            match d.str().map_err(|_| invalid())? {
+                "i" if !options => field["id"] = json!(identifier(d)?),
+                "v" if d.datatype().ok() == Some(minicbor::data::Type::Bool) => {
+                    field["value"] = json!(d.bool().map_err(|_| invalid())?)
+                }
+                "o" if !options => field["options"] = json!(form_fields(d, true)?),
+                k @ ("t" | "l" | "ph" | "er" | "v") => {
+                    let key = match k {
+                        "t" => "type",
+                        "l" => "label",
+                        "ph" => "placeholder",
+                        "er" => "error",
+                        _ => "value",
+                    };
+                    field[key] = json!(sanitized(d.str().map_err(|_| invalid())?));
+                }
+                _ => skip(d)?,
+            }
+        }
+        if options {
+            if !field["value"].is_string() || !field["label"].is_string() {
+                return Err(invalid());
+            }
+        } else {
+            let key = field["id"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(invalid)?;
+            if !seen.insert(key.to_owned()) {
+                return Err(invalid());
+            }
+            match field["type"].as_str() {
+                Some("check") => {
+                    field["value"] = json!(field["value"].as_bool().unwrap_or_default())
+                }
+                Some("text" | "area" | "drop") => {
+                    field["value"] = json!(field["value"].as_str().unwrap_or_default())
+                }
+                Some("secret") => field["value"] = Json::Null,
+                _ => return Err(invalid()),
+            }
+        }
+        output.push(field);
+    }
+    Ok(output)
+}
+
+fn form_entry(e: &mut Encoder<Vec<u8>>, field: &Json) -> Wasm<()> {
+    let id = field["id"]
+        .as_str()
+        .filter(|s| s.len() <= 2048)
+        .ok_or_else(invalid)?;
+    let kind = match field["type"].as_str() {
+        Some("text" | "area") => "text",
+        Some("check") => "bool",
+        Some("drop") => "choice",
+        _ => return Err(invalid()),
+    };
+    e.str("i")
+        .unwrap()
+        .str(id)
+        .unwrap()
+        .str("v")
+        .unwrap()
+        .map(2)
+        .unwrap()
+        .str("t")
+        .unwrap()
+        .str(kind)
+        .unwrap()
+        .str("v")
+        .unwrap();
+    if kind == "bool" {
+        e.bool(field["value"].as_bool().ok_or_else(invalid)?)
+            .unwrap();
+    } else {
+        let text = field["value"]
+            .as_str()
+            .filter(|s| s.len() <= 16384)
+            .ok_or_else(invalid)?;
+        e.str(text).unwrap();
+    }
+    Ok(())
+}
+
 pub enum Event<'a> {
+    Field(&'a Json),
+    Submit(&'a [Json]),
     Query(&'a str),
     Select(&'a str),
     Action(&'a str, &'a str),
@@ -881,6 +980,31 @@ impl Event<'_> {
     fn payload(&self) -> Wasm<Vec<u8>> {
         let mut e = Encoder::new(Vec::new());
         let fields: &[(&str, &str)] = match self {
+            Self::Field(field) => {
+                e.map(3).unwrap().str("t").unwrap().str("field").unwrap();
+                form_entry(&mut e, field)?;
+                return Ok(e.into_writer());
+            }
+            Self::Submit(rows) => {
+                if rows.len() > 64 {
+                    return Err(invalid());
+                }
+                e.map(2)
+                    .unwrap()
+                    .str("t")
+                    .unwrap()
+                    .str("submit")
+                    .unwrap()
+                    .str("f")
+                    .unwrap()
+                    .array(rows.len() as u64)
+                    .unwrap();
+                for field in *rows {
+                    e.map(2).unwrap();
+                    form_entry(&mut e, field)?;
+                }
+                return Ok(e.into_writer());
+            }
             Self::Query(q) => &[("t", "query"), ("q", q)],
             Self::Select(i) => &[("t", "select"), ("i", i)],
             Self::Action(a, m) => &[("t", "action"), ("i", a), ("m", m)],
@@ -1034,6 +1158,8 @@ impl Session {
         for _ in 0..pairs(&mut d)? {
             match d.str().map_err(|_| invalid())? {
                 "t" => view = Some(d.str().map_err(|_| invalid())?),
+                "f" => metadata["fields"] = json!(form_fields(&mut d, false)?),
+                "sb" => metadata["submit"] = json!(sanitized(d.str().map_err(|_| invalid())?)),
                 "it" => read_items(&mut d, &mut items, false)?,
                 "sc" => read_items(&mut d, &mut items, true)?,
                 "a" => metadata["actions"] = json!(actions(&mut d)?),
@@ -1328,6 +1454,26 @@ mode="no-view"
         (func (export "plugin_update") (param i64 i32) (result i32) i32.const 0)
         (func (export "plugin_view") (param i64 i32) (result i32)
             i32.const 0 i32.const 8 call $write i32.const 0))"#;
+    // Binary encoding of GUEST for tests that exercise the binary-only installer.
+    const GUEST_WASM: &[u8] = &[
+        0, 97, 115, 109, 1, 0, 0, 0, 1, 34, 6, 96, 2, 127, 127, 1, 127, 96, 2, 127, 127, 0, 96, 3,
+        127, 127, 127, 1, 127, 96, 0, 1, 127, 96, 1, 127, 1, 126, 96, 2, 126, 127, 1, 127, 2, 98,
+        4, 3, 101, 110, 118, 17, 112, 108, 117, 103, 105, 110, 95, 105, 110, 112, 117, 116, 95,
+        114, 101, 97, 100, 0, 0, 3, 101, 110, 118, 19, 112, 108, 117, 103, 105, 110, 95, 111, 117,
+        116, 112, 117, 116, 95, 119, 114, 105, 116, 101, 0, 1, 3, 101, 110, 118, 16, 112, 108, 117,
+        103, 105, 110, 95, 104, 111, 115, 116, 95, 99, 97, 108, 108, 0, 2, 3, 101, 110, 118, 17,
+        112, 108, 117, 103, 105, 110, 95, 104, 111, 115, 116, 95, 114, 101, 112, 108, 121, 0, 0, 3,
+        5, 4, 3, 4, 5, 5, 5, 3, 1, 0, 1, 7, 75, 5, 6, 109, 101, 109, 111, 114, 121, 2, 0, 18, 112,
+        108, 117, 103, 105, 110, 95, 97, 98, 105, 95, 118, 101, 114, 115, 105, 111, 110, 0, 4, 11,
+        112, 108, 117, 103, 105, 110, 95, 105, 110, 105, 116, 0, 5, 13, 112, 108, 117, 103, 105,
+        110, 95, 117, 112, 100, 97, 116, 101, 0, 6, 11, 112, 108, 117, 103, 105, 110, 95, 118, 105,
+        101, 119, 0, 7, 10, 50, 4, 4, 0, 65, 1, 11, 27, 0, 65, 32, 32, 0, 16, 0, 26, 65, 30, 65,
+        16, 65, 6, 16, 2, 26, 65, 32, 65, 16, 16, 3, 26, 66, 1, 11, 4, 0, 65, 0, 11, 10, 0, 65, 0,
+        65, 8, 16, 1, 65, 0, 11, 11, 25, 2, 0, 65, 0, 11, 8, 161, 97, 116, 100, 110, 111, 110, 101,
+        0, 65, 16, 11, 6, 161, 97, 109, 98, 104, 105, 0, 34, 4, 110, 97, 109, 101, 1, 27, 4, 0, 4,
+        114, 101, 97, 100, 1, 5, 119, 114, 105, 116, 101, 2, 4, 99, 97, 108, 108, 3, 5, 114, 101,
+        112, 108, 121,
+    ];
     fn run(wat: &str, raw: &str) -> Result<Json, String> {
         let p = Pack::parse(raw)?;
         let m = Module::new(&engine(), wat).unwrap();
@@ -1349,7 +1495,7 @@ mode="no-view"
         let src = home.join("source");
         fs::create_dir_all(&src).unwrap();
         fs::write(src.join("switchblade.toml"), SAMPLE).unwrap();
-        fs::write(src.join("plugin.wasm"), wat::parse_str(GUEST).unwrap()).unwrap();
+        fs::write(src.join("plugin.wasm"), GUEST_WASM).unwrap();
         install(&home, &src).unwrap();
         assert!(install(&home, &src).is_err());
         assert_eq!(
@@ -1361,6 +1507,12 @@ mode="no-view"
             )]
         );
         assert!(Session::open(&home, "ext:../show").is_err());
+        assert!(
+            Session::prepare(&home, "ext:test/show")
+                .unwrap()
+                .storage()
+                .is_none()
+        );
         let (mut session, first) = Session::open(&home, "ext:test/show").unwrap();
         assert_eq!(first["previews"][0]["text"], "hi");
         for msg in [
@@ -1376,6 +1528,75 @@ mode="no-view"
         assert!(session.send(Event::Query(&"a".repeat(PAYLOAD))).is_err());
         assert!(session.send(Event::Refresh).is_err());
         fs::remove_dir_all(home).unwrap();
+    }
+    #[test]
+    fn grant_revoke_and_atomic_storage() {
+        let home = std::env::temp_dir().join(format!("silex-store-{}", getrandom::u64().unwrap()));
+        let store = Storage::new(&home, "example", b"m", b"wasm");
+        let mut budget = PAYLOAD * 16;
+        let commit = b"\xa2\x61r\x00\x61o\x82\xa2\x61k\x61b\x61v\x41B\xa2\x61k\x61a\x61v\x41A";
+        assert_eq!(store.request(21, commit, &mut budget), Err("denied"));
+        assert!(!home.exists());
+        store.set(true).unwrap();
+        assert!(store.allowed());
+        for other in [
+            Storage::new(&home, "another", b"m", b"wasm"),
+            Storage::new(&home, "example", b"m", b"new"),
+            Storage::new(&home, "example", b"mm", b"wasm"),
+        ] {
+            assert!(!other.allowed());
+        }
+        let path = store.root.with_extension("kv");
+        store.request(21, commit, &mut budget).unwrap();
+        let encoded = fs::read_to_string(&path).unwrap();
+        assert_eq!(encoded, "a261720161658282616141418261624142");
+        assert_eq!(store.request(21, commit, &mut budget), Err("conflict"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), encoded);
+        assert_eq!(
+            store.request(20, b"\xa1\x61k\x61b", &mut budget).unwrap(),
+            b"\xa2\x61t\x62ob\x61v\x41B"
+        );
+        let rows = store
+            .request(22, b"\xa2\x61a\x61a\x61l\x02", &mut budget)
+            .unwrap();
+        assert_eq!(rows, b"\xa2\x61t\x63ent\x61v\x81\xa2\x61k\x61b\x61v\x41B");
+        assert!(
+            store
+                .request(24, b"\xa0", &mut budget)
+                .unwrap()
+                .starts_with(b"\xa3\x61t\x63use\x61u\x04")
+        );
+        store.request(23, b"\xa1\x61p\x61a", &mut budget).unwrap();
+        assert_eq!(
+            store.request(20, b"\xa1\x61k\x61a", &mut budget).unwrap(),
+            b"\xa1\x61t\x62ob"
+        );
+        store.set(false).unwrap();
+        assert_eq!(store.request(24, b"\xa0", &mut budget), Err("denied"));
+        store.set(true).unwrap();
+        fs::write(&path, b"corrupt").unwrap();
+        assert_eq!(store.request(21, commit, &mut budget), Err("io"));
+        assert_eq!(fs::read(&path).unwrap(), b"corrupt");
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn form_values_and_secret_denial() {
+        let bytes = b"\x82\xa3\x61t\x65check\x61i\x61x\x61v\xf5\xa2\x61t\x66secret\x61i\x61s";
+        let fields = form_fields(&mut Decoder::new(bytes), false).unwrap();
+        assert_eq!(fields[0]["value"], true);
+        let event = Event::Field(&fields[0]).payload().unwrap();
+        assert_eq!(
+            event,
+            b"\xa3\x61t\x65field\x61i\x61x\x61v\xa2\x61t\x64bool\x61v\xf5"
+        );
+        assert!(Event::Submit(&fields).payload().is_err());
+        assert!(
+            Event::Submit(&fields[..1])
+                .payload()
+                .unwrap()
+                .starts_with(b"\xa2\x61t\x66submit\x61f\x81")
+        );
     }
     #[test]
     fn enforce_limits() {
@@ -1469,6 +1690,18 @@ mode="no-view"
             session.send(Event::Action("regenerate", "")).unwrap()["items"][0]["id"],
             id
         );
+        let prepared = Session::prepare(&home, "ext:uuid/generate").unwrap();
+        let grant = prepared.storage().unwrap();
+        assert!(!grant.allowed());
+        grant.set(true).unwrap();
+        let (mut permitted, fresh) = prepared.launch().unwrap();
+        assert_eq!(fresh["items"][0]["accessory"], "0 copied");
+        permitted.send(Event::Action("copy", "")).unwrap();
+        let (_, resumed) = Session::open(&home, "ext:uuid/generate").unwrap();
+        assert_eq!(resumed["items"][0]["accessory"], "1 copied");
+        grant.set(false).unwrap();
+        let (_, offline) = Session::open(&home, "ext:uuid/generate").unwrap();
+        assert_eq!(offline["items"][0]["accessory"], "0 copied");
         let (mut quick, _) = Session::open(&home, "ext:uuid/inline").unwrap();
         assert_eq!(
             quick.send(Event::Query("uuid")).unwrap()["items"]

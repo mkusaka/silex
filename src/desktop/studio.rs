@@ -16,7 +16,7 @@ impl Default for Studio {
     fn default() -> Self {
         Self {
             alpha: 255,
-            tint: [24, 27, 33],
+            tint: [15, 15, 16],
             cards: [true; 4],
             burst: None,
             message: String::new(),
@@ -184,5 +184,5 @@ fn demo_never_loads_studio_preferences() {
     let mut view = Studio::load(&a);
     view.save(&a);
     assert_eq!(view.message, "Preview only");
-    assert_eq!(view.color(), Color32::from_rgb(24, 27, 33));
+    assert_eq!(view.color(), Color32::from_rgb(15, 15, 16));
 }

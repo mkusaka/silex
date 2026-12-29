@@ -7,9 +7,9 @@ without the corresponding user flow does not close a phase.
 
 | Phase | Exit criterion | Evidence or remaining work |
 |---|---|---|
-| P0 | Map reference surface and OS gates | Extracted 111 commands, 24 MCP operations and 188 source test files. Map native tests and command handlers next. |
+| P0 | Map reference surface and OS gates | Extracted 111 commands, 24 MCP operations and 188 source test files. All 111 actions activated and drawn in an isolated demo, including disabled side effects. Native outcomes require separate tests. |
 | P1 | Build and test on three systems | CI matrix configured. Verify all three jobs per revision. |
-| P2 | Replay the reference and compare outputs | Seven CLI first rows and five synthetic app queries matched. Full visual comparisons outstanding. |
+| P2 | Replay the reference and compare outputs | Seven CLI first rows and five synthetic app queries matched. Five visual baselines exhibit differences. See visual.md. |
 | P3 | Deterministic state and replaceable services | Shared launcher state and isolated demo. Finish service abstraction. |
 | P4 | Native shell and GPU proof on each OS | The desktop and demo PNG use wgpu. Offscreen regression checks use Linux Mesa. Native focus and IME checks remain. |
 | P5 | Search ordering matches fixed catalogs | Synthetic live comparison and generated ranking checks pass. Larger corpus comparison pending. |
@@ -17,15 +17,15 @@ without the corresponding user flow does not close a phase.
 | P7 | Reproduce UI primitives and motion | Offscreen 1500 by 920 renders revealed missing glyphs. The lens and return icon now use geometry. Motion comparison remains. |
 | P8 | Summon, select, act, restore focus | Global shortcut and keyboard actions implemented. Verify focus restoration on native desktops. |
 | P9 | Settings and reversible migrations | Preferences UI, usage, shortcut, pins and overrides covered by synthetic UI tests. Full profile migration remains. |
-| P10 | Clipboard and Paste Deck | Text history, retention and Paste Deck implemented. Native monitoring, rich formats, OCR and paste-back outstanding. |
+| P10 | Clipboard and Paste Deck | Text history, retention and Paste Deck implemented. Opt-in text monitoring and delayed paste implemented on macOS and Windows. Rich formats, clipboard OCR and native verification remain. |
 | P11 | Productivity and imports | Editors, templates, timers, emoji, agenda, contacts, arithmetic history and import review available. Missing native account integrations. |
 | P12 | Window and desktop control | 29 desktop window commands and six media actions wired to platform adapters. Browser tabs, menus and focus transfer implemented. Real sessions outstanding. |
-| P13 | System utilities | Process list, monitor and storage available. Devices and confirmed uninstall still outstanding. |
-| P14 | Online features | Weather, rates and explicit translation covered by offline tests. Live providers and cancellation remain. |
-| P15 | Command packs | Local manifests and URL actions. Complete remaining actions and registry. |
+| P13 | System utilities | Process list, monitor and storage available. Device selectors and a reviewed macOS uninstall flow are wired. Hardware tests remain. |
+| P14 | Online features | Weather, rates and explicit translation covered by offline tests. AI, GIF and dictionary panels support cancellation. Verify live providers separately. |
+| P15 | Command packs | Bundled packs, local and app manifests, reviewed actions and registry. Verify third-party integrations. |
 | P16 | WASM host | Four unchanged guests exercised across seven triggers. Network and OS capabilities are denied in preview. |
 | P17 | Rust SDK | Rust guest executed in Silex and installed in the reference. Reference execution remains unverified. |
-| P18 | Automation | All 24 MCP names, desktop event loop, standard I/O and Unix transport. Complete schema parity and Windows daemon transport remain. |
+| P18 | Automation | All 24 MCP names, desktop event loop, standard I/O and Unix transport. All 24 input schemas match the pinned executable. Windows transport and platform effects require verification. |
 | P19 | OS parity | Track each command against the platform matrix. |
 | P20 | Independent Rust build | Rust application builds without Blood. Recheck after parity. |
 | P21 | Differential suite | Reject unexplained differences across the complete inventory. |
@@ -39,7 +39,7 @@ without the corresponding user flow does not close a phase.
 | P29 | Optimize rendering | Measure invalidation, frame pacing and GPU upload volume. |
 | P30 | Optimize runtime | Measure cancellation, allocation, worker wakeups and I/O. |
 | P31 | Optimize footprint | Track release size and resident memory across systems. |
-| P32 | Package | Linux tar and Debian payloads exercised with a debug binary. ZIP structures checked using fixtures. Native installation remains. |
+| P32 | Package | Linux tar and Debian payloads and native ZIP structures exercised in the release matrix. Native installation remains. |
 | P33 | Updates | Local digest checks and staged rollback implemented. Signed installation and interruption recovery remain. |
 | P34 | Documentation | Per-feature guides and verification instructions available. Test procedures with clean installations. |
 | P35 | Release | Require passed compatibility gates, real-device checks and signed artifacts. |

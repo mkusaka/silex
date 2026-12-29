@@ -163,6 +163,11 @@ fn collect(roots: Vec<PathBuf>, files: &str) -> Vec<(String, String)> {
     rows
 }
 
+/// Only application roots, excluding the user's general file search paths.
+pub fn application_catalog() -> Vec<(String, String)> {
+    collect(application_roots(), "")
+}
+
 pub fn catalog(config: &Path) -> Vec<(String, String)> {
     collect(
         application_roots(),

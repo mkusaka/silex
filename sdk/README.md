@@ -32,3 +32,5 @@ The host should report a `none` view and two previews containing `Silex` and `He
 ## Safety boundary
 
 Only the guest ABI module calls imports via unsafe blocks. Each transfer borrows an initialized buffer for the duration of a synchronous call and verifies the returned length. The guest assumes the ABI host follows that contract. Use a single invocation of `instant!` to keep exported symbol names unique.
+
+The smoke guest also calls `log_info` after both requests. Silex declines log writes in preview mode. On Linux with Xvfb and a built reference launcher, run `python3 tools/reference_sdk.py PATH_TO_SWITCHBLADE PATH_TO_SMOKE_WASM` to verify completion via the upstream plugin log in a disposable profile. Use `--validate-only` to check registration without launching a desktop.

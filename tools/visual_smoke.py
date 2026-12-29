@@ -15,6 +15,8 @@ MODES = (
     "root", "clipboard", "quicklinks", "snippets", "emoji", "file", "app",
     "weather", "translate", "schedule", "timers", "contacts", "monitor",
     "settings", "storage", "calculator", "tour", "processes", "import", "history",
+    "shell", "ocr", "screenshots", "join-meeting", "create-event", "widgets", "glass",
+    "tabs", "windows", "save-tab", "menus", "ai", "ai-model", "dictionary", "gif",
 )
 
 
@@ -92,8 +94,7 @@ def smoke(binary, stage):
         run(label, "--demo", "screenshot", output, *args)
         digest = image_digest(output)
         previous = seen.get(digest)
-        # Both system panels intentionally suppress live data in the demo.
-        require(previous is None or {previous, label} == {"monitor", "storage"},
+        require(previous is None,
                 f"{label}: same image as {previous}")
         seen[digest] = label
         print(f"{label}: {WIDTH}x{HEIGHT}, {output.stat().st_size} bytes", flush=True)

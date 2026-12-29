@@ -7,6 +7,10 @@ use std::{
     path::Path,
 };
 use toml::Value;
+mod registry;
+mod runtime;
+pub use registry::{command, installed};
+pub use runtime::{Inputs, Plan};
 
 const MANIFEST: &str = "switchblade.toml";
 
@@ -16,10 +20,19 @@ struct Pack {
     sensitive: bool,
     commands: Vec<Command>,
 }
-struct Command {
+#[derive(Clone)]
+pub struct Command {
+    pub argument: Option<String>,
+    pub placeholder: String,
+    pub optional: bool,
+    pub mode: String,
+    parts: Vec<String>,
+    input: String,
+    model: String,
+    keywords: String,
     name: String,
-    title: String,
-    target: String,
+    pub title: String,
+    pub target: String,
     link: Option<String>,
 }
 
@@ -38,13 +51,13 @@ fn label<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
 
 fn argument(c: &Value) -> Result<Option<&str>, String> {
     if c.get("arg").is_some() {
-        if c.get("arguments").is_some() {
+        if c.get("arguments").or_else(|| c.get("args")).is_some() {
             return Err("multiple command arguments".into());
         }
         label(c, "arg")?;
         return Ok(Some("arg"));
     }
-    let Some(args) = c.get("arguments") else {
+    let Some(args) = c.get("arguments").or_else(|| c.get("args")) else {
         return Ok(None);
     };
     let args = args.as_array().ok_or("expected arguments array")?;
@@ -62,12 +75,15 @@ fn argument(c: &Value) -> Result<Option<&str>, String> {
 }
 
 fn template(raw: &str, arg: Option<&str>) -> Result<Option<String>, String> {
-    if raw.contains(['\\', '\n', '\r', '\t']) {
+    if raw.len() > 4096
+        || raw.chars().any(char::is_whitespace)
+        || raw.contains(['\\', '\n', '\r', '\t'])
+    {
         return Err("invalid URL".into());
     }
     let (scheme, rest) = raw.split_once("://").ok_or("expected absolute URL")?;
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if !matches!(scheme, "http" | "https")
+    if !matches!(scheme, "http" | "https" | "cleanshot" | "hex")
         || authority.is_empty()
         || authority.contains(['{', '}', '@'])
     {
@@ -105,6 +121,18 @@ fn parse(raw: &str) -> Result<Pack, String> {
     } else {
         id
     };
+    let validate_tint = |node: &Value| -> Result<(), String> {
+        if node.get("tint").is_some_and(|v| {
+            !matches!(
+                v.as_str(),
+                Some("accent" | "green" | "amber" | "red" | "blue" | "purple" | "teal" | "gray")
+            )
+        }) {
+            return Err("invalid tint".into());
+        }
+        Ok(())
+    };
+    validate_tint(&m)?;
     let mut sensitive = false;
     if let Some(caps) = m.get("capabilities") {
         let caps = caps.as_table().ok_or("expected capabilities table")?;
@@ -120,23 +148,91 @@ fn parse(raw: &str) -> Result<Pack, String> {
     let mut commands = Vec::new();
     let mut names = HashSet::new();
     for c in rows {
-        let name = label(c, "name")?;
+        validate_tint(c)?;
+        if ["shell", "bash", "sh"]
+            .iter()
+            .any(|key| c.get(*key).is_some())
+        {
+            return Err("expected direct argv".into());
+        }
+        let name = label(
+            c,
+            ["name", "id", "slug"]
+                .into_iter()
+                .find(|k| c.get(*k).is_some())
+                .unwrap_or("name"),
+        )?;
         if !slug(name) || !names.insert(name) {
             return Err("invalid or duplicate command name".into());
         }
         let title = label(c, "title")?;
         let arg = argument(c)?;
-        let mut targets = ["url", "argv", "applescript", "prompt"]
+        let mut targets = ["url", "open", "argv", "command", "applescript", "prompt"]
             .into_iter()
             .filter(|key| c.get(*key).is_some());
         let target = targets.next().ok_or("missing command target")?;
         if targets.next().is_some() {
             return Err("multiple command targets".into());
         }
+        let field = target;
+        let target = match field {
+            "open" => "url",
+            "command" => "argv",
+            t => t,
+        };
+        let mode = c
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or(if target == "prompt" {
+                "result"
+            } else {
+                "compact"
+            });
+        if !matches!(
+            mode,
+            "compact"
+                | "silent"
+                | "paste"
+                | "result"
+                | "full_output"
+                | "fullOutput"
+                | "full-output"
+        ) {
+            return Err("invalid command mode".into());
+        }
+        let input = c.get("input").and_then(Value::as_str).unwrap_or_default();
+        if !matches!(input, "" | "none" | "selection" | "clipboard")
+            || (target != "prompt" && (c.get("input").is_some() || c.get("model").is_some()))
+        {
+            return Err("invalid prompt input or model".into());
+        }
+        let model = c.get("model").and_then(Value::as_str).unwrap_or_default();
+        if model.chars().any(char::is_whitespace) {
+            return Err("invalid model".into());
+        }
+        let arg_spec = c
+            .get("arguments")
+            .or_else(|| c.get("args"))
+            .and_then(Value::as_array)
+            .and_then(|args| args.first());
+        let optional = arg_spec
+            .and_then(|a| a.get("optional"))
+            .and_then(Value::as_bool)
+            .unwrap_or_default();
+        let placeholder = arg_spec
+            .and_then(|a| a.get("placeholder"))
+            .or_else(|| c.get("arg"))
+            .and_then(Value::as_str)
+            .unwrap_or("Argument");
+        let mut parts = Vec::new();
         let link = match target {
-            "url" => template(label(c, target)?, arg)?,
+            "url" => {
+                let url = label(c, field)?;
+                parts.push(url.into());
+                template(url, arg)?
+            }
             "argv" => {
-                let argv = c[target].as_array().ok_or("expected argv array")?;
+                let argv = c[field].as_array().ok_or("expected argv array")?;
                 if argv
                     .first()
                     .and_then(Value::as_str)
@@ -145,12 +241,21 @@ fn parse(raw: &str) -> Result<Pack, String> {
                 {
                     return Err("invalid argv".into());
                 }
+                parts = argv
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
+                if !runtime::direct(&parts) {
+                    return Err("expected direct executable and arguments".into());
+                }
                 None
             }
             _ => {
                 if c[target].as_str().is_none_or(|s| s.trim().is_empty()) {
                     return Err("empty target".into());
                 }
+                parts.push(c[field].as_str().unwrap().into());
                 if target == "prompt"
                     && c.get("mode")
                         .is_some_and(|m| !matches!(m.as_str(), Some("paste" | "result")))
@@ -160,7 +265,24 @@ fn parse(raw: &str) -> Result<Pack, String> {
                 None
             }
         };
+        let mut aliases = vec![name, title];
+        for key in ["keyword", "alias", "subtitle", "description"] {
+            if let Some(word) = c.get(key).and_then(Value::as_str) {
+                aliases.push(word)
+            }
+        }
+        if let Some(keywords) = c.get("keywords").and_then(Value::as_array) {
+            aliases.extend(keywords.iter().filter_map(Value::as_str))
+        }
         commands.push(Command {
+            keywords: aliases.join(" "),
+            parts,
+            model: model.into(),
+            input: input.into(),
+            mode: mode.into(),
+            optional,
+            placeholder: placeholder.into(),
+            argument: arg.map(str::to_owned),
             name: name.into(),
             title: title.into(),
             target: target.into(),
@@ -176,6 +298,9 @@ fn parse(raw: &str) -> Result<Pack, String> {
 }
 
 fn read(path: &Path) -> Result<(Pack, String), String> {
+    if path.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+        return Err("expected a regular path".into());
+    }
     let mut raw = String::new();
     let file = if path.is_dir() {
         let primary = path.join(MANIFEST);
@@ -204,10 +329,15 @@ fn discover(config: &Path) -> Vec<Pack> {
     let mut packs = Vec::new();
     let mut seen = HashSet::new();
     for (directory, folder) in [("extensions", true), ("providers.d", false)] {
-        let Ok(entries) = fs::read_dir(config.join(directory)) else {
+        let dir = config.join(directory);
+        if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
             continue;
         };
         let mut paths = entries
+            .take(1024)
             .flatten()
             .filter_map(|e| {
                 let ty = e.file_type().ok()?;
@@ -244,7 +374,7 @@ fn describe(p: &Pack) -> Json {
         .iter()
         .map(|c| {
             json!({"id":format!("ext:{}/{}",p.slug,c.name),"title":c.title,
-        "target":c.target,"available":!p.sensitive&&c.link.is_some()})
+        "target":c.target,"available":c.target!="applescript"||cfg!(target_os="macos"), "mode":c.mode, "argument":c.argument,"optional":c.optional})
         })
         .collect::<Vec<_>>();
     json!({"slug":p.slug,"title":p.title,"sensitive":p.sensitive,"commands":commands})
@@ -252,7 +382,10 @@ fn describe(p: &Pack) -> Json {
 
 fn install(config: &Path, p: &Pack, raw: &str) -> Result<(), String> {
     let parent = config.join("extensions");
-    fs::create_dir_all(&parent).map_err(|_| "cannot create extensions directory")?;
+    crate::private_dir(&parent).map_err(|_| "cannot create extensions directory")?;
+    if !parent.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err("expected local directory".into());
+    }
     let dest = parent.join(&p.slug);
     fs::create_dir(&dest).map_err(|_| "extension already exists or is inaccessible")?;
     let tmp = dest.join(".new");
@@ -275,23 +408,59 @@ pub fn cli(args: &[String], config: &Path) -> Result<String, String> {
     let words = args
         .iter()
         .map(String::as_str)
-        .filter(|a| *a != "--json")
+        .filter(|a| !matches!(*a, "--json" | "--yes" | "-y"))
         .collect::<Vec<_>>();
     match words.as_slice() {
-        ["list"] => Ok(Json::Array(discover(config).iter().map(describe).collect()).to_string()),
-        ["inspect", id] if slug(id) && !Path::new(id).exists() => discover(config)
-            .iter()
-            .find(|p| p.slug == *id)
-            .map(|p| describe(p).to_string())
+        ["new", id] => registry::scaffold(Path::new("."), id),
+        ["new", id, "--dir", parent] => registry::scaffold(Path::new(parent), id),
+        ["list"] => Ok(Json::Array(registry::list(config)).to_string()),
+        ["icons"] => {
+            let names = include_str!("extensions/icons.txt");
+            if args.iter().any(|a| a == "--json") {
+                Ok(json!(names.lines().collect::<Vec<_>>()).to_string())
+            } else {
+                Ok(names.trim().into())
+            }
+        }
+        [op @ ("enable" | "disable"), id] => registry::toggle(config, id, *op == "enable"),
+        ["remove", id] => registry::archive(config, id),
+        ["inspect", id] if slug(id) && !Path::new(id).exists() => registry::list(config)
+            .into_iter()
+            .find(|p| p["slug"] == *id)
+            .map(|p| p.to_string())
             .ok_or_else(|| "unknown extension".into()),
         [op @ ("inspect" | "validate" | "install"), path] => {
-            let (p, raw) = read(Path::new(path))?;
+            let (p, raw) = match read(Path::new(path)) {
+                Ok(v) => v,
+                Err(e) if e == "expected schema = 1" => {
+                    let dir = Path::new(path);
+                    let dir = if dir.file_name().is_some_and(|v| v == MANIFEST) {
+                        dir.parent().unwrap_or(dir)
+                    } else {
+                        dir
+                    };
+                    if *op == "install" {
+                        return crate::plugin::install(
+                            config.parent().ok_or("missing profile")?,
+                            dir,
+                        );
+                    }
+                    return crate::plugin::cli(&[
+                        "validate".into(),
+                        dir.to_string_lossy().into_owned(),
+                    ]);
+                }
+                Err(e) => return Err(e),
+            };
             if *op == "install" {
                 install(config, &p, &raw)?;
             }
             Ok(describe(&p).to_string())
         }
-        _ => Err("expected ext list, inspect SLUG, validate PATH or install PATH".into()),
+        _ => Err(
+            "expected ext list, icons, new, inspect, validate, install, remove, enable or disable"
+                .into(),
+        ),
     }
 }
 
@@ -344,6 +513,15 @@ placeholder="Topic"
         assert!(result.contains("ext:docs/find"));
         assert!(cli(&install, &root).is_err());
         assert_eq!(links(&root).len(), 1);
+        let id = "ext:docs/find";
+        assert!(command(&root, id).is_some());
+        cli(&["disable".into(), "docs".into()], &root).unwrap();
+        assert!(command(&root, id).is_none());
+        cli(&["enable".into(), "docs".into()], &root).unwrap();
+        cli(&["disable".into(), id.into()], &root).unwrap();
+        assert!(command(&root, id).is_none());
+        cli(&["enable".into(), id.into()], &root).unwrap();
+        assert!(command(&root, id).is_some());
         let sensitive = PACK.replace(
             "[[commands]]",
             "[capabilities]\nsensitive=true\n[[commands]]",
@@ -354,6 +532,12 @@ placeholder="Topic"
         fs::create_dir(&provider).unwrap();
         fs::write(provider.join("local.toml"), PACK.replace("docs", "other")).unwrap();
         assert_eq!(links(&root).len(), 1);
+        cli(&["remove".into(), "docs".into()], &root).unwrap();
+        assert!(command(&root, id).is_none());
+        assert_eq!(
+            root.join("extensions-removed").read_dir().unwrap().count(),
+            1
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }

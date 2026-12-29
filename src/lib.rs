@@ -145,11 +145,15 @@ impl Launcher {
         };
         let apps = if demo {
             [
-                "Safari",
                 "Notes",
+                "Terminal",
+                "System Settings",
+                "Activity Monitor",
                 "Calendar",
                 "Calculator",
-                "Terminal",
+                "Clock",
+                "Preview",
+                "Safari",
                 "Mail",
                 "Music",
                 "Messages",
@@ -175,6 +179,10 @@ impl Launcher {
                 "file"
             };
             s.add(kind, &title, &path, Action::Open(path.clone()), "");
+        }
+        if demo {
+            s.profile.pin("app:Notes.app", 0);
+            s.profile.pin("app:Terminal.app", 1);
         }
         for (title, mode) in [
             ("Clipboard", "clipboard"),
@@ -321,8 +329,14 @@ impl Launcher {
         }
         let mut links = std::collections::BTreeMap::new();
         if !demo {
-            for (kw, title, url) in extensions::links(&config) {
-                links.insert(kw, (title, url));
+            for (id, title, keyword) in extensions::installed(&config) {
+                s.add(
+                    "extension",
+                    &title,
+                    &id,
+                    Action::Plugin(id.clone()),
+                    &keyword,
+                );
             }
             for (kw, title, body) in productivity::snippets(&config) {
                 s.add("snippet", &title, &kw, Action::Copy(body), &kw);
@@ -343,7 +357,7 @@ impl Launcher {
         s
     }
     fn add(&mut self, kind: &'static str, title: &str, detail: &str, action: Action, kw: &str) {
-        let key = if kind == "plugin" {
+        let key = if matches!(kind, "plugin" | "extension") {
             detail.to_owned()
         } else {
             format!("{kind}:{detail}")

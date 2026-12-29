@@ -1,5 +1,9 @@
 //! Native desktop actions. Listing commands performs no I/O.
 //! Only an explicit desktop action can enter the confirmed dispatch path.
+#[path = "native/devices.rs"]
+pub mod devices;
+#[path = "native/uninstall.rs"]
+pub mod uninstall;
 use std::{
     env, fs,
     io::{Read, Write},

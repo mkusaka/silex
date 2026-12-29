@@ -45,7 +45,11 @@ fn snapshot(path: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {
     } else {
         paths.push(path.to_owned());
     }
-    let mut remaining = 1024 * 1024;
+    let mut remaining = if path.is_dir() {
+        1024 * 1024
+    } else {
+        8 * 1024 * 1024
+    };
     let mut files = Vec::new();
     for file in paths {
         if !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
@@ -57,7 +61,7 @@ fn snapshot(path: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {
             .map_err(|_| "Cannot read export")?;
         remaining = remaining
             .checked_sub(bytes.len() as u64)
-            .ok_or("Export exceeds 1 MiB")?;
+            .ok_or("Export exceeds review size limit")?;
         files.push((file, bytes));
     }
     Ok(files)
@@ -142,9 +146,7 @@ impl ImportPanel {
             ui.label("Import is disabled in demo mode. No local files are read.");
             return;
         }
-        ui.label(
-            "Paste the path to a Raycast export, Alfred JSON file or extracted Alfred folder.",
-        );
+        ui.label("Choose a local JSON, CSV, TSV, YAML, plist, TextExpander or Alfred export.");
         let response = ui.add(
             egui::TextEdit::singleline(&mut self.path)
                 .hint_text("Export path")

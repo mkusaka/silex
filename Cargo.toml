@@ -7,6 +7,8 @@ publish = false
 
 [dependencies]
 serde_json = "1"
+miniz_oxide = "0.8.9"
+crc32fast = "1"
 sha2 = "0.10.9"
 chrono = "0.4"
 getrandom = "0.4"
@@ -24,6 +26,9 @@ objc2 = { version = "0.6.5", optional = true }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std","NSString","NSData"], optional = true }
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std"], optional = true }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std","NSApplication","NSRunningApplication","NSResponder","NSDockTile","NSImageView","NSImage","NSView","NSControl","NSCell","NSButton","NSButtonCell","NSStatusBar","NSStatusBarButton","NSStatusItem","objc2-core-foundation"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+uds_windows = "1.2.1"
 
 [features]
 default = ["desktop","hotkeys","capture"]

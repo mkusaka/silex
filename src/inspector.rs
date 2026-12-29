@@ -1,6 +1,6 @@
 //! Non-blocking local tools. Each view owns at most one in-flight request.
 use eframe::egui::{self, Color32, RichText};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     sync::mpsc::{self, Receiver, TryRecvError},
@@ -83,6 +83,270 @@ fn rate(value: &Value) -> String {
         .map_or_else(|| "—".into(), |v| format!("{}/s", bytes(v)))
 }
 
+fn demo_monitor() -> Value {
+    json!({
+        "cpu_percent":24.6,"memory_total_bytes":34_359_738_368_u64,"memory_used_bytes":21_260_088_115_u64,
+        "rx_bytes_per_sec":1_258_291,"tx_bytes_per_sec":188_416,
+        "disk_total_bytes":994_662_584_320_u64,"disk_free_bytes":412_400_000_000_u64,
+        "battery_percent":84,"battery_status":"Charging",
+        "processes":[
+            {"name":"Studio","pid":201,"rss_bytes":921_600_000},
+            {"name":"Browser","pid":452,"rss_bytes":725_010_432},
+            {"name":"Notes","pid":916,"rss_bytes":50_331_648}]
+    })
+}
+
+fn demo_storage() -> Value {
+    // Values are tenths of a decimal GB in the upstream Home fixture.
+    let row = |name: &str, units: u64, folder: bool| json!({"name":name,"bytes":units*100_000_000,"folder":folder});
+    let folder = |name: &str, units: u64, children: &[(&str, u64, bool)]| {
+        let mut value = row(name, units, true);
+        value["children"] = Value::Array(children.iter().map(|&(n, b, d)| row(n, b, d)).collect());
+        value
+    };
+    json!({"bytes":274_000_000_000_u64,"visited":612942,"links":0,"partial":false,"rows":[
+       folder("Library",960,&[("Application Support",420,true),("Developer",230,true),("Caches",180,true),("Containers",92,true),("Logs",38,true)]),
+       folder("Movies",580,&[("Footage",300,true),("Studio.mov",186,false),("Exports",94,true)]),
+       folder("Projects",430,&[("Builds",240,true),("Sources",150,true),("Packages",40,true)]),
+       folder("Pictures",320,&[("Photo Library",268,true),("Edits",52,true)]),
+       folder("Downloads",180,&[("Installer.dmg",112,false),("Assets",68,true)]),
+       folder("Music",120,&[("Albums",120,true)]),
+       folder("Documents",86,&[("Work",86,true)]),
+       folder("Desktop",48,&[("Capture.mov",48,false)]),
+       row("Archive.zip",16,false)
+    ]})
+}
+
+type Sample = [Option<f32>; 4];
+fn spark(ui: &mut egui::Ui, history: &VecDeque<Sample>, index: usize) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 84.), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let bounds = rect.shrink(3.);
+    painter.line_segment(
+        [bounds.left_bottom(), bounds.right_bottom()],
+        egui::Stroke::new(1.0_f32, Color32::from_gray(66)),
+    );
+    let peak = if index == 2 {
+        history
+            .iter()
+            .flat_map(|p| [p[2], p[3]])
+            .flatten()
+            .fold(1.0_f32, f32::max)
+    } else {
+        1.
+    };
+    for channel in index..=if index == 2 { 3 } else { index } {
+        let color = [MINT, BLUE, MINT, AMBER][channel];
+        let mut previous: Option<egui::Pos2> = None;
+        for (i, sample) in history.iter().enumerate() {
+            let Some(value) = sample[channel] else {
+                previous = None;
+                continue;
+            };
+            let x = bounds.right() - (history.len() - i - 1) as f32 * bounds.width() / 59.;
+            let point = egui::pos2(
+                x,
+                bounds.bottom() - (value / peak).clamp(0., 1.) * bounds.height(),
+            );
+            if let Some(from) = previous {
+                if channel != 3 {
+                    painter.add(egui::Shape::convex_polygon(
+                        vec![
+                            from,
+                            point,
+                            egui::pos2(x, bounds.bottom()),
+                            egui::pos2(from.x, bounds.bottom()),
+                        ],
+                        color.gamma_multiply(0.12),
+                        egui::Stroke::NONE,
+                    ));
+                }
+                painter.line_segment([from, point], egui::Stroke::new(1.5_f32, color));
+            }
+            previous = Some(point);
+        }
+        if let Some(point) = previous {
+            painter.circle_filled(point, 2.5, color);
+        }
+    }
+}
+
+fn levels(ui: &mut egui::Ui, data: &Value) {
+    let disk = data["disk_total_bytes"]
+        .as_u64()
+        .zip(data["disk_free_bytes"].as_u64())
+        .filter(|&(t, f)| t > 0 && f <= t);
+    let battery = data["battery_percent"].as_u64().filter(|&v| v <= 100);
+    let count = usize::from(disk.is_some()) + usize::from(battery.is_some());
+    if count == 0 {
+        return;
+    }
+    ui.columns(count, |cols| {
+        if let Some((total, free)) = disk {
+            cols[0].label(format!("Disk    {} free of {}", bytes(free), bytes(total)));
+            cols[0].add(
+                egui::ProgressBar::new((total - free) as f32 / total as f32)
+                    .fill(BLUE)
+                    .desired_height(5.),
+            );
+        }
+        if let Some(pct) = battery {
+            let ui = &mut cols[count - 1];
+            ui.label(format!(
+                "Battery    {pct}%   {}",
+                data["battery_status"].as_str().unwrap_or_default()
+            ));
+            ui.add(
+                egui::ProgressBar::new(pct as f32 / 100.)
+                    .fill(if pct < 20 { AMBER } else { MINT })
+                    .desired_height(5.),
+            );
+        }
+    })
+}
+
+fn storage_size(n: u64) -> String {
+    if n >= 100_000_000 {
+        format!("{:.1} GB", n as f64 / 1e9)
+    } else {
+        bytes(n)
+    }
+}
+fn palette(index: usize) -> Color32 {
+    let [r, g, b] = [
+        [140, 177, 249],
+        [84, 183, 187],
+        [113, 186, 120],
+        [197, 156, 53],
+        [221, 135, 105],
+        [218, 127, 166],
+        [191, 135, 216],
+        [155, 152, 229],
+        [152, 180, 218],
+    ][index % 9];
+    Color32::from_rgb(r, g, b)
+}
+
+struct Ring<'a> {
+    painter: &'a egui::Painter,
+    center: egui::Pos2,
+    radius: f32,
+}
+impl Ring<'_> {
+    fn segment(&self, start: f32, end: f32, inner: f32, outer: f32, color: Color32) {
+        let gap = 1.7 / self.radius;
+        if end - start <= gap {
+            return;
+        }
+        let steps = ((end - start) * self.radius / 5.).ceil() as u32;
+        let mut mesh = egui::Mesh::default();
+        for i in 0..=steps {
+            let angle = start + gap * 0.5 + (end - start - gap) * i as f32 / steps as f32;
+            let dir = egui::Vec2::angled(angle) * self.radius;
+            mesh.colored_vertex(self.center + dir * inner, color);
+            mesh.colored_vertex(self.center + dir * outer, color);
+            if i > 0 {
+                let n = i * 2;
+                mesh.add_triangle(n - 2, n - 1, n);
+                mesh.add_triangle(n, n - 1, n + 1)
+            }
+        }
+        self.painter.add(mesh);
+    }
+}
+
+fn storage_chart(
+    ui: &mut egui::Ui,
+    rows: &[Value],
+    total: u64,
+    title: &str,
+    highlight: Option<usize>,
+) -> Option<usize> {
+    use std::f32::consts::{FRAC_PI_2, TAU};
+    let side = ui.available_width().min(ui.available_height()).max(1.);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
+    if side < 64. || total == 0 {
+        return None;
+    }
+    let painter = ui.painter_at(rect);
+    let radius = side * 0.435;
+    let center = rect.center() - egui::vec2(0., side * 0.057);
+    let ring = Ring {
+        painter: &painter,
+        center,
+        radius,
+    };
+    let hover = response
+        .hover_pos()
+        .map(|p| p - center)
+        .filter(|v| v.length() >= radius * 0.46 && v.length() <= radius);
+    let mut current = -FRAC_PI_2;
+    let mut clicked = None;
+    for (i, row) in rows.iter().enumerate() {
+        let span = |value: &Value| {
+            TAU * (value["bytes"].as_u64().unwrap_or_default() as f64 / total as f64).min(1.) as f32
+        };
+        let end = current + span(row);
+        let hovered = hover.is_some_and(|v| {
+            let angle = (v.angle() + FRAC_PI_2).rem_euclid(TAU) - FRAC_PI_2;
+            (current..end).contains(&angle)
+        });
+        let color = if hovered || highlight == Some(i) {
+            palette(i).lerp_to_gamma(Color32::WHITE, 0.18)
+        } else {
+            palette(i)
+        };
+        let children = row["children"].as_array().filter(|v| !v.is_empty());
+        ring.segment(
+            current,
+            end,
+            0.46,
+            if children.is_some() { 0.74 } else { 1. },
+            color,
+        );
+        let mut angle = current;
+        for (n, child) in children.into_iter().flatten().enumerate() {
+            let next = (angle + span(child)).min(end);
+            ring.segment(
+                angle,
+                next,
+                0.76,
+                1.,
+                color.lerp_to_gamma(Color32::BLACK, 0.1 + (n % 2) as f32 * 0.11),
+            );
+            angle = next
+        }
+        if hovered {
+            response.clone().on_hover_text(format!(
+                "{}   {}",
+                row["name"].as_str().unwrap_or_default(),
+                storage_size(row["bytes"].as_u64().unwrap_or_default())
+            ));
+            if response.clicked() {
+                clicked = Some(i)
+            }
+        }
+        current = end;
+    }
+    let label = title.chars().take(14).collect::<String>();
+    painter.text(
+        center - egui::vec2(0., 8.),
+        egui::Align2::CENTER_CENTER,
+        storage_size(total),
+        egui::FontId::proportional((radius * 0.12).min(18.)),
+        Color32::WHITE,
+    );
+    painter.text(
+        center + egui::vec2(0., 10.),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional((radius * 0.08).min(13.)),
+        Color32::LIGHT_GRAY,
+    );
+    clicked
+}
+
 #[derive(Default)]
 pub struct Inspector {
     monitor: Job,
@@ -90,12 +354,49 @@ pub struct Inspector {
     last_sample: Option<Instant>,
     paused: bool,
     filter: String,
-    history: VecDeque<[Option<f32>; 2]>,
+    history: VecDeque<Sample>,
+    demo: bool,
+    expanded: Option<usize>,
+    storage_filter: String,
     path: String,
     scanned: String,
 }
 impl Inspector {
-    pub fn show(&mut self, ui: &mut egui::Ui, mode: &str) {
+    pub fn show(&mut self, ui: &mut egui::Ui, mode: &str, demo: bool) {
+        let mut background = ui.clip_rect();
+        background.min.y = ui.cursor().min.y;
+        ui.painter()
+            .rect_filled(background, 0., Color32::from_gray(15));
+        ui.visuals_mut().weak_text_color = Some(Color32::from_gray(156));
+        ui.visuals_mut().override_text_color = Some(Color32::from_gray(215));
+        if self.demo != demo {
+            *self = Self {
+                demo,
+                ..Default::default()
+            };
+            if demo {
+                self.storage.data = Some(demo_storage());
+                self.scanned = "Home".into();
+                self.monitor.data = Some(demo_monitor());
+                self.paused = true;
+                for i in 0..59 {
+                    let wave = |mid: f32, amp: f32, phase: f32| {
+                        Some(
+                            mid + amp
+                                * (0.62 * (i as f32 * 0.21 + phase).sin()
+                                    + 0.38 * (i as f32 * 0.57 + phase * 1.7).sin()),
+                        )
+                    };
+                    self.history.push_back([
+                        wave(0.23, 0.09, 0.4),
+                        wave(0.606, 0.024, 2.8),
+                        wave(900000., 420000., 1.3),
+                        wave(150000., 70000., 2.1),
+                    ]);
+                }
+                self.remember();
+            }
+        }
         match mode {
             "monitor" => self.monitor(ui),
             "storage" => self.storage(ui),
@@ -113,7 +414,12 @@ impl Inspector {
             if self.history.len() == 60 {
                 self.history.pop_front();
             }
-            self.history.push_back([cpu, mem])
+            self.history.push_back([
+                cpu,
+                mem,
+                data["rx_bytes_per_sec"].as_f64().map(|n| n as f32),
+                data["tx_bytes_per_sec"].as_f64().map(|n| n as f32),
+            ])
         }
     }
     fn monitor(&mut self, ui: &mut egui::Ui) {
@@ -130,7 +436,9 @@ impl Inspector {
         }
         ui.horizontal(|ui| {
             ui.heading("System Monitor");
-            if ui
+            if self.demo {
+                ui.weak("Demo");
+            } else if ui
                 .small_button(if self.paused { "Resume" } else { "Pause" })
                 .clicked()
             {
@@ -143,7 +451,7 @@ impl Inspector {
                 ui.spinner();
             }
         });
-        if !self.paused {
+        if !self.demo && !self.paused {
             let delay = self
                 .last_sample
                 .map_or(Duration::ZERO, |t| INTERVAL.saturating_sub(t.elapsed()));
@@ -163,47 +471,32 @@ impl Inspector {
         let cpu = data["cpu_percent"]
             .as_f64()
             .map_or_else(|| "—".into(), |v| format!("{v:.1}%"));
-        ui.horizontal_wrapped(|ui| {
-            ui.colored_label(MINT, format!("CPU  {cpu}"));
-            ui.colored_label(
-                BLUE,
-                format!(
-                    "Memory  {} / {}",
+        ui.add_space(8.);
+        ui.columns(3, |cols| {
+            let stats = [
+                ("CPU", cpu, "Utilization".into()),
+                (
+                    "Memory",
                     size(&data["memory_used_bytes"]),
-                    size(&data["memory_total_bytes"])
+                    format!("of {}", size(&data["memory_total_bytes"])),
                 ),
-            );
-            if data.get("rx_bytes_per_sec").is_some() {
-                ui.weak(format!(
-                    "↓ {}   ↑ {}",
-                    rate(&data["rx_bytes_per_sec"]),
-                    rate(&data["tx_bytes_per_sec"])
-                ));
+                (
+                    "Network",
+                    format!("↓ {}", rate(&data["rx_bytes_per_sec"])),
+                    format!("↑ {}", rate(&data["tx_bytes_per_sec"])),
+                ),
+            ];
+            for (i, (name, value, note)) in stats.into_iter().enumerate() {
+                let ui = &mut cols[i];
+                ui.weak(name);
+                ui.label(RichText::new(value).size(21.).color(Color32::WHITE));
+                ui.weak(note);
+                spark(ui, &self.history, i);
             }
         });
-        let (rect, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 72.), egui::Sense::hover());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 5., Color32::from_rgb(16, 20, 26));
-        let bounds = rect.shrink(5.);
-        for (j, color) in [MINT, BLUE].into_iter().enumerate() {
-            let mut prev = None;
-            for (n, point) in self.history.iter().enumerate() {
-                let Some(v) = point[j] else {
-                    prev = None;
-                    continue;
-                };
-                let x = bounds.right() - (self.history.len() - 1 - n) as f32 * bounds.width() / 59.;
-                let pos = egui::pos2(x, bounds.bottom() - v.clamp(0., 1.) * bounds.height());
-                if let Some(last) = prev {
-                    painter.line_segment([last, pos], egui::Stroke::new(1.6_f32, color));
-                }
-                prev = Some(pos);
-            }
-            if let Some(pos) = prev {
-                painter.circle_filled(pos, 2.5, color);
-            }
-        }
+        ui.add_space(10.);
+        levels(ui, data);
+        ui.add_space(10.);
         ui.add_space(4.);
         ui.add(
             egui::TextEdit::singleline(&mut self.filter)
@@ -215,6 +508,7 @@ impl Inspector {
             .id_salt("processes")
             .show(ui, |ui| {
                 egui::Grid::new("process-table")
+                    .min_col_width(105.)
                     .striped(true)
                     .spacing([18., 6.])
                     .show(ui, |ui| {
@@ -242,31 +536,34 @@ impl Inspector {
     }
     fn storage(&mut self, ui: &mut egui::Ui) {
         self.storage.poll();
-        ui.heading("Storage");
         let busy = self.storage.pending.is_some();
         let mut start = false;
-        ui.horizontal(|ui| {
-            let width = (ui.available_width() - 100.).max(100.);
-            let input = ui.add_enabled(
-                !busy,
-                egui::TextEdit::singleline(&mut self.path)
-                    .hint_text("Directory to inspect")
-                    .desired_width(width),
-            );
-            let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let can_scan = !busy && !self.path.trim().is_empty();
-            if ui
-                .add_enabled(can_scan, egui::Button::new("Scan"))
-                .clicked()
-                || (can_scan && enter)
-            {
-                start = true
-            }
-            if busy {
-                ui.spinner();
-            }
-        });
+        if !self.demo {
+            ui.horizontal(|ui| {
+                let width = (ui.available_width() - 100.).max(100.);
+                let input = ui.add_enabled(
+                    !busy,
+                    egui::TextEdit::singleline(&mut self.path)
+                        .hint_text("Directory to inspect")
+                        .desired_width(width),
+                );
+                let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let can_scan = !busy && !self.path.trim().is_empty();
+                if ui
+                    .add_enabled(can_scan, egui::Button::new("Scan"))
+                    .clicked()
+                    || (can_scan && enter)
+                {
+                    start = true
+                }
+                if busy {
+                    ui.spinner();
+                }
+            });
+        }
         if start {
+            self.expanded = None;
+            self.storage_filter.clear();
             self.scanned = self.path.clone();
             self.storage.data = None;
             self.storage
@@ -282,71 +579,150 @@ impl Inspector {
             }
             return;
         };
-        ui.add(egui::Label::new(RichText::new(&self.scanned).small()).truncate())
-            .on_hover_text(&self.scanned);
-        let total = report["bytes"].as_u64().unwrap_or_default();
+        ui.add(
+            egui::TextEdit::singleline(&mut self.storage_filter)
+                .hint_text("Filter files and folders…")
+                .desired_width(f32::INFINITY),
+        );
+        ui.add_space(5.);
+        let root = report["rows"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let expanded = self.expanded.and_then(|i| root.get(i));
+        let rows = expanded
+            .and_then(|row| row["children"].as_array())
+            .map_or(root, Vec::as_slice);
+        let total = expanded.unwrap_or(report)["bytes"]
+            .as_u64()
+            .unwrap_or_default();
+        let title = expanded
+            .and_then(|v| v["name"].as_str())
+            .unwrap_or(&self.scanned);
+        ui.horizontal(|ui| {
+            if expanded.is_some() && ui.button("← Parent").clicked() {
+                self.expanded = None;
+                self.storage_filter.clear();
+            }
+            ui.add(
+                egui::Label::new(RichText::new(title).size(17.).color(Color32::WHITE)).truncate(),
+            )
+            .on_hover_text(title);
+        });
+        let needle = self.storage_filter.trim().to_lowercase();
+        let mut click = None;
+        let mut hover = None;
+        let height = (ui.available_height() - 32.).max(80.);
+        ui.columns(2, |cols| {
+            egui::ScrollArea::vertical()
+                .id_salt(("storage-results", self.expanded))
+                .max_height(height)
+                .show(&mut cols[0], |ui| {
+                    let mut found = false;
+                    for (i, item) in rows.iter().enumerate() {
+                        let name = item["name"].as_str().unwrap_or("Unknown");
+                        if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
+                            continue;
+                        }
+                        found = true;
+                        let can_enter = item["children"]
+                            .as_array()
+                            .is_some_and(|list| !list.is_empty());
+                        let n = item["bytes"].as_u64().unwrap_or_default();
+                        let (rect, response) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 30.),
+                            egui::Sense::click(),
+                        );
+                        let painter = ui.painter_at(rect);
+                        if response.hovered() || (i == 0 && needle.is_empty()) {
+                            if response.hovered() {
+                                hover = Some(i);
+                            }
+                            painter.rect_filled(
+                                rect,
+                                6.,
+                                Color32::from_gray(if response.hovered() { 47 } else { 37 }),
+                            );
+                        }
+                        if response.clicked() {
+                            click = Some(i)
+                        }
+                        response.on_hover_text(format!("{name}   {}", bytes(n)));
+                        painter.circle_filled(
+                            rect.left_center() + egui::vec2(11., 0.),
+                            4.,
+                            palette(i),
+                        );
+                        let text = egui::Rect::from_min_max(
+                            rect.min + egui::vec2(23., 0.),
+                            rect.max - egui::vec2(98., 0.),
+                        );
+                        if text.width() > 0. {
+                            ui.painter_at(text).text(
+                                text.left_center(),
+                                egui::Align2::LEFT_CENTER,
+                                name,
+                                egui::FontId::proportional(14.),
+                                Color32::WHITE,
+                            );
+                        }
+                        painter.text(
+                            rect.right_center() - egui::vec2(18., 0.),
+                            egui::Align2::RIGHT_CENTER,
+                            storage_size(n),
+                            egui::FontId::proportional(13.),
+                            Color32::LIGHT_GRAY,
+                        );
+                        if can_enter {
+                            painter.text(
+                                rect.right_center() - egui::vec2(6., 0.),
+                                egui::Align2::RIGHT_CENTER,
+                                "›",
+                                egui::FontId::proportional(16.),
+                                Color32::LIGHT_GRAY,
+                            );
+                        }
+                    }
+                    if !found {
+                        ui.weak("No matching entries");
+                    }
+                });
+            cols[1].set_max_height(height);
+            cols[1].vertical_centered(|ui| {
+                if let Some(index) = storage_chart(ui, rows, total, title, hover) {
+                    click = Some(index)
+                }
+            });
+        });
+        if let Some(i) = click
+            && rows[i]["children"]
+                .as_array()
+                .is_some_and(|v| !v.is_empty())
+        {
+            self.expanded = Some(i);
+            self.storage_filter.clear();
+        }
+        ui.separator();
         ui.horizontal_wrapped(|ui| {
-            ui.colored_label(
-                MINT,
-                format!(
-                    "{} {}",
-                    bytes(total),
-                    report["accounting"].as_str().unwrap_or("")
-                ),
-            );
-            ui.weak(format!(
-                "{} entries  ·  {} links skipped",
-                report["visited"], report["links"]
-            ));
+            if self.demo {
+                ui.weak("Demo   ·   68.0 GB free   ·   612,942 items");
+            } else {
+                ui.weak(format!(
+                    "{} entries   ·   {} links skipped   ·   {} bytes",
+                    report["visited"],
+                    report["links"],
+                    report["accounting"].as_str().unwrap_or_default()
+                ));
+            }
             if report["partial"] == true {
                 ui.colored_label(
                     AMBER,
-                    format!("Partial scan  ·  {} skipped", report["skipped"]),
+                    format!("Partial scan   ·   {} skipped", report["skipped"]),
                 );
+            } else {
+                ui.colored_label(MINT, "Scan complete");
             }
         });
-        ui.separator();
-        egui::ScrollArea::vertical()
-            .id_salt("storage-results")
-            .show(ui, |ui| {
-                let mut rows = report["rows"].as_array().into_iter().flatten().peekable();
-                if rows.peek().is_none() {
-                    ui.weak("No files found.");
-                }
-                for (i, item) in rows.enumerate() {
-                    let n = item["bytes"].as_u64().unwrap_or_default();
-                    let name = item["name"].as_str().unwrap_or("Unknown");
-                    let width = ui.available_width();
-                    ui.horizontal(|ui| {
-                        ui.add_sized([width * 0.48, 22.], egui::Label::new(name).truncate())
-                            .on_hover_text(name);
-                        let share = (n as f64 / total.max(1) as f64).min(1.) as f32;
-                        ui.add(
-                            egui::ProgressBar::new(share)
-                                .desired_width(width * 0.22)
-                                .fill(if item["folder"] == true { MINT } else { BLUE }),
-                        );
-                        ui.monospace(bytes(n));
-                    });
-                    if let Some(children) = item["children"].as_array().filter(|v| !v.is_empty()) {
-                        egui::CollapsingHeader::new(format!("Largest entries in {name}"))
-                            .id_salt((&self.scanned, i))
-                            .show(ui, |ui| {
-                                for child in children {
-                                    ui.horizontal(|ui| {
-                                        ui.monospace(size(&child["bytes"]));
-                                        ui.add(
-                                            egui::Label::new(
-                                                child["name"].as_str().unwrap_or("Unknown"),
-                                            )
-                                            .truncate(),
-                                        );
-                                    });
-                                }
-                            });
-                    }
-                }
-            });
     }
 }
 
@@ -366,11 +742,11 @@ mod tests {
             panel.remember()
         }
         assert_eq!(panel.history.len(), 60);
-        assert_eq!(panel.history[0], [Some(0.35), Some(0.2)]);
+        assert_eq!(panel.history[0], [Some(0.35), Some(0.2), None, None]);
         let ctx = egui::Context::default();
         for mode in ["monitor", "storage"] {
             let output = ctx.run(Default::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, mode));
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, mode, false));
             });
             assert!(!output.shapes.is_empty());
         }
@@ -393,6 +769,37 @@ mod tests {
         drop(tx);
         assert!(!job.poll());
         assert!(job.error.is_some());
+    }
+    #[test]
+    fn demo_never_starts_workers() {
+        let mut inspector = Inspector::default();
+        let ctx = egui::Context::default();
+        for mode in ["storage", "monitor", "storage"] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    Default::default(),
+                    egui::vec2(750., 460.),
+                )),
+                ..Default::default()
+            };
+            let run = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| inspector.show(ui, mode, true));
+            });
+            assert!(run.shapes.len() > 25);
+            assert!(inspector.storage.pending.is_none() && inspector.monitor.pending.is_none());
+        }
+        let data = inspector.storage.data.as_ref().unwrap();
+        let rows = data["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 9);
+        assert_eq!(
+            rows.iter()
+                .map(|r| r["bytes"].as_u64().unwrap())
+                .sum::<u64>(),
+            data["bytes"]
+        );
+        assert_eq!(inspector.history.len(), 60);
+        assert_eq!(inspector.history[59][2], Some(1258291.));
+        assert_eq!(storage_size(data["bytes"].as_u64().unwrap()), "274.0 GB");
     }
     #[test]
     fn sizes() {

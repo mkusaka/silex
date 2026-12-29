@@ -22,3 +22,21 @@ jobs:
       - run: cargo +stable test --locked --no-default-features
       - if: runner.os != 'Windows'
         run: cargo +stable test --locked --test e2e daemon_lifecycle -- --ignored
+      - if: runner.os == 'Linux'
+        name: Compare search and quick answers against the pinned release
+        run: |
+          ref="$RUNNER_TEMP/switchblade"
+          curl -fLsS --retry 3 https://github.com/anomalyco/switchblade/releases/download/v0.1.3/switchblade-0.1.3-linux-x64 -o "$ref"
+          echo "e231ba6556ce31bb95bbc9950e1eb69e331a29b1ac29410bb63fe161dbe92b6d  $ref" | sha256sum -c -
+          chmod +x "$ref"
+          SILEX_REFERENCE="$ref" cargo +stable test --locked --no-default-features live_upstream_application_order -- --ignored
+          cargo +stable build --locked --no-default-features
+          python3 tools/differential.py "$ref" target/debug/silex
+      - if: runner.os == 'Linux'
+        name: Build and execute Rust guest
+        run: |
+          rustup target add wasm32-unknown-unknown --toolchain stable
+          cargo +stable test --locked --manifest-path sdk/Cargo.toml --lib
+          cargo +stable build --locked --manifest-path sdk/Cargo.toml --target wasm32-unknown-unknown --example smoke --release
+          cp sdk/target/wasm32-unknown-unknown/release/examples/smoke.wasm sdk/smoke/plugin.wasm
+          cargo +stable run --locked --no-default-features -- plugin run sdk/smoke hello

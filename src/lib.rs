@@ -3,8 +3,11 @@ pub mod answers;
 pub mod clipboard;
 pub mod control;
 pub mod extensions;
+pub mod links;
 pub mod platform;
+pub mod plugin;
 pub mod search;
+pub mod timers;
 use search::{Index, Item, Profile};
 use serde_json::{Value, json};
 use std::{
@@ -18,6 +21,7 @@ pub enum Action {
     Open(String),
     Copy(String),
     Mode(String),
+    Timer(String),
 }
 #[derive(Clone, Debug)]
 pub struct Row {
@@ -34,7 +38,7 @@ impl Row {
             _ => "",
         };
         let copy = match &self.action {
-            Action::Copy(s) => s.as_str(),
+            Action::Copy(s) | Action::Timer(s) => s.as_str(),
             Action::Open(s) => s.as_str(),
             _ => "",
         };
@@ -45,6 +49,7 @@ pub struct Launcher {
     pub home: PathBuf,
     pub demo: bool,
     pub profile: Profile,
+    clips: Option<clipboard::History>,
     rows: Vec<Row>,
     index: Index,
     pub mode: String,
@@ -103,6 +108,7 @@ impl Launcher {
             home,
             demo,
             profile,
+            clips: None,
             rows: vec![],
             index: Index::default(),
             mode: "root".into(),
@@ -139,6 +145,7 @@ impl Launcher {
             s.add(kind, &title, &path, Action::Open(path.clone()), "");
         }
         for (title, mode) in [
+            ("Clipboard", "clipboard"),
             ("Quicklinks", "quicklinks"),
             ("Snippets", "snippets"),
             ("Emoji", "emoji"),
@@ -219,16 +226,55 @@ impl Launcher {
     pub fn set_mode(&mut self, mode: &str) -> Result<(), String> {
         if !matches!(
             mode,
-            "root" | "quicklinks" | "snippets" | "emoji" | "file" | "app" | "calculator"
+            "root"
+                | "clipboard"
+                | "quicklinks"
+                | "snippets"
+                | "emoji"
+                | "file"
+                | "app"
+                | "calculator"
         ) {
             return Err("unsupported mode".into());
         }
+        self.clips = if mode == "clipboard" && !self.demo {
+            let mut h = clipboard::load(&self.home.join("share/clipboard.tsv"))?;
+            h.prune(now(), 7_776_000, 2000, 536_870_912);
+            Some(h)
+        } else {
+            None
+        };
         self.mode = mode.into();
         Ok(())
     }
     pub fn search(&self, q: &str, limit: usize) -> Vec<Row> {
         let mut hits = vec![];
         let limit = if limit == 0 { 10 } else { limit.min(50) };
+        if self.mode == "clipboard" {
+            let Some(h) = &self.clips else { return hits };
+            return h
+                .search(
+                    q,
+                    now(),
+                    chrono::Local::now().offset().local_minus_utc() as i64,
+                )
+                .into_iter()
+                .filter_map(|i| {
+                    let c = &h.items[i];
+                    if c.text.is_empty() {
+                        return None;
+                    }
+                    Some(Row {
+                        title: c.text.chars().take(96).collect(),
+                        kind: "clipboard",
+                        key: String::new(),
+                        detail: c.app.clone(),
+                        action: Action::Copy(c.text.clone()),
+                    })
+                })
+                .take(limit)
+                .collect();
+        }
         if matches!(self.mode.as_str(), "root" | "calculator")
             && let Some((kind, title, detail, value)) = answers::row(q)
         {
@@ -238,6 +284,18 @@ impl Launcher {
                 key: String::new(),
                 detail,
                 action: Action::Copy(value),
+            });
+        }
+        if self.mode == "root"
+            && hits.is_empty()
+            && let Some((title, _, copy)) = timers::preview(q, false)
+        {
+            hits.push(Row {
+                title,
+                kind: "timer",
+                key: "timer:inline".into(),
+                detail: "Start timer".into(),
+                action: Action::Timer(copy),
             });
         }
         let (query, arg) = q

@@ -18,7 +18,7 @@ fn lookup(name: &str) -> Option<Unit> {
         "lb" | "lbs" | "pound" => ("Mass", 453.59237, 0.0, "lb"),
         "oz" | "ounce" => ("Mass", 28.349523125, 0.0, "oz"),
         "tonne" | "tonnes" => ("Mass", 1_000_000.0, 0.0, "t"),
-        "st" | "stone" => ("Mass", 6_350.29318, 0.0, "st"),
+        "st" | "stone" => ("Mass", 6_350.293_18, 0.0, "st"),
         "b" | "byte" => ("Data", 1.0, 0.0, "B"),
         "kb" | "kilobyte" => ("Data", 1_000.0, 0.0, "KB"),
         "mb" | "megabyte" => ("Data", 1_000_000.0, 0.0, "MB"),

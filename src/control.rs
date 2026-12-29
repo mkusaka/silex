@@ -26,6 +26,9 @@ pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
             ))
         }
         "mode" => {
+            if rest.first().is_some_and(|m| m == "clipboard") {
+                return Err("private view requires desktop".into());
+            }
             app.set_mode(rest.first().ok_or("expected a view")?)?;
             Ok(json!({"mode":app.mode}))
         }

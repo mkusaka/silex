@@ -1,7 +1,7 @@
 use eframe::egui::{self, Color32, Key, RichText, ViewportCommand};
 use silex::{Action, Launcher, Row};
 
-pub fn show(app: Launcher) -> Result<(), String> {
+pub fn show(app: Launcher, query: String) -> Result<(), String> {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([750., 460.])
@@ -16,7 +16,10 @@ pub fn show(app: Launcher) -> Result<(), String> {
         opts,
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
-            Ok(Box::new(Panel::new(app)))
+            let mut p = Panel::new(app);
+            p.query = query;
+            p.refresh();
+            Ok(Box::new(p))
         }),
     )
     .map_err(|e| e.to_string())
@@ -70,6 +73,20 @@ impl Panel {
                 }
                 self.notice = "Opened".into();
             }
+            Action::Timer(q) => {
+                if self.app.demo {
+                    self.notice = "Demo · timer disabled".into();
+                    return;
+                }
+                self.notice = match silex::timers::cli(
+                    &["start".into(), q.clone()],
+                    &self.app.home.join("share"),
+                ) {
+                    Ok(_) => "Timer started".into(),
+                    Err(e) => e,
+                };
+                return;
+            }
             Action::Copy(s) => {
                 ctx.copy_text(s.clone());
                 self.notice = "Copied".into();
@@ -95,7 +112,7 @@ impl Panel {
             if self.actions {
                 self.actions = false
             } else if !self.query.is_empty() || self.app.mode != "root" {
-                self.app.mode = "root".into();
+                let _ = self.app.set_mode("root");
                 self.query.clear();
                 self.refresh()
             } else {

@@ -1,0 +1,15 @@
+schema = 2
+abi = 1
+slug = "rust-smoke"
+title = "Rust Smoke"
+version = "0.1.0"
+wasm = "plugin.wasm"
+
+[capabilities]
+clipboard = "write"
+notify = true
+
+[[commands]]
+name = "hello"
+title = "Say Hello"
+mode = "no-view"

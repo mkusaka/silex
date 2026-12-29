@@ -10,7 +10,7 @@ fn run() -> Result<(), String> {
         match flag {
             "--demo" => demo = true,
             "--socket" if args.len() >= 2 => socket = Some(PathBuf::from(args.remove(1))),
-            "ctl" if !demo || args.len() > 1 => {
+            "ctl" => {
                 args.remove(0);
                 continue;
             }
@@ -20,7 +20,7 @@ fn run() -> Result<(), String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "silex [--demo] [ctl search QUERY | ctl status | ctl inspect | ctl pin QUERY | ctl unpin QUERY | mcp | clipboard | ext | --headless-daemon --socket PATH]"
+                    "silex [--demo] [ctl search QUERY | ctl status | ctl inspect | ctl pin QUERY | ctl unpin QUERY | mcp | clipboard | ext | plugin | --headless-daemon --socket PATH]"
                 );
                 return Ok(());
             }
@@ -72,12 +72,20 @@ fn run() -> Result<(), String> {
         }
     }
     if let Some((verb, tail)) = args.split_first()
-        && matches!(verb.as_str(), "clipboard" | "ext")
+        && verb == "plugin"
+    {
+        println!("{}", silex::plugin::cli(tail)?);
+        return Ok(());
+    }
+    if let Some((verb, tail)) = args.split_first()
+        && matches!(verb.as_str(), "clipboard" | "ext" | "timers")
     {
         if demo {
             return Err("profile writes disabled in demo".into());
         }
-        let result = if verb == "clipboard" {
+        let result = if verb == "timers" {
+            silex::timers::cli(tail, &home.join("share"))
+        } else if verb == "clipboard" {
             silex::clipboard::cli(tail, &home.join("share"))
         } else {
             silex::extensions::cli(tail, &home.join("config"))
@@ -86,12 +94,20 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let mut app = Launcher::new(home, demo);
+    #[cfg(feature = "desktop")]
+    if let [link] = args.as_slice()
+        && link.contains("://")
+    {
+        let (mode, q) = silex::links::parse(link)?;
+        app.set_mode(&mode)?;
+        return desktop::show(app, q);
+    }
     match args.first().map(String::as_str) {
         Some("mcp") => control::mcp(&mut app).map_err(|e| e.to_string()),
         None => {
             #[cfg(feature = "desktop")]
             {
-                desktop::show(app)
+                desktop::show(app, String::new())
             }
             #[cfg(not(feature = "desktop"))]
             {

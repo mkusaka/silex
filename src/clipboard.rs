@@ -280,7 +280,7 @@ fn private_options() -> OpenOptions {
     options
 }
 
-fn load(path: &Path) -> Result<History, String> {
+pub(crate) fn load(path: &Path) -> Result<History, String> {
     let mut raw = String::new();
     match path.symlink_metadata() {
         Ok(meta) if !meta.is_file() => return Err("expected a regular clipboard file".into()),
@@ -383,7 +383,7 @@ pub fn cli(args: &[String], root: &Path) -> Result<String, String> {
         }
         "pin"|"delete" if rest.len()==1=>{
             let i=index(&rest[0],h.items.len())?;
-            if command=="pin"{h.items[i].pinned=!h.items[i].pinned;}else{h.items.remove(i);}
+            if command=="pin"{h.items[i].pinned = !h.items[i].pinned;}else{h.items.remove(i);}
         }
         "clear" if rest.is_empty()=>h.items.retain(|c|c.pinned),
         _=>return Err("expected list [query], add [app], pin INDEX, delete INDEX, clear or deck lines|markdown INDEX...".into())

@@ -1,0 +1,35 @@
+name: Reference plugins
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'src/plugin.rs'
+      - '.github/workflows/reference.yml'
+permissions:
+  contents: read
+jobs:
+  guest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        guest: [coin-flip, uuid, github, hackernews]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: anomalyco/switchblade
+          ref: 879c5aacf2e1ba1237c913aee35e36ca29a96b40
+          path: upstream
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y mold lld
+      - run: cargo build --locked --no-default-features
+      - working-directory: upstream
+        run: |
+          bash scripts/install-toolchain.sh linux-x86_64
+          bash scripts/build-plugin.sh plugins/${{ matrix.guest }}
+      - run: target/debug/silex plugin validate upstream/plugins/${{ matrix.guest }}
+      - if: matrix.guest == 'coin-flip'
+        run: target/debug/silex plugin run upstream/plugins/coin-flip flip

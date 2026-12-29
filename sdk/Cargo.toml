@@ -1,0 +1,22 @@
+[package]
+name = "silex-sdk"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Guest bindings for instant Switchblade ABI v1 commands"
+
+[lib]
+name = "silex_sdk"
+
+[[example]]
+name = "smoke"
+crate-type = ["cdylib"]
+
+[profile.release]
+lto = true
+opt-level = "s"
+strip = true
+panic = "abort"
+
+[workspace]

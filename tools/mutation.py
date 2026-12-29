@@ -1,0 +1,101 @@
+"""Offline mutation check of the clipboard preferences and wildcard rules."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+SOURCE = Path(__file__).resolve().parents[1] / "src"
+MUTATIONS = {
+    "recording": ("if !self.recording", "if self.recording"),
+    "ignore_app": ("[&clip.bundle, &clip.app]", "[&clip.bundle]"),
+    "ignore_bundle": ("[&clip.bundle, &clip.app]", "[&clip.app]"),
+    "html": ("&clip.html,", "&clip.text,"),
+    "case": ("ci.is_some()", "ci.is_none()"),
+    "one_char": ("p == '?'", "p == '!'"),
+    "anchor_start": ("if !start {", "if start {"),
+    "anchor_end": ("if !end {", "if end {"),
+}
+TESTS = ("privacy_precedes_insertion", "denied_writes_leave_history_unchanged")
+
+# Two additional negative controls distinguish a full match from a substring.
+CONTROLS = """
+#[test]
+fn start_anchor() {
+    assert!(!policy::glob_for_test("^row", "new row"));
+    assert!(policy::glob_for_test("^row", "row one"));
+}
+#[test]
+fn end_anchor() {
+    assert!(!policy::glob_for_test("row$", "row one"));
+    assert!(policy::glob_for_test("row$", "new row"));
+}
+"""
+
+
+def prepare(root):
+    original = (SOURCE / "clipboard/policy.rs").read_text()
+    variants = {"baseline": original}
+    for name, (old, new) in MUTATIONS.items():
+        if original.count(old) != 1:
+            raise SystemExit(f"Review mutation {name} after source changes")
+        variants[name] = original.replace(old, new)
+    modules = []
+    for name, source in variants.items():
+        folder = root / name
+        (folder / "clipboard").mkdir(parents=True)
+        for module in ("codec", "query"):
+            shutil.copyfile(SOURCE / f"clipboard/{module}.rs", folder / f"{module}.rs")
+        shutil.copyfile(SOURCE / "clipboard/tests.rs", folder / "clipboard/tests.rs")
+        wrapper = "\npub(super) fn glob_for_test(p:&str,t:&str)->bool { glob(p,t) }\n"
+        (folder / "policy.rs").write_text(source + wrapper)
+        (folder / "mod.rs").write_text((SOURCE / "clipboard.rs").read_text() + CONTROLS)
+        modules.append(f"mod {name};")
+    (root / "check.rs").write_text("\n".join(modules))
+    subprocess.run(
+        ["rustc", "--edition=2024", "--test", "-A", "dead_code",
+         "-C", "link-arg=-fuse-ld=mold", "check.rs", "-o", "check"],
+        cwd=root, check=True, timeout=180,
+    )
+
+
+def failed(root, name):
+    tests = [f"{name}::tests::{test}" for test in TESTS]
+    tests.extend([f"{name}::start_anchor", f"{name}::end_anchor"])
+    result = subprocess.run(
+        ["./check", "--test-threads=1", "--exact", *tests], cwd=root,
+        env=dict(os.environ, TMPDIR=str(root)), capture_output=True, text=True, timeout=15,
+    )
+    lines = result.stdout.splitlines()
+    failures = []
+    for test in tests:
+        if f"test {test} ... FAILED" in lines:
+            failures.append(test.split("::")[-1])
+        elif f"test {test} ... ok" not in lines:
+            raise SystemExit(f"Missing test result for {test}")
+    if result.returncode != (101 if failures else 0):
+        raise SystemExit(f"Unexpected test runner status for {name}")
+    return failures
+
+
+def main():
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        prepare(root)
+        if failed(root, "baseline"):
+            raise SystemExit("Unmodified baseline failed")
+        existing = detected = 0
+        for name in MUTATIONS:
+            failures = failed(root, name)
+            existing += any(test in TESTS for test in failures)
+            detected += bool(failures)
+            print(name, ", ".join(failures) or "survived")
+        print(f"Existing tests detected {existing}/{len(MUTATIONS)}")
+        print(f"With anchor controls detected {detected}/{len(MUTATIONS)}")
+        if detected != len(MUTATIONS):
+            raise SystemExit("At least one mutation survived")
+
+
+if __name__ == "__main__":
+    main()

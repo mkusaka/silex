@@ -39,3 +39,26 @@ plugins directory. The CLI comparison matched all seven first rows. The
 ranking check matched five queries against seven synthetic applications.
 The guest suite treats permission-denied states as offline outcomes, so
 it does not establish parity of the network-backed features.
+
+## Desktop regression checks
+
+Run these from the repository root after building the default binary.
+
+```sh
+python3 tools/visual_smoke.py --binary target/debug/silex
+python3 tools/coverage.py --check
+python3 tools/suites.py --check
+python3 proofs/retention.py
+python3 tools/mutation.py
+```
+
+Software Vulkan rendered all 17 cases at 1500 by 920. There were 16 unique
+outputs. Monitor and Storage share the disabled live-data screen in demo
+mode. The checker rejects invalid PNG structure, missing data, implausibly
+flat outputs and unintended identical screens. It checks that the demo
+did not create a profile. These are structural checks. They cannot determine
+whether text is legible or the design matches the upstream renderer.
+
+The [command matrix](coverage.md) measures registration. The [suite
+inventory](suites.md) maps test topics. See [retention](retention.md) and
+[mutation results](mutation.md) for the bounds of the additional checks.

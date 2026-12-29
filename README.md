@@ -81,3 +81,7 @@ Use Quit to exit a resident panel.
 
 For Japanese text, install Noto Sans CJK on Linux. The renderer also looks for
 installed CJK fonts on macOS and Windows. No fonts are downloaded at startup.
+
+See the [command inventory](docs/coverage.md) for missing launcher and MCP
+entries, [test inventory](docs/suites.md) for upstream topics, and
+[media controls](docs/media.md) for platform dependencies.

@@ -32,6 +32,15 @@ fn persist(app: &Launcher, words: &[&str]) -> Result<(), String> {
 }
 
 impl Preferences {
+    pub fn open_shortcut(&mut self, ranking: bool) {
+        self.page = if ranking {
+            Page::Ranking
+        } else {
+            Page::Shortcut
+        };
+        self.confirm = ranking;
+        self.message.clear();
+    }
     fn report(&mut self, result: Result<(), String>, success: &str) {
         self.failed = result.is_err();
         self.message = result.err().unwrap_or_else(|| success.into());

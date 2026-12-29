@@ -1,0 +1,24 @@
+# Clipboard policy mutation check
+
+Run `python3 tools/mutation.py` on Linux with the local Ohm Rust compiler on PATH as `rustc`, a C compiler driver and mold. The check uses Python's standard library and a single standalone Rust test build. It does not call Cargo, download dependencies, read the clipboard, use a profile or write to the shared build directory.
+
+The script creates temporary copies of the clipboard module. Each variant changes exactly one expression in `src/clipboard/policy.rs`. An unchanged baseline and all eight variants compile together in separate Rust modules. The test runner executes four named tests per module, 36 test cases in total. All inputs are synthetic. Compilation errors, missing cases, abnormal runner exits, baseline failures and surviving mutations fail the check.
+
+## Measured result
+
+The two existing history insertion tests detected **6 of 8** changes. Adding two wildcard controls in the temporary harness detected **8 of 8**. The baseline passed all four checks.
+
+| Changed behavior | Existing test that failed | Additional controls that failed |
+| --- | --- | --- |
+| Invert recording flag | Both | None |
+| Omit app name | Denied writes | None |
+| Omit bundle name | Privacy before insertion | None |
+| Check plain text in place of HTML | Privacy before insertion | None |
+| Invert case-insensitive flag | Privacy before insertion | None |
+| Replace the single-character wildcard | Privacy before insertion | None |
+| Reverse start-anchor behavior | None | Both |
+| Reverse end-anchor behavior | None | Both |
+
+The existing tests are `privacy_precedes_insertion` and `denied_writes_leave_history_unchanged`. Their anchored example matches the full string, so relaxing either end still accepts the same match. The additional controls pair `^row` and `row$` with both `row one` and `new row`. Each checks that the specified end is fixed and the other end is free. The controls run only in this script.
+
+This measurement covers the listed mutations and selected tests. It does not estimate detection rates for unrelated changes or other modules.

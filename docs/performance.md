@@ -40,3 +40,53 @@ The next run used the same isolated Ohm release package and unchanged latency ha
 | Files | 100,000 | 7.214 | 3.073 | 52.643 | 21.841 | 218.826 | 162.450 |
 
 All 24 measured workloads had the same return-count checksum of 2,240. Search tests separately compare result ordering against fixture expectations. The median p50 fell for both workloads at both sizes. The p99 targets remain unmet and tail timings varied widely between runs. Retest on dedicated hardware before relying on the magnitude of any speedup.
+
+## Fresh CLI processes
+
+On Linux, compare two existing executables from the repository root.
+Use release builds for performance decisions.
+
+```sh
+python3 tools/compare_latency.py "$SILEX_REFERENCE" target/release/silex --samples 100 --warmups 2
+```
+
+Each invocation gets a fresh temporary directory, an empty profile, and
+eight synthetic XDG application entries. The command is
+`ctl search "20% off 150"`. Both processes must report a successful
+calculator row with title and copy text equal to `120`. Any failed run
+aborts the comparison. The upstream executable tried to start a GUI when
+`--demo` preceded `ctl`, so isolation uses temporary homes for both binaries.
+
+Elapsed wall time includes spawning the process, initialization, query
+execution, output capture and exit. Fixture creation, JSON validation and
+cleanup are outside the timer. Each pair runs sequentially, reversing order
+every pair. Warm-ups are discarded. Every measured process starts fresh
+but the OS page cache may be warm. The median averages the middle two
+samples for even counts. The p95 and p99 use nearest ranks.
+
+### Shared Linux x86-64 host
+
+The reference was the pinned Switchblade 0.1.3 Linux release. The candidate
+was a local Silex 0.1.0 headless debug build. A first attempt at 20 measured
+pairs aborted when one reference process exceeded 30 seconds. No values
+from that attempt are included. The reruns used a 90-second timeout.
+
+| Binary | Warm-ups | Samples | Median (ms) | p95 (ms) | p99 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Switchblade release | 1 | 6 | 267.765 | 753.823 | 753.823 |
+| Silex debug | 1 | 6 | 318.671 | 577.564 | 577.564 |
+| Switchblade release | 2 | 20 | 11.483 | 161.999 | 366.444 |
+| Silex debug | 2 | 20 | 16.437 | 101.550 | 143.104 |
+
+Both small runs returned the expected answer on every invocation. At six
+samples the p95 and p99 both equal the maximum. At twenty samples the p95
+is the second-slowest observation and the p99 is still the maximum.
+Concurrent work and scheduler delay varied substantially between runs.
+The build profiles also differ. These samples exercise the harness and
+cannot establish a performance advantage or reliable tail latency.
+
+A separate application-name probe found the synthetic application in the
+Silex CLI results, while the reference CLI returned dictionary and search
+suggestions. Identical fixture inputs therefore do not establish identical
+catalog loading. This measurement is limited to a single calculator query.
+It does not measure indexed application search or time to an interactive UI.

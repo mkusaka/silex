@@ -27,10 +27,11 @@ MCP screenshot tool.
 MCP names must match exactly. For commands, the script compares the reference
 `action` with the complete local `key`, then matches exact case-sensitive
 titles among remaining rows. Each local row can be used once. The last pass
-accepts two hand-reviewed relationships between views with different labels.
+accepts three hand-reviewed relationships between actions with different labels.
 
 - `OpenSettings` (Switchblade Settings) maps to Preferences.
 - `OpenTimers` (Timers & Countdowns) maps to Timers.
+- `QuitSwitchblade` maps to Quit Silex.
 
 Calculator is distinct from Calculator History. Processes and System Monitor
 are separate reference actions. No automatic prefix removal or approximate
@@ -57,14 +58,22 @@ None
 
 ### Launcher commands
 
-Of 111 actions, 0 match by identifier, 11 by title and 2 by reviewed alias. 98 have no corresponding row in the demo inventory.
+Of 111 actions, 0 match by identifier, 47 by title and 3 by reviewed alias. 61 have no corresponding row in the demo inventory.
 
 | Reference action | Local key | Local title | Match |
 | --- | --- | --- | --- |
+| `AudioToggleMute` | `command:toggle-mute` | Toggle Mute | title |
+| `AudioVolumeDown` | `command:volume-down` | Volume Down | title |
+| `AudioVolumeUp` | `command:volume-up` | Volume Up | title |
+| `CreateSnippet` | `command:new-snippet` | Create Snippet | title |
 | `EditQuicklinks` | `command:quicklinks` | Quicklinks | title |
+| `MediaNext` | `command:next-track` | Next Track | title |
+| `MediaPlayPause` | `command:play-pause` | Play / Pause Media | title |
+| `MediaPrev` | `command:previous-track` | Previous Track | title |
 | `OpenClipboard` | `command:clipboard` | Clipboard | title |
 | `OpenContacts` | `command:contacts` | Contacts | title |
 | `OpenEmoji` | `command:emoji` | Emoji | title |
+| `OpenPasteDeck` | `command:deck` | Paste Deck | title |
 | `OpenSchedule` | `command:schedule` | Schedule | title |
 | `OpenSettings` | `command:settings` | Preferences | alias |
 | `OpenSnippets` | `command:snippets` | Snippets | title |
@@ -73,19 +82,48 @@ Of 111 actions, 0 match by identifier, 11 by title and 2 by reviewed alias. 98 h
 | `OpenTimers` | `command:timers` | Timers | alias |
 | `OpenTranslator` | `command:translate` | Translate | title |
 | `OpenWeather` | `command:weather` | Weather | title |
+| `QuitSwitchblade` | `command:quit` | Quit Silex | alias |
+| `ReindexFiles` | `command:reindex` | Reindex Apps & Files | title |
+| `ResetAllRanking` | `command:reset-ranking` | Reset All Ranking | title |
 | `SearchFiles` | `command:file` | Search Files | title |
+| `ToggleSummonHotkey` | `command:shortcut` | Switch Summon Hotkey | title |
+| `WindowAlmostMaximize` | `command:window_almost-maximize` | Almost Maximize | title |
+| `WindowBottomHalf` | `command:window_bottom-half` | Bottom Half | title |
+| `WindowBottomLeftQuarter` | `command:window_bottom-left-quarter` | Bottom-Left Quarter | title |
+| `WindowBottomRightQuarter` | `command:window_bottom-right-quarter` | Bottom-Right Quarter | title |
+| `WindowCenter` | `command:window_center` | Center | title |
+| `WindowCenterThird` | `command:window_center-third` | Center Third | title |
+| `WindowFirstThird` | `command:window_first-third` | First Third | title |
+| `WindowFirstTwoThirds` | `command:window_first-two-thirds` | First Two Thirds | title |
+| `WindowLastThird` | `command:window_last-third` | Last Third | title |
+| `WindowLastTwoThirds` | `command:window_last-two-thirds` | Last Two Thirds | title |
+| `WindowLeftHalf` | `command:window_left-half` | Left Half | title |
+| `WindowMakeLarger` | `command:window_make-larger` | Make Larger | title |
+| `WindowMakeSmaller` | `command:window_make-smaller` | Make Smaller | title |
+| `WindowMaximize` | `command:window_maximize` | Maximize | title |
+| `WindowMaximizeHeight` | `command:window_maximize-height` | Maximize Height | title |
+| `WindowMaximizeWidth` | `command:window_maximize-width` | Maximize Width | title |
+| `WindowMoveDown` | `command:window_move-down` | Move Down | title |
+| `WindowMoveLeft` | `command:window_move-left` | Move Left | title |
+| `WindowMoveRight` | `command:window_move-right` | Move Right | title |
+| `WindowMoveUp` | `command:window_move-up` | Move Up | title |
+| `WindowReasonableSize` | `command:window_reasonable-size` | Reasonable Size | title |
+| `WindowRightHalf` | `command:window_right-half` | Right Half | title |
+| `WindowTopHalf` | `command:window_top-half` | Top Half | title |
+| `WindowTopLeftQuarter` | `command:window_top-left-quarter` | Top-Left Quarter | title |
+| `WindowTopRightQuarter` | `command:window_top-right-quarter` | Top-Right Quarter | title |
 
 Additional local rows
 
 `command:app`, `command:calculator`
 
-Unmapped actions tagged `All` (69)
+Unmapped actions tagged `All` (33)
 
-`AudioNextInput`, `AudioNextOutput`, `AudioToggleMute`, `AudioVolumeDown`, `AudioVolumeUp`, `CheckUpdates`, `CopyLatestDownload`, `CreateSnippet`, `EditAiModel`, `LockScreen`, `LogOut`, `MediaCopyTrack`, `MediaNext`, `MediaPlayPause`, `MediaPrev`, `OpenAudio`, `OpenCalcHistory`, `OpenChat`, `OpenDictionary`, `OpenGif`, `OpenLatestDownload`, `OpenOnboarding`, `OpenPasteDeck`, `OpenProcesses`, `OpenScriptsFolder`, `OpenTrash`, `OpenWidgets`, `PickColor`, `QuitSwitchblade`, `ReindexFiles`, `ReloadApps`, `ReloadScripts`, `ResetAllRanking`, `Restart`, `ScreenOcr`, `SendFeedback`, `ShutDown`, `Sleep`, `ToggleMicMute`, `UnhideItems`, `WindowAlmostMaximize`, `WindowBottomHalf`, `WindowBottomLeftQuarter`, `WindowBottomRightQuarter`, `WindowCenter`, `WindowCenterThird`, `WindowFirstThird`, `WindowFirstTwoThirds`, `WindowLastThird`, `WindowLastTwoThirds`, `WindowLeftHalf`, `WindowMakeLarger`, `WindowMakeSmaller`, `WindowMaximize`, `WindowMaximizeHeight`, `WindowMaximizeWidth`, `WindowMoveDown`, `WindowMoveLeft`, `WindowMoveRight`, `WindowMoveUp`, `WindowNextDisplay`, `WindowPreviousDisplay`, `WindowReasonableSize`, `WindowRestore`, `WindowRightHalf`, `WindowToggleFullscreen`, `WindowTopHalf`, `WindowTopLeftQuarter`, `WindowTopRightQuarter`
+`AudioNextInput`, `AudioNextOutput`, `CheckUpdates`, `CopyLatestDownload`, `EditAiModel`, `LockScreen`, `LogOut`, `MediaCopyTrack`, `OpenAudio`, `OpenCalcHistory`, `OpenChat`, `OpenDictionary`, `OpenGif`, `OpenLatestDownload`, `OpenOnboarding`, `OpenProcesses`, `OpenScriptsFolder`, `OpenTrash`, `OpenWidgets`, `PickColor`, `ReloadApps`, `ReloadScripts`, `Restart`, `ScreenOcr`, `SendFeedback`, `ShutDown`, `Sleep`, `ToggleMicMute`, `UnhideItems`, `WindowNextDisplay`, `WindowPreviousDisplay`, `WindowRestore`, `WindowToggleFullscreen`
 
-Unmapped actions tagged `MacAndWindows` (24)
+Unmapped actions tagged `MacAndWindows` (23)
 
-`Confetti`, `CreateEvent`, `EjectAllDisks`, `EmptyTrash`, `HideOtherApps`, `JoinNextMeeting`, `KeepAwake`, `OpenAppIconStudio`, `OpenBluetooth`, `OpenCamera`, `OpenGlassSettings`, `OpenMenuItems`, `OpenTabs`, `OpenWindows`, `RestartFrontmostApp`, `SaveCurrentPage`, `ShowDesktop`, `SleepDisplays`, `StartScreenSaver`, `ToggleDarkMode`, `ToggleHiddenFiles`, `ToggleMenuBarIcon`, `ToggleSummonHotkey`, `UnhideAllApps`
+`Confetti`, `CreateEvent`, `EjectAllDisks`, `EmptyTrash`, `HideOtherApps`, `JoinNextMeeting`, `KeepAwake`, `OpenAppIconStudio`, `OpenBluetooth`, `OpenCamera`, `OpenGlassSettings`, `OpenMenuItems`, `OpenTabs`, `OpenWindows`, `RestartFrontmostApp`, `SaveCurrentPage`, `ShowDesktop`, `SleepDisplays`, `StartScreenSaver`, `ToggleDarkMode`, `ToggleHiddenFiles`, `ToggleMenuBarIcon`, `UnhideAllApps`
 
 Unmapped actions tagged `MacOnly` (5)
 

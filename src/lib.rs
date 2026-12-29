@@ -6,6 +6,7 @@ pub mod control;
 pub mod emoji;
 pub mod extensions;
 pub mod links;
+pub mod media;
 pub mod migration;
 pub mod online;
 pub mod platform;
@@ -31,6 +32,11 @@ pub enum Action {
     Copy(String),
     Mode(String),
     Timer(String),
+    Layout(&'static str),
+    Media(&'static str),
+    Shortcut(&'static str),
+    Reload,
+    Quit,
 }
 #[derive(Clone, Debug)]
 pub struct Row {
@@ -175,6 +181,46 @@ impl Launcher {
         ] {
             s.add("command", title, mode, Action::Mode(mode.into()), "");
         }
+        for &(key, title) in media::COMMANDS {
+            s.add("command", title, key, Action::Media(key), "");
+        }
+        for (key, title) in [
+            ("deck", "Paste Deck"),
+            ("new-snippet", "Create Snippet"),
+            ("shortcut", "Switch Summon Hotkey"),
+            ("reset-ranking", "Reset All Ranking"),
+        ] {
+            s.add("command", title, key, Action::Shortcut(key), "");
+        }
+        for &command in windows::COMMANDS {
+            let mut title = command
+                .split('-')
+                .map(|part| {
+                    let mut word = part.to_owned();
+                    word[..1].make_ascii_uppercase();
+                    word
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            if title.ends_with(" Quarter") {
+                title = title.replacen(' ', "-", 1);
+            }
+            s.add(
+                "command",
+                &title,
+                &format!("window_{command}"),
+                Action::Layout(command),
+                "",
+            );
+        }
+        s.add(
+            "command",
+            "Reindex Apps & Files",
+            "reindex",
+            Action::Reload,
+            "reload applications",
+        );
+        s.add("command", "Quit Silex", "quit", Action::Quit, "");
         for (name, symbol) in [
             ("Fire", "🔥"),
             ("Rocket", "🚀"),

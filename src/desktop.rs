@@ -1,6 +1,7 @@
 #[cfg(feature = "capture")]
 pub mod capture;
 mod fonts;
+mod layout;
 mod results;
 use eframe::egui::{self, Color32, Key, RichText, ViewportCommand};
 use silex::{Action, Launcher, Row};
@@ -42,6 +43,7 @@ struct Panel {
     selected: usize,
     actions: bool,
     notice: String,
+    layout: Option<layout::Pending>,
     inspector: crate::inspector::Inspector,
     people: crate::people::People,
     editor: crate::editor::Editor,
@@ -63,6 +65,7 @@ impl Panel {
             selected: 0,
             actions: false,
             notice: String::new(),
+            layout: None,
             inspector: Default::default(),
             people: Default::default(),
             editor: Default::default(),
@@ -94,6 +97,57 @@ impl Panel {
         };
         self.actions = false;
         match &row.action {
+            Action::Media(key) => {
+                self.notice = if self.app.demo {
+                    "Demo · media disabled".into()
+                } else {
+                    match silex::media::run(key) {
+                        Ok(()) => "Media command sent".into(),
+                        Err(e) => e,
+                    }
+                };
+                return;
+            }
+            Action::Shortcut(key) => {
+                let mode = match *key {
+                    "deck" => "clipboard",
+                    "new-snippet" => "snippets",
+                    _ => "settings",
+                };
+                if self.app.set_mode(mode).is_ok() {
+                    match *key {
+                        "deck" => self.deck.open_queue(&self.app),
+                        "new-snippet" => self.editor.create(&self.app),
+                        _ => self.preferences.open_shortcut(*key == "reset-ranking"),
+                    }
+                    self.query.clear();
+                    self.refresh();
+                }
+                return;
+            }
+            Action::Quit => {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+                return;
+            }
+            Action::Reload => {
+                self.app = Launcher::new(self.app.home.clone(), self.app.demo);
+                self.query.clear();
+                self.refresh();
+                self.notice = "Catalog rebuilt".into();
+                return;
+            }
+            Action::Layout(cmd) => {
+                if self.app.demo {
+                    self.notice = "Demo · window changes disabled".into();
+                } else {
+                    self.layout = Some(layout::Pending {
+                        command: (*cmd).into(),
+                        deadline: std::time::Instant::now() + std::time::Duration::from_secs(3),
+                    });
+                    ctx.request_repaint();
+                }
+                return;
+            }
             Action::Mode(mode) => {
                 if self.app.set_mode(mode).is_ok() {
                     self.query.clear();
@@ -148,6 +202,9 @@ impl Panel {
                 i.modifiers.command && key(Key::K),
             )
         });
+        if self.layout_tick(ctx, esc) {
+            return;
+        }
         if esc {
             if self.actions {
                 self.actions = false
@@ -253,6 +310,9 @@ impl Panel {
                 let current = self.rows.get(self.selected);
                 let action = match current.map(|r| &r.action) {
                     Some(Action::Copy(_)) => "Copy",
+                    Some(Action::Media(_) | Action::Layout(_) | Action::Reload | Action::Quit) => {
+                        "Run"
+                    }
                     Some(Action::Timer(_)) => "Start",
                     _ => "Open",
                 };
@@ -352,6 +412,28 @@ impl eframe::App for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_actions_are_isolated_in_demo() {
+        let ctx = egui::Context::default();
+        for (query, mode, message) in [
+            ("Left Half", "root", "window changes disabled"),
+            ("Volume Up", "root", "media disabled"),
+            ("Create Snippet", "snippets", ""),
+            ("Paste Deck", "clipboard", ""),
+            ("Switch Summon Hotkey", "settings", ""),
+            ("Reset All Ranking", "settings", ""),
+        ] {
+            let mut panel = Panel::new(Launcher::new(Default::default(), true));
+            panel.query = query.into();
+            panel.refresh();
+            assert_eq!(panel.rows[0].title, query);
+            panel.activate(&ctx);
+            assert_eq!(panel.app.mode, mode);
+            assert!(panel.notice.contains(message));
+            assert!(panel.layout.is_none());
+            let _ = ctx.run(Default::default(), |c| panel.draw(c));
+        }
+    }
     #[test]
     fn render_and_type_without_display() {
         let mut panel = Panel::new(Launcher::new(Default::default(), true));

@@ -26,3 +26,16 @@ Unsupported Wayland sessions return an error. An adapter can make more than one 
 
 The automated tests exercise pure geometry, including 3,481 display widths, negative origins, gap handling and a command preview. No test moves a real window. Native adapters still need interactive validation, particularly for mixed-DPI displays. Persistent restore history, repeated half cycling, display switching and fullscreen are pending.
 
+
+## Desktop activation
+
+Select a layout by title in the launcher, then switch to the intended
+foreground window within three seconds. The launcher displays the deadline.
+Escape, Cancel, a focused launcher at the deadline, or a delay of more than
+one second past the deadline cancels the action. Demo mode only shows a
+notice. The desktop uses the same adapter as the CLI with a zero gap.
+
+The operating system resolves the foreground window at execution time.
+Another application taking focus can change the target. Use the CLI with
+explicit geometry for previews. Tests cover the timing and cancellation
+decision separately from actual window changes.

@@ -10,6 +10,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 # Reviewed pairs of differently titled views. No fuzzy or substring matching.
 ALIASES = {
+    "QuitSwitchblade": "command:quit",
     "OpenSettings": "command:settings",
     "OpenTimers": "command:timers",
 }

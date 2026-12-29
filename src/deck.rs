@@ -22,6 +22,10 @@ pub struct Deck {
 }
 
 impl Deck {
+    pub fn open_queue(&mut self, app: &Launcher) {
+        self.load(app);
+        self.preview = true;
+    }
     fn load(&mut self, app: &Launcher) {
         *self = Self {
             demo: Some(app.demo),

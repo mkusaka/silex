@@ -41,6 +41,10 @@ fn matches_filter(entry: &Entry, filter: &str) -> bool {
 }
 
 impl Editor {
+    pub fn create(&mut self, app: &Launcher) {
+        self.load(app);
+        self.begin(None);
+    }
     fn load(&mut self, app: &Launcher) {
         *self = Self {
             mode: app.mode.clone(),

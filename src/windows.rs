@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 use std::process::{Command, Stdio};
 
-const COMMANDS: &[&str] = &[
+pub const COMMANDS: &[&str] = &[
     "left-half",
     "right-half",
     "top-half",

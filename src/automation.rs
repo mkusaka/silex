@@ -2,13 +2,14 @@
 use crate::{Action, Launcher};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
+type Capture = fn(&Launcher, &std::path::Path) -> Result<(), String>;
 #[derive(Default)]
 pub struct Session {
     pub visible: bool,
     pub quit: bool,
     pub toast: Option<String>,
     pub log: VecDeque<String>,
-    pub capture: Option<fn(&Launcher, &std::path::Path) -> Result<(), String>>,
+    pub capture: Option<Capture>,
 }
 impl Session {
     pub fn execute(&mut self, app: &mut Launcher, args: &[String]) -> Result<Value, String> {

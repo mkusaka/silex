@@ -370,6 +370,26 @@ pub fn edit_selected(root: &Path, i: usize, expected: &Clip, delete: bool) -> Re
     operation(&[op.to_owned(), i.to_string()], root, Some(expected), None).map(|_| ())
 }
 
+/// A native copy with source metadata. Reject concealed or unattributed data.
+pub fn add_copy(root: &Path, text: String, source: String, concealed: bool) -> Result<(), String> {
+    if concealed
+        || source.trim().is_empty()
+        || source.len() > 256
+        || source.contains(char::is_control)
+    {
+        return Err("clipboard input rejected".into());
+    }
+    operation(&["add".to_owned(), source], root, None, Some(text)).map(|_| ())
+}
+
+// A child may still hold an inherited file description before exec.
+struct ClipboardLock(File);
+impl Drop for ClipboardLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 fn operation(
     args: &[String],
     root: &Path,
@@ -391,6 +411,7 @@ fn operation(
         .open(root.join("clipboard.lock"))
         .map_err(|_| "cannot lock clipboard")?;
     lock.try_lock().map_err(|_| "clipboard busy")?;
+    let _held = ClipboardLock(lock);
     let path = root.join("clipboard.tsv");
     let mut h = load(&path)?;
     let now = SystemTime::now()

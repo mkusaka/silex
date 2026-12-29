@@ -17,6 +17,7 @@ pub fn show(app: Launcher, query: String) -> Result<(), String> {
 pub fn launch(app: Launcher, query: String, mcp: bool) -> Result<(), String> {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(crate::shell_prefs::startup_icon(&app))
             .with_inner_size([750., 460.])
             .with_min_inner_size([400., 280.])
             .with_always_on_top()
@@ -31,6 +32,7 @@ pub fn launch(app: Launcher, query: String, mcp: bool) -> Result<(), String> {
         Box::new(move |cc| {
             fonts::configure(&cc.egui_ctx);
             let mut p = Panel::new(app);
+            p.shell.start(&cc.egui_ctx, &p.app);
             #[cfg(feature = "hotkeys")]
             if !p.app.demo && std::env::var_os("SILEX_NO_HOTKEY").is_none() {
                 match crate::hotkeys::Shortcut::register(&cc.egui_ctx, &p.app.home.join("config")) {
@@ -61,6 +63,9 @@ struct Panel {
     bridge: Option<bridge::Bridge>,
     native: native_ui::NativeUi,
     browser: crate::browser_panel::BrowserPanel,
+    shell: crate::shell_prefs::ShellPrefs,
+    monitor: crate::clipboard_os::Monitor,
+    plugin: crate::plugin_panel::PluginPanel,
     services: crate::services_panel::ServicesPanel,
     lesson: usize,
     calc_history: crate::calc_history::CalcHistory,
@@ -95,6 +100,9 @@ impl Panel {
             bridge: None,
             native: Default::default(),
             browser: Default::default(),
+            shell: Default::default(),
+            monitor: Default::default(),
+            plugin: Default::default(),
             services: Default::default(),
             lesson: 0,
             calc_history: Default::default(),
@@ -145,6 +153,20 @@ impl Panel {
             }
             Action::Celebrate => {
                 self.studio.celebrate(ctx);
+                return;
+            }
+            Action::Shell(key) => {
+                let _ = self.app.set_mode("shell");
+                self.shell.select(key);
+                self.query.clear();
+                self.refresh();
+                return;
+            }
+            Action::Plugin(id) => {
+                let _ = self.app.set_mode("plugin");
+                self.plugin.open(&self.app, id);
+                self.query.clear();
+                self.refresh();
                 return;
             }
             Action::ScriptsDir => {
@@ -279,6 +301,10 @@ impl Panel {
         }
     }
     fn draw(&mut self, ctx: &egui::Context) {
+        self.monitor.tick(ctx, &self.app);
+        if self.app.mode != "plugin" {
+            self.plugin = Default::default();
+        }
         let accent = Color32::from_rgb(155, 220, 204);
         let (up, down, enter, esc, menu) = ctx.input_mut(|i| {
             let key = |k| i.key_pressed(k);
@@ -351,7 +377,9 @@ impl Panel {
         }
         if matches!(
             self.app.mode.as_str(),
-            "snippets"
+            "shell"
+                | "plugin"
+                | "snippets"
                 | "quicklinks"
                 | "clipboard"
                 | "weather"
@@ -412,7 +440,12 @@ impl Panel {
                 } else if self.app.mode == "history" {
                     self.calc_history.show(ui, &self.app);
                 } else if self.app.mode == "clipboard" {
+                    self.monitor.show(ui, &self.app);
                     self.deck.show(ui, &self.app);
+                } else if self.app.mode == "shell" {
+                    self.shell.show(ui, &self.app);
+                } else if self.app.mode == "plugin" {
+                    self.plugin.show(ui, &self.app);
                 } else if self.app.mode == "translate" {
                     self.translator.show(ui, &self.app);
                 } else if self.app.mode == "weather" {
@@ -587,6 +620,45 @@ impl eframe::App for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn every_reference_command_activates_and_draws_in_an_isolated_demo() {
+        let reference: serde_json::Value =
+            serde_json::from_str(include_str!("../docs/reference.json")).unwrap();
+        let catalog = Launcher::new(Default::default(), true);
+        let mut seen = std::collections::HashSet::new();
+        for entry in reference["commands"].as_array().unwrap() {
+            let title = entry["title"].as_str().unwrap();
+            let row = catalog
+                .preference_rows()
+                .iter()
+                .find(|r| {
+                    r.kind == "command"
+                        && match entry["action"].as_str().unwrap() {
+                            "QuitSwitchblade" => r.key == "command:quit",
+                            "OpenSettings" => r.key == "command:settings",
+                            "OpenTimers" => r.key == "command:timers",
+                            _ => r.title == title,
+                        }
+                })
+                .unwrap_or_else(|| panic!("missing {title}"));
+            assert!(seen.insert(&row.key), "duplicate {title}");
+            let ctx = egui::Context::default();
+            let mut panel = Panel::new(Launcher::new(Default::default(), true));
+            panel.rows = vec![row.clone()];
+            panel.selected = 0;
+            panel.activate(&ctx);
+            if let Action::Mode(mode) = &row.action {
+                assert_eq!(&panel.app.mode, mode, "{title}");
+            }
+            if matches!(row.action, Action::Shell(_)) {
+                assert_eq!(panel.app.mode, "shell", "{title}");
+            }
+            let frame = ctx.run(Default::default(), |c| panel.draw(c));
+            assert!(!frame.shapes.is_empty(), "{title}");
+            assert!(panel.app.demo);
+        }
+        assert_eq!(seen.len(), 111);
+    }
     #[test]
     fn desktop_actions_are_isolated_in_demo() {
         let ctx = egui::Context::default();

@@ -167,7 +167,7 @@ pub fn rpc(
             {"name":"switchblade_snippets_remove","description":"Remove a local snippet by keyword","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"}},"required":["keyword"],"additionalProperties":false}},
             {"name":"switchblade_quicklinks_add","description":"Add a local quicklink by keyword","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"},"name":{"type":"string"},"url":{"type":"string"}},"required":["keyword","url"],"additionalProperties":false}},
             {"name":"switchblade_quicklinks_remove","description":"Remove a local quicklink by keyword","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"}},"required":["keyword"],"additionalProperties":false}},
-            {"name":"switchblade_import","description":"Preview or apply a local collection import","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"dry_run":{"type":"boolean"}},"required":["path","dry_run"],"additionalProperties":false}},
+            {"name":"switchblade_import","description":"Preview or apply a local collection import","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"dry_run":{"type":"boolean"},"format":{"type":"string"}},"required":["path","dry_run"],"additionalProperties":false}},
             {"name":"switchblade_config_set","description":"Set the global hotkey for next launch","inputSchema":{"type":"object","properties":{"key":{"type":"string","enum":["hotkey"]},"value":{"type":"string"}},"required":["key","value"],"additionalProperties":false}},
             {"name":"switchblade_config_reset","description":"Restore the default hotkey","inputSchema":{"type":"object","properties":{"key":{"type":"string","enum":["hotkey"]}},"required":["key"],"additionalProperties":false}},
             {"name":"switchblade_active_tab","description":"Read the active browser tab","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
@@ -241,14 +241,25 @@ pub fn rpc(
                     else {
                         return error(-32602, "Expected path and dry_run");
                     };
-                    if !std::path::Path::new(path).is_absolute() || a.as_object()?.len() != 2 {
-                        return error(-32602, "Expected an absolute path and dry_run");
+                    if !std::path::Path::new(path).is_absolute()
+                        || a.as_object()?
+                            .keys()
+                            .any(|k| !matches!(k.as_str(), "path" | "dry_run" | "format"))
+                    {
+                        return error(
+                            -32602,
+                            "Expected an absolute path, dry_run and optional format",
+                        );
                     }
-                    vec![
-                        "import".into(),
-                        path.into(),
-                        if preview { "--dry-run" } else { "--apply" }.into(),
-                    ]
+                    let mut args = vec!["import".into(), path.into()];
+                    if let Some(fmt) = a.get("format") {
+                        let Some(fmt) = fmt.as_str() else {
+                            return error(-32602, "Expected format name");
+                        };
+                        args.extend(["--format".into(), fmt.into()]);
+                    }
+                    args.push(if preview { "--dry-run" } else { "--apply" }.into());
+                    args
                 }
                 Some("switchblade_config_set")
                     if a["key"] == "hotkey" && a.as_object()?.len() == 2 =>

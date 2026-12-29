@@ -125,6 +125,18 @@ impl Deck {
                     ui.ctx().copy_text(text.clone());
                     self.notice = "Copied combined text".into();
                 }
+                if ui
+                    .add_enabled(
+                        crate::clipboard_os::SUPPORTED && !app.demo,
+                        egui::Button::new("Paste combined text in 3s"),
+                    )
+                    .clicked()
+                {
+                    self.notice = crate::clipboard_os::paste_back(ui.ctx(), app, text).map_or_else(
+                        |e| e,
+                        |_| "Switch to the target window within 3 seconds".into(),
+                    );
+                }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.monospace(text.chars().take(8192).collect::<String>());
                     if text.chars().nth(8192).is_some() {
@@ -235,6 +247,20 @@ impl Deck {
                 {
                     ui.ctx().copy_text(self.history.items[i].text.clone());
                     self.notice = "Copied".into();
+                }
+                if ui
+                    .add_enabled(
+                        crate::clipboard_os::SUPPORTED && !app.demo && text,
+                        egui::Button::new("Paste in 3s"),
+                    )
+                    .clicked()
+                {
+                    self.notice =
+                        crate::clipboard_os::paste_back(ui.ctx(), app, &self.history.items[i].text)
+                            .map_or_else(
+                                |e| e,
+                                |_| "Switch to the target window within 3 seconds".into(),
+                            );
                 }
                 if ui
                     .add_enabled(

@@ -41,6 +41,8 @@ pub enum Action {
     Layout(&'static str),
     Native(&'static str),
     Script(std::sync::Arc<scripts::Script>),
+    Shell(&'static str),
+    Plugin(String),
     ScriptsDir,
     Calendar(String),
     Celebrate,
@@ -232,7 +234,18 @@ impl Launcher {
             Action::Unhide,
             "",
         );
+        for (key, title) in [
+            ("dock-icon", "Toggle Dock Icon"),
+            ("menu-icon", "Toggle Menu Bar Icon"),
+            ("app-icon", "App Icon"),
+            ("restore-spotlight", "Restore Spotlight ⌘Space"),
+        ] {
+            s.add("command", title, key, Action::Shell(key), "");
+        }
         if !demo {
+            for (id, title, keyword) in plugin::installed(&s.home) {
+                s.add("plugin", &title, &id, Action::Plugin(id.clone()), &keyword);
+            }
             for script in scripts::catalog(&s.home) {
                 let script = std::sync::Arc::new(script);
                 s.add(
@@ -330,7 +343,11 @@ impl Launcher {
         s
     }
     fn add(&mut self, kind: &'static str, title: &str, detail: &str, action: Action, kw: &str) {
-        let key = format!("{kind}:{detail}");
+        let key = if kind == "plugin" {
+            detail.to_owned()
+        } else {
+            format!("{kind}:{detail}")
+        };
         let mut item = Item::new(&key, title);
         if !kw.is_empty() {
             item.alternatives.push(search::Field::new(kw));
@@ -348,6 +365,8 @@ impl Launcher {
         if !matches!(
             mode,
             "root"
+                | "shell"
+                | "plugin"
                 | "clipboard"
                 | "quicklinks"
                 | "snippets"

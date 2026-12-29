@@ -58,7 +58,7 @@ None
 
 ### Launcher commands
 
-Of 111 actions, 0 match by identifier, 104 by title and 3 by reviewed alias. 4 have no corresponding row in the demo inventory.
+Of 111 actions, 0 match by identifier, 108 by title and 3 by reviewed alias. 0 have no corresponding row in the demo inventory.
 
 | Reference action | Local key | Local title | Match |
 | --- | --- | --- | --- |
@@ -87,6 +87,7 @@ Of 111 actions, 0 match by identifier, 104 by title and 3 by reviewed alias. 4 h
 | `MediaNext` | `command:next-track` | Next Track | title |
 | `MediaPlayPause` | `command:play-pause` | Play / Pause Media | title |
 | `MediaPrev` | `command:previous-track` | Previous Track | title |
+| `OpenAppIconStudio` | `command:app-icon` | App Icon | title |
 | `OpenAudio` | `command:audio` | Audio & Volume | title |
 | `OpenBluetooth` | `command:bluetooth` | Bluetooth | title |
 | `OpenCalcHistory` | `command:history` | Calculator History | title |
@@ -124,6 +125,7 @@ Of 111 actions, 0 match by identifier, 104 by title and 3 by reviewed alias. 4 h
 | `ResetAllRanking` | `command:reset-ranking` | Reset All Ranking | title |
 | `Restart` | `command:restart` | Restart | title |
 | `RestartFrontmostApp` | `command:restart-frontmost` | Restart Frontmost App | title |
+| `RestoreSpotlightHotkey` | `command:restore-spotlight` | Restore Spotlight ⌘Space | title |
 | `SaveCurrentPage` | `command:save-tab` | Save Current Page as Quicklink | title |
 | `ScreenOcr` | `command:ocr` | Screen OCR | title |
 | `SearchFiles` | `command:file` | Search Files | title |
@@ -135,7 +137,9 @@ Of 111 actions, 0 match by identifier, 104 by title and 3 by reviewed alias. 4 h
 | `SleepDisplays` | `command:sleep-displays` | Sleep Displays | title |
 | `StartScreenSaver` | `command:screen-saver` | Start Screen Saver | title |
 | `ToggleDarkMode` | `command:dark-mode` | Toggle Dark Mode | title |
+| `ToggleDockIcon` | `command:dock-icon` | Toggle Dock Icon | title |
 | `ToggleHiddenFiles` | `command:hidden-files` | Toggle Hidden Files | title |
+| `ToggleMenuBarIcon` | `command:menu-icon` | Toggle Menu Bar Icon | title |
 | `ToggleMicMute` | `command:mic-mute` | Toggle Microphone Mute | title |
 | `ToggleSummonHotkey` | `command:shortcut` | Switch Summon Hotkey | title |
 | `UnhideAllApps` | `command:unhide-all` | Unhide All Apps | title |
@@ -173,11 +177,3 @@ Of 111 actions, 0 match by identifier, 104 by title and 3 by reviewed alias. 4 h
 Additional local rows
 
 `command:app`, `command:calculator`
-
-Unmapped actions tagged `MacAndWindows` (2)
-
-`OpenAppIconStudio`, `ToggleMenuBarIcon`
-
-Unmapped actions tagged `MacOnly` (2)
-
-`RestoreSpotlightHotkey`, `ToggleDockIcon`

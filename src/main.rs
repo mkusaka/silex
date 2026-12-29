@@ -5,6 +5,8 @@ mod browser_panel;
 #[cfg(feature = "desktop")]
 mod calc_history;
 #[cfg(feature = "desktop")]
+mod clipboard_os;
+#[cfg(feature = "desktop")]
 mod countdown;
 #[cfg(feature = "desktop")]
 mod deck;
@@ -23,11 +25,15 @@ mod inspector;
 #[cfg(feature = "desktop")]
 mod people;
 #[cfg(feature = "desktop")]
+mod plugin_panel;
+#[cfg(feature = "desktop")]
 mod preferences;
 #[cfg(feature = "desktop")]
 mod processes;
 #[cfg(feature = "desktop")]
 mod services_panel;
+#[cfg(feature = "desktop")]
+mod shell_prefs;
 #[cfg(feature = "desktop")]
 mod translate_panel;
 #[cfg(feature = "desktop")]
@@ -116,7 +122,19 @@ fn run() -> Result<(), String> {
     if let Some((verb, tail)) = args.split_first()
         && verb == "plugin"
     {
-        println!("{}", silex::plugin::cli(tail)?);
+        if let [op, source] = tail
+            && op == "install"
+        {
+            if demo {
+                return Err("installation disabled in demo".into());
+            }
+            println!(
+                "{}",
+                silex::plugin::install(&home, std::path::Path::new(source))?
+            );
+        } else {
+            println!("{}", silex::plugin::cli(tail)?);
+        }
         return Ok(());
     }
     if let Some((verb, tail)) = args.split_first()

@@ -1,10 +1,10 @@
-//! Single-turn, local Switchblade plugin ABI v1 host.
+//! Interactive, local Switchblade plugin ABI v1 host.
 //! Clipboard and toast requests are previews. No OS side effects are granted.
 use minicbor::{Decoder, Encoder};
 use serde_json::{Value as Json, json};
 use std::{
-    fs::File,
-    io::Read,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -26,6 +26,8 @@ struct Pack {
     mb: usize,
     copy: bool,
     notify: bool,
+    requests_store: bool,
+    storage: Option<Storage>,
 }
 
 fn id(s: &str) -> bool {
@@ -115,6 +117,9 @@ impl Pack {
             commands,
             copy,
             notify,
+            requests_store: caps.and_then(|c| c.get("store")).and_then(Value::as_bool)
+                == Some(true),
+            storage: None,
         })
     }
 
@@ -193,7 +198,322 @@ impl Pack {
     }
 }
 
+/// Access is scoped to the exact bytes the user approved, including the manifest.
+#[derive(Clone)]
+pub struct Storage {
+    root: std::path::PathBuf,
+    fingerprint: String,
+}
+type KvResult<T> = Result<T, &'static str>;
+const INVALID: &str = "invalid_input";
+const MAX_ENTRIES: usize = 65536;
+#[derive(Default)]
+struct Snapshot {
+    rev: u64,
+    rows: std::collections::BTreeMap<String, Vec<u8>>,
+}
+impl Snapshot {
+    fn usage(&self) -> usize {
+        self.rows.iter().map(|(k, v)| k.len() + v.len()).sum()
+    }
+    fn apply(&mut self, op: i32, payload: &[u8]) -> KvResult<Vec<u8>> {
+        let mut d = Decoder::new(payload);
+        let mut e = Encoder::new(Vec::new());
+        let mut key = None;
+        let mut prefix = "";
+        let mut after = "";
+        let mut limit = None;
+        let mut revision = None;
+        let mut ops = None;
+        for _ in 0..pairs(&mut d).map_err(|_| INVALID)? {
+            match d.str().map_err(|_| INVALID)? {
+                "k" => key = Some(d.str().map_err(|_| INVALID)?),
+                "p" => prefix = d.str().map_err(|_| INVALID)?,
+                "a" => after = d.str().map_err(|_| INVALID)?,
+                "l" => limit = Some(d.u32().map_err(|_| INVALID)?.min(512)),
+                "r" => revision = Some(d.u64().map_err(|_| INVALID)?),
+                "o" => {
+                    let count = d
+                        .array()
+                        .ok()
+                        .flatten()
+                        .filter(|&n| n <= MAX_ENTRIES as u64)
+                        .ok_or(INVALID)?;
+                    let mut batch = Vec::new();
+                    for _ in 0..count {
+                        let mut name = None;
+                        let mut value = None;
+                        for _ in 0..pairs(&mut d).map_err(|_| INVALID)? {
+                            match d.str().map_err(|_| INVALID)? {
+                                "k" => name = Some(d.str().map_err(|_| INVALID)?),
+                                "v" => value = Some(d.bytes().map_err(|_| INVALID)?),
+                                _ => skip(&mut d).map_err(|_| INVALID)?,
+                            }
+                        }
+                        batch.push((
+                            name.filter(|s| (1..=1024).contains(&s.len()))
+                                .ok_or(INVALID)?,
+                            value,
+                        ));
+                    }
+                    ops = Some(batch)
+                }
+                _ => skip(&mut d).map_err(|_| INVALID)?,
+            }
+        }
+        if d.position() != payload.len() {
+            return Err(INVALID);
+        }
+        match op {
+            20 => {
+                let value = self.rows.get(key.ok_or(INVALID)?);
+                e.map(if value.is_some() { 2 } else { 1 })
+                    .unwrap()
+                    .str("t")
+                    .unwrap()
+                    .str("ob")
+                    .unwrap();
+                if let Some(v) = value {
+                    e.str("v").unwrap().bytes(v).unwrap();
+                }
+            }
+            21 | 23 => {
+                if revision.is_some_and(|n| n != self.rev) {
+                    return Err("conflict");
+                }
+                let previous = self.rows.len();
+                if op == 21 {
+                    for (name, value) in ops.ok_or(INVALID)? {
+                        if let Some(v) = value {
+                            self.rows.insert(name.into(), v.into());
+                        } else {
+                            self.rows.remove(name);
+                        }
+                    }
+                } else {
+                    self.rows.retain(|key, _| !key.starts_with(prefix));
+                }
+                if self.usage() > PAYLOAD || self.rows.len() > MAX_ENTRIES {
+                    return Err("quota");
+                }
+                if op == 21 || self.rows.len() != previous {
+                    self.rev = self.rev.checked_add(1).ok_or("quota")?;
+                }
+                e.map(2)
+                    .unwrap()
+                    .str("t")
+                    .unwrap()
+                    .str("rev")
+                    .unwrap()
+                    .str("v")
+                    .unwrap()
+                    .u64(self.rev)
+                    .unwrap();
+            }
+            22 => {
+                let rows: Vec<_> = self
+                    .rows
+                    .iter()
+                    .filter(|(k, _)| k.starts_with(prefix) && k.as_str() > after)
+                    .take(limit.ok_or(INVALID)? as usize)
+                    .collect();
+                e.map(2)
+                    .unwrap()
+                    .str("t")
+                    .unwrap()
+                    .str("ent")
+                    .unwrap()
+                    .str("v")
+                    .unwrap()
+                    .array(rows.len() as u64)
+                    .unwrap();
+                for (k, v) in rows {
+                    e.map(2)
+                        .unwrap()
+                        .str("k")
+                        .unwrap()
+                        .str(k)
+                        .unwrap()
+                        .str("v")
+                        .unwrap()
+                        .bytes(v)
+                        .unwrap();
+                }
+            }
+            24 => {
+                e.map(3)
+                    .unwrap()
+                    .str("t")
+                    .unwrap()
+                    .str("use")
+                    .unwrap()
+                    .str("u")
+                    .unwrap()
+                    .u64(self.usage() as u64)
+                    .unwrap()
+                    .str("l")
+                    .unwrap()
+                    .u64(PAYLOAD as u64)
+                    .unwrap();
+            }
+            _ => return Err("denied"),
+        }
+        let out = e.into_writer();
+        if out.len() > PAYLOAD {
+            return Err("quota");
+        }
+        Ok(out)
+    }
+}
+
+impl Snapshot {
+    fn encode(&self) -> String {
+        let mut e = Encoder::new(Vec::new());
+        e.map(2)
+            .unwrap()
+            .str("r")
+            .unwrap()
+            .u64(self.rev)
+            .unwrap()
+            .str("e")
+            .unwrap()
+            .array(self.rows.len() as u64)
+            .unwrap();
+        for (k, v) in &self.rows {
+            e.array(2).unwrap().str(k).unwrap().bytes(v).unwrap();
+        }
+        let mut s = String::new();
+        for b in e.into_writer() {
+            const CH: &[u8] = b"0123456789abcdef";
+            s.push(CH[(b >> 4) as usize] as char);
+            s.push(CH[(b & 15) as usize] as char);
+        }
+        s
+    }
+    fn decode(data: &[u8]) -> Option<Self> {
+        if !data.len().is_multiple_of(2) {
+            return None;
+        }
+        let mut buf = Vec::with_capacity(data.len() / 2);
+        for pair in data.chunks_exact(2) {
+            let hi = (pair[0] as char).to_digit(16)?;
+            let lo = (pair[1] as char).to_digit(16)?;
+            buf.push((hi * 16 + lo) as u8);
+        }
+        let mut d = Decoder::new(&buf);
+        if d.map().ok()?? != 2 || d.str().ok()? != "r" {
+            return None;
+        }
+        let mut s = Self {
+            rev: d.u64().ok()?,
+            ..Default::default()
+        };
+        if d.str().ok()? != "e" {
+            return None;
+        }
+        for _ in 0..d.array().ok()?.filter(|n| *n <= MAX_ENTRIES as u64)? {
+            if d.array().ok()?? != 2 {
+                return None;
+            }
+            let k = d.str().ok()?;
+            if !(1..=1024).contains(&k.len())
+                || s.rows
+                    .last_key_value()
+                    .is_some_and(|(last, _)| last.as_str() >= k)
+            {
+                return None;
+            }
+            s.rows.insert(k.to_owned(), d.bytes().ok()?.to_vec());
+        }
+        (d.position() == buf.len() && s.usage() <= PAYLOAD).then_some(s)
+    }
+}
+impl Storage {
+    fn new(home: &Path, slug: &str, manifest: &[u8], binary: &[u8]) -> Self {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::new()
+            .chain_update((manifest.len() as u64).to_be_bytes())
+            .chain_update(manifest)
+            .chain_update(binary)
+            .finalize();
+        Self {
+            root: home.join("data").join(format!("plugin-{slug}")),
+            fingerprint: format!("{digest:x}"),
+        }
+    }
+    pub fn allowed(&self) -> bool {
+        self.root
+            .parent()
+            .is_some_and(|dir| dir.symlink_metadata().is_ok_and(|m| m.is_dir()))
+            && bounded_read(&self.root.with_extension("grant"), 64)
+                .is_ok_and(|s| s == self.fingerprint.as_bytes())
+    }
+    fn lock(&self) -> KvResult<File> {
+        let path = self.root.with_extension("lock");
+        if path.symlink_metadata().is_ok_and(|m| !m.is_file()) {
+            return Err("io");
+        }
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+            .map_err(|_| "io")?;
+        lock.try_lock().map_err(|_| "conflict")?;
+        Ok(lock)
+    }
+    pub fn set(&self, grant: bool) -> Result<(), &'static str> {
+        let dir = self.root.parent().ok_or("io")?;
+        crate::private_dir(dir).map_err(|_| "io")?;
+        if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return Err("io");
+        }
+        let _lock = self.lock()?;
+        let path = self.root.with_extension("grant");
+        if grant {
+            crate::save(&path, &self.fingerprint).map_err(|_| "io")
+        } else if self.allowed() {
+            fs::remove_file(path).map_err(|_| "io")
+        } else {
+            Ok(())
+        }
+    }
+    fn request(&self, op: i32, payload: &[u8], remaining: &mut usize) -> KvResult<Vec<u8>> {
+        if !self.allowed() {
+            return Err("denied");
+        }
+        let _lock = self.lock()?;
+        if !self.allowed() {
+            return Err("denied");
+        }
+        let path = self.root.with_extension("kv");
+        let mut data = match path.symlink_metadata() {
+            Ok(m) => {
+                let n = usize::try_from(m.len()).map_err(|_| "io")?;
+                *remaining = remaining.checked_sub(n).ok_or("quota")?;
+                let raw = bounded_read(&path, 16 * 1024 * 1024).map_err(|_| "io")?;
+                Snapshot::decode(&raw).ok_or("io")?
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Snapshot::default(),
+            _ => return Err("io"),
+        };
+        let prev = data.rev;
+        let result = data.apply(op, payload)?;
+        if data.rev != prev {
+            let text = data.encode();
+            *remaining = remaining.checked_sub(text.len()).ok_or("quota")?;
+            crate::save(&path, &text).map_err(|_| "io")?;
+        }
+        Ok(result)
+    }
+}
+
 struct Host {
+    storage: Option<Storage>,
+    disk_budget: usize,
+    store_calls: u32,
+
     limits: StoreLimits,
     input: Vec<u8>,
     output: Vec<u8>,
@@ -221,6 +541,41 @@ impl Host {
         let mut e = Encoder::new(Vec::new());
         let malformed = || Error::new("malformed plugin request");
         match op {
+            20..=24 if self.storage.is_some() => {
+                let result = if self.store_calls == 0 {
+                    Err("quota")
+                } else {
+                    self.store_calls -= 1;
+                    self.storage.as_ref().ok_or_else(malformed)?.request(
+                        op,
+                        payload,
+                        &mut self.disk_budget,
+                    )
+                };
+                match result {
+                    Ok(reply) => {
+                        self.charge(reply.len())?;
+                        self.reply = reply;
+                        return Ok(self.reply.len() as i32);
+                    }
+                    Err(kind) => {
+                        e.map(2)
+                            .unwrap()
+                            .str("t")
+                            .unwrap()
+                            .str("err")
+                            .unwrap()
+                            .str("e")
+                            .unwrap()
+                            .map(1)
+                            .unwrap()
+                            .str("k")
+                            .unwrap()
+                            .str(kind)
+                            .unwrap();
+                    }
+                }
+            }
             61 => {
                 if d.map().ok() != Some(Some(1)) || d.str().ok() != Some("n") {
                     return Err(malformed());
@@ -442,6 +797,44 @@ fn skip(d: &mut Decoder<'_>) -> Wasm<()> {
     d.skip().map_err(|_| invalid())
 }
 
+fn identifier(d: &mut Decoder<'_>) -> Wasm<String> {
+    let raw = d.str().map_err(|_| invalid())?;
+    if raw.len() > 1024 || raw != sanitized(raw) {
+        return Err(invalid());
+    }
+    Ok(raw.to_owned())
+}
+fn actions(d: &mut Decoder<'_>) -> Wasm<Vec<Json>> {
+    let count = d
+        .array()
+        .ok()
+        .flatten()
+        .filter(|&n| n <= 64)
+        .ok_or_else(invalid)?;
+    let mut result = Vec::new();
+    for _ in 0..count {
+        let mut a = json!({});
+        for _ in 0..pairs(d)? {
+            match d.str().map_err(|_| invalid())? {
+                "i" => a["id"] = json!(identifier(d)?),
+                k @ ("t" | "sc" | "cf") => {
+                    let key = match k {
+                        "t" => "title",
+                        "sc" => "shortcut",
+                        _ => "confirm",
+                    };
+                    a[key] = json!(sanitized(d.str().map_err(|_| invalid())?));
+                }
+                "d" => a["destructive"] = json!(d.bool().map_err(|_| invalid())?),
+                _ => skip(d)?,
+            }
+        }
+        if a["id"].as_str().is_some_and(|id| !id.is_empty()) && a["title"].is_string() {
+            result.push(a)
+        }
+    }
+    Ok(result)
+}
 fn read_items(d: &mut Decoder<'_>, items: &mut Vec<Json>, sections: bool) -> Wasm<()> {
     let n = d
         .array()
@@ -454,10 +847,14 @@ fn read_items(d: &mut Decoder<'_>, items: &mut Vec<Json>, sections: bool) -> Was
         for _ in 0..pairs(d)? {
             match d.str().map_err(|_| invalid())? {
                 "it" if sections => read_items(d, items, false)?,
-                k @ ("t" | "s" | "cp") if !sections => {
+                "i" if !sections => item["id"] = json!(identifier(d)?),
+                "a" if !sections => item["actions"] = json!(actions(d)?),
+                k @ ("t" | "s" | "cp" | "ac" | "md") if !sections => {
                     let name = match k {
                         "t" => "title",
                         "s" => "subtitle",
+                        "md" => "detail",
+                        "ac" => "accessory",
                         _ => "completion",
                     };
                     item[name] = json!(sanitized(d.str().map_err(|_| invalid())?));
@@ -472,73 +869,137 @@ fn read_items(d: &mut Decoder<'_>, items: &mut Vec<Json>, sections: bool) -> Was
     Ok(())
 }
 
-fn execute(module: &Module, p: &Pack, input: Vec<u8>, query: Option<&str>) -> Wasm<Json> {
-    let engine = module.engine();
-    let limits = StoreLimitsBuilder::new()
-        .memory_size(p.mb * 1024 * 1024)
-        .table_elements(65536)
-        .tables(1)
-        .memories(1)
-        .instances(1)
-        .trap_on_grow_failure(true)
-        .build();
-    let host = Host {
-        limits,
-        input: Vec::new(),
-        output: Vec::new(),
-        reply: Vec::new(),
-        effects: Vec::new(),
-        allow: false,
-        copy: p.copy,
-        notify: p.notify,
-        remaining: PAYLOAD * 4,
-    };
-    let mut store = Store::new(engine, host);
-    store.limiter(|s| &mut s.limits);
-    store.set_fuel(EVENT)?;
-    let instance = linker(engine)?
-        .instantiate(&mut store, module)?
-        .start(&mut store)?;
-    let mem = instance
-        .get_memory(&store, "memory")
-        .ok_or_else(|| Error::new("missing guest memory"))?;
-    let result = (|| {
-        if instance.get_export(&store, "__wasm_call_ctors").is_some() {
-            instance
-                .get_typed_func::<(), ()>(&store, "__wasm_call_ctors")?
-                .call(&mut store, ())?;
+pub enum Event<'a> {
+    Query(&'a str),
+    Select(&'a str),
+    Action(&'a str, &'a str),
+    Back,
+    Refresh,
+    End,
+}
+impl Event<'_> {
+    fn payload(&self) -> Wasm<Vec<u8>> {
+        let mut e = Encoder::new(Vec::new());
+        let fields: &[(&str, &str)] = match self {
+            Self::Query(q) => &[("t", "query"), ("q", q)],
+            Self::Select(i) => &[("t", "select"), ("i", i)],
+            Self::Action(a, m) => &[("t", "action"), ("i", a), ("m", m)],
+            Self::Back => &[("t", "back")],
+            Self::Refresh => &[("t", "refresh"), ("r", "user")],
+            Self::End => &[("t", "end")],
+        };
+        e.map(fields.len() as u64).unwrap();
+        for (key, s) in fields {
+            if s.len() > PAYLOAD {
+                return Err(Error::new("oversized plugin event"));
+            }
+            e.str(key).unwrap().str(s).unwrap();
         }
-        let abi = instance
-            .get_typed_func::<(), i32>(&store, "plugin_abi_version")?
-            .call(&mut store, ())?;
-        if abi != 1 {
-            return Err(Error::new("unsupported plugin ABI"));
+        let result = e.into_writer();
+        if result.len() > PAYLOAD {
+            return Err(Error::new("oversized plugin event"));
         }
-        let n = input.len() as i32;
+        Ok(result)
+    }
+}
+pub struct Session {
+    store: Store<Host>,
+    instance: wasmi::Instance,
+    mem: Memory,
+    handle: i64,
+    slug: String,
+    used: u64,
+    stopped: bool,
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.mem.data_mut(&mut self.store).fill(0);
+    }
+}
+impl Session {
+    fn start(module: &Module, p: &Pack, input: Vec<u8>) -> Wasm<Self> {
+        let engine = module.engine();
+        let limits = StoreLimitsBuilder::new()
+            .memory_size(p.mb * 1024 * 1024)
+            .table_elements(65536)
+            .tables(1)
+            .memories(1)
+            .instances(1)
+            .trap_on_grow_failure(true)
+            .build();
+        let host = Host {
+            limits,
+            storage: p.storage.clone(),
+            disk_budget: PAYLOAD * 16,
+            store_calls: 128,
+            input: Vec::new(),
+            output: Vec::new(),
+            reply: Vec::new(),
+            effects: Vec::new(),
+            allow: false,
+            copy: p.copy,
+            notify: p.notify,
+            remaining: PAYLOAD * 4,
+        };
+        let mut store = Store::new(engine, host);
+        store.limiter(|s| &mut s.limits);
         store.set_fuel(EVENT)?;
-        store.data_mut().input = input;
-        store.data_mut().allow = true;
-        let handle = instance
-            .get_typed_func::<i32, i64>(&store, "plugin_init")?
-            .call(&mut store, n)?;
-        if handle == 0 {
-            return Err(Error::new("plugin init failed"));
+        let instance = linker(engine)?
+            .instantiate(&mut store, module)?
+            .start(&mut store)?;
+        let mem = instance
+            .get_memory(&store, "memory")
+            .ok_or_else(|| Error::new("missing guest memory"))?;
+        let result = (|| {
+            if instance.get_export(&store, "__wasm_call_ctors").is_some() {
+                instance
+                    .get_typed_func::<(), ()>(&store, "__wasm_call_ctors")?
+                    .call(&mut store, ())?;
+            }
+            let abi = instance
+                .get_typed_func::<(), i32>(&store, "plugin_abi_version")?
+                .call(&mut store, ())?;
+            if abi != 1 {
+                return Err(Error::new("unsupported plugin ABI"));
+            }
+            let n = input.len() as i32;
+            store.set_fuel(EVENT)?;
+            store.data_mut().input = input;
+            store.data_mut().allow = true;
+            let handle = instance
+                .get_typed_func::<i32, i64>(&store, "plugin_init")?
+                .call(&mut store, n)?;
+            if handle == 0 {
+                return Err(Error::new("plugin init failed"));
+            }
+            let used = EVENT - store.get_fuel()?;
+            Ok((handle, used))
+        })();
+        match result {
+            Ok((handle, used)) => Ok(Self {
+                store,
+                instance,
+                mem,
+                handle,
+                slug: p.slug.clone(),
+                used,
+                stopped: false,
+            }),
+            Err(e) => {
+                mem.data_mut(&mut store).fill(0);
+                Err(e)
+            }
         }
-        let used = EVENT - store.get_fuel()?;
+    }
+    fn step(&mut self, event: Option<Event<'_>>) -> Wasm<Json> {
+        let mut store = &mut self.store;
+        let instance = self.instance;
+        let handle = self.handle;
+        let used = self.used;
         let mut update_fuel = 0;
-        if let Some(q) = query {
-            let mut data = Encoder::new(Vec::new());
-            data.map(2)
-                .unwrap()
-                .str("t")
-                .unwrap()
-                .str("query")
-                .unwrap()
-                .str("q")
-                .unwrap()
-                .str(q)
-                .unwrap();
-            let event = data.into_writer();
+        if let Some(ev) = event {
+            store.data_mut().allow = true;
+            let event = ev.payload()?;
             let len = event.len();
             if len > PAYLOAD {
                 return Err(Error::new("query event too large"));
@@ -575,11 +1036,16 @@ fn execute(module: &Module, p: &Pack, input: Vec<u8>, query: Option<&str>) -> Wa
                 "t" => view = Some(d.str().map_err(|_| invalid())?),
                 "it" => read_items(&mut d, &mut items, false)?,
                 "sc" => read_items(&mut d, &mut items, true)?,
-                k @ ("ti" | "er" | "v" | "ph") => {
+                "a" => metadata["actions"] = json!(actions(&mut d)?),
+                "bk" => metadata["back"] = json!(d.bool().map_err(|_| invalid())?),
+                k @ ("ti" | "er" | "v" | "ph" | "sl" | "fm" | "md" | "d") => {
                     let name = match k {
                         "ti" => "title",
                         "er" => "error",
                         "v" => "value",
+                        "sl" => "selected",
+                        "fm" => "filter",
+                        "md" | "d" => "detail",
                         _ => "placeholder",
                     };
                     metadata[name] = json!(sanitized(d.str().map_err(|_| invalid())?));
@@ -599,12 +1065,69 @@ fn execute(module: &Module, p: &Pack, input: Vec<u8>, query: Option<&str>) -> Wa
             return Err(Error::new("trailing view data"));
         }
         Ok(
-            json!({"slug":p.slug,"view":view,"items":items,"metadata":metadata,"previews":store.data().effects,
+            json!({"slug":self.slug,"view":view,"items":items,"metadata":metadata,"previews":store.data().effects,
             "init_fuel":used,"update_fuel":update_fuel,"view_fuel":VIEW-store.get_fuel()?}),
         )
-    })();
-    mem.data_mut(&mut store).fill(0);
-    result
+    }
+    pub fn send(&mut self, event: Event<'_>) -> Result<Json, String> {
+        if self.stopped {
+            return Err("Plugin stopped.".into());
+        }
+        self.store.data_mut().effects.clear();
+        self.store.data_mut().remaining = PAYLOAD * 4;
+        self.store.data_mut().disk_budget = PAYLOAD * 16;
+        self.store.data_mut().store_calls = 128;
+        let result = self
+            .step(Some(event))
+            .map_err(|e| format!("plugin stopped: {e}"));
+        if result.is_err() {
+            self.stopped = true;
+            self.mem.data_mut(&mut self.store).fill(0);
+        }
+        result
+    }
+    pub fn open(home: &Path, key: &str) -> Result<(Self, Json), String> {
+        Self::prepare(home, key)?.launch()
+    }
+    pub fn prepare(home: &Path, key: &str) -> Result<Prepared, String> {
+        let (slug, name) = key
+            .strip_prefix("ext:")
+            .and_then(|s| s.split_once('/'))
+            .filter(|(s, n)| id(s) && id(n))
+            .ok_or("Invalid command ID.")?;
+        let dir = directories(home)
+            .into_iter()
+            .find(|dir| dir.file_name().and_then(|s| s.to_str()) == Some(slug))
+            .ok_or("Plugin is not installed.")?;
+        let (mut p, raw, binary, module) = load(&dir)?;
+        if slug != p.slug {
+            return Err("Unexpected plugin slug.".into());
+        }
+        if p.requests_store {
+            p.storage = Some(Storage::new(home, slug, &raw, &binary));
+        }
+        let input = p.input(name, "")?;
+        Ok(Prepared { module, p, input })
+    }
+}
+pub struct Prepared {
+    module: Module,
+    p: Pack,
+    input: Vec<u8>,
+}
+impl Prepared {
+    pub fn storage(&self) -> Option<Storage> {
+        self.p.storage.clone()
+    }
+    pub fn launch(self) -> Result<(Session, Json), String> {
+        let mut state =
+            Session::start(&self.module, &self.p, self.input).map_err(|e| e.to_string())?;
+        let view = state.step(None).map_err(|e| e.to_string())?;
+        Ok((state, view))
+    }
+}
+fn execute(module: &Module, p: &Pack, input: Vec<u8>, query: Option<&str>) -> Wasm<Json> {
+    Session::start(module, p, input)?.step(query.map(Event::Query))
 }
 
 fn bounded_read(path: &Path, max: u64) -> Result<Vec<u8>, String> {
@@ -629,6 +1152,125 @@ fn engine() -> Engine {
     Engine::new(&cfg)
 }
 
+fn load(dir: &Path) -> Result<(Pack, Vec<u8>, Vec<u8>, Module), String> {
+    let raw = bounded_read(&dir.join("switchblade.toml"), 1024 * 1024)?;
+    let p = Pack::parse(std::str::from_utf8(&raw).map_err(|_| "non-UTF-8 plugin manifest")?)?;
+    let bytes = bounded_read(&dir.join(&p.wasm), 16 * 1024 * 1024)?;
+    if !bytes.starts_with(b"\0asm") {
+        return Err("expected a binary WebAssembly module".into());
+    }
+    let module = Module::new(&engine(), &bytes[..])
+        .map_err(|e| format!("invalid or unsupported WASM module: {e}"))?;
+    validate(&module, p.mb)?;
+    Ok((p, raw, bytes, module))
+}
+
+fn directories(home: &Path) -> Vec<std::path::PathBuf> {
+    let mut result = Vec::new();
+    for sub in ["config/extensions", "config/plugins", "extensions"] {
+        let root = home.join(sub);
+        if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(root) else {
+            continue;
+        };
+        let mut list = entries
+            .take(256)
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.path())
+            .collect::<Vec<_>>();
+        list.sort();
+        result.extend(list);
+    }
+    result
+}
+pub fn installed(home: &Path) -> Vec<(String, String, String)> {
+    let mut result = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for path in directories(home) {
+        let Some(slug) = path.file_name().and_then(|s| s.to_str()).filter(|s| id(s)) else {
+            continue;
+        };
+        if !seen.insert(slug.to_owned()) {
+            continue;
+        }
+        let Ok(buf) = bounded_read(&path.join("switchblade.toml"), 1024 * 1024) else {
+            continue;
+        };
+        let Ok(raw) = std::str::from_utf8(&buf) else {
+            continue;
+        };
+        let Ok(pack) = Pack::parse(raw) else { continue };
+        if pack.slug != slug
+            || !path
+                .join(&pack.wasm)
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && m.len() <= 16 * 1024 * 1024)
+        {
+            continue;
+        }
+        let Ok(manifest) = toml::from_str::<toml::Value>(raw) else {
+            continue;
+        };
+        for group in ["commands", "widgets"] {
+            for row in manifest
+                .get(group)
+                .and_then(toml::Value::as_array)
+                .into_iter()
+                .flatten()
+                .take(128)
+            {
+                let Some(name) = row.get("name").and_then(toml::Value::as_str) else {
+                    continue;
+                };
+                let title = sanitized(
+                    row.get("title")
+                        .and_then(toml::Value::as_str)
+                        .unwrap_or(name),
+                );
+                let kw = row
+                    .get("keywords")
+                    .and_then(toml::Value::as_array)
+                    .and_then(|a| a.first())
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or(name);
+                result.push((format!("ext:{slug}/{name}"), title, sanitized(kw)));
+                if result.len() == 1024 {
+                    return result;
+                }
+            }
+        }
+    }
+    result
+}
+
+pub fn install(home: &Path, source: &Path) -> Result<String, String> {
+    let (pack, raw, bytes, _) = load(source)?;
+    let root = home.join("config/extensions");
+    crate::private_dir(&root).map_err(|_| "Cannot create plugin directory.")?;
+    let dest = root.join(&pack.slug);
+    fs::create_dir(&dest).map_err(|_| "Plugin already installed or inaccessible.")?;
+    let write = |name: &str, data: &[u8]| -> std::io::Result<()> {
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dest.join(name))?;
+        f.write_all(data)?;
+        f.sync_all()
+    };
+    if write(&pack.wasm, &bytes)
+        .and_then(|_| write("switchblade.toml", &raw))
+        .is_err()
+    {
+        let _ = fs::remove_file(dest.join(&pack.wasm));
+        let _ = fs::remove_file(dest.join("switchblade.toml"));
+        let _ = fs::remove_dir(dest);
+        return Err("Could not install plugin.".into());
+    }
+    Ok(json!({"installed":pack.slug,"commands":pack.commands.len()}).to_string())
+}
 pub fn cli(args: &[String]) -> Result<String, String> {
     let (dir, run) = match args {
         [op, dir] if op == "validate" => (dir, None),
@@ -636,15 +1278,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
         _ => return Err("expected plugin validate DIR or plugin run DIR NAME [ARG]".into()),
     };
     let dir = Path::new(dir);
-    let raw = bounded_read(&dir.join("switchblade.toml"), 1024 * 1024)?;
-    let p = Pack::parse(std::str::from_utf8(&raw).map_err(|_| "non-UTF-8 plugin manifest")?)?;
-    let bytes = bounded_read(&dir.join(&p.wasm), 16 * 1024 * 1024)?;
-    if !bytes.starts_with(b"\0asm") {
-        return Err("expected a binary WebAssembly module".into());
-    }
-    let module = Module::new(&engine(), bytes)
-        .map_err(|e| format!("invalid or unsupported WASM module: {e}"))?;
-    validate(&module, p.mb)?;
+    let (p, _, _, module) = load(dir)?;
     if let Some((name, arg)) = run {
         let input = p.input(name, &arg)?;
         execute(
@@ -659,7 +1293,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
         .map(|j| j.to_string())
         .map_err(|e| format!("plugin stopped: {e}"))
     } else {
-        Ok(json!({"slug":p.slug,"abi":1,"memory_mb":p.mb,"commands":p.commands,"clipboard_preview":p.copy,"notification_preview":p.notify}).to_string())
+        Ok(json!({"slug":p.slug,"abi":1,"memory_mb":p.mb,"commands":p.commands,"clipboard_preview":p.copy,"notification_preview":p.notify,"store_requested":p.requests_store}).to_string())
     }
 }
 
@@ -707,6 +1341,41 @@ mode="no-view"
         assert_eq!(j["previews"][0]["text"], "hi");
         let denied = run(GUEST, &SAMPLE.replace("true", "false")).unwrap();
         assert_eq!(denied["previews"], json!([]));
+    }
+    #[test]
+    fn isolated_install_and_update() {
+        let home =
+            std::env::temp_dir().join(format!("silex-session-{}", getrandom::u64().unwrap()));
+        let src = home.join("source");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("switchblade.toml"), SAMPLE).unwrap();
+        fs::write(src.join("plugin.wasm"), wat::parse_str(GUEST).unwrap()).unwrap();
+        install(&home, &src).unwrap();
+        assert!(install(&home, &src).is_err());
+        assert_eq!(
+            installed(&home),
+            vec![(
+                "ext:test/show".to_string(),
+                "show".to_string(),
+                "show".to_string()
+            )]
+        );
+        assert!(Session::open(&home, "ext:../show").is_err());
+        let (mut session, first) = Session::open(&home, "ext:test/show").unwrap();
+        assert_eq!(first["previews"][0]["text"], "hi");
+        for msg in [
+            Event::Back,
+            Event::Refresh,
+            Event::End,
+            Event::Query("abc"),
+            Event::Action("refresh", "row"),
+            Event::Select("row"),
+        ] {
+            assert_eq!(session.send(msg).unwrap()["previews"], json!([]));
+        }
+        assert!(session.send(Event::Query(&"a".repeat(PAYLOAD))).is_err());
+        assert!(session.send(Event::Refresh).is_err());
+        fs::remove_dir_all(home).unwrap();
     }
     #[test]
     fn enforce_limits() {
@@ -783,6 +1452,33 @@ mode="no-view"
         let inline = invoke("uuid", "inline", "uuid");
         assert_eq!(inline["view"], "inline");
         assert_eq!(inline["items"].as_array().unwrap().len(), 1);
+        let home = std::env::temp_dir().join(format!("silex-uuid-{}", getrandom::u64().unwrap()));
+        install(&home, &Path::new(&root).join("uuid")).unwrap();
+        let (mut session, view) = Session::open(&home, "ext:uuid/generate").unwrap();
+        let id = view["items"][0]["id"].as_str().unwrap();
+        assert_eq!(view["items"][0]["actions"][0]["id"], "copy");
+        assert_eq!(view["metadata"]["filter"], "host");
+        assert_eq!(
+            session.send(Event::Select(id)).unwrap()["items"],
+            view["items"]
+        );
+        let copied = session.send(Event::Action("copy", id)).unwrap();
+        assert_eq!(copied["previews"][0]["kind"], "copy");
+        assert_eq!(copied["previews"][0]["text"], id);
+        assert_ne!(
+            session.send(Event::Action("regenerate", "")).unwrap()["items"][0]["id"],
+            id
+        );
+        let (mut quick, _) = Session::open(&home, "ext:uuid/inline").unwrap();
+        assert_eq!(
+            quick.send(Event::Query("uuid")).unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(quick.send(Event::Query("no")).unwrap()["items"], json!([]));
+        fs::remove_dir_all(home).unwrap();
         let paste = invoke("uuid", "paste", "");
         assert_eq!(paste["previews"][0]["kind"], "paste");
         assert_eq!(paste["view"], "none");

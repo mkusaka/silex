@@ -57,7 +57,11 @@ impl Plist<'_> {
         if depth > 24 {
             return Err("excessive plist nesting".into());
         }
-        if self.eat("<array>") {
+        if self.eat("<array/>") || self.eat("<array />") {
+            Ok(json!([]))
+        } else if self.eat("<dict/>") || self.eat("<dict />") {
+            Ok(json!({}))
+        } else if self.eat("<array>") {
             let mut items = Vec::new();
             while !self.eat("</array>") {
                 items.push(self.value(depth + 1)?);
@@ -77,8 +81,16 @@ impl Plist<'_> {
             Ok(Value::Object(map))
         } else if self.eat("<string>") {
             Ok(Value::String(self.string("</string>")?))
-        } else if self.eat("<string/>") {
+        } else if self.eat("<string/>") || self.eat("<string />") {
             Ok(Value::String(String::new()))
+        } else if self.eat("<data>") {
+            self.string("</data>")?;
+            Ok(Value::Null)
+        } else if self.eat("<data/>") || self.eat("<data />") {
+            Ok(Value::Null)
+        } else if self.eat("<date>") {
+            self.string("</date>")?;
+            Ok(Value::Null)
         } else if self.eat("<integer>") {
             self.string("</integer>")?
                 .trim()
@@ -124,7 +136,433 @@ fn parse(raw: &str) -> Res<Value> {
     Ok(value)
 }
 
-fn read(path: &Path, budget: &mut usize) -> Res<Value> {
+const MAX_ROWS: usize = 2000;
+fn column(name: &str) -> &'static str {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "name" | "title" | "label" => "name",
+        "keyword" | "trigger" | "shortcut" | "abbreviation" | "abbr" | "alias" => "keyword",
+        "text" | "content" | "body" | "snippet" | "replace" | "replacement" | "phrase"
+        | "value" | "expansion" | "plaintext" | "plain_text" | "with" => "text",
+        "url" | "link" | "href" => "url",
+        "app" | "openwith" | "open_with" | "open with" | "browser" => "openWith",
+        _ => "",
+    }
+}
+
+fn table(raw: &str, sep: char, header_required: bool) -> Res<Value> {
+    let mut cols = Vec::new();
+    let mut rows = Vec::new();
+    let mut chars = raw.chars().peekable();
+    while chars.peek().is_some() {
+        let mut row = Vec::new();
+        loop {
+            if row.len() == 64 {
+                return Err("too many table columns".into());
+            }
+            let mut field = String::new();
+            if chars.next_if_eq(&'"').is_some() {
+                loop {
+                    let c = chars.next().ok_or("unclosed quoted cell")?;
+                    if c == '"' && chars.next_if_eq(&'"').is_none() {
+                        break;
+                    }
+                    field.push(c);
+                }
+            } else {
+                while let Some(c) = chars.next_if(|&c| c != sep && c != '\n') {
+                    if c == '"' {
+                        return Err("quote in unquoted cell".into());
+                    }
+                    field.push(c)
+                }
+            }
+            row.push(field);
+            match chars.next() {
+                Some('\n') | None => break,
+                Some(c) if c == sep => (),
+                _ => return Err("unexpected text after closing quote".into()),
+            }
+        }
+        if row.len() == 1 && row[0].trim().is_empty() {
+            continue;
+        }
+        if cols.is_empty() {
+            cols = row.iter().map(|s| column(s)).collect();
+            let mut roles = HashSet::new();
+            if (cols.contains(&"text") || cols.contains(&"url"))
+                && (cols.contains(&"keyword")
+                    || cols.contains(&"name")
+                    || (cols.contains(&"text") && cols.contains(&"url")))
+            {
+                if cols.iter().any(|&s| !s.is_empty() && !roles.insert(s)) {
+                    return Err("ambiguous table header".into());
+                }
+                continue;
+            }
+            if header_required || row.len() != 2 {
+                return Err("expected header or two columns in a CSV or TSV file".into());
+            }
+            cols = vec!["keyword", "text"];
+        }
+        if rows.len() >= MAX_ROWS {
+            return Err("too many table rows".into());
+        }
+        if row.len() != cols.len() {
+            rows.push(Value::Null);
+            continue;
+        }
+        let mut obj = serde_json::Map::new();
+        for (&key, val) in cols.iter().zip(row) {
+            if !key.is_empty() {
+                obj.insert(key.into(), Value::String(val));
+            }
+        }
+        rows.push(Value::Object(obj));
+    }
+    Ok(Value::Array(rows))
+}
+
+fn te_entry(row: &Value) -> Option<Value> {
+    if row
+        .get("snippetType")
+        .is_some_and(|s| s.as_i64() != Some(0))
+    {
+        return None;
+    }
+    let mut rest = row["plainText"].as_str()?;
+    let mut text = String::new();
+    while let Some((left, right)) = rest.split_once('%') {
+        text.push_str(left);
+        if let Some(tail) = right.strip_prefix('%') {
+            text.push('%');
+            rest = tail
+        } else if let Some(tail) = right.strip_prefix('|') {
+            text.push_str("{cursor}");
+            rest = tail
+        } else if let Some(tail) = right.strip_prefix("clipboard") {
+            text.push_str("{clipboard}");
+            rest = tail
+        } else if ["fill", "snippet:", "key:", "script:"]
+            .iter()
+            .any(|m| right.starts_with(m))
+        {
+            return None;
+        } else {
+            text.push('%');
+            rest = right
+        }
+    }
+    text.push_str(rest);
+    Some(json!({"text":text,"keyword":row["abbreviation"],"name":row["label"]}))
+}
+
+// Parse only the data-bearing subset of Espanso. A match that needs YAML
+// anchors, forms, scripts or computed variables is rejected as a whole.
+fn scalar(s: &str) -> Option<String> {
+    let s = s.trim();
+    if s.starts_with('"') {
+        let mut values = serde_json::Deserializer::from_str(s).into_iter::<String>();
+        let value = values.next()?.ok()?;
+        let rest = s[values.byte_offset()..].trim();
+        return (rest.is_empty() || rest.starts_with('#')).then_some(value);
+    }
+    if let Some(mut tail) = s.strip_prefix('\'') {
+        let mut out = String::new();
+        loop {
+            let (head, rest) = tail.split_once('\'')?;
+            out.push_str(head);
+            if let Some(next) = rest.strip_prefix('\'') {
+                out.push('\'');
+                tail = next;
+            } else {
+                return (rest.trim().is_empty() || rest.trim().starts_with('#')).then_some(out);
+            }
+        }
+    }
+    let s = s
+        .split_once(" #")
+        .map_or(s, |(before, _)| before)
+        .trim_end();
+    (!s.is_empty() && !s.starts_with(['&', '*', '!', '#', '[', '{', '|', '>']))
+        .then(|| s.to_owned())
+}
+fn inline_list(s: &str) -> Option<Vec<String>> {
+    let inner = s.strip_prefix('[')?.strip_suffix(']')?;
+    let mut start = 0;
+    let mut quote = None;
+    let mut escaped = false;
+    let mut values = Vec::new();
+    for (i, c) in inner.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if let Some(q) = quote {
+            if q == c {
+                quote = None
+            } else if q == '"' && c == '\\' {
+                escaped = true
+            }
+        } else if matches!(c, '\'' | '"') {
+            quote = Some(c)
+        } else if c == ',' {
+            values.push(scalar(&inner[start..i])?);
+            start = i + 1;
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    values.push(scalar(&inner[start..])?);
+    Some(values)
+}
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start_matches(' ').len()
+}
+fn blank(s: &str) -> bool {
+    s.trim().is_empty() || s.trim_start().starts_with('#')
+}
+
+fn block(lines: &[&str], mode: &str) -> Option<String> {
+    let base = indent(lines.iter().find(|s| !s.trim().is_empty())?);
+    let mut result = String::new();
+    let mut extra = false;
+    let mut gaps = 0;
+    for &line in lines {
+        if line.trim().is_empty() {
+            gaps += 1;
+            continue;
+        }
+        if indent(line) < base {
+            return None;
+        }
+        let text = &line[base..];
+        let fold = mode.starts_with('>') && !result.is_empty() && !extra && !text.starts_with(' ');
+        if fold && gaps == 1 {
+            result.push(' ')
+        } else {
+            result.extend(std::iter::repeat_n('\n', gaps - usize::from(fold)))
+        }
+        result.push_str(text);
+        extra = text.starts_with(' ');
+        gaps = 1;
+    }
+    if mode.ends_with('+') {
+        result.extend(std::iter::repeat_n('\n', gaps))
+    } else if !mode.ends_with('-') {
+        result.push('\n')
+    }
+    Some(result)
+}
+
+fn yaml_match(lines: &[&str]) -> Option<(Vec<String>, String, String)> {
+    let level = indent(lines[0]) + 2;
+    let mut keys = Vec::new();
+    let mut body = None;
+    let mut label = String::new();
+    let mut seen = HashSet::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        if blank(line) {
+            i += 1;
+            continue;
+        }
+        if i != 0 && indent(line) != level {
+            return None;
+        }
+        let field = if i == 0 {
+            line.trim_start().strip_prefix("- ")?
+        } else {
+            line.trim_start()
+        };
+        let (key, value) = field.split_once(':')?;
+        let value = value.trim();
+        if !seen.insert(key) {
+            return None;
+        }
+        i += 1;
+        match key {
+            "label" => label = scalar(value)?,
+            "trigger" if keys.is_empty() => keys.push(scalar(value)?),
+            "triggers" if keys.is_empty() && !value.is_empty() => keys = inline_list(value)?,
+            "triggers" if keys.is_empty() => {
+                while i < lines.len() && (blank(lines[i]) || indent(lines[i]) > level) {
+                    if !blank(lines[i]) {
+                        keys.push(scalar(lines[i].trim_start().strip_prefix("- ")?)?)
+                    }
+                    i += 1;
+                }
+            }
+            "replace" if matches!(value, "|" | "|+" | "|-" | ">" | ">+" | ">-") => {
+                let start = i;
+                while i < lines.len() && (lines[i].trim().is_empty() || indent(lines[i]) > level) {
+                    i += 1
+                }
+                body = Some(block(&lines[start..i], value)?)
+            }
+            "replace" => body = Some(scalar(value)?),
+            "vars" if value == "[]" => (),
+            "word" | "left_word" | "right_word" | "propagate_case"
+                if matches!(value, "false" | "true") => {}
+            _ => return None,
+        }
+    }
+    if keys.is_empty() || keys.iter().any(String::is_empty) {
+        return None;
+    }
+    let text = body?
+        .replace("$|$", "{cursor}")
+        .replace("{{clipboard}}", "{clipboard}")
+        .replace("{{date}}", "{date}")
+        .replace("{{time}}", "{time}");
+    Some((keys, label, text))
+}
+fn espanso(raw: &str) -> Res<Value> {
+    let lines = raw.lines().collect::<Vec<_>>();
+    if lines
+        .iter()
+        .any(|line| line.trim_start_matches(' ').starts_with('\t'))
+    {
+        return Err("tab indentation in YAML".into());
+    }
+    let header = lines
+        .iter()
+        .position(|s| s.starts_with("matches:"))
+        .ok_or("expected matches in Espanso export")?;
+    let value = lines[header]["matches:".len()..]
+        .split('#')
+        .next()
+        .unwrap_or_default()
+        .trim();
+    if value == "[]" {
+        return Ok(json!([]));
+    }
+    if !value.is_empty() {
+        return Err("expected Espanso list".into());
+    }
+    let mut i = header + 1;
+    while i < lines.len() && blank(lines[i]) {
+        i += 1
+    }
+    let mut rows = Vec::new();
+    let mut remaining = MAX;
+    let Some(first) = lines.get(i) else {
+        return Ok(json!([]));
+    };
+    let base = indent(first);
+    while i < lines.len() {
+        if indent(lines[i]) != base || !lines[i].trim_start().starts_with("- ") {
+            break;
+        }
+        let start = i;
+        i += 1;
+        while i < lines.len() && (blank(lines[i]) || indent(lines[i]) > base) {
+            i += 1
+        }
+        if rows.len() >= MAX_ROWS {
+            return Err("too many Espanso matches".into());
+        }
+        if let Some((keys, label, text)) = yaml_match(&lines[start..i]) {
+            if keys.len() + rows.len() > MAX_ROWS {
+                return Err("too many Espanso triggers".into());
+            }
+            let multiple = keys.len() > 1;
+            for key in keys {
+                remaining = remaining
+                    .checked_sub(label.len() + text.len() + key.len())
+                    .ok_or("expanded YAML exceeds 1 MiB")?;
+                let title = if multiple && !label.is_empty() {
+                    format!("{label} ({key})")
+                } else {
+                    label.clone()
+                };
+                rows.push(json!({"keyword":key,"name":title,"text":text}));
+            }
+        } else {
+            rows.push(Value::Null)
+        }
+    }
+    Ok(Value::Array(rows))
+}
+
+fn decode(raw: &str, path: &Path, format: &str) -> Res<Value> {
+    if raw.contains('\0') || raw.len() > MAX {
+        return Err("expected UTF-8 export up to 1 MiB".into());
+    }
+    let normalized = raw
+        .trim_start_matches('\u{feff}')
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let raw = normalized.as_str();
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let format = if format == "auto" {
+        match ext.as_str() {
+            "yml" | "yaml" | "csv" | "tsv" | "textexpander" | "json" => ext.as_str(),
+            _ if raw.trim_start().starts_with(['<', '{', '[']) => "auto",
+            _ if raw.lines().any(|s| s.starts_with("matches:")) => "espanso",
+            _ => "table-header",
+        }
+    } else {
+        format
+    };
+    match format {
+        "espanso" | "yaml" | "yml" => espanso(raw),
+        "csv" | "tsv" | "table-header" => {
+            let first = raw
+                .lines()
+                .find(|s| !s.trim().is_empty())
+                .unwrap_or_default();
+            let sep = if format == "tsv"
+                || (first.contains('\t') && (ext == "tsv" || !first.contains(',')))
+            {
+                '\t'
+            } else {
+                ','
+            };
+            table(raw, sep, format == "table-header")
+        }
+        "auto" | "json" | "raycast" | "alfred" | "macos-plist" | "macos" | "plist"
+        | "textexpander" | "te" => {
+            let te = matches!(format, "textexpander" | "te");
+            if te && !raw.trim_start().starts_with('<') {
+                return Err("expected TextExpander XML plist".into());
+            }
+            if matches!(format, "json" | "raycast" | "alfred") && raw.trim_start().starts_with('<')
+            {
+                return Err("expected JSON".into());
+            }
+            let value = parse(raw)?;
+            let modern = value.get("snippetPlists");
+            let legacy = value.get("snippetsTE2");
+            if modern.is_some() && legacy.is_some() {
+                return Err("ambiguous TextExpander collections".into());
+            }
+            if let Some(items) = modern.or(legacy) {
+                let list = items.as_array().ok_or("expected TextExpander array")?;
+                if list.len() > MAX_ROWS {
+                    return Err("too many TextExpander snippets".into());
+                }
+                return Ok(Value::Array(
+                    list.iter()
+                        .map(|v| te_entry(v).unwrap_or(Value::Null))
+                        .collect(),
+                ));
+            }
+            if te {
+                return Err("missing TextExpander snippets".into());
+            }
+            Ok(value)
+        }
+        _ => Err("unknown import format".into()),
+    }
+}
+
+fn read(path: &Path, budget: &mut usize, format: &str) -> Res<Value> {
     if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
         return Err("expected a regular export file".into());
     }
@@ -135,15 +573,18 @@ fn read(path: &Path, budget: &mut usize) -> Res<Value> {
     *budget = budget
         .checked_sub(raw.len())
         .ok_or("export exceeds 1 MiB")?;
-    parse(&raw)
+    decode(&raw, path, format)
 }
 
-fn rows(path: &Path) -> Res<Vec<Value>> {
+fn rows(path: &Path, format: &str) -> Res<Vec<Value>> {
     let mut budget = MAX;
     if path.is_dir() {
+        if !matches!(format, "alfred" | "auto") {
+            return Err("directories require Alfred format".into());
+        }
         let info = path.join("info.plist");
         let metadata = if info.exists() {
-            read(&info, &mut budget)?
+            read(&info, &mut budget, "plist")?
         } else {
             json!({})
         };
@@ -169,7 +610,7 @@ fn rows(path: &Path) -> Res<Vec<Value>> {
         files.sort();
         let mut items = Vec::new();
         for file in files {
-            let mut row = read(&file, &mut budget)?;
+            let mut row = read(&file, &mut budget, "json")?;
             let Some(obj) = row.get_mut("alfredsnippet") else {
                 items.push(Value::Null);
                 continue;
@@ -186,7 +627,7 @@ fn rows(path: &Path) -> Res<Vec<Value>> {
         }
         return Ok(items);
     }
-    match read(path, &mut budget)? {
+    match read(path, &mut budget, format)? {
         Value::Array(a) => Ok(a),
         Value::Object(mut m) => {
             let mut out = Vec::new();
@@ -301,7 +742,9 @@ fn entry(v: &Value) -> Option<Entry> {
         let mut rest = text;
         while let Some((_, tail)) = rest.split_once('{') {
             let (tag, end) = tail.split_once('}')?;
-            if !matches!(tag, "date" | "day" | "time") && !tag.starts_with("argument name=\"") {
+            if !matches!(tag, "date" | "day" | "time" | "clipboard" | "cursor")
+                && !tag.starts_with("argument name=\"")
+            {
                 return None;
             }
             rest = end;
@@ -330,13 +773,34 @@ fn current(path: &Path) -> Res<String> {
     }
 }
 
+struct CollectionLock(fs::File);
+impl Drop for CollectionLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 pub fn cli(args: &[String], config: &Path) -> Res<String> {
-    let (file, apply) = match args {
-        [path] => (path, false),
-        [path, flag] if flag == "--apply" || flag == "--dry-run" => (path, flag == "--apply"),
-        _ => return Err("expected import FILE [--apply]".into()),
-    };
-    let items = rows(Path::new(file))?;
+    let usage = "expected import FILE [--format FORMAT] [--dry-run|--apply]";
+    let mut it = args.iter();
+    let mut file = None;
+    let mut apply = None;
+    let mut format = None;
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--apply" | "--dry-run" if apply.is_none() => apply = Some(arg == "--apply"),
+            "--format" if format.is_none() => {
+                format = Some(it.next().ok_or(usage)?.trim().to_ascii_lowercase())
+            }
+            path if !path.starts_with("--") && file.is_none() => file = Some(path),
+            _ => return Err(usage.into()),
+        }
+    }
+    let apply = apply.unwrap_or(false);
+    let items = rows(
+        Path::new(file.ok_or(usage)?),
+        format.as_deref().unwrap_or("auto"),
+    )?;
     if items.is_empty() || items.len() > 4096 {
         return Err("expected 1 to 4096 entries".into());
     }
@@ -350,7 +814,7 @@ pub fn cli(args: &[String], config: &Path) -> Res<String> {
             .open(config.join("productivity.lock"))
             .map_err(|_| "cannot open collection lock")?;
         file.lock().map_err(|_| "cannot lock collections")?;
-        Some(file)
+        Some(CollectionLock(file))
     } else {
         None
     };
@@ -479,9 +943,148 @@ mod tests {
         for n in 0..2 {
             fs::write(dir.join(format!("{n}.json")),json!({"alfredsnippet":{"name":"Greeting","keyword":"hey","snippet":"Hi","dontautoexpand":n==1}}).to_string()).unwrap();
         }
-        let items = rows(&dir).unwrap();
+        let items = rows(&dir, "auto").unwrap();
         assert_eq!(entry(&items[0]).unwrap().key, ";hey!");
         assert_eq!(entry(&items[1]).unwrap().key, "");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn tables_support_quoted_lines_and_reject_ambiguous_cells() {
+        let csv = "\u{feff}Name,Trigger,Body,URL\r\n\"Test, one\",;q,\"A \"\"quote\"\"\r\nand newline\",\r\nSearch,ex,,https://example.org/?q={Query}\r\nBoth,b,text,https://example.org/\nBare,x,\"=1+1\",\n";
+        let rows = decode(csv, Path::new("export"), "auto").unwrap();
+        assert_eq!(entry(&rows[0]).unwrap().value, "A \"quote\"\nand newline");
+        assert_eq!(
+            entry(&rows[1]).unwrap().value,
+            "https://example.org/?q={query}"
+        );
+        assert!(entry(&rows[2]).is_none());
+        assert_eq!(entry(&rows[3]).unwrap().value, "=1+1");
+        let tsv = "abbreviation\tcontent\tlabel\n;ty\tThanks\tGreeting";
+        assert_eq!(
+            entry(&decode(tsv, Path::new("e.tsv"), "auto").unwrap()[0])
+                .unwrap()
+                .key,
+            ";ty"
+        );
+        let pairs = table("text,hello\nx,\"two, cells\"\nz,y,x", ',', false).unwrap();
+        assert_eq!(entry(&pairs[1]).unwrap().value, "two, cells");
+        assert!(entry(&pairs[2]).is_none());
+        for raw in [
+            "a,b,c",
+            "a,\"unclosed",
+            "a,\"x\"y",
+            "a,invalid\"cell",
+            "keyword,body,value",
+        ] {
+            assert!(table(raw, ',', false).is_err())
+        }
+        assert!(table(&"a,b\n".repeat(MAX_ROWS + 1), ',', false).is_err());
+        assert!(table(&"a,".repeat(64), ',', false).is_err());
+    }
+
+    #[test]
+    fn espanso_safe_multitrigger_and_blocks() {
+        let raw = r#"---
+global_vars:
+  - name: ignored
+matches:
+  - trigger: :hi # comment
+    label: Greeting
+    replace: "Hello $|$ {{clipboard}} {{date}} {{time}}\u00e9"
+  - triggers: [':ty', ":thanks"]
+    label: Thanks
+    replace: 'It''s fine # literal'
+  - triggers:
+      - :one
+      - :two
+    replace: |-
+      line one
+      line two
+  - trigger: :fold
+    replace: >-
+      header
+      line
+
+      next
+
+        example
+
+      end
+  - trigger: :keep
+    replace: |+
+      final
+
+"#;
+        let rows = decode(raw, Path::new("export"), "auto").unwrap();
+        let values = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| entry(row).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(values.len(), 7);
+        assert_eq!(values[0].value, "Hello {cursor} {clipboard} {date} {time}é");
+        assert_eq!(values[1].title, "Thanks (:ty)");
+        assert_eq!(values[2].value, "It's fine # literal");
+        assert_eq!(values[3].value, "line one\nline two");
+        assert_eq!(values[4].key, ":two");
+        assert_eq!(values[5].value, "header line\nnext\n\n  example\n\nend");
+        assert_eq!(values[6].value, "final\n\n");
+    }
+
+    #[test]
+    fn espanso_unsafe_or_expensive_entries_are_rejected() {
+        let rows=espanso("matches:\n- trigger: :yes\n  replace: ok\n  vars: []\n- trigger: :a\n  replace: ok\n  script: no\n- trigger: :b\n  replace: *alias\n- trigger: :c\n  replace: '{{unsupported}}'\n- trigger: :d\n  replace: foo\n  vars:\n    - type: shell\n").unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 5);
+        assert_eq!(rows.as_array().unwrap().iter().filter_map(entry).count(), 1);
+        assert!(espanso("matches:\n\t- trigger: no").is_err());
+        assert!(
+            espanso(&format!(
+                "matches:\n- triggers: [a,b,c]\n  replace: {}",
+                "x".repeat(MAX / 2)
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn text_expander_plain_only() {
+        for key in ["snippetPlists", "snippetsTE2"] {
+            let xml = format!(
+                "<plist><dict><key>{key}</key><array><dict><key>abbreviation</key><string>;ok</string><key>plainText</key><string>Best %| 100%% %clipboard</string><key>snippetType</key><integer>0</integer></dict><dict><key>abbreviation</key><string>;no</string><key>plainText</key><string>script</string><key>snippetType</key><integer>3</integer></dict></array></dict></plist>"
+            );
+            let rows = decode(&xml, Path::new("a.plist"), "auto").unwrap();
+            assert_eq!(
+                entry(&rows[0]).unwrap().value,
+                "Best {cursor} 100% {clipboard}"
+            );
+            assert!(entry(&rows[1]).is_none());
+        }
+        assert!(te_entry(&json!({"plainText":"%filltext:name=X%"})).is_none());
+        assert!(decode("<plist><array/></plist>", Path::new("x"), "te").is_err());
+    }
+
+    #[test]
+    fn override_dry_run_append_and_conflicts() {
+        let dir = std::env::temp_dir().join(format!("silex-format-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let config = dir.join("config");
+        let file = dir.join("table.json");
+        fs::write(&file, ";hello,Hello there\n;HELLO,Other").unwrap();
+        let mut args = vec![file.to_string_lossy().into_owned()];
+        assert!(cli(&args, &config).is_err());
+        args.extend(["--format".into(), "CSV".into(), "--dry-run".into()]);
+        let report = cli(&args, &config).unwrap();
+        assert!(!report.contains("Hello there"));
+        assert!(report.contains("keyword or title conflict"));
+        assert!(!config.exists());
+        args[3] = "--apply".into();
+        cli(&args, &config).unwrap();
+        cli(&args, &config).unwrap();
+        assert_eq!(crate::productivity::snippets(&config).len(), 1);
+        args.push("--dry-run".into());
+        assert!(cli(&args, &config).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 }

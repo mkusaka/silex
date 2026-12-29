@@ -28,7 +28,34 @@ The state machine reports an expiration once while running. Expirations during d
 
 ## Desktop
 
-The timer dashboard offers six presets, free-form duration entry, pause, resume, reset, removal and clearing completed timers. Set the signed seconds control and select Adjust on a running or paused timer to change its duration. The panel refreshes once a second while visible. The live panel and CLI share the same profile.
+The timer dashboard shows a large clock for the selected timer, with its
+label, local end time or paused state, elapsed progress and two controls.
+The list below has its own progress bars. The panel refreshes once a second
+while visible. The live panel and CLI share the same profile.
+
+Type a duration and label and press Enter to start the preview. With an
+empty field, use the arrow keys to select a timer or one of six presets.
+Enter toggles a running or paused timer, restarts a finished one or starts
+the selected preset. Space also works with an empty field. Click a timer
+to select it or double-click it to toggle or restart it. The +1m button
+extends the highlighted timer. Finished timers offer Dismiss and Restart.
+
+Use Command on macOS and Control elsewhere for these shortcuts.
+
+| Key with modifier | Result |
+|---|---|
+| 1 through 6 | Start the corresponding preset |
+| R | Reset selected timer |
+| Backspace | Remove selected timer |
+| Shift and Backspace | Clear finished timers |
+| K | Toggle the action menu |
+
+The action menu also accepts a signed adjustment in seconds for the
+selected running or paused timer and lists individual controls for all
+timers. Back closes the menu first, clears a draft or error next, then
+returns to search. Changed digits in the selected countdown roll together for 320 ms.
+Changing the timer, pausing, editing the deadline, skipping a tick, crossing
+an hour-width boundary or disabling animation uses the new time directly.
 
 Demo mode starts four synthetic timers in memory. Espresso is complete, Roast is paused, and Pasta and Tea are running. It shares parsing and transitions with the live profile and never opens the timer store. Changes survive navigation within the demo session and disappear on exit.
 

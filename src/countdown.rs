@@ -1,5 +1,7 @@
 //! Timer dashboard backed by a live profile or an isolated demo session.
-use eframe::egui::{self, Color32, RichText};
+mod dashboard;
+mod wheel;
+use eframe::egui::{self, Color32};
 use serde_json::Value;
 use silex::{Launcher, timers};
 use std::time::{Duration, Instant};
@@ -13,6 +15,12 @@ pub struct Countdown {
     rows: Vec<Value>,
     text: String,
     delta: i32,
+    menu: bool,
+    wheel: wheel::Wheel,
+    selected: usize,
+    last_timer: usize,
+    first: usize,
+    reveal: Option<usize>,
     notice: String,
     last: Option<Instant>,
 }
@@ -47,12 +55,21 @@ impl Countdown {
     }
     fn apply(&mut self, app: &Launcher, args: &[String]) {
         match self.command(app, args) {
-            Ok(_) => {
+            Ok(reply) => {
+                let selected = if args.first().is_some_and(|s| s == "start") {
+                    reply["id"].as_u64()
+                } else {
+                    self.rows.get(self.selected).and_then(|r| r["id"].as_u64())
+                };
                 self.notice.clear();
                 if args.first().is_some_and(|s| s == "start") {
                     self.text.clear();
                 }
                 self.refresh(app);
+                let index = selected.and_then(|id| self.rows.iter().position(|r| r["id"] == id));
+                self.selected =
+                    index.unwrap_or_else(|| self.selected.min(self.rows.len().saturating_sub(1)));
+                self.reveal = None;
             }
             Err(e) => self.notice = e,
         }
@@ -77,8 +94,7 @@ impl Countdown {
         Ok(())
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
-        let mut action = None;
+    pub fn show(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
         let fixture = app
             .options
             .get("_timers")
@@ -89,6 +105,7 @@ impl Countdown {
                 demo: Some(app.demo),
                 fixture: fixture.to_owned(),
                 delta: 60,
+                selected: if app.demo && fixture.is_empty() { 2 } else { 0 },
                 ..Self::default()
             };
             if let Value::Array(rows) = timers::presets() {
@@ -107,102 +124,7 @@ impl Countdown {
             self.refresh(app);
         }
         ui.ctx().request_repaint_after(Duration::from_secs(1));
-        ui.horizontal(|ui| {
-            ui.heading("Timers");
-            if app.demo {
-                ui.weak("Demo");
-            }
-            if ui.button("Refresh").clicked() {
-                self.refresh(app);
-            }
-            let done = self.rows.iter().any(|row| row["state"] == "done");
-            if ui
-                .add_enabled(done, egui::Button::new("Clear completed"))
-                .clicked()
-            {
-                action = Some(vec!["clear-done".into()]);
-            }
-        });
-        ui.horizontal(|ui| {
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut self.text)
-                    .desired_width((ui.available_width() - 90.).max(110.))
-                    .hint_text("Duration and label, e.g. 10m Tea"),
-            );
-            if ui.button("Start").clicked()
-                || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-            {
-                action = Some(vec!["start".into(), self.text.clone()]);
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            for preset in &self.presets {
-                let seconds = preset["total_s"].as_i64().unwrap_or_default();
-                let name = preset["label"].as_str().unwrap_or_default();
-                if ui.button(format!("{name} · {}m", seconds / 60)).clicked() {
-                    action = Some(vec!["start".into(), format!("{seconds}s {name}")]);
-                }
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Adjust by");
-            ui.add(
-                egui::DragValue::new(&mut self.delta)
-                    .range(-86_400..=86_400)
-                    .suffix(" s"),
-            );
-            ui.weak("Negative values shorten a timer");
-        });
-        if !self.notice.is_empty() {
-            ui.colored_label(Color32::LIGHT_RED, &self.notice);
-        }
-        ui.separator();
-        if self.rows.is_empty() {
-            ui.weak("Choose a preset or enter a duration.");
-        }
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for row in &self.rows {
-                let id = row["id"].to_string();
-                let state = row["state"].as_str().unwrap_or_default();
-                let label = row["label"].as_str().unwrap_or("Timer");
-                let clock = row["clock"].as_str().unwrap_or_default();
-                ui.push_id(&id, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(
-                            RichText::new(clock)
-                                .monospace()
-                                .size(22.)
-                                .color(Color32::from_rgb(155, 220, 204)),
-                        );
-                        ui.strong(label);
-                        ui.weak(state);
-                        let mut button = |caption: &str, verb: &str| {
-                            if ui.button(caption).clicked() {
-                                let mut args = vec![verb.into(), id.clone()];
-                                if verb == "add" {
-                                    args.push(self.delta.to_string());
-                                }
-                                action = Some(args);
-                            }
-                        };
-                        if state == "running" {
-                            button("Pause", "pause");
-                        }
-                        if state == "paused" {
-                            button("Resume", "resume");
-                        }
-                        if state != "done" {
-                            button("Adjust", "add");
-                        }
-                        button("Reset", "reset");
-                        button("Remove", "remove");
-                    });
-                    ui.add(egui::ProgressBar::new(progress(row)).desired_height(4.));
-                    ui.add_space(10.);
-                });
-            }
-        });
-        if let Some(args) = action {
+        if let Some(args) = self.dashboard(ui, app) {
             self.apply(app, &args);
         }
     }
@@ -219,7 +141,7 @@ mod tests {
         for fixture in ["empty", "single", "empty"] {
             app.options.insert("_timers".into(), fixture.into());
             let _ = ctx.run(Default::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &app));
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
             });
             if fixture == "empty" {
                 assert!(panel.rows.is_empty())
@@ -234,11 +156,11 @@ mod tests {
     #[test]
     fn demo_is_memory_only() {
         let home = std::env::temp_dir().join(format!("silex-countdown-{}", std::process::id()));
-        let app = Launcher::new(home.clone(), true);
+        let mut app = Launcher::new(home.clone(), true);
         let mut panel = Countdown::default();
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &app));
+            egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
         });
         assert_eq!(panel.rows.len(), 4);
         assert_eq!(panel.rows[0]["state"], "done");

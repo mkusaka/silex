@@ -1,4 +1,5 @@
 //! Calendar, meeting and contact panels. Creating an event requires explicit activation.
+mod appointment;
 use eframe::egui::{self, Color32, RichText};
 use serde_json::Value;
 use silex::{
@@ -126,6 +127,7 @@ pub struct People {
     mode: String,
     location: String,
     created: Option<std::path::PathBuf>,
+    appointment: appointment::Save,
     demo: bool,
     query: String,
     filter: usize,
@@ -190,11 +192,11 @@ impl People {
             ui.weak("Local time · one-time appointment");
             ui.add_space(10.);
             ui.label("Event, date and time");
-            let input=ui.add(egui::TextEdit::singleline(&mut self.query).desired_width(f32::INFINITY).char_limit(2048).hint_text("Design review tomorrow 10am for 45m"));
+            let input=ui.add_enabled(!self.appointment.busy(),egui::TextEdit::singleline(&mut self.query).desired_width(f32::INFINITY).char_limit(2048).hint_text("Design review tomorrow 10am for 45m"));
             if self.focus{input.request_focus();self.focus=false;}
             ui.label("Location or meeting URL");
-            let location=ui.add(egui::TextEdit::singleline(&mut self.location).desired_width(f32::INFINITY).char_limit(2048).hint_text("Optional"));
-            if input.changed()||location.changed(){self.created=None; self.notice.clear();}
+            let location=ui.add_enabled(!self.appointment.busy(),egui::TextEdit::singleline(&mut self.location).desired_width(f32::INFINITY).char_limit(2048).hint_text("Optional"));
+            if input.changed()||location.changed(){self.created=None; self.notice.clear(); self.appointment.edited();}
             ui.add_space(12.);
             ui.separator();
             match silex::agenda::draft(&self.query){
@@ -211,12 +213,13 @@ impl People {
                         input.request_focus();
                     }
                     ui.weak("Creates one .ics file in your Silex profile. Your original calendar stays unchanged.");
-                    if ui.add_enabled(!app.demo&&self.created.is_none(),egui::Button::new("Create event")).clicked(){
+                    if ui.add_enabled(!app.demo && self.created.is_none() && !self.appointment.blocks_local(),egui::Button::new("Create event")).clicked(){
                         match silex::agenda::create(&app.home.join("config"),&event,&self.location){
                             Ok(path)=>{self.created=Some(path);self.notice="Saved in Schedule".into();}
                             Err(e)=>self.notice=e
                         }
                     }
+                    if self.created.is_none() {self.appointment.show(ui,app,&event,&self.location);}
                     if let Some(path)=&self.created && !app.demo && ui.button("Open in calendar app").clicked() && !path.to_str().is_some_and(|p|silex::platform::open(p).is_ok()){
                         self.notice="Cannot open this event in the system calendar".into();
                     }

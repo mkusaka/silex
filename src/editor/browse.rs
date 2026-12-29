@@ -26,6 +26,21 @@ fn symbol(p: &Painter, at: Pos2, scale: f32, icon: &str, ink: Color32) {
                 p.line(vec![xy(0., -5.), xy(sign * 2.3, 0.), xy(0., 5.)], stroke);
             }
         }
+        "return" => {
+            line(4., -4., 4., 1.);
+            line(4., 1., -5., 1.);
+            line(-5., 1., -2., -2.);
+            line(-5., 1., -2., 4.);
+        }
+        ";bug" => {
+            p.circle_stroke(at, 3.5 * scale, stroke);
+            for sign in [-1., 1.] {
+                line(0., -3., sign * 2., -5.);
+                line(3. * sign, 0., 5. * sign, 0.);
+                line(2. * sign, 2., 4. * sign, 4.);
+            }
+            line(0., -1., 0., 3.);
+        }
         ";date" => {
             p.rect_stroke(
                 Rect::from_center_size(at, vec2(10., 9.) * scale),
@@ -107,6 +122,8 @@ impl Editor {
     ) {
         if action == Action::Menu {
             self.actions = !self.actions;
+            self.menu_index = 0;
+            self.focus = true;
             return;
         }
         self.actions = false;
@@ -252,15 +269,15 @@ impl Editor {
             .filter_map(|(i, row)| matches_filter(row, &filter).then_some(i))
             .collect();
         let last = items.len().saturating_sub(1);
-        if down {
+        if down && !self.actions {
             self.selected += 1;
         }
-        if up {
+        if up && !self.actions {
             self.selected = self.selected.saturating_sub(1);
         }
         self.selected = self.selected.min(last);
         const ROWS: usize = 10;
-        if down || up {
+        if (down || up) && !self.actions {
             self.first = self
                 .first
                 .min(self.selected)
@@ -289,6 +306,7 @@ impl Editor {
             if hit.clicked() || hit.secondary_clicked() {
                 self.selected = n;
                 self.actions = hit.secondary_clicked();
+                self.menu_index = 0;
                 self.notice.clear();
             }
             if hit.double_clicked() {
@@ -348,9 +366,11 @@ impl Editor {
                     FontId::proportional(15. * scale),
                     ink,
                 );
-                p.rect_filled(rect(674., 82., 42., 22.), 11, icon);
-                p.with_clip_rect(rect(675., 82., 40., 22.)).text(
-                    point(695., 93.),
+                let badge_width = (keyword.chars().count() as f32 * 7. + 18.).clamp(25., 65.);
+                let badge = rect(716. - badge_width, 82., badge_width, 22.);
+                p.rect_filled(badge, 11, icon);
+                p.with_clip_rect(badge).text(
+                    badge.center(),
                     Align2::CENTER_CENTER,
                     keyword,
                     FontId::proportional(12. * scale),
@@ -366,7 +386,7 @@ impl Editor {
                 let galley = clipped.layout(
                     body.chars().take(512).collect(),
                     FontId::monospace(11.5 * scale),
-                    ink,
+                    dim,
                     body_rect.width(),
                 );
                 clipped.galley(body_rect.min, galley, ink);
@@ -493,10 +513,18 @@ impl Editor {
                 if cap.is_empty() {
                     continue;
                 }
-                let w = if cap == "Ctrl" { 29. } else { 20. };
+                let w = match cap {
+                    "Ctrl" => 29.,
+                    "↵" => 24.,
+                    _ => 20.,
+                };
                 x -= w;
                 p.rect_filled(rect(x, 428., w, 20.), 5, selection);
-                text(x + w / 2., 438., Align2::CENTER_CENTER, 12., cap, ink);
+                if cap == "↵" {
+                    symbol(&p, point(x + w / 2., 438.), scale, "return", ink);
+                } else {
+                    text(x + w / 2., 438., Align2::CENTER_CENTER, 12., cap, ink);
+                }
                 x -= 4.;
             }
             x -= 2.;
@@ -517,9 +545,7 @@ impl Editor {
             x -= label_rect.width() / scale + 18.;
         }
         if self.actions {
-            let popup = rect(464., 205., 264., 211.);
-            p.rect_filled(popup, 10, selection);
-            for (i, (label, kind)) in [
+            let choices = [
                 ("Edit", Action::Edit),
                 ("Copy", Action::Copy),
                 (primary, Action::Activate),
@@ -528,20 +554,40 @@ impl Editor {
                     Action::New,
                 ),
                 ("Refresh", Action::Refresh),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if primary == "Copy" && kind == Action::Copy {
-                    continue;
+            ];
+            let options: Vec<_> = choices
+                .into_iter()
+                .filter(|&(_, kind)| {
+                    if selected.is_none() {
+                        return matches!(kind, Action::New | Action::Refresh);
+                    }
+                    !(primary == "Copy" && kind == Action::Copy)
+                })
+                .collect();
+            let last = options.len() - 1;
+            self.menu_index = self.menu_index.min(last);
+            if down {
+                self.menu_index = (self.menu_index + 1).min(last);
+            }
+            if up {
+                self.menu_index = self.menu_index.saturating_sub(1);
+            }
+            if action == Some(Action::Activate) {
+                action = Some(options[self.menu_index].1);
+            }
+            let height = 16. + options.len() as f32 * 39.;
+            let top = 416. - height;
+            let popup = rect(464., top, 264., height);
+            p.rect_filled(popup, 10, selection);
+            for (i, (label, kind)) in options.into_iter().enumerate() {
+                let hit = ui.put(
+                    rect(477., top + 10. + i as f32 * 39., 238., 33.),
+                    egui::Button::new(label).selected(self.menu_index == i),
+                );
+                if hit.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
+                    self.menu_index = i;
                 }
-                if ui
-                    .put(
-                        rect(477., 215. + i as f32 * 39., 238., 33.),
-                        egui::Button::new(label),
-                    )
-                    .clicked()
-                {
+                if hit.clicked() {
                     action = Some(kind);
                 }
             }

@@ -1,0 +1,649 @@
+use super::*;
+use egui::{Align2, FontId, Key, Modifiers, Rect, Sense, Stroke, vec2};
+
+type Command = Vec<String>;
+fn preset(row: &Value) -> Command {
+    vec![
+        "start".into(),
+        format!(
+            "{}s {}",
+            row["total_s"],
+            row["label"].as_str().unwrap_or("Timer")
+        ),
+    ]
+}
+fn target(row: &Value, verb: &str) -> Command {
+    vec![verb.into(), row["id"].to_string()]
+}
+fn toggle(row: &Value) -> Command {
+    target(
+        row,
+        match row["state"].as_str() {
+            Some("running") => "pause",
+            Some("paused") => "resume",
+            _ => "reset",
+        },
+    )
+}
+fn add(row: &Value, secs: i32) -> Command {
+    let mut cmd = target(row, "add");
+    cmd.push(secs.to_string());
+    cmd
+}
+fn remaining(row: &Value) -> &str {
+    if row["state"] == "done" {
+        "Done"
+    } else {
+        row["clock"].as_str().unwrap_or_default()
+    }
+}
+fn span(row: &Value) -> String {
+    let n = row["total_s"].as_i64().unwrap_or(0);
+    [(n / 3600, "h"), (n / 60 % 60, "m"), (n % 60, "s")]
+        .iter()
+        .filter(|(v, _)| *v > 0)
+        .map(|(v, u)| format!("{v}{u}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+fn info(row: &Value, hero: bool) -> String {
+    let time = row["ends_s"]
+        .as_i64()
+        .and_then(|s| chrono::DateTime::from_timestamp(s, 0));
+    if let Some(t) = time {
+        let t = t
+            .with_timezone(&chrono::Local)
+            .format("%-I:%M %p")
+            .to_string();
+        if hero {
+            format!("Ends {t} · {}", span(row))
+        } else {
+            format!("Ends {t}")
+        }
+    } else {
+        format!(
+            "{} · {}",
+            if row["state"] == "done" {
+                "Finished"
+            } else {
+                "Paused"
+            },
+            span(row)
+        )
+    }
+}
+
+impl Countdown {
+    pub fn back(&mut self) -> bool {
+        if self.menu {
+            self.menu = false;
+            true
+        } else if !self.text.is_empty() || !self.notice.is_empty() {
+            self.text.clear();
+            self.notice.clear();
+            true
+        } else {
+            false
+        }
+    }
+    fn primary(&self) -> Option<Command> {
+        if !self.text.trim().is_empty() {
+            return Some(vec!["start".into(), self.text.clone()]);
+        }
+        if let Some(row) = self.rows.get(self.selected) {
+            return Some(toggle(row));
+        }
+        self.presets
+            .get(self.selected.saturating_sub(self.rows.len()))
+            .map(preset)
+    }
+    fn actions(&mut self, ui: &mut egui::Ui) -> Option<Command> {
+        let mut chosen = None;
+        let response = egui::Area::new("timer-menu".into())
+            .order(egui::Order::Foreground)
+            .movable(false)
+            .anchor(Align2::RIGHT_BOTTOM, vec2(-12., -36.))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_width(250.);
+                    if let Some(row) = self.rows.get(self.selected)
+                        && row["state"] != "done"
+                    {
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut self.delta)
+                                    .range(-86400..=86400)
+                                    .suffix(" s"),
+                            );
+                            if ui.button("Adjust").clicked() {
+                                chosen = Some(add(row, self.delta));
+                            }
+                        });
+                        ui.separator();
+                    }
+                    if ui.button("Refresh").clicked() {
+                        self.last = None;
+                        self.menu = false;
+                    }
+                    if self.rows.iter().any(|r| r["state"] == "done")
+                        && ui.button("Clear Finished Timers").clicked()
+                    {
+                        chosen = Some(vec!["clear-done".into()]);
+                    }
+                    egui::ScrollArea::vertical()
+                        .max_height(208.)
+                        .show(ui, |ui| {
+                            for row in &self.rows {
+                                let label = row["label"].as_str().unwrap_or("Timer");
+                                ui.separator();
+                                if row["state"] != "done" {
+                                    let text = if row["state"] == "paused" {
+                                        "Resume"
+                                    } else {
+                                        "Pause"
+                                    };
+                                    if ui.button(format!("{text} {label}")).clicked() {
+                                        chosen = Some(toggle(row));
+                                    }
+                                    if ui.button(format!("Add 1 Minute to {label}")).clicked() {
+                                        chosen = Some(add(row, 60));
+                                    }
+                                }
+                                for (text, verb) in [("Reset", "reset"), ("Remove", "remove")] {
+                                    if ui.button(format!("{text} {label}")).clicked() {
+                                        chosen = Some(target(row, verb));
+                                    }
+                                }
+                            }
+                        });
+                });
+            })
+            .response;
+        if chosen.is_some() || response.clicked_elsewhere() {
+            self.menu = false;
+        }
+        chosen
+    }
+    pub(super) fn dashboard(&mut self, ui: &mut egui::Ui, app: &mut Launcher) -> Option<Command> {
+        let frame = ui.max_rect().expand(8.);
+        let s = (frame.width() / 750.)
+            .min(frame.height() / 460.)
+            .clamp(0.5, 1.8);
+        let pt =
+            |x: f32, y: f32| frame.min + vec2(x * frame.width() / 750., y * frame.height() / 460.);
+        let rect = |x, y, w: f32, h: f32| Rect::from_min_max(pt(x, y), pt(x + w, y + h));
+        let p = ui.painter().clone();
+        let dark = ui.visuals().dark_mode;
+        let (ink, dim, sel, pill, blue, green) = if dark {
+            (
+                Color32::from_gray(242),
+                Color32::from_rgb(165, 171, 181),
+                Color32::from_gray(37),
+                Color32::from_gray(55),
+                Color32::from_rgb(131, 173, 250),
+                Color32::from_rgb(151, 225, 182),
+            )
+        } else {
+            (
+                Color32::from_gray(22),
+                Color32::from_gray(86),
+                Color32::from_gray(227),
+                Color32::from_gray(211),
+                Color32::from_rgb(32, 84, 177),
+                Color32::from_rgb(14, 122, 75),
+            )
+        };
+        let text = |x, y, align, size: f32, t: &str, c| {
+            p.text(pt(x, y), align, t, FontId::proportional(size * s), c)
+        };
+
+        for y in [24., 32.] {
+            p.line_segment([pt(30., y), pt(26., 28.)], Stroke::new(1.5 * s, dim));
+        }
+        if ui
+            .interact(
+                rect(10., 10., 34., 36.),
+                ui.id().with("timer-back"),
+                Sense::click(),
+            )
+            .on_hover_text("Back")
+            .clicked()
+        {
+            if !self.back() {
+                let _ = app.set_mode("root");
+            }
+            return None;
+        }
+        let key = |mods, k| ui.input_mut(|i| i.consume_key(mods, k));
+        let mut action = None;
+        let count = self.rows.len();
+        let limit = (count + self.presets.len()).saturating_sub(1);
+        self.selected = self.selected.min(limit);
+        if key(Modifiers::COMMAND, Key::K) {
+            self.menu = !self.menu;
+        }
+        if !self.menu {
+            if key(Modifiers::NONE, Key::ArrowUp) {
+                self.selected = self.selected.saturating_sub(1);
+            }
+            if key(Modifiers::NONE, Key::ArrowDown) {
+                self.selected = (self.selected + 1).min(limit);
+            }
+            if key(Modifiers::NONE, Key::Enter)
+                || (self.text.is_empty() && key(Modifiers::NONE, Key::Space))
+            {
+                action = self.primary();
+            }
+            if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Backspace) {
+                action = Some(vec!["clear-done".into()]);
+            } else if let Some(row) = self.rows.get(self.selected) {
+                if key(Modifiers::COMMAND, Key::R) {
+                    action = Some(target(row, "reset"));
+                }
+                if key(Modifiers::COMMAND, Key::Backspace) {
+                    action = Some(target(row, "remove"));
+                }
+            }
+            for (i, k) in [
+                Key::Num1,
+                Key::Num2,
+                Key::Num3,
+                Key::Num4,
+                Key::Num5,
+                Key::Num6,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if key(Modifiers::COMMAND, k) {
+                    action = self.presets.get(i).map(preset);
+                }
+            }
+        }
+        let input = ui.put(
+            rect(48., 11., 682., 34.),
+            egui::TextEdit::singleline(&mut self.text)
+                .font(FontId::proportional(19. * s))
+                .frame(false)
+                .hint_text("Start a timer, e.g. 12m pasta"),
+        );
+        if !self.menu {
+            input.request_focus();
+        }
+        if input.changed() {
+            self.notice.clear();
+        }
+        let button = |x, y, w, h, label: &str, selected: bool| {
+            let r = rect(x, y, w, h);
+            let hit = ui.interact(r, ui.id().with(("timer", label)), Sense::click());
+            p.rect_filled(
+                r,
+                14.,
+                if hit.hovered() || selected {
+                    if dark {
+                        Color32::from_gray(74)
+                    } else {
+                        Color32::from_gray(180)
+                    }
+                } else {
+                    pill
+                },
+            );
+            p.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(12. * s),
+                if selected || hit.hovered() { ink } else { dim },
+            );
+            hit.clicked()
+        };
+        let preview = timers::preview(&self.text, true);
+        let hero = if self.selected < count {
+            self.selected
+        } else {
+            self.last_timer.min(count.saturating_sub(1))
+        };
+        self.last_timer = hero;
+        let bar = |x, y, w: f32, row: &Value, c: Color32| {
+            p.rect_filled(rect(x, y, w, 2.5), 2., pill);
+            p.rect_filled(rect(x, y, w * progress(row), 2.5), 2., c);
+        };
+        let tint = |r: &Value| {
+            if r["state"] == "done" {
+                green
+            } else if r["state"] == "paused" {
+                dim
+            } else {
+                blue
+            }
+        };
+        if preview.is_some() || count == 0 {
+            self.wheel = Default::default();
+        }
+        if let Some((label, _, _)) = &preview {
+            p.rect_filled(rect(12., 68., 726., 44.), 9., sel);
+            text(26., 90., Align2::LEFT_CENTER, 16., label, ink);
+            if button(640., 76., 80., 28., "Start", true) {
+                action = self.primary();
+            }
+        } else if let Some(row) = self.rows.get(hero) {
+            let done = row["state"] == "done";
+            let width = if done {
+                self.wheel = Default::default();
+                text(20., 91., Align2::LEFT_CENTER, 44., "Done", green).width()
+            } else {
+                self.wheel
+                    .paint(ui, row, pt(20., 91.), s, ink, !self.fixture.is_empty())
+            };
+            let left = (width / s + 39.).min(290.);
+            p.with_clip_rect(rect(left, 62., 520. - left, 56.)).text(
+                pt(left, 80.),
+                Align2::LEFT_CENTER,
+                row["label"].as_str().unwrap_or_default(),
+                FontId::proportional(17. * s),
+                ink,
+            );
+            text(left, 105., Align2::LEFT_CENTER, 13., &info(row, true), dim);
+            if done {
+                if button(555., 78., 86., 28., "Dismiss", false) {
+                    action = Some(target(row, "remove"));
+                }
+                if button(649., 78., 82., 28., "Restart", false) {
+                    action = Some(target(row, "reset"));
+                }
+            } else {
+                let pause = row["state"] == "running";
+                if button(
+                    599.,
+                    78.,
+                    78.,
+                    28.,
+                    if pause { "Ⅱ  Pause" } else { "Resume" },
+                    false,
+                ) {
+                    action = Some(toggle(row));
+                }
+                if button(685., 78., 46., 28., "+1m", false) {
+                    action = Some(add(row, 60));
+                }
+            }
+            bar(19., 128., 712., row, tint(row));
+        }
+        if count == 0 {
+            p.circle_stroke(pt(375., 162.), 17. * s, Stroke::new(2. * s, dim));
+            p.line_segment([pt(375., 162.), pt(382., 153.)], Stroke::new(1.8 * s, dim));
+            text(
+                375.,
+                205.,
+                Align2::CENTER_CENTER,
+                16.,
+                "No active timers",
+                ink,
+            );
+            text(
+                375.,
+                229.,
+                Align2::CENTER_CENTER,
+                13.,
+                "Type “5m” or “25m focus” to start one",
+                dim,
+            );
+        } else {
+            p.line_segment([pt(19., 366.), pt(731., 366.)], Stroke::new(s, sel));
+            text(19., 388., Align2::LEFT_CENTER, 12., "Quick start", dim);
+            text(
+                731.,
+                388.,
+                Align2::RIGHT_CENTER,
+                12.,
+                if cfg!(target_os = "macos") {
+                    "Cmd+1–6"
+                } else {
+                    "Ctrl+1–6"
+                },
+                dim,
+            );
+        }
+        for (i, r) in self.presets.iter().enumerate() {
+            let (x, y, w, h) = if count == 0 {
+                (98. + 94. * i as f32, 258., 84., 32.)
+            } else {
+                (96. + 58. * i as f32, 376., 50., 24.)
+            };
+            if button(x, y, w, h, &span(r), self.selected == count + i) {
+                action = Some(preset(r));
+            }
+        }
+        let clip = rect(12., 144., 726., 212.);
+        let first = self.first.min(count.saturating_sub(5));
+        let dy = ui.input(|i| {
+            if i.pointer.hover_pos().is_some_and(|pos| clip.contains(pos)) {
+                i.raw_scroll_delta.y
+            } else {
+                0.
+            }
+        });
+        self.first = if dy > 0. {
+            first.saturating_sub(1)
+        } else if dy < 0. {
+            (first + 1).min(count.saturating_sub(5))
+        } else if self.reveal != Some(self.selected) && self.selected < count {
+            first.clamp(self.selected.saturating_sub(4), self.selected)
+        } else {
+            first
+        };
+        self.reveal = Some(self.selected);
+        for (i, row) in self.rows.iter().enumerate().skip(self.first).take(5) {
+            let y = 164. + 40. * (i - self.first) as f32;
+            let r = rect(12., y - 20., 726., 40.);
+            let response = ui.interact(r, ui.id().with(("timer-row", i)), Sense::click());
+            if response.clicked() {
+                self.selected = i;
+            }
+            if response.double_clicked() {
+                action = Some(toggle(row));
+            }
+            if self.selected == i || response.hovered() {
+                p.rect_filled(r, 9., sel);
+            }
+            let color = tint(row);
+            if row["state"] == "running" {
+                p.circle_filled(pt(26., y), 3.5 * s, color);
+            } else {
+                p.circle_stroke(pt(26., y), 4. * s, Stroke::new(1.5 * s, color));
+            }
+            let label = row["label"].as_str().unwrap_or_default();
+            let label_rect = p.with_clip_rect(rect(45., y - 16., 340., 32.)).text(
+                pt(45., y),
+                Align2::LEFT_CENTER,
+                label,
+                FontId::proportional(14. * s),
+                ink,
+            );
+            let x = (label_rect.width() / s + 60.).min(395.);
+            text(
+                x,
+                y,
+                Align2::LEFT_CENTER,
+                12.,
+                &info(row, false),
+                if row["state"] == "done" { green } else { dim },
+            );
+            bar(613., y - 1., 28., row, color);
+            text(
+                731.,
+                y,
+                Align2::RIGHT_CENTER,
+                14.,
+                remaining(row),
+                if row["state"] == "done" { green } else { ink },
+            );
+        }
+        let done = self.rows.iter().filter(|r| r["state"] == "done").count();
+        let summary = match (done, count - done) {
+            (0, 0) => "Timers".into(),
+            (0, n) => format!("{n} timer{}", if n == 1 { "" } else { "s" }),
+            (n, 0) => format!("{n} done"),
+            (n, m) => format!("{n} done · {m} active"),
+        };
+        p.with_clip_rect(rect(19., 414., 266., 36.)).text(
+            pt(20., 438.),
+            Align2::LEFT_CENTER,
+            if self.notice.is_empty() {
+                &summary
+            } else {
+                &self.notice
+            },
+            FontId::proportional(12. * s),
+            dim,
+        );
+        let cmd = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        let mut right = 731.0_f32;
+        let mut footer = |label: &str, keys: &[&str]| {
+            let end = right;
+            for k in keys.iter().rev() {
+                let w = k.len() as f32 * 6.5 + 10.;
+                right -= w;
+                p.rect_filled(rect(right, 428., w, 20.), 4., sel);
+                text(right + w / 2., 438., Align2::CENTER_CENTER, 11., k, dim);
+                right -= 4.;
+            }
+            let w = text(right - 2., 438., Align2::RIGHT_CENTER, 12., label, dim).width() / s;
+            right -= w + 2.;
+            let hit = ui.interact(
+                rect(right, 423., end - right, 30.),
+                ui.id().with(("footer", label)),
+                Sense::click(),
+            );
+            right -= 18.;
+            hit.clicked()
+        };
+        let was_open = self.menu;
+        if footer("Actions", &[cmd, "K"]) {
+            self.menu = !self.menu;
+        }
+        if preview.is_some() || self.selected >= count {
+            if footer(
+                if preview.is_some() {
+                    "Start Timer"
+                } else {
+                    "Start Preset"
+                },
+                &["Enter"],
+            ) {
+                action = self.primary();
+            }
+        } else if let Some(row) = self.rows.get(self.selected) {
+            if footer("Delete", &[cmd, "⌫"]) {
+                action = Some(target(row, "remove"));
+            }
+            if footer("Reset", &[cmd, "R"]) {
+                action = Some(target(row, "reset"));
+            }
+            let label = match row["state"].as_str() {
+                Some("paused") => "Resume",
+                Some("running") => "Pause",
+                _ => "Restart",
+            };
+            if footer(label, &["Space"]) {
+                action = Some(toggle(row));
+            }
+        }
+        if self.menu && was_open {
+            return self.actions(ui);
+        }
+        action
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn press(
+        panel: &mut Countdown,
+        app: &mut Launcher,
+        ctx: &egui::Context,
+        key: Key,
+        modifiers: Modifiers,
+    ) {
+        let events = [true, false]
+            .map(|pressed| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            })
+            .to_vec();
+        let input = egui::RawInput {
+            events,
+            modifiers,
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(750., 460.))),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, app));
+        });
+    }
+    #[test]
+    fn keyboard_controls_target_the_selected_timer_or_preset() {
+        let mut panel = Countdown::default();
+        let mut app = Launcher::new(Default::default(), true);
+        app.options.insert("_timers".into(), "empty".into());
+        let ctx = egui::Context::default();
+        press(&mut panel, &mut app, &ctx, Key::Num4, Modifiers::COMMAND);
+        assert_eq!(panel.rows[0]["label"], "Pomodoro");
+        press(&mut panel, &mut app, &ctx, Key::Space, Modifiers::NONE);
+        assert_eq!(panel.rows[0]["state"], "paused");
+        panel.text = "12m Pasta".to_string();
+        press(&mut panel, &mut app, &ctx, Key::Enter, Modifiers::NONE);
+        assert_eq!(panel.selected, 1);
+        assert_eq!(panel.rows[1]["label"], "Pasta");
+        assert_eq!(panel.rows[1]["left_s"], 720);
+        press(&mut panel, &mut app, &ctx, Key::ArrowUp, Modifiers::NONE);
+        assert_eq!(panel.selected, 0);
+        press(&mut panel, &mut app, &ctx, Key::Enter, Modifiers::NONE);
+        assert_eq!(panel.rows[0]["state"], "running");
+        press(&mut panel, &mut app, &ctx, Key::K, Modifiers::COMMAND);
+        assert!(panel.back());
+        assert!(!panel.back());
+        press(
+            &mut panel,
+            &mut app,
+            &ctx,
+            Key::Backspace,
+            Modifiers::COMMAND,
+        );
+        assert_eq!(panel.rows.len(), 1);
+        assert_eq!(panel.rows[0]["label"], "Pasta");
+    }
+    #[test]
+    fn timer_card_controls_and_stable_selection() {
+        let app = Launcher::new(Default::default(), true);
+        let mut panel = Countdown {
+            selected: 2,
+            ..Default::default()
+        };
+        panel.seed().unwrap();
+        panel.refresh(&app);
+        assert_eq!(toggle(&panel.rows[0])[0], "reset");
+        assert_eq!(toggle(&panel.rows[1])[0], "resume");
+        assert_eq!(span(&panel.rows[1]), "1h 30m");
+        assert_eq!(span(&panel.rows[2]), "12m");
+        panel.apply(&app, &["clear-done".into()]);
+        assert_eq!(panel.selected, 1);
+        assert_eq!(panel.rows[1]["label"], "Pasta");
+        let cmd = add(&panel.rows[1], 60);
+        panel.apply(&app, &cmd);
+        assert_eq!(span(&panel.rows[1]), "13m");
+        panel.text = "5m Tea".into();
+        assert!(panel.back());
+        assert!(panel.text.is_empty());
+        assert!(!panel.back());
+    }
+}

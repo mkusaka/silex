@@ -242,7 +242,47 @@ mod platform {
         let busy = b.0.checked_sub(a.0)?;
         (total > 0).then(|| (busy.min(total) as f64) * 100. / total as f64)
     }
-    fn process_rows() -> Vec<Value> {
+    // Fields 14, 15 and 22 in procfs stat. A task name can itself include ')'.
+    fn task_ticks(text: &str) -> Option<(u64, u64)> {
+        let mut fields = text.rsplit_once(')')?.1.split_whitespace();
+        let user = fields.nth(11)?.parse::<u64>().ok()?;
+        let system = fields.next()?.parse::<u64>().ok()?;
+        let start = fields.nth(6)?.parse::<u64>().ok()?;
+        Some((start, user.checked_add(system)?))
+    }
+    #[test]
+    fn task_load_checks_pid_reuse_and_resets() {
+        let a = task_ticks("42 (some) name) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20")
+            .unwrap();
+        assert_eq!(a, (19, 23));
+        assert_eq!(task_percent(a, (19, 26), 48, 4), Some(25.));
+        assert_eq!(task_percent(a, (19, 47), 48, 4), Some(200.));
+        for (b, total, n) in [
+            ((20, 26), 48, 4),
+            ((19, 22), 48, 4),
+            ((19, 26), 0, 4),
+            ((19, 26), 48, 0),
+        ] {
+            assert_eq!(task_percent(a, b, total, n), None);
+        }
+        assert_eq!(task_ticks("42 (name) S 0"), None);
+    }
+    fn task_sample(pid: u32) -> Option<(u64, u64)> {
+        task_ticks(&read(format!("/proc/{pid}/stat"))?)
+    }
+    fn task_percent(
+        before: (u64, u64),
+        after: (u64, u64),
+        total: u64,
+        cores: usize,
+    ) -> Option<f64> {
+        if before.0 != after.0 || total == 0 || cores == 0 {
+            return None;
+        }
+        let ticks = after.1.checked_sub(before.1)?;
+        Some(ticks.min(total) as f64 * 100. * cores as f64 / total as f64)
+    }
+    fn process_rows() -> Vec<(u64, u32, String)> {
         let mut rows = Vec::new();
         let Ok(pids) = fs::read_dir("/proc") else {
             return Vec::new();
@@ -264,20 +304,30 @@ mod platform {
             rows.push((bytes, pid, name.to_owned()));
         }
         rows.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        rows.into_iter()
-            .take(64)
-            .map(|(rss, pid, name)| json!({"name":name,"pid":pid,"rss_bytes":rss}))
-            .collect()
+        rows.truncate(64);
+        rows
     }
     pub(super) fn monitor() -> Result<Value, String> {
         let sample = || {
-            let cpu = read("/proc/stat").and_then(|s| ticks(&s));
+            let raw = read("/proc/stat");
+            let cores = raw.as_deref().map_or(0, |s| {
+                s.lines()
+                    .filter(|line| {
+                        line.strip_prefix("cpu")
+                            .and_then(|n| n.as_bytes().first())
+                            .is_some_and(u8::is_ascii_digit)
+                    })
+                    .count()
+            });
+            let cpu = raw.as_deref().and_then(ticks);
             let net = read("/proc/net/dev").and_then(|s| network(&s));
-            (Instant::now(), cpu, net)
+            (Instant::now(), cpu, net, cores)
         };
-        let (t0, c0, n0) = sample();
+        let rows = process_rows();
+        let (t0, c0, n0, cores) = sample();
+        let first: Vec<_> = rows.iter().map(|(_, pid, _)| task_sample(*pid)).collect();
         std::thread::sleep(Duration::from_millis(120));
-        let (t1, c1, n1) = sample();
+        let (t1, c1, n1, cores_after) = sample();
         let elapsed = t1.duration_since(t0).as_secs_f64();
         let mem = read("/proc/meminfo").ok_or("memory counters unavailable")?;
         let used =
@@ -286,12 +336,26 @@ mod platform {
             memory(&mem, "SwapTotal:").and_then(|v| v.checked_sub(memory(&mem, "SwapFree:")?));
         let valid = (0.05..=5.).contains(&elapsed);
         let percent = c0.zip(c1).filter(|_| valid).and_then(|(a, b)| cpu(a, b));
+        let total = c0
+            .zip(c1)
+            .filter(|_| valid && cores == cores_after)
+            .and_then(|(a, b)| b.1.checked_sub(a.1));
+        let processes: Vec<_> = rows
+            .into_iter()
+            .zip(first)
+            .map(|((rss, pid, name), prev)| {
+                let load = prev
+                    .zip(total)
+                    .and_then(|(a, t)| task_percent(a, task_sample(pid)?, t, cores));
+                json!({"name":name,"pid":pid,"rss_bytes":rss,"cpu_percent":load})
+            })
+            .collect();
         let net = n0.zip(n1).filter(|_| valid);
         let rate = |delta: Option<u64>| delta.map(|v| (v as f64 / elapsed).round() as u64);
         Ok(
             json!({"cpu_percent":percent,"memory_total_bytes":memory(&mem,"MemTotal:"),"memory_used_bytes":used,
             "swap_used_bytes":swap,"rx_bytes_per_sec":rate(net.and_then(|(a,b)|b.0.checked_sub(a.0))),
-            "tx_bytes_per_sec":rate(net.and_then(|(a,b)|b.1.checked_sub(a.1))),"processes":process_rows()}),
+            "tx_bytes_per_sec":rate(net.and_then(|(a,b)|b.1.checked_sub(a.1))),"processes":processes}),
         )
     }
     #[cfg(test)]
@@ -450,7 +514,9 @@ mod platform {
         let script = r#"[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $os=Get-CimInstance Win32_OperatingSystem
 $cpu=(Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
-$p=@(Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 64 | ForEach-Object { @{pid=$_.Id;name=$_.ProcessName;rss_bytes=$_.WorkingSet64} })
+$usage=@{}
+Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction SilentlyContinue | Where-Object { $_.IDProcess -gt 0 } | ForEach-Object { $usage[[int]$_.IDProcess]=$_.PercentProcessorTime }
+$p=@(Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 64 | ForEach-Object { @{pid=$_.Id;name=$_.ProcessName;rss_bytes=$_.WorkingSet64;cpu_percent=$usage[$_.Id]} })
 $drive=[IO.DriveInfo]::new($env:SystemDrive)
 $bat=Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
 $status=switch($bat.BatteryStatus){1 {'Discharging'} 3 {'Full'} 6 {'Charging'} default {'Connected'}}

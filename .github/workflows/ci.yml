@@ -32,6 +32,9 @@ jobs:
           cargo +stable test --locked --bin silex vision::tests::synthetic_ocr -- --ignored
           cargo +stable test --locked --bin silex deck::media::tests::synthetic_clipboard_ocr -- --ignored
           export XDG_RUNTIME_DIR="$(mktemp -d)"
+          drivers=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          test -f "${drivers[0]}"
+          export VK_DRIVER_FILES="${drivers[0]}" VK_ICD_FILENAMES="${drivers[0]}" LP_NUM_THREADS=2
           cargo +stable run --locked -- --demo screenshot "$RUNNER_TEMP/silex.png" "72 F to C"
           test -s "$RUNNER_TEMP/silex.png"
           python3 tools/offline_mcp.py --binary target/debug/silex
@@ -41,6 +44,7 @@ jobs:
           python3 -B tools/idle_smoke.py
           python3 -B tools/idle.py target/debug/silex --seconds 3 --settle 2
           node tools/mock_paste.cjs
+          node tools/mock_calendar.cjs
           target/debug/silex --motion-trace all
       - if: runner.os == 'Linux'
         name: Compare search and quick answers against the pinned release

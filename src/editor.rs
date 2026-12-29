@@ -18,6 +18,7 @@ pub struct Editor {
     selected: usize,
     first: usize,
     actions: bool,
+    menu_index: usize,
     focus: bool,
     draft: Option<Entry>,
     original: Option<Entry>,
@@ -415,6 +416,17 @@ impl Editor {
         if self.mode != app.mode || self.demo != app.demo || (app.demo && self.card != fixture) {
             self.load(app);
         }
+        // The capture driver hands the query off once. Never restore a
+        // cleared search on repaint or carry it into another collection.
+        if self.demo
+            && let Some(value) = app.options.remove("_collection_query")
+            && let Some(query) = value.as_str()
+        {
+            self.filter = query.chars().take(1024).collect();
+            self.first = 0;
+            self.selected = 0;
+            self.actions = false;
+        }
         if self.draft.is_none() {
             self.browse(ui, app);
             return;
@@ -530,6 +542,50 @@ mod tests {
             }
             assert!(panel.commit(Path::new("."), false).is_err());
         }
+    }
+
+    #[test]
+    fn seeded_filter_is_consumed_once_and_menu_keys_do_not_move_the_list() {
+        let mut app = Launcher::new(Default::default(), true);
+        app.mode = "snippets".into();
+        app.options
+            .insert("_collection_query".into(), "Standup".into());
+        let mut panel = Editor::default();
+        let ctx = egui::Context::default();
+        let render = |panel: &mut Editor, app: &mut Launcher, key: Option<egui::Key>| {
+            let events = key
+                .into_iter()
+                .map(|key| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .collect();
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, app));
+            });
+        };
+        render(&mut panel, &mut app, None);
+        assert_eq!(panel.filter, "Standup");
+        assert!(!app.options.contains_key("_collection_query"));
+        assert!(panel.back());
+        render(&mut panel, &mut app, None);
+        assert!(panel.filter.is_empty());
+        panel.actions = true;
+        render(&mut panel, &mut app, Some(egui::Key::ArrowDown));
+        assert_eq!((panel.selected, panel.menu_index), (0, 1));
+        render(&mut panel, &mut app, Some(egui::Key::ArrowUp));
+        render(&mut panel, &mut app, Some(egui::Key::Enter));
+        assert_eq!(panel.original.as_ref().unwrap().0, ";date");
+        assert!(!panel.actions);
+        assert!(panel.back());
+        assert!(!panel.back());
     }
 
     #[test]

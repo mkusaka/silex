@@ -1,5 +1,6 @@
 //! Result actions are an overlay. Filtering must never reflow the selected row.
 use super::{Action, Color32, Panel, egui};
+use silex::native::application::Operation;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Choice {
@@ -8,26 +9,47 @@ enum Choice {
     Pin,
     Unpin,
     Copy,
+    Lifecycle(Operation),
+    Path,
     Preview,
 }
 type Line = (&'static str, &'static str, &'static str, Choice);
-fn lines(app: bool, folder: bool, demo: bool, pinned: bool, filter: &str) -> Vec<Line> {
+fn lines(app: bool, folder: bool, lifecycle: bool, pinned: bool, filter: &str) -> Vec<Line> {
     let mut rows: Vec<Line> = vec![(
         "↗",
         if app || folder { "Open" } else { "Select" },
         "Enter",
         Choice::Activate,
     )];
-    if app && demo {
+    if app && lifecycle {
         rows.extend([
-            ("−", "Hide", "Ctrl  H", Choice::Preview),
-            ("⟳", "Restart", "Ctrl  R", Choice::Preview),
-            ("×", "Quit", "Ctrl  ⌫", Choice::Preview),
-            ("×", "Force Quit", "Alt  Ctrl  ⌫", Choice::Preview),
+            ("−", "Hide", "Ctrl  H", Choice::Lifecycle(Operation::Hide)),
+            (
+                "⟳",
+                "Restart",
+                "Ctrl  R",
+                Choice::Lifecycle(Operation::Restart),
+            ),
+            ("×", "Quit", "Ctrl  ⌫", Choice::Lifecycle(Operation::Quit)),
+            (
+                "×",
+                "Force Quit",
+                "Alt  Ctrl  ⌫",
+                Choice::Lifecycle(Operation::ForceQuit),
+            ),
         ]);
     }
     if folder {
+        if !lifecycle {
+            rows.push(("◫", "Preview", "", Choice::Preview));
+        }
         rows.push(("□", "Show in Folder", "Ctrl  Enter", Choice::Folder));
+    }
+    if folder {
+        rows.push(("≡", "Copy Path", "", Choice::Path));
+        if lifecycle {
+            rows.push(("◫", "Preview", "", Choice::Preview));
+        }
     }
     if pinned {
         rows.push(("−", "Unpin", "", Choice::Unpin));
@@ -55,7 +77,13 @@ impl Panel {
         let app = row.kind == "app";
         let folder = matches!(row.action, Action::Open(_)) && (app || row.kind == "file");
         let pinned = self.app.profile.pins().contains(&row.key);
-        let rows = lines(app, folder, self.app.demo, pinned, &self.actions_query);
+        let rows = lines(
+            app,
+            folder,
+            self.app.demo || cfg!(any(windows, target_os = "macos")),
+            pinned,
+            &self.actions_query,
+        );
         let last = rows.len().saturating_sub(1);
         self.menu_index = self.menu_index.min(last);
         if up {
@@ -178,6 +206,20 @@ impl Panel {
             Some(Choice::Activate) => return (true, None),
             Some(Choice::Pin) => return (false, Some(true)),
             Some(Choice::Unpin) => return (false, Some(false)),
+            Some(Choice::Lifecycle(op)) if !self.app.demo => self.review_app_action(op),
+            Some(Choice::Preview) => {
+                if let Action::Open(path) = &row.action {
+                    self.inspection = Some(vec![
+                        ("Name".into(), row.title.clone()),
+                        ("Path".into(), path.clone()),
+                    ]);
+                }
+            }
+            Some(Choice::Path) => {
+                if let Action::Open(path) = &row.action {
+                    ctx.copy_text(path.clone());
+                }
+            }
             Some(Choice::Copy) => ctx.copy_text(row.title.clone()),
             Some(Choice::Folder) if !self.app.demo => {
                 if let Action::Open(target) = &row.action
@@ -195,7 +237,7 @@ impl Panel {
     }
 }
 #[test]
-fn demo_actions_never_become_live_operations() {
+fn lifecycle_choices_require_support() {
     assert_eq!(lines(true, true, true, true, "quit").len(), 2);
     assert!(lines(true, true, false, true, "quit").is_empty());
     assert_eq!(

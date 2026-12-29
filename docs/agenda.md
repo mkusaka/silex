@@ -1,6 +1,6 @@
 # Calendar and contacts
 
-Schedule and Contacts default to local exports. The desktop can also read a one-time snapshot on request. Silex saves new events separately. Place a UTF-8 calendar at `config/calendar.ics` and a vCard collection at `config/contacts.vcf` under the profile. Use the CLI's `--file` option to read a different regular file without copying it. Files are limited to 8 MiB and 100,000 unfolded lines. The demo data is synthetic and ignores profile files.
+Schedule and Contacts default to local exports. The desktop can also read a one-time snapshot on request. Silex saves new events separately by default. Place a UTF-8 calendar at `config/calendar.ics` and a vCard collection at `config/contacts.vcf` under the profile. Use the CLI's `--file` option to read a different regular file without copying it. Files are limited to 8 MiB and 100,000 unfolded lines. The demo data is synthetic and ignores profile files.
 
 ```sh
 silex schedule upcoming
@@ -87,7 +87,7 @@ passed. The default duration is one hour. One-time appointments use the
 local clock, reject ambiguous or nonexistent local times on save, and
 store timed boundaries in UTC. Recurrence needs the system calendar.
 
-The new event lives in a separate randomly named file under
+The default **Create event** button saves one randomly named file under
 `config/events`. Files are plain UTF-8 iCalendar records with escaped
 text, folded lines, and exclusive end times. Creation requires a local
 filesystem supporting hard links. An existing event or calendar export
@@ -102,3 +102,29 @@ Tests cover conflict selection, duration and time-range parsing,
 invalid dates and intervals, Unicode folding, preserving existing
 exports, and synthetic meeting and creation panels. Live system calendar
 imports and meeting launches require interactive checks.
+
+### Direct calendar save
+
+From Create Event on macOS or Windows, choose **Review calendar save…**
+instead of creating a profile file. On macOS enter the exact name of
+one writable calendar. A missing, duplicate or read-only calendar stops
+the save. Calendar may open and ask for Automation access. On Windows,
+open classic Outlook first. Silex uses its default calendar.
+
+Check the destination, title, location and local time, then click
+**Confirm calendar save**. Typing, pressing Enter, reviewing and
+canceling never start a native save. Changes to the details or effective
+time invalidate a pending review. This creates one appointment without
+attendees or invitations. The selected account may synchronize it.
+The helper receives data through standard input and writes no profile
+copy. Read the system calendar again to update the Schedule snapshot.
+
+A confirmed request may complete after the view closes. If confirmation
+times out, check the calendar before trying again. There is no automatic
+retry. Linux and the CLI retain the local file workflow. Demo sessions
+never start the appointment helper.
+
+The native command tests inspect synthetic data and command construction.
+Run `node tools/mock_calendar.cjs` to exercise the Calendar script with
+in-memory stand-ins. Dedicated macOS and Windows sessions are still
+required to verify actual calendar permissions and provider behavior.

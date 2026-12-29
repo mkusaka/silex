@@ -530,6 +530,9 @@ impl Panel {
         {
             return;
         }
+        if esc && self.app.mode == "timers" && self.countdown.back() {
+            return;
+        }
         if esc && self.app.mode == "settings" && self.preferences.back() {
             return;
         }
@@ -666,7 +669,7 @@ impl Panel {
                 .show(ctx, |ui| {
                     if !matches!(
                         self.app.mode.as_str(),
-                        "ai" | "gif" | "snippets" | "quicklinks"
+                        "ai" | "gif" | "snippets" | "quicklinks" | "timers" | "processes"
                     ) && !(self.app.demo
                         && matches!(
                             self.app.mode.as_str(),
@@ -686,6 +689,12 @@ impl Panel {
                         return;
                     }
                     if matches!(self.app.mode.as_str(), "snippets" | "quicklinks") {
+                        if self.app.demo && !self.query.is_empty() {
+                            self.app.options.insert(
+                                "_collection_query".into(),
+                                std::mem::take(&mut self.query).into(),
+                            );
+                        }
                         self.editor.show(ui, &mut self.app);
                     } else if matches!(
                         self.app.mode.as_str(),
@@ -712,7 +721,13 @@ impl Panel {
                     } else if self.app.mode == "import" {
                         self.imports.show(ui, &mut self.app);
                     } else if self.app.mode == "processes" {
-                        self.processes.show(ui, &self.app);
+                        if self.app.demo && !self.query.is_empty() {
+                            self.app.options.insert(
+                                "_process_query".into(),
+                                std::mem::take(&mut self.query).into(),
+                            );
+                        }
+                        self.processes.show(ui, &mut self.app);
                     } else if self.app.mode == "history" {
                         self.calc_history.show(ui, &self.app);
                     } else if self.app.mode == "clipboard" {
@@ -732,7 +747,7 @@ impl Panel {
                     } else if self.app.mode == "weather" {
                         self.forecast.show(ui, &self.app);
                     } else if self.app.mode == "timers" {
-                        self.countdown.show(ui, &self.app);
+                        self.countdown.show(ui, &mut self.app);
                     } else if matches!(
                         self.app.mode.as_str(),
                         "contacts" | "schedule" | "create-event" | "join-meeting"

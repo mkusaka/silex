@@ -70,6 +70,14 @@ def exchange(binary, stage, demo, calls, desktop=False):
     env = dict(os.environ, SILEX_HOME=str(stage / "profile"), HOME=str(stage),
                XDG_DATA_HOME=str(stage), XDG_DATA_DIRS=str(stage), APPDATA=str(stage),
                ProgramData=str(stage), USERPROFILE=str(stage))
+    # Isolating application discovery via XDG_DATA_DIRS also hides the
+    # system Vulkan manifest. Keep the app catalog empty and locate Mesa
+    # separately, respecting explicit loader settings.
+    if demo and not (env.get("VK_DRIVER_FILES") or env.get("VK_ICD_FILENAMES")):
+        drivers = sorted(Path("/usr/share/vulkan/icd.d").glob("lvp_icd*.json"))
+        if drivers:
+            env["VK_DRIVER_FILES"] = os.pathsep.join(map(str, drivers))
+            env["VK_ICD_FILENAMES"] = env["VK_DRIVER_FILES"]
     command = [binary, "--demo", "mcp"] if demo else [binary, "mcp"]
     if desktop:
         command.append("--desktop")
@@ -107,6 +115,11 @@ def exchange(binary, stage, demo, calls, desktop=False):
         items = response["content"]
         require(len(items) == 1 and items[0]["type"] == "text", f"Invalid content for {op}")
         payload = json.loads(items[0]["text"])
+        if op == "screenshot" and not payload.get("ok"):
+            detail = str(payload.get("error", "")).lower()
+            hint = next((key for key in ("adapter", "device", "png", "permission", "capture feature", "demo", "mode", "path")
+                         if key in detail), "unclassified")
+            raise SystemExit(f"Screenshot request failed ({hint})")
         blocked = demo and op in WRITES
         require(response["isError"] is blocked and payload["ok"] is (not blocked),
                 f"Unexpected tool outcome for {op}")

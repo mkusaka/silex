@@ -10,6 +10,7 @@ pub(super) struct NativeUi {
     camera: Option<camera::Camera>,
     devices: Option<devices::Devices>,
     review: Option<uninstall::Review>,
+    lifecycle: Option<(native::application::Operation, String, String)>,
     pending: Option<&'static str>,
     task: Option<Receiver<Result<String, String>>>,
     copy: bool,
@@ -18,6 +19,7 @@ pub(super) struct NativeUi {
 #[cfg(feature = "hotkeys")]
 impl NativeUi {
     pub(super) fn reset_review_on_summon(&mut self) {
+        self.lifecycle = None;
         self.pending = None;
         self.download = None;
         self.camera = None;
@@ -27,7 +29,8 @@ impl NativeUi {
         }
     }
     pub(super) fn busy(&self) -> bool {
-        self.pending.is_some()
+        self.lifecycle.is_some()
+            || self.pending.is_some()
             || self.camera.is_some()
             || self.review.is_some()
             || self.devices.is_some()
@@ -106,7 +109,50 @@ impl Panel {
             ctx.request_repaint();
         });
     }
+    pub(super) fn review_app_action(&mut self, op: native::application::Operation) {
+        if self.app.demo || self.native.task.is_some() {
+            return;
+        }
+        if let Some(row) = self.rows.get(self.selected)
+            && row.kind == "app"
+            && let super::Action::Open(path) = &row.action
+        {
+            self.native.lifecycle = Some((op, row.title.clone(), path.clone()));
+        }
+    }
     pub(super) fn poll_native(&mut self, ctx: &egui::Context, escape: bool) -> bool {
+        if let Some((op, title, path)) = self.native.lifecycle.take() {
+            let mut cancel = escape || self.app.demo;
+            let mut run = false;
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.heading(format!("{} {}?", op.title(), title));
+                ui.label(&path);
+                if op == native::application::Operation::ForceQuit {
+                    ui.colored_label(egui::Color32::LIGHT_RED, "Unsaved work may be lost.");
+                }
+                ui.horizontal(|ui| {
+                    cancel |= ui.button("Cancel").clicked();
+                    run = ui
+                        .button(op.title())
+                        .clicked_by(egui::PointerButton::Primary);
+                });
+            });
+            if !cancel {
+                if run && self.native.task.is_none() {
+                    let (tx, rx) = mpsc::sync_channel(1);
+                    self.native.task = Some(rx);
+                    self.native.copy = false;
+                    let ctx = ctx.clone();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(native::application::apply(&path, op));
+                        ctx.request_repaint();
+                    });
+                } else {
+                    self.native.lifecycle = Some((op, title, path));
+                }
+            }
+            return true;
+        }
         if let Some(camera) = &mut self.native.camera {
             if camera.show(ctx, &self.app.home, escape) {
                 self.native.camera = None;
@@ -260,4 +306,39 @@ fn resummon_disarms_pending_confirmation() {
     state.review = Some(uninstall::Review::Working(rx));
     state.reset_review_on_summon();
     assert!(state.busy());
+}
+
+#[test]
+fn selected_application_review_cannot_run_in_demo_or_via_enter() {
+    use native::application::Operation;
+    let ctx = egui::Context::default();
+    let mut p = Panel::new(silex::Launcher::new(Default::default(), true));
+    p.selected = p.rows.iter().position(|r| r.kind == "app").unwrap();
+    for op in [
+        Operation::Hide,
+        Operation::Quit,
+        Operation::Restart,
+        Operation::ForceQuit,
+    ] {
+        p.review_app_action(op);
+        assert!(p.native.lifecycle.is_none());
+    }
+    p.app.demo = false;
+    p.review_app_action(Operation::ForceQuit);
+    let input = egui::RawInput {
+        events: vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }],
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| assert!(p.poll_native(ctx, false)));
+    assert!(p.native.task.is_none());
+    assert!(p.native.lifecycle.is_some());
+    let _ = ctx.run(Default::default(), |ctx| assert!(p.poll_native(ctx, true)));
+    assert!(p.native.lifecycle.is_none());
+    assert!(p.native.task.is_none());
 }

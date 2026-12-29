@@ -1,5 +1,6 @@
 //! Native desktop actions. Listing commands performs no I/O.
 //! Only an explicit desktop action can enter the confirmed dispatch path.
+pub mod application;
 #[path = "native/devices.rs"]
 pub mod devices;
 #[path = "native/linux_settings.rs"]

@@ -1,4 +1,5 @@
 //! Local iCalendar and vCard exports with separately stored Silex appointments.
+pub mod appointment;
 #[path = "agenda/source.rs"]
 pub mod source;
 use chrono::{Local, NaiveDate, NaiveDateTime, TimeZone, Utc};

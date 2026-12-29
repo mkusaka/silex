@@ -93,3 +93,22 @@ The launch-at-login preference records intent. The OS controls enrollment. Menu 
 - Native unit tests `registration_is_unique_and_maps_every_static_action` and `confirmation_paths_are_disjoint` cover planning and routing. The first test skips dynamic download choices, selected audio paths and Linux preference lookups. The media test `every_menu_action_is_mapped_without_running_a_process` constructs all 18 OS/action combinations.
 - [Window history tests](../src/window_extra.rs) exercise mixed DPI, display removal, cycling, failed changes and undo. They use supplied rectangles. The [Windows daemon tests](../tests/windows.rs) require a Windows runner and exercise a disposable socket directory.
 - Live evidence still requires a session on each OS. Record OS version, compositor, installed helpers, permission outcomes and observed effects. Test restoration with an unsaved scratch window, a second monitor and a denied permission. Keep destructive actions out of automated smoke tests. Synthetic captures and passing builds alone cannot establish native behavior.
+
+## Selected application actions
+
+Use the results menu to preview the target, copy a name or path, or
+open its containing folder. On macOS and Windows the menu can also
+request Hide, Restart, Quit or Force Quit. Review the selected title
+and catalog path first. Only a pointer click on the confirmation runs
+the request. Escape cancels. Unsaved work may be lost on Force Quit.
+
+macOS resolves a regular running application by its exact bundle path.
+Windows resolves a local shortcut and requires one visible process with
+the same executable path in the current session. Hide minimizes the main
+window. Restart waits for a normal close and reopens the executable
+without shortcut arguments. Ambiguous matches fail. Linux desktop
+entries do not provide an equivalent running-process identity.
+
+The demo only previews these actions. The tests inspect argument
+boundaries, demo isolation and cancellation. They never close a real
+application. Native confirmation and matching still need manual checks.

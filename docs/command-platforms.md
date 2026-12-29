@@ -85,7 +85,7 @@ without claiming the device, permissions or operating system were tested.
 | `OpenTrash` | `command:open-trash` | All | xdg-open trash URI | Finder | Recycle Bin | [native](../src/native.rs) |
 | `OpenMenuItems` | `command:menus` | MacAndWindows | Unavailable | System Events menu leaves | Invokable UI Automation entries | [browser](../src/browser.rs) |
 | `JoinNextMeeting` | `command:join-meeting` | MacAndWindows | Local invitation links | Calendar exports or automation | Calendar exports or open Outlook | [agenda](../src/agenda.rs) |
-| `CreateEvent` | `command:create-event` | MacAndWindows | Local iCalendar file and OS handoff | Local iCalendar file and OS handoff | Local iCalendar file and OS handoff | [agenda](../src/agenda.rs) |
+| `CreateEvent` | `command:create-event` | MacAndWindows | Local iCalendar file and OS handoff | Local file or reviewed Calendar write | Local file or reviewed classic Outlook appointment | [agenda](../src/agenda.rs) |
 | `OpenCalcHistory` | `command:history` | All | Local calculations log | Local calculations log | Local calculations log | [calc_history](../src/calc_history.rs) |
 | `WindowLeftHalf` | `command:window_left-half` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
 | `WindowRightHalf` | `command:window_right-half` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
@@ -150,8 +150,7 @@ The notification controls depend on English accessibility labels. The
 calendar and contact readers use app automation. Storage and import use
 explicit local paths.
 
-**Shared limitations** include read-only process inspection, creating
-local iCalendar files for manual import, and saving a shortcut for the next
+**Shared limitations** include read-only process inspection and saving a shortcut for the next
 launch. Glass preferences control tint and opacity, with compositor-dependent
 results. Check for Updates opens the releases page. See [native actions](native.md),
 [window handling](windows.md), [clipboard](clipboard.md), [OCR](vision.md),

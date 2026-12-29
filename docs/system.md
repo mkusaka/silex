@@ -35,9 +35,11 @@ Each tool owns one background job at a time. Workers return values through a cha
 
 Open Processes for a read-only snapshot of the same 64 highest-resident-memory entries returned by Monitor. Refresh starts one background sample and keeps the last successful result visible while waiting. This panel does not sample periodically. The elapsed time describes the last successful sample.
 
-Filter by name or part of a PID. Choose Resident memory, PID or CPU, then change the sort direction. CPU is shown only when the provider supplies per-process measurements (currently macOS and synthetic demo data). Missing CPU values sort last in both directions. Sorting and filtering apply only to the bounded sample. Processes outside the sample cannot be recovered by sorting.
+Filter by name or part of a PID. Arrow keys move the selection. Tab toggles CPU and memory ranking. The Actions menu offers refresh, PID or name copying, PID sorting and reverse order. CPU ties use descending memory then ascending PID. Missing CPU values sort last in both directions. Filtering and sorting apply to the bounded sample. Hover a row for its share of system memory. The PID may have been reused between refreshes. No process action starts or terminates a task.
 
-Select a name to see the full name, PID, memory, available CPU and share of total system memory. A refreshed PID may refer to a new process. Selection never sends signals, starts programs or terminates tasks. Demo displays four fixed examples and does not start the sampling worker.
+Linux derives each process percentage from changes in user plus system ticks over the same interval as aggregate CPU. A process consuming one full logical processor reports about 100%, so multiple busy threads can exceed 100%. A changed start time, decreased counters, a CPU-count change, or a missing task yields no percentage. macOS uses process percentages from ps. Windows joins formatted process performance counters to working sets by PID and can omit unavailable readings. These OS sample windows differ.
+
+The demo uses six fixed rows with the reference PIDs, labels, memory, ports and CPU figures. Its synthetic labels omit installation paths. Try `port 5173` or `:3000` in demo mode. Live samples exclude arguments, environment data and port ownership. The upstream process termination action is unavailable. This panel remains read-only.
 
 
 ## Monitor captures

@@ -12,7 +12,7 @@ without the corresponding user flow does not close a phase.
 | P2 | Replay the reference and compare outputs | 114 full CLI result lists (141 rows), five synthetic app queries, all 24 MCP input schemas and eleven configuration steps matched. 33 directly rendered scenes exhibit differences. See visual.md. |
 | P3 | Deterministic state and replaceable services | Shared launcher state and isolated demo. Finish service abstraction. |
 | P4 | Native shell and GPU proof on each OS | The desktop and demo PNG use wgpu. Offscreen regression checks use Linux Mesa. Native focus and IME checks remain. |
-| P5 | Search ordering matches fixed catalogs | Synthetic live comparison and generated ranking checks pass. Larger corpus comparison pending. |
+| P5 | Search ordering matches fixed catalogs | All 104 generated queries on 260 isolated Linux desktop entries matched the reference order after correcting scan-order ties. Other platforms remain. |
 | P6 | Quick answers including error behavior | Arithmetic, color, units, emoji, dates and time have fixtures. Expand live error coverage. |
 | P7 | Reproduce UI primitives and motion | Offscreen 1500 by 920 renders revealed missing glyphs. The lens and return icon now use geometry. Motion comparison remains. |
 | P8 | Summon, select, act, restore focus | Global shortcut and keyboard actions implemented. Verify focus restoration on native desktops. |
@@ -31,12 +31,12 @@ without the corresponding user flow does not close a phase.
 | P21 | Differential suite | Reject unexplained differences across the complete inventory. |
 | P22 | Property tests | Generated ranking, history and migration cases. Extend to stateful shrinking. |
 | P23 | Fuzzing | Parser seeds and manual fuzz workflow in place. Extended campaigns pending. |
-| P24 | Mutation tests | Eight fixed clipboard mutations detected with extra anchor tests. Broader campaign outstanding. |
+| P24 | Mutation tests | Eight clipboard mutations including anchor controls and nine rank mutations detected. Broader campaign outstanding. |
 | P25 | Formal checks | Five ranking properties, integer grid partitions and bounded history retention checked in Z3. Other invariants remain unproved. |
 | P26 | Privacy review | Verify OS protection, logs, grants and update trust. |
 | P27 | Comparative profiling | Compare cold start, idle resources and tail latency on the same hardware. |
 | P28 | Optimize search | Synthetic median latency improved. Tail targets missed. See performance.md. |
-| P29 | Optimize rendering | Measure invalidation, frame pacing and GPU upload volume. |
+| P29 | Optimize rendering | Texture volume and repaint requests measured. All 29 views presented offscreen. Native frame pacing remains. |
 | P30 | Optimize runtime | Measure cancellation, allocation, worker wakeups and I/O. |
 | P31 | Optimize footprint | Size and fresh CLI peak RSS captured during package smoke. Idle UI memory remains. |
 | P32 | Package | Linux tar and Debian payloads and native ZIP structures exercised in the release matrix. Relocated Linux installation, reinstall and profile reset exercised. Native OS installers remain. |

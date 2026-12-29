@@ -1,4 +1,5 @@
 //! Offline catalog adapted from Switchblade v0.1.3. See docs/emoji.md.
+pub mod combos;
 use std::{cmp::Reverse, sync::LazyLock};
 
 struct Entry {

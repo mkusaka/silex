@@ -27,6 +27,7 @@ pub mod system;
 pub mod timers;
 pub mod translate;
 pub mod update;
+pub mod widgets;
 pub mod windows;
 use search::{Index, Item, Profile};
 use serde_json::{Value, json};
@@ -468,8 +469,14 @@ impl Launcher {
     pub fn search(&self, q: &str, limit: usize) -> Vec<Row> {
         let mut hits = vec![];
         let limit = if limit == 0 { 10 } else { limit.min(50) };
+        if self.mode == "root"
+            && let Some(rows) = online::quotes::rows(self, q)
+        {
+            return rows.into_iter().take(limit).collect();
+        }
         if self.mode == "emoji" || (self.mode == "root" && emoji::is_shortcode(q)) {
-            return emoji::search(q, limit)
+            return emoji::combos::Store::load(&self.home, self.demo)
+                .map_or_else(|_| emoji::search(q, limit), |store| store.search(q, limit))
                 .into_iter()
                 .map(|(title, symbol)| Row {
                     title,

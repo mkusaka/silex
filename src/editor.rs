@@ -64,6 +64,10 @@ fn matches_filter(entry: &Entry, filter: &str) -> bool {
 }
 
 impl Editor {
+    pub fn stage_clipboard_text(&mut self, app: &Launcher, text: String) {
+        self.create(app);
+        self.draft = Some((String::new(), "Clipboard text".into(), text));
+    }
     pub fn create(&mut self, app: &Launcher) {
         self.load(app);
         self.begin(None);
@@ -91,7 +95,7 @@ impl Editor {
                     self.draft = Some((
                         String::new(),
                         "Clipboard text".into(),
-                        "A sample from the demo clipboard".into(),
+                        crate::deck::SAMPLE.into(),
                     ));
                 }
                 ("quicklinks", "new-quicklink") => {

@@ -7,8 +7,15 @@ use silex::{
     link_preview,
 };
 
+pub(crate) const SAMPLE: &str = "fn clamp_u64(v: u64, lo: u64, hi: u64) -> u64 {\n    if v < lo { lo } else if v > hi { hi } else { v }\n}";
+pub(crate) enum Draft {
+    Snippet(String),
+    Question(String),
+}
+
 #[derive(Default)]
 pub struct Deck {
+    pub(crate) draft: Option<Draft>,
     media: media::Media,
     search_view: crate::desktop::session::SearchView,
     demo: Option<bool>,
@@ -43,13 +50,7 @@ fn samples(now: i64) -> History {
         }
         history.items.push(entry)
     };
-    add(
-        2,
-        Kind::Code,
-        "fn clamp_u64(v: u64, lo: u64, hi: u64) -> u64 {\n    if v < lo { lo } else if v > hi { hi } else { v }\n}",
-        "Editor",
-        None,
-    );
+    add(2, Kind::Code, SAMPLE, "Editor", None);
     add(
         45,
         Kind::Link,
@@ -869,6 +870,22 @@ impl Deck {
                     .clicked()
                 {
                     self.toggle(i);
+                }
+                if text {
+                    ui.menu_button("Use clip", |ui| {
+                        let source = &self.history.items[i].text;
+                        if ui
+                            .add_enabled(source.len() <= 16384, egui::Button::new("Ask AI…"))
+                            .clicked()
+                        {
+                            self.draft = Some(Draft::Question(source.clone()));
+                            ui.close();
+                        }
+                        if ui.button("Save as snippet…").clicked() {
+                            self.draft = Some(Draft::Snippet(source.clone()));
+                            ui.close();
+                        }
+                    });
                 }
                 if ui.button(if pinned { "Unpin" } else { "Pin" }).clicked() {
                     self.edit(app, i, false);

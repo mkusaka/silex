@@ -1,5 +1,6 @@
 //! Explicit lookups. Search only reads fresh local rate snapshots.
 pub mod places;
+pub mod quotes;
 pub mod weather_cache;
 use serde_json::{Value, json};
 use std::{
@@ -31,6 +32,9 @@ fn fetch(endpoint: &str) -> Result<Value, String> {
     if !matches!(base, GEO | WEATHER | RATES) {
         return Err("unsupported provider".into());
     }
+    request(endpoint)
+}
+fn request(endpoint: &str) -> Result<Value, String> {
     let mut command = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
     let mut child = command
         .args([
@@ -192,7 +196,31 @@ fn weather(
     forecast(&response, &label, imperial).ok_or_else(|| "unavailable forecast".into())
 }
 
+fn fiat_refresh(now: i64, get: impl Fn(&str) -> Result<Value, String>) -> Result<Rates, String> {
+    if let Ok(result) = get(RATES)
+        && let Some(value) = Rates::from_json(&result, now)
+    {
+        return Ok(value);
+    }
+    let mut fallback = get("https://api.frankfurter.app/latest?from=USD")?;
+    if fallback["base"] != "USD" || !fallback["rates"].is_object() {
+        return Err("Invalid backup exchange-rate table".into());
+    }
+    let day = chrono::NaiveDate::parse_from_str(
+        fallback["date"].as_str().unwrap_or_default(),
+        "%Y-%m-%d",
+    )
+    .map_err(|_| "Invalid backup exchange-rate date")?;
+    fallback["time_last_update_unix"] =
+        json!(day.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp());
+    fallback["rates"]["USD"] = json!(1.);
+    fallback["result"] = json!("success");
+    fallback["base_code"] = json!("USD");
+    fallback["provider"] = json!("frankfurter");
+    Rates::from_json(&fallback, now).ok_or_else(|| "Invalid backup exchange-rate response".into())
+}
 struct Rates {
+    provider: &'static str,
     as_of: i64,
     values: BTreeMap<String, f64>,
 }
@@ -219,7 +247,15 @@ impl Rates {
         if values.len() < 2 || values.get("USD") != Some(&1.0) {
             return None;
         }
-        Some(Self { as_of, values })
+        Some(Self {
+            as_of,
+            values,
+            provider: if data["provider"] == "frankfurter" {
+                "https://api.frankfurter.app/"
+            } else {
+                FX_SOURCE
+            },
+        })
     }
     fn date(&self) -> Option<String> {
         Some(
@@ -249,7 +285,7 @@ impl Rates {
     fn store(&self, home: &Path, now: i64) -> Result<(), String> {
         let directory = home.join("cache");
         crate::private_dir(&directory).map_err(|_| "unable to create rate cache")?;
-        let record = json!({"result":"success","base_code":"USD","time_last_update_unix":self.as_of,"fetched":now,"rates":self.values});
+        let record = json!({"provider":if self.provider==FX_SOURCE{"erapi"}else{"frankfurter"},"result":"success","base_code":"USD","time_last_update_unix":self.as_of,"fetched":now,"rates":self.values});
         crate::save(&directory.join("fiat.json"), &record.to_string())
             .map_err(|_| "unable to save rate cache".into())
     }
@@ -299,13 +335,17 @@ fn pair(q: &str) -> Option<(f64, String, String)> {
     }
     let from = from.to_ascii_uppercase();
     let to = to.to_ascii_uppercase();
-    if !code(&from) || !code(&to) {
+    if !(code(&from) || quotes::crypto(&from)) || !(code(&to) || quotes::crypto(&to)) {
         return None;
     }
     Some((crate::answers::number(x)?, from, to))
 }
 pub fn cached_conversion(home: &Path, q: &str) -> Option<(&'static str, String, String, String)> {
     let (x, from, to) = pair(q)?;
+    if quotes::crypto(&from) || quotes::crypto(&to) {
+        let (title, copy, at) = quotes::conversion(home, x, &from, &to, crate::now())?;
+        return Some(("convert", title, format!("Crypto · {at}"), copy));
+    }
     let rates = Rates::load(home, crate::now())?;
     let (title, copy) = rates.convert(x, &from, &to)?;
     Some(("convert", title, format!("Rate · {}", rates.date()?), copy))
@@ -327,22 +367,33 @@ pub fn cli(args: &[String]) -> Result<String, String> {
             weather(city, true, fetch)?
         }
         [verb, op] if verb == "rates" && op == "refresh" => {
-            let data = fetch(RATES)?;
+
             let now = crate::now();
-            let rates = Rates::from_json(&data, now).ok_or("unusable exchange rates")?;
+            let rates = fiat_refresh(now,request)?;
             rates.store(&home, now)?;
-            json!({"source":FX_SOURCE,"as_of":rates.date(),"count":rates.values.len()})
+            json!({"source":rates.provider,"as_of":rates.date(),"count":rates.values.len()})
+        }
+        [verb, op] if verb=="rates" && op=="crypto" => quotes::refresh_coins(&home)?,
+        [verb,op,ticker] if verb=="rates" && op=="quote"=>{
+            let s=quotes::symbol(&format!("${ticker}")).ok_or("Invalid symbol")?;
+            quotes::refresh(&home,&s,0)?
         }
         [verb, op, n, from, to] if verb == "rates" && op == "convert" => {
             let x = crate::answers::number(n).ok_or("invalid amount")?;
+            let a=from.to_ascii_uppercase();
+            let b=to.to_ascii_uppercase();
+            if quotes::crypto(&a)||quotes::crypto(&b){
+                let (title,copy,date)=quotes::conversion(&home,x,&a,&b,crate::now()).ok_or("Refresh crypto and any non-USD fiat rates first")?;
+                return Ok(json!({"title":title,"copy_text":copy,"as_of":date}).to_string());
+            }
             let rates = Rates::load(&home, crate::now()).ok_or("use rates refresh first")?;
             let (title, copy) = rates
                 .convert(x, &from.to_ascii_uppercase(), &to.to_ascii_uppercase())
                 .ok_or("unknown currency or invalid amount")?;
-            json!({"title":title,"copy_text":copy,"source":FX_SOURCE,"as_of":rates.date()})
+            json!({"title":title,"copy_text":copy,"source":rates.provider,"as_of":rates.date()})
         }
         _ => return Err(
-            "expected weather CITY [--fahrenheit], rates refresh, or rates convert AMOUNT FROM TO"
+            "expected weather CITY [--fahrenheit], rates refresh, rates crypto, rates quote SYMBOL or rates convert AMOUNT FROM TO"
                 .into(),
         ),
     };
@@ -358,6 +409,25 @@ mod tests {
         assert!(decode_http(b"{}\n302").is_err());
         assert!(decode_http(&vec![b' '; MAX as usize + 5]).is_err());
         assert_eq!(decode_http(b"{\"ok\":true}\n200").unwrap()["ok"], true);
+    }
+    #[test]
+    fn fiat_fallback_and_bad_date() {
+        let rates = fiat_refresh(1798502551, |u| {
+            if u == RATES {
+                Err("offline".into())
+            } else {
+                Ok(json!({"base":"USD","date":"2026-12-29","rates":{"EUR":0.85}}))
+            }
+        })
+        .unwrap();
+        assert_eq!(rates.provider, "https://api.frankfurter.app/");
+        assert_eq!(rates.convert(10., "USD", "EUR").unwrap().0, "€8.50");
+        assert!(
+            fiat_refresh(1798502551, |_| Ok(
+                json!({"base":"USD","date":"bad","rates":{"EUR":0.85}})
+            ))
+            .is_err()
+        );
     }
     #[test]
     fn isolated_weather() {

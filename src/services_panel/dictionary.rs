@@ -28,6 +28,15 @@ impl ServicesPanel {
             .clamp(0.5, 1.7);
         let point =
             |x: f32, y: f32| rect.min + vec2(rect.width() * x / 750., rect.height() * y / 460.);
+        crate::desktop::demo_edit::field(
+            ui,
+            Rect::from_min_max(point(51., 16.), point(722., 46.)),
+            "dictionary-search",
+            &mut self.query,
+            &mut self.editing,
+            19. * scale,
+            false,
+        );
         let painter = ui.painter();
         let fg = Color32::from_rgb(223, 226, 231);
         let dim = Color32::from_rgb(136, 144, 153);
@@ -60,12 +69,44 @@ impl ServicesPanel {
         let Some(entry) = self.dictionary.as_ref() else {
             return;
         };
-        painter.rect_filled(
-            Rect::from_min_max(point(49., 15.), point(145., 41.)),
-            5,
-            Color32::from_rgb(18, 40, 99),
-        );
-        label(51., 28., 19., &self.query, fg);
+        if !self.editing {
+            painter.rect_filled(
+                Rect::from_min_max(point(49., 15.), point(145., 41.)),
+                5,
+                Color32::from_rgb(18, 40, 99),
+            );
+            label(51., 28., 19., &self.query, fg);
+        }
+        let term = self.query.trim().to_lowercase();
+        if !entry.word.starts_with(&term) {
+            let hits = entry
+                .synonyms
+                .iter()
+                .map(|w| ("Synonym", w))
+                .chain(entry.antonyms.iter().map(|w| ("Antonym", w)))
+                .filter(|(_, w)| w.contains(&term))
+                .collect::<Vec<_>>();
+            label(19., 78., 20., "Offline dictionary sample", fg);
+            if hits.is_empty() {
+                label(
+                    19.,
+                    116.,
+                    15.,
+                    "No local match. Try ephemeral, brief or permanent.",
+                    dim,
+                );
+            }
+            for (index, (relation, word)) in hits.iter().take(9).enumerate() {
+                label(
+                    19.,
+                    116. + index as f32 * 32.,
+                    15.,
+                    &format!("{word}   ·   {relation} of {}", entry.word),
+                    fg,
+                );
+            }
+            return;
+        }
         label(19., 78., 26., &entry.word, fg);
         label(162., 81., 13.5, &entry.syllables, dim);
         label(249., 81., 13.5, &entry.pronunciation, accent);
@@ -141,4 +182,28 @@ impl ServicesPanel {
             fg,
         );
     }
+}
+
+#[test]
+fn offline_search_replaces_selected_word_without_a_provider() {
+    let mut app = Launcher::new(Default::default(), true);
+    let mut panel = ServicesPanel {
+        query: "ephemeral".into(),
+        dictionary: Some(sample()),
+        ..Default::default()
+    };
+    let ctx = egui::Context::default();
+    for events in [vec![], vec![egui::Event::Text("brief".into())]] {
+        let _ = ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.dictionary_demo(ui, &mut app));
+            },
+        );
+    }
+    assert_eq!(panel.query, "brief");
+    assert!(panel.editing);
 }

@@ -27,3 +27,24 @@ Each view starts with a fresh egui context. The benchmark runs the production pa
 * The additional typing test measures four successive searches from `s` through `safr` over 40,000 synthetic files. The clipboard test filters 500 generated notes. Their medians use nine and eleven runs respectively.
 
 The names, units and workloads follow Switchblade 0.1.3. The Rust implementation measures edits and input through egui frames. Compare results across equivalent Silex builds and adapters. The upstream host has different text shaping, input and presentation boundaries.
+
+### Faster checks with a software renderer
+
+Use `silex --bench-screens-json --bench-quick` for a smaller run. It still visits all 29 views and uses the same 40,000-file and 500-note workloads. It renders at 750 × 460 pixels, warms up twice, averages eight CPU frames and uses three samples for each interaction and presentation median. The weather synchronization sample is taken on the second presentation. This reduces the number of offscreen submissions from 464 to 116 on a renderer with a working adapter. Quick reports carry `"quick": true`. Keep quick and full results in separate time series.
+
+Set `SILEX_BENCH_TRACE=1` to print elapsed milliseconds by view on standard error. This includes context setup and input preparation. Standard output still contains a single JSON object when using the JSON flag.
+
+### First integrated full run
+
+The Linux debug binary rendered all 29 distinct views with software Vulkan
+at 1500 × 920. Each returned a nonzero presentation time. The median across
+the per-view presentation medians was 117,849 µs. The maximum was 212,230 µs.
+The median warm encoding duration across views was 3,875,125 ns and the
+median cold encoding time was 129,069 µs. The 40,000-file four-query sample
+took 47,349 µs. Filtering the 500-item clipboard took 441 µs. These figures
+include shared-host contention during a second capture workload. They are
+a functional measurement of the benchmark, not a release performance claim.
+
+### Exercising the same fields manually
+
+Open `silex --demo --mode weather` and type a prefix of San Francisco, Tokyo, London or Sydney. The additional cities use a fixed temperature offset from the sample day. Left and right select a forecast hour when the input is empty. In `--mode dictionary`, type `ephemeral`, `brief` or `permanent` to inspect matches against the sample entry. In `--mode translate`, try `hello`, `good morning` or `thank you`. The Spanish sample has a small phrase table and indicates when an entry is missing. These editors use local data and never submit a query to an online provider.

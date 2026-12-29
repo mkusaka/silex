@@ -24,11 +24,14 @@ enumerates installed applications or runs a script, extension or provider.
 | --- | --- |
 | config/overrides.tsv | Decode v1 or v2 pins, aliases, hidden entries and settings. Escape legacy fields and normalize pin order. |
 | config/glass.tsv | Preserve the original and translate supported numeric presets and Windows backdrops. |
+| config/emoji-combos.tsv | Preserve named emoji runs and validate the v1 format. |
+| config/widgets.tsv | Validate v1 widget ordering, enabled slots and price symbol. |
 | config/snippets.tsv | Preserve v1 snippet templates without expanding them. |
 | config/quicklinks.tsv | Preserve HTTP and HTTPS rows and deletion markers. Reject URLs containing inline credentials. |
 | share/timers.tsv | Validate the timer store and preserve its deadlines. |
 | share/translator.tsv | Preserve versioned language and provider preferences. |
 | config/weather.tsv | Include only with `--history`. Preserve city, units and optional coordinates. |
+| share/price-cache.tsv | Include only with `--history`. Validate the ticker, currency, positive price and timestamp. |
 | share/weather-cache.tsv | Include only with `--history`. Validate a saved weather snapshot. No refresh occurs. |
 | share/usage.tsv | Include only with `--history`. Preserve legacy S scores and U/A ranking rows. |
 | share/calc-history.tsv | Include only with `--history`. Only compatible Calculator rows are supported. |

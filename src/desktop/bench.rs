@@ -93,6 +93,7 @@ struct View<'a> {
     ctx: egui::Context,
     ts: f64,
     focus_next: bool,
+    scale: f32,
     out: &'a mut Output,
 }
 impl<'a> View<'a> {
@@ -105,6 +106,7 @@ impl<'a> View<'a> {
             ctx,
             ts: 0.,
             focus_next: false,
+            scale: 2.,
             out,
         }
     }
@@ -160,7 +162,7 @@ impl<'a> View<'a> {
             .viewports
             .get_mut(&egui::ViewportId::ROOT)
             .unwrap()
-            .native_pixels_per_point = Some(2.);
+            .native_pixels_per_point = Some(self.scale);
         let start = Instant::now();
         let frame = self.ctx.run(input, |ctx| {
             if std::mem::take(&mut self.focus_next) {
@@ -205,7 +207,20 @@ impl<'a> View<'a> {
         query: &str,
         quick: bool,
     ) -> Result<(Value, Duration, Duration), String> {
-        let count = |n| if quick { 1 } else { n };
+        if quick {
+            self.scale = 1.;
+        }
+        let count = |n| {
+            if quick {
+                match n {
+                    4 => 2,
+                    120 => 8,
+                    _ => 3,
+                }
+            } else {
+                n
+            }
+        };
         let start = Instant::now();
         self.enter(mode)?;
         let enter = start.elapsed();
@@ -250,7 +265,7 @@ impl<'a> View<'a> {
         let mut actions = vec![];
         for _ in 0..count(11) {
             let t = self.cpu(key(Key::K, Modifiers::COMMAND));
-            if std::mem::take(&mut self.panel.actions) {
+            if std::mem::take(&mut self.panel.actions) || self.panel.native.close_device_actions() {
                 actions.push(t);
             }
         }
@@ -259,7 +274,7 @@ impl<'a> View<'a> {
         if self.out.available() || mode == "weather" {
             for i in 0..count(15) {
                 let (_, t, total) = self.present()?;
-                if i == 7 || quick {
+                if i == count(15) / 2 {
                     sync = t;
                 }
                 if self.out.available() {
@@ -299,7 +314,9 @@ fn report(out: &mut Output, quick: bool) -> Result<Value, String> {
     let demo = || Launcher::new(Default::default(), true);
     let mut app = demo();
     let boot = boot.elapsed();
-    app.seed_benchmark_files((0..if quick { 40 } else { 40_000 }).map(files));
+    let trace = std::env::var_os("SILEX_BENCH_TRACE").is_some();
+    let files_count = if cfg!(test) { 40 } else { 40_000 };
+    app.seed_benchmark_files((0..files_count).map(files));
     let root = median(
         (0..9)
             .map(|_| {
@@ -326,10 +343,14 @@ fn report(out: &mut Output, quick: bool) -> Result<Value, String> {
     let mut screens = Vec::new();
     let mut weather = (0, 0);
     for (mode, q) in VIEWS {
+        let before = Instant::now();
         let view = View::new(first.take().unwrap_or_else(demo), out);
         let (row, cold, warm) = view.measure(mode, q, quick)?;
         if mode == "weather" {
             weather = (cold.as_micros() as u64, warm.as_micros() as u64);
+        }
+        if trace {
+            eprintln!("screen {mode} {} ms", before.elapsed().as_millis());
         }
         screens.push(row);
     }
@@ -339,14 +360,14 @@ fn report(out: &mut Output, quick: bool) -> Result<Value, String> {
     "clipboard_500_filter_us":filter,"weather_cold_mesh_us":weather.0,"weather_warm_sync_us":weather.1,"screens":screens}),
     )
 }
-fn target() -> Output {
+fn target(_quick: bool) -> Output {
     Output {
         #[cfg(feature = "capture")]
-        gpu: gpu::Target::new(),
+        gpu: gpu::Target::new(_quick),
     }
 }
 pub(crate) fn root_frames() -> Result<[u64; 4], String> {
-    let mut out = target();
+    let mut out = target(false);
     let mut view = View::new(Launcher::new(Default::default(), true), &mut out);
     for _ in 0..8 {
         view.present()?;
@@ -372,12 +393,19 @@ pub(crate) fn root_frames() -> Result<[u64; 4], String> {
     Ok([idle, arrow, highlight, median(times)])
 }
 pub fn run(json: bool) -> Result<(), String> {
-    let report = report(&mut target(), false)?;
+    let quick = std::env::args_os().any(|flag| flag == "--bench-quick");
+    let mut report = report(&mut target(quick), quick)?;
+    if quick {
+        report["quick"] = true.into();
+    }
     if json {
         println!("{report}");
         return Ok(());
     }
     println!("silex --bench-screens (29 views, synthetic fixtures, offscreen only)");
+    if quick {
+        println!("Quick run · reduced samples · 1× output scale");
+    }
     for field in [
         "platform",
         "present_backend",

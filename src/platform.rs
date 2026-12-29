@@ -1,7 +1,7 @@
 //! Native app discovery and shell-free activation.
 use crate::search::FileIndex;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::HashSet,
     env, fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -73,8 +73,8 @@ fn desktop_title(text: &str) -> Option<String> {
     if app && launchable { title } else { None }
 }
 
-fn apps(roots: Vec<PathBuf>) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
+fn apps(roots: Vec<PathBuf>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
     #[cfg(target_os = "linux")]
     let mut seen = HashSet::new();
     for root in roots {
@@ -98,7 +98,7 @@ fn apps(roots: Vec<PathBuf>) -> BTreeMap<String, String> {
                 let Some(s) = path.to_str() else { continue };
                 #[cfg(target_os = "macos")]
                 if name.ends_with(".app") && path.join("Contents/Info.plist").is_file() {
-                    out.insert(s.into(), name.trim_end_matches(".app").into());
+                    out.push((name.trim_end_matches(".app").into(), s.into()));
                     continue;
                 }
                 if kind.is_dir() && level < 8 {
@@ -117,12 +117,12 @@ fn apps(roots: Vec<PathBuf>) -> BTreeMap<String, String> {
                         && let Ok(data) = fs::read_to_string(&path)
                         && let Some(title) = desktop_title(&data)
                     {
-                        out.insert(s.to_owned(), title);
+                        out.push((title, s.to_owned()));
                     }
                 }
                 #[cfg(windows)]
                 if kind.is_file() && name.to_ascii_lowercase().ends_with(".lnk") {
-                    out.insert(s.into(), name[..name.len() - 4].into());
+                    out.push((name[..name.len() - 4].into(), s.into()));
                 }
             }
         }
@@ -132,6 +132,13 @@ fn apps(roots: Vec<PathBuf>) -> BTreeMap<String, String> {
 
 fn collect(roots: Vec<PathBuf>, files: &str) -> Vec<(String, String)> {
     let mut entries = apps(roots);
+    let mut paths = HashSet::new();
+    entries.retain(|(_, path)| paths.insert(path.clone()));
+    #[cfg(not(target_os = "linux"))]
+    entries.sort_by_cached_key(|(title, path)| (title.to_lowercase(), path.clone()));
+    // Linux matches the scan-order tie breaker in the reference app rank.
+    // Only file-root entries are alphabetized after application discovery.
+    let first_file = entries.len();
     let mut seen = HashSet::new();
     let mut remaining = 10000;
     for entry in files
@@ -151,16 +158,21 @@ fn collect(roots: Vec<PathBuf>, files: &str) -> Vec<(String, String)> {
         };
         for s in index.paths() {
             if let Some(title) = Path::new(s).file_name().and_then(|v| v.to_str()) {
-                entries
-                    .entry(s.to_owned())
-                    .or_insert_with(|| title.to_owned());
+                if paths.insert(s.to_owned()) {
+                    entries.push((title.to_owned(), s.to_owned()));
+                }
                 remaining -= 1;
             }
         }
     }
-    let mut rows: Vec<_> = entries.into_iter().map(|(s, title)| (title, s)).collect();
-    rows.sort_by_cached_key(|(title, _)| title.to_lowercase());
-    rows
+    entries[first_file..].sort_by_cached_key(|(title, path)| (title.to_lowercase(), path.clone()));
+    entries
+}
+
+/// Discover applications under explicitly supplied directories in platform order.
+/// Duplicate desktop identifiers are resolved by root priority.
+pub fn applications_in(roots: Vec<PathBuf>) -> Vec<(String, String)> {
+    collect(roots, "")
 }
 
 /// Only application roots, excluding the user's general file search paths.

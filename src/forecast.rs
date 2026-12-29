@@ -81,6 +81,38 @@ fn selected_demo(imperial: bool, index: usize, week: bool) -> Value {
     weather["current"]["wind_speed"] = json!(if imperial { wind } else { wind * 1.609344 });
     weather
 }
+fn local_city(city: &str, imperial: bool, index: usize, week: bool) -> Option<Value> {
+    let query = city.trim().to_lowercase();
+    let (name, offset) = [
+        ("San Francisco", 0.),
+        ("Tokyo", -6.),
+        ("London", -14.),
+        ("Sydney", 12.),
+    ]
+    .into_iter()
+    .find(|(name, _)| name.to_lowercase().starts_with(&query))?;
+    let mut weather = selected_demo(imperial, index, week);
+    if name == "San Francisco" {
+        return Some(weather);
+    }
+    weather["location"] = json!(format!("{name} · Demo"));
+    let offset = if imperial { offset } else { offset / 1.8 };
+    let adjust = |n: &mut Value| {
+        if let Some(v) = n.as_f64() {
+            *n = json!(v + offset);
+        }
+    };
+    adjust(&mut weather["current"]["temperature"]);
+    adjust(&mut weather["current"]["apparent_temperature"]);
+    for hour in weather["hourly"].as_array_mut()? {
+        adjust(&mut hour["temperature"]);
+    }
+    for day in weather["daily"].as_array_mut()? {
+        adjust(&mut day["min"]);
+        adjust(&mut day["max"]);
+    }
+    Some(weather)
+}
 fn sky(ui: &egui::Ui) {
     let mut area = ui.clip_rect();
     area.min.y = ui.cursor().min.y;
@@ -294,18 +326,35 @@ impl Forecast {
         ui.add_enabled_ui(!busy, |ui| {
             ui.horizontal(|ui| {
                 let width = (ui.available_width() - if is_demo { 90. } else { 315. }).max(120.);
-                if ui
-                    .add_enabled(
-                        !is_demo,
-                        egui::TextEdit::singleline(&mut self.city)
-                            .desired_width(width)
-                            .char_limit(128)
-                            .hint_text("Search for a city…")
-                            .font(egui::FontId::proportional(17.))
-                            .frame(false),
-                    )
-                    .changed()
-                {
+                let mut placeholder = String::new();
+                let search = ui.add_enabled(
+                    !is_demo,
+                    egui::TextEdit::singleline(if is_demo {
+                        &mut placeholder
+                    } else {
+                        &mut self.city
+                    })
+                    .desired_width(width)
+                    .char_limit(128)
+                    .hint_text(if is_demo && self.editing {
+                        ""
+                    } else {
+                        "Search for a city…"
+                    })
+                    .font(egui::FontId::proportional(17.))
+                    .frame(false),
+                );
+                if is_demo {
+                    crate::desktop::demo_edit::field(
+                        ui,
+                        search.rect,
+                        "weather-search",
+                        &mut self.city,
+                        &mut self.editing,
+                        17.,
+                        false,
+                    );
+                } else if search.changed() {
                     self.editing = true;
                     self.selected = None;
                     self.data = None;
@@ -339,7 +388,29 @@ impl Forecast {
             });
         });
         if is_demo {
-            if let Some(hour) = render(ui, &selected_demo(self.imperial, self.hour, self.week)) {
+            if self.city.is_empty()
+                && let Some(advance) = ui.input(|i| {
+                    if i.key_pressed(egui::Key::ArrowRight) {
+                        Some(true)
+                    } else if i.key_pressed(egui::Key::ArrowLeft) {
+                        Some(false)
+                    } else {
+                        None
+                    }
+                })
+            {
+                self.hour = if advance {
+                    (self.hour + 1).min(7)
+                } else {
+                    self.hour.saturating_sub(1)
+                };
+                self.week = false;
+            }
+            let Some(data) = local_city(&self.city, self.imperial, self.hour, self.week) else {
+                ui.label("Offline samples · San Francisco, Tokyo, London or Sydney");
+                return;
+            };
+            if let Some(hour) = render(ui, &data) {
                 self.hour = hour.min(7);
                 self.week = false;
             }
@@ -734,6 +805,32 @@ mod tests {
         let week = selected_demo(false, 0, true);
         assert_eq!(week["temperature_unit"], "°C");
         assert_eq!(week["week"], true);
+    }
+    #[test]
+    fn demo_city_edits_are_local() {
+        let ctx = egui::Context::default();
+        let mut panel = Forecast::default();
+        for events in [vec![], vec![egui::Event::Text("toK".into())]] {
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| panel.draw(ui, true));
+                },
+            );
+        }
+        assert_eq!(panel.city, "toK");
+        let data = local_city(&panel.city, true, 0, false).unwrap();
+        assert_eq!(data["location"], "Tokyo · Demo");
+        assert_eq!(measure(&data["current"]["temperature"], "°F"), "58°F");
+        assert!(panel.searching.is_none() && panel.pending.is_none());
+        assert!(local_city("unknown", true, 0, false).is_none());
+        assert_eq!(
+            local_city("", false, 0, false).unwrap(),
+            selected_demo(false, 0, false)
+        );
     }
     #[test]
     fn successful_failed_and_disconnected_jobs() {

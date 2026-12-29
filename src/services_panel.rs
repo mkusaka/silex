@@ -1,6 +1,7 @@
 //! Desktop views for optional provider requests and local media.
 mod chat;
 mod dictionary;
+mod gallery;
 use eframe::egui::{self, Color32, RichText};
 use silex::{
     Launcher,
@@ -49,6 +50,7 @@ pub struct ServicesPanel {
     recent: Vec<Entry>,
     tab: usize,
     gifs: Vec<Gif>,
+    gallery: gallery::State,
     clip: services::Clip,
     editing: bool,
     selected: Option<usize>,
@@ -111,8 +113,12 @@ impl ServicesPanel {
                 self.query.clear();
             }
             Ok(Reply::Library(items)) => {
+                let selected = self
+                    .selected
+                    .and_then(|i| self.gifs.get(i))
+                    .and_then(|old| items.iter().position(|item| item.path == old.path));
                 self.gifs = items;
-                self.select(None);
+                self.select(selected);
             }
             Ok(Reply::Movie(data)) => {
                 self.movie = Some((data, Instant::now()));
@@ -149,6 +155,11 @@ impl ServicesPanel {
             "ai" | "ai-model" => {
                 self.provider.model = "local/sample".into();
                 self.models = vec!["local/sample".into(), "local/editor".into()];
+                if app.options.get("_card").is_some_and(|v| v == "ask-clip") {
+                    self.query = crate::deck::SAMPLE.into();
+                    self.chat_focus = true;
+                    return;
+                }
                 self.selection = true;
                 self.history.push((
                     "Why does this crash when the window closes?".into(),
@@ -207,6 +218,10 @@ impl ServicesPanel {
             self.enter(app, ui.ctx());
         }
         self.poll();
+        if self.mode == "gif" && !self.editing {
+            self.gallery(ui, app);
+            return;
+        }
         if self.mode == "dictionary" && self.demo {
             self.dictionary_demo(ui, app);
             return;
@@ -501,111 +516,7 @@ impl ServicesPanel {
                     self.editing = false
                 }
             });
-            return;
         }
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.query)
-                        .hint_text("Filter by name, filename and tags")
-                        .char_limit(100),
-                )
-                .changed()
-            {
-                self.select(None);
-            }
-            if ui
-                .add_enabled(!self.demo, egui::Button::new("Refresh"))
-                .clicked()
-            {
-                self.scan(ui.ctx(), app);
-            }
-            if ui
-                .add_enabled(!self.demo, egui::Button::new("Create GIF"))
-                .clicked()
-            {
-                self.clip = Default::default();
-                self.editing = true;
-                self.notice.clear();
-            }
-        });
-        let hits = services::filter(&self.gifs, &self.query);
-        ui.weak(format!("{} local GIFs · Preview uses FFmpeg", hits.len()));
-        ui.columns(2, |cols| {
-            egui::ScrollArea::vertical().show_rows(&mut cols[0], 26., hits.len(), |ui, range| {
-                for row in range {
-                    let i = hits[row];
-                    if ui
-                        .selectable_label(self.selected == Some(i), &self.gifs[i].name)
-                        .clicked()
-                    {
-                        self.select(Some(i));
-                    }
-                }
-            });
-            let ui = &mut cols[1];
-            if let Some(i) = self.selected {
-                let gif = self.gifs[i].clone();
-                ui.heading(&gif.name);
-                ui.weak(&gif.tags);
-                if let Some((frames, start)) = &self.movie {
-                    let count = frames.len() / services::FRAME;
-                    let index = (start.elapsed().as_millis() / 125 % count as u128) as usize;
-                    if self.last_frame != Some(index) {
-                        let frame = &frames[index * services::FRAME..(index + 1) * services::FRAME];
-                        let image = egui::ColorImage::from_rgba_unmultiplied(services::SIZE, frame);
-                        if let Some(tex) = &mut self.texture {
-                            tex.set(image, Default::default());
-                        } else {
-                            self.texture = Some(ui.ctx().load_texture(
-                                "local-gif",
-                                image,
-                                Default::default(),
-                            ));
-                        }
-                        self.last_frame = Some(index);
-                    }
-                    if let Some(tex) = &self.texture {
-                        ui.add(egui::Image::new(tex).max_width(ui.available_width()));
-                    }
-                    if count > 1 {
-                        ui.ctx().request_repaint_after(Duration::from_millis(125));
-                    }
-                }
-                ui.add_enabled_ui(!self.demo, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button("Preview").clicked() {
-                            let path = gif.path.clone();
-                            self.start(ui.ctx(), move |stop| {
-                                services::preview(&path, stop).map(Reply::Movie)
-                            });
-                        }
-                        if ui.button("Trim or caption").clicked() {
-                            self.clip = services::Clip {
-                                source: gif.path.to_string_lossy().into_owned(),
-                                name: format!("{} edit", gif.name),
-                                ..Default::default()
-                            };
-                            self.editing = true;
-                        }
-                        if ui.button("Copy GIF file").clicked() {
-                            let path = gif.path.clone();
-                            self.start(ui.ctx(), move |_| {
-                                silex::native::copy_file(&path).map(Reply::Notice)
-                            });
-                        }
-                        if ui.button("Copy path").clicked() {
-                            ui.ctx().copy_text(gif.path.to_string_lossy().into_owned());
-                        }
-                        if gif.source.starts_with("https://")
-                            && ui.button("Copy source link").clicked()
-                        {
-                            ui.ctx().copy_text(gif.source);
-                        }
-                    })
-                });
-            }
-        });
     }
 }
 

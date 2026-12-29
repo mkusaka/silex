@@ -49,6 +49,7 @@ jobs:
             --scene root --scene discount --scene clipboard --scene schedule --scene weather --scene storage \
             --tolerance 8 --report-only
           SILEX_REFERENCE="$ref" cargo +stable test --locked --no-default-features live_upstream_application_order -- --ignored
+          SILEX_REFERENCE="$ref" cargo +stable test --locked --no-default-features --test catalog -- --ignored
           cargo +stable build --locked --no-default-features
           python3 tools/differential.py "$ref" target/debug/silex
           python3 tools/coverage.py --check

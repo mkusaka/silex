@@ -2,11 +2,39 @@
 
 Open Emoji and search for a name, alias, symbol or Unicode scalar. Examples include `thumbs up`, `:thumbs_up:`, `lgtm`, `flag japan`, `⌘` and `U+1F525`. Selecting an entry copies the full symbol, including any variation selectors or joiners. Font support determines whether complex sequences render visually.
 
-Search first tries exact names, name prefixes, word boundaries, substrings, keywords and informal synonyms. All terms in multi-word input must match the same entry. A failed single-term search tries subsequences and single edits, including transpositions. A curated bonus and original catalog order break ties. Empty queries return catalog order.
+Search first tries exact names, name prefixes, word boundaries, substrings, keywords and informal synonyms. All terms in multi-word input must match the same entry. A failed single-term search tries subsequences and single edits, including transpositions. A curated bonus and original catalog order break ties. The desktop grid shows saved combos before the built-in catalog on an empty query.
 
-The built-in catalog preserves all 1,979 distinct glyphs and names from the [Switchblade v0.1.3 catalog](https://github.com/anomalyco/switchblade/tree/v0.1.3/src/emoji), including 190 curated emoji, 1,717 additional entries and 72 Unicode symbols. The compact TSV has up to four columns per row, in order of glyph, display name, keywords and slang. It removes duplicate words and keywords already present in the name. It retains common slang on 308 rows. Some informal synonyms, personalized ranking, semantic suggestions, combinations and favorites remain outside this matcher.
+The built-in catalog preserves all 1,979 distinct glyphs and names from the [Switchblade v0.1.3 catalog](https://github.com/anomalyco/switchblade/tree/v0.1.3/src/emoji), including 190 curated emoji, 1,717 additional entries and 72 Unicode symbols. The compact TSV has up to four columns per row, in order of glyph, display name, keywords and slang. It removes duplicate words and keywords already present in the name. It retains common slang on 308 rows. Some informal synonyms, personalized ranking, semantic suggestions and favorites remain outside this matcher.
 
 The test suite checks unique catalog entries, stable top-k prefixes, common shortcodes, direct glyph lookup, developer aliases, multi-term exclusions, abbreviations and typos.
+
+## Named combos
+
+Use Shift+Enter, Shift+click or **Add to combo** to append the selected
+symbol. **Undo** removes one complete cluster. **Name combo** saves a
+run of one to six emoji. You can also type or paste a run directly in
+the search field, then use **Save combo**. A saved run offers **Edit
+combo** for renaming and confirmed removal. Enter or a direct click
+copies the selected result in a live session. Demo mode keeps edits
+local to the current grid and never copies anything to the OS clipboard.
+
+The starter set contains Always Has Been, This Is Fine, Ship It and Mind
+Blown. The saved store is `config/emoji-combos.tsv`. Names are unique
+after trimming and case folding, with a limit of 48 UTF-8 bytes. The
+parser handles joined sequences, modifier skin tones, regional flag pairs,
+tag sequences and keycaps, including a leading hash keycap. Malformed
+stores and stale edits block writes. Reopen Emoji after external changes.
+A profile supports at most 1,024 combos within a one MiB store.
+
+The search index matches combo names, glyphs, `combo` and the catalog
+names of individual glyphs. The Root shortcode search also checks saved
+names. The built-in matcher remains available without loading a profile.
+
+```sh
+silex --demo --headless-render combo.png --headless-mode emoji --headless-card combo
+silex --demo --headless-render new.png --headless-mode emoji --headless-card combo-new
+silex --demo --headless-render offer.png --headless-mode emoji --headless-card combo-offer
+```
 
 ## Attribution
 

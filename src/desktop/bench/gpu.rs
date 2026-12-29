@@ -10,13 +10,18 @@ pub(super) struct Target {
     queue: gpu::Queue,
     view: gpu::TextureView,
     renderer: Renderer,
+    screen: ScreenDescriptor,
 }
 
 const FORMAT: gpu::TextureFormat = gpu::TextureFormat::Rgba8Unorm;
-const SIZE: [u32; 2] = [1500, 920];
 
 impl Target {
-    pub(super) fn new() -> Option<Self> {
+    pub(super) fn new(quick: bool) -> Option<Self> {
+        let scale = if quick { 1 } else { 2 };
+        let screen = ScreenDescriptor {
+            size_in_pixels: [750 * scale, 460 * scale],
+            pixels_per_point: scale as f32,
+        };
         let instance = gpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
         let (device, queue) =
@@ -25,8 +30,8 @@ impl Target {
             .create_texture(&gpu::TextureDescriptor {
                 label: Some("screen benchmark"),
                 size: gpu::Extent3d {
-                    width: SIZE[0],
-                    height: SIZE[1],
+                    width: screen.size_in_pixels[0],
+                    height: screen.size_in_pixels[1],
                     depth_or_array_layers: 1,
                 },
                 dimension: gpu::TextureDimension::D2,
@@ -43,6 +48,7 @@ impl Target {
             queue,
             view,
             renderer,
+            screen,
         })
     }
 
@@ -60,14 +66,14 @@ impl Target {
     }
 
     pub(super) fn present(&mut self, jobs: &[egui::ClippedPrimitive]) -> Result<(), String> {
-        let screen = ScreenDescriptor {
-            size_in_pixels: SIZE,
-            pixels_per_point: 2.,
-        };
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        let extra =
-            self.renderer
-                .update_buffers(&self.device, &self.queue, &mut encoder, jobs, &screen);
+        let extra = self.renderer.update_buffers(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            jobs,
+            &self.screen,
+        );
         {
             let mut pass = encoder
                 .begin_render_pass(&gpu::RenderPassDescriptor {
@@ -83,7 +89,7 @@ impl Target {
                     ..Default::default()
                 })
                 .forget_lifetime();
-            self.renderer.render(&mut pass, jobs, &screen);
+            self.renderer.render(&mut pass, jobs, &self.screen);
         }
         self.queue
             .submit(extra.into_iter().chain([encoder.finish()]));

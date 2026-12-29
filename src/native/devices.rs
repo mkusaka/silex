@@ -28,6 +28,36 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// The available providers expose endpoint IDs, not a common hardware
+    /// ID. Pair only an unambiguous name shared by one input and one output.
+    pub fn paired(&self, selected: &Device) -> Option<&Device> {
+        let other = match selected.kind {
+            Kind::Bluetooth => return None,
+            Kind::Output => Kind::Input,
+            Kind::Input => Kind::Output,
+        };
+        let key = selected.label.trim().to_lowercase();
+        if key.is_empty() {
+            return None;
+        }
+        let mut pair = None;
+        let mut found = false;
+        for d in &self.devices {
+            if d.kind == Kind::Bluetooth || d.label.trim().to_lowercase() != key {
+                continue;
+            }
+            if d.kind == other {
+                if pair.replace(d).is_some() {
+                    return None;
+                }
+            } else if found || !d.same_endpoint(selected) {
+                return None;
+            } else {
+                found = true;
+            }
+        }
+        if found { pair } else { None }
+    }
     /// Demo rows deliberately have no usable OS identifier.
     pub fn demo(key: &str) -> Self {
         let row = |kind, name: &str, active, battery| Device {
@@ -47,6 +77,7 @@ impl Snapshot {
                     row(Kind::Input, "Shure MV7", true, None),
                     row(Kind::Input, "Studio Display Microphone 1", false, None),
                     row(Kind::Input, "Studio Display Microphone 2", false, None),
+                    row(Kind::Input, "AirPods Pro", false, None),
                 ],
                 volume: Some(65),
                 muted: Some(false),
@@ -94,6 +125,11 @@ fn array(raw: &str) -> Result<Vec<Value>> {
 }
 
 impl Device {
+    pub fn same_endpoint(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.id == other.id
+            && (!self.id.is_empty() || self.label == other.label)
+    }
     pub fn can_switch(&self) -> bool {
         self.kind != Kind::Bluetooth || OS != "windows"
     }
@@ -356,6 +392,21 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    fn paired_defaults_require_one_matching_input_and_output() {
+        let mut s = Snapshot::demo("audio");
+        let out = s.devices[3].clone();
+        let input = s.paired(&out).unwrap().clone();
+        assert_eq!(input.kind, Kind::Input);
+        assert!(s.paired(&input).unwrap().same_endpoint(&out));
+        assert!(s.paired(&s.devices[0]).is_none());
+        s.devices.push(input.clone());
+        assert!(s.paired(&out).is_none());
+        assert!(s.paired(&input).is_none());
+        let mut other = out.clone();
+        other.id = "alternate".into();
+        assert!(!other.same_endpoint(&out));
+    }
     #[test]
     fn audio_excludes_monitors_and_captures_current_state() {
         let mut state = Snapshot::default();

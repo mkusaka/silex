@@ -1,7 +1,7 @@
 //! Explicit, bounded requests and an offline GIF library. No ambient provider credentials.
 mod clip;
 mod opencode;
-pub use clip::Clip;
+pub use clip::{Clip, gif_cli};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,

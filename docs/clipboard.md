@@ -126,3 +126,19 @@ PNG and OCR round trips, stale-row rejection, cancellation and policy
 checks. The FFmpeg and Tesseract integration test recognized a generated
 two-word image after a PNG round trip. Native format interoperability on
 macOS and Windows still needs verification with actual applications.
+
+## Reusing a clip
+
+Select a text item, then choose **Use clip → Save as snippet** to stage a
+new snippet or **Use clip → Ask AI** to review its contents in the chat
+composer. No snippet is saved and no request is sent by opening either
+editor. Review the draft before saving or sending it. The chat composer
+accepts up to 16,384 UTF-8 bytes. Image entries never enter either path.
+
+The following capture cases use the same synthetic code sample as the
+first demo clipboard row.
+
+```sh
+silex --demo --headless-render snippet.png --headless-mode clipboard --headless-card save-snippet
+silex --demo --headless-render prompt.png --headless-mode clipboard --headless-card ask-clip
+```

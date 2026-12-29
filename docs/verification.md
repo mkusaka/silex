@@ -31,12 +31,13 @@ compiled from the corresponding source tag.
 cargo build --locked --no-default-features
 python3 tools/differential.py "$SILEX_REFERENCE" target/debug/silex
 cargo test --locked --no-default-features live_upstream_application_order -- --ignored
+cargo test --locked --no-default-features --test catalog -- --ignored
 cargo test --locked --no-default-features --lib plugin::tests::upstream_samples -- --ignored
 ```
 
 Set `SILEX_REFERENCE` to the binary and `SILEX_PLUGIN_FIXTURES` to the upstream
-plugins directory. The CLI comparison matched 22 first rows, all 24 MCP tool input schemas, and 11 typed configuration steps across 43 settings. The
-ranking check matched five queries against seven synthetic applications.
+plugins directory. The CLI comparison matched 114 ordered result lists containing 141 rows, all 24 MCP tool input schemas, and 11 typed configuration steps across 43 settings. The
+ranking checks matched five queries against seven synthetic applications and 104 queries against 260 Linux desktop entries.
 The guest suite treats permission-denied states as offline outcomes, so
 it does not establish parity of the network-backed features.
 
@@ -48,13 +49,19 @@ Run these from the repository root after building the default binary.
 python3 tools/visual_smoke.py --binary target/debug/silex
 python3 tools/coverage.py --check
 python3 tools/suites.py --check
+python3 proofs/geometry.py
 python3 proofs/retention.py
 python3 tools/mutation.py
 ```
 
-Software Vulkan rendered 21 cases at 1500 by 920 with 20 unique
-outputs. The suite also covers the tour, process list, calculator history and import review. Monitor and Storage share the disabled live-data screen in demo
-mode. The checker rejects invalid PNG structure, missing data, implausibly
+Software Vulkan rendered 54 distinct images at 1500 by 920. The suite
+includes 36 baseline views and 18 launch flag variants. An initial run
+caught the QR fixture silently rendering the idle camera. Applying the
+parsed options to the in-memory profile before the first frame fixed it.
+The isolated MCP harness invoked all 24 tools in five sessions. The
+platform matrix test checked the review gate for every one of the 65
+registered native, window and media actions without running them.
+The checker rejects invalid PNG structure, missing data, implausibly
 flat outputs and unintended identical screens. It checks that the demo
 did not create a profile. These are structural checks. They cannot determine
 whether text is legible or the design matches the upstream renderer.

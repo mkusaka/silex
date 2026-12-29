@@ -250,3 +250,17 @@ silex --demo --headless-render chord.png --headless-card hotkey-hyper
 
 These overlays are capture fixtures. They never register global shortcuts
 or write aliases to the live profile.
+
+### Native panel iteration
+
+The Linux software Vulkan rerun used the same v0.1.3 executable, channel
+tolerance 8 and 1500 × 920 target. The camera starts in an idle view.
+Barcode and QR detection each have a dedicated demo capture. Audio and
+Bluetooth now share the dark background, grouped device rows and search
+field. The basic device glyphs and volume slider still differ.
+
+| Scene | Before | After | RGB MAE after | Tile MAE after |
+|---|---:|---:|---:|---:|
+| Camera | 99.3% | 2.58% | 1.58 | 1.15 |
+| Audio | 97.3% | 16.31% | 9.40 | 8.62 |
+| Bluetooth | 97.5% | 8.79% | 5.82 | 4.32 |

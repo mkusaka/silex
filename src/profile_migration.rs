@@ -13,6 +13,8 @@ type Result<T> = std::result::Result<T, String>;
 const FILES: &[&str] = &[
     "config/overrides.tsv",
     "config/glass.tsv",
+    "config/widgets.tsv",
+    "config/emoji-combos.tsv",
     "config/snippets.tsv",
     "config/quicklinks.tsv",
     "share/timers.tsv",
@@ -22,6 +24,7 @@ const FILES: &[&str] = &[
     "share/clipboard.tsv",
     "config/weather.tsv",
     "share/weather-cache.tsv",
+    "share/price-cache.tsv",
 ];
 const TYPED: &str = "config/control-settings.json";
 const JOURNAL: &str = "profile-rollback-v1.json";
@@ -140,7 +143,10 @@ fn validate(name: &str, raw: &str) -> Result<()> {
                 })
         }
         "config/quicklinks.tsv" => raw.lines().all(quicklink),
+        "config/emoji-combos.tsv" => crate::emoji::combos::Store::decode(raw).is_ok(),
+        "config/widgets.tsv" => crate::widgets::Config::decode(raw).is_some(),
         "config/weather.tsv" => crate::online::weather_cache::preferences(raw).is_some(),
+        "share/price-cache.tsv" => raw.len() <= 256 && crate::widgets::quote(raw).is_some(),
         "share/weather-cache.tsv" => crate::online::weather_cache::decode(raw, None).is_some(),
         "share/usage.tsv" => raw.lines().all(usage),
         "share/translator.tsv" => lines.next().is_none() && languages(first),
@@ -175,6 +181,7 @@ fn collect(root: &Path, source: &Path, history: bool) -> Result<(Files, usize, u
                     | "share/clipboard.tsv"
                     | "config/weather.tsv"
                     | "share/weather-cache.tsv"
+                    | "share/price-cache.tsv"
             )
         {
             continue;

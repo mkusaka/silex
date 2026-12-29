@@ -148,6 +148,16 @@ impl Start {
                 self.actions_query = value()?;
                 self.actions = true;
             }
+            "--widgets" => {
+                let slugs = value()?;
+                if slugs.len() > 1024 || slugs.chars().any(char::is_control) {
+                    return Err("Invalid widget list".into());
+                }
+                self.overrides.insert("_widgets".into(), slugs.into());
+            }
+            "--headless-strip" => {
+                self.overrides.insert("_strip".into(), true.into());
+            }
             "--headless-cmd-held" => self.command = true,
             "--headless-confetti" => {
                 self.confetti = Some(value()?.parse().map_err(|_| "invalid milliseconds")?)
@@ -247,7 +257,19 @@ impl Start {
                 }
             }
         } else {
-            let mode = if app.demo && self.mode.is_empty() {
+            let mode = if app.demo
+                && matches!(mode, "root" | "clipboard" | "emoji")
+                && let Some(card) = self.overrides.get("_card").and_then(|v| v.as_str())
+                && matches!(
+                    card,
+                    "ask-clip" | "save-snippet" | "combo" | "combo-new" | "combo-offer"
+                ) {
+                match card {
+                    "ask-clip" => "ai",
+                    "save-snippet" => "snippets",
+                    _ => "emoji",
+                }
+            } else if app.demo && self.mode.is_empty() {
                 match self.overrides.get("_card").and_then(|v| v.as_str()) {
                     Some("save-snippet" | "create-snippet" | "edit-snippet" | "snippets-empty") => {
                         "snippets"
@@ -342,4 +364,48 @@ fn proof_overrides_reach_the_in_memory_panel() {
         app.options["search.fallbacks"],
         serde_json::json!(["cmd:chat", "ql:gh"])
     );
+}
+
+#[test]
+fn widget_flags_do_not_override_live_preferences() {
+    let mut start = Start::default();
+    let mut args = vec![
+        "--headless-strip".into(),
+        "--widgets".into(),
+        "weather,price:BTC".into(),
+        "ctl".into(),
+    ];
+    while start.parse(&mut args).unwrap() {}
+    assert_eq!(args, ["ctl"]);
+    let mut app = Launcher::new(Default::default(), true);
+    app.demo = false;
+    start.apply(&mut app).unwrap();
+    assert!(!app.options.contains_key("_strip") && !app.options.contains_key("_widgets"));
+    app.demo = true;
+    start.apply(&mut app).unwrap();
+    assert_eq!(app.options["_strip"], true);
+    assert_eq!(app.options["_widgets"], "weather,price:BTC");
+    assert!(start.parse(&mut vec!["--widgets".into()]).is_err());
+}
+
+#[test]
+fn clipboard_and_combo_proofs_route_even_with_explicit_mode() {
+    for (mode, card, expected) in [
+        ("clipboard", "ask-clip", "ai"),
+        ("clipboard", "save-snippet", "snippets"),
+        ("root", "combo", "emoji"),
+        ("emoji", "combo-offer", "emoji"),
+    ] {
+        let mut start = Start::default();
+        let mut args = vec![
+            "--headless-mode".into(),
+            mode.into(),
+            "--headless-card".into(),
+            card.into(),
+        ];
+        while start.parse(&mut args).unwrap() {}
+        let mut app = Launcher::new(Default::default(), true);
+        start.apply(&mut app).unwrap();
+        assert_eq!(app.mode, expected);
+    }
 }

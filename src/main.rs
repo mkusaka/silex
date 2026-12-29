@@ -32,6 +32,8 @@ mod preferences;
 #[cfg(feature = "desktop")]
 mod processes;
 #[cfg(feature = "desktop")]
+mod quote_panel;
+#[cfg(feature = "desktop")]
 mod services_panel;
 #[cfg(feature = "desktop")]
 mod shell_prefs;
@@ -275,6 +277,20 @@ fn run() -> Result<(), String> {
         return desktop::show(app, q);
     }
     match args.first().map(String::as_str) {
+        Some("--explain") => {
+            let [_, query] = args.as_slice() else {
+                return Err("expected --explain QUERY".into());
+            };
+            print!("{}", app.explain(query));
+            Ok(())
+        }
+        Some("gif") => {
+            if app.demo {
+                return Err("GIF conversion disabled in demo".into());
+            }
+            println!("{}", silex::services::gif_cli(&app.home, &args[1..])?);
+            Ok(())
+        }
         #[cfg(feature = "desktop")]
         Some("mcp") if args.get(1).is_some_and(|s| s == "--desktop") => {
             desktop::launch(app, String::new(), true)

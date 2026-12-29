@@ -7,6 +7,11 @@ silex weather "San Francisco"
 silex weather Austin --fahrenheit
 silex rates refresh
 silex rates convert 100 USD JPY
+silex rates crypto
+silex rates convert 0.2 ETH USD
+silex rates quote AMZN
+silex --demo --headless-query '$BTC' --headless-card quote-mixed --headless-render crypto.png
+silex --demo --headless-query '$AMZN' --headless-render chart.png
 ```
 
 ## Weather
@@ -17,13 +22,22 @@ The weather command sends the supplied name to [Open-Meteo Geocoding](https://op
 
 ## Fiat rates
 
-Refresh downloads the public USD rate table from [ExchangeRate-API](https://www.exchangerate-api.com/). It checks the base currency, timestamp and positive finite rates. The cache contains only the filtered table and timestamps, stored atomically as `cache/fiat.json`. Conversions divide the amount by the source rate and multiply by the target rate. The result includes the provider date.
+Refresh downloads the public USD rate table from [ExchangeRate-API](https://www.exchangerate-api.com/). An unavailable or invalid primary response falls back to Frankfurter. It checks the base currency, timestamp and positive finite rates. The cache contains only the filtered table and timestamps, stored atomically as `cache/fiat.json`. Conversions divide the amount by the source rate and multiply by the target rate. The result includes the provider date.
 
-The cache is fresh for 24 hours. A failed refresh leaves the previous file intact. The explicit convert command requires a fresh snapshot. Ordinary searches retain the offline reference table for supported currencies when live data is missing. Cryptocurrency feeds and background refresh are outside this implementation.
+The cache is fresh for 24 hours. A failed refresh leaves the previous file intact. The explicit convert command requires a fresh snapshot. Ordinary searches retain the offline reference table for supported currencies when live data is missing. Refresh runs only on request.
+
+## Crypto and equity prices
+
+Use a cashtag like `$BTC` or `$AMZN` in Root. Typing and opening a result do not submit a draft. **Refresh** or an explicit CLI price request contacts the providers below. The stock panel also requests data when a different chart range is chosen. The numeric result can be copied with Enter.
+
+- **Crypto** fetches the USD table from Coinbase and falls back to CoinGecko. The two response formats use opposite rate directions. The cache stores USD per coin with independent timestamps for 14 tickers. Missing entries retain their original timestamps. Prices older than five minutes remain visible as stale. Currency conversions use fresh entries only. USD pairs work without a fiat snapshot.
+- **Equities** submit the validated ticker and selected time range to Yahoo Finance, with a second Yahoo host as fallback. The parser checks the returned ticker, filters invalid points and keeps up to 48 samples including both endpoints. The last successful day quote is cached separately from longer ranges and marked stale after one minute. A separate button opens the corresponding page in the browser.
+- **Local storage** uses `cache/crypto.json` and `cache/stock.json`. Anyone with access to the profile may be able to infer the most recently requested day ticker.
+- **Demo** uses the pinned Switchblade AMZN, NVDA, AAPL and BTC-USD chart fixtures. The Bitcoin proof cards `quote-mixed`, `quote-loading` and `quote-unavailable` use synthetic content and never inspect clipboard history. Sample prices are illustrative. No live prices are asserted by tests.
 
 ## Transport and tests
 
-The client invokes the OS curl binary directly. Configuration-file loading, URL globbing and redirects are disabled. The code permits only the three fixed HTTPS endpoint paths. It sets a four-second connection timeout, a ten-second total timeout per request and a 512 KiB response cap. Errors omit provider payloads, arguments and diagnostic output.
+The client invokes the OS curl binary directly. Configuration-file loading, URL globbing and redirects are disabled. The code permits only the named HTTPS providers with fixed paths or validated ticker segments. It sets a four-second connection timeout, a ten-second total timeout per request and a 512 KiB response cap. Errors omit provider payloads, arguments and diagnostic output.
 
 Tests inject the geocoder and forecast payloads derived from Switchblade v0.1.3 weather tests. The USD fixture uses four values from the public endpoint dated 2026-12-29. Neither the test suite nor normal launcher startup requires network access.
 

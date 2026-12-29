@@ -404,6 +404,17 @@ pub fn presets() -> Value {
     )
 }
 
+/// Read the selected timer without taking a writer lock or creating a profile.
+pub fn dashboard(root: &Path) -> Option<Value> {
+    let path = root.join("timers.tsv");
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > 1 << 20 {
+        return None;
+    }
+    let store = Store::decode(&fs::read_to_string(path).ok()?, crate::now())?;
+    Some(store.items.get(store.selected)?.value())
+}
+
 pub fn cli(args: &[String], root: &Path) -> Result<String, String> {
     if args.len() == 1 && args[0] == "presets" {
         return Ok(presets().to_string());

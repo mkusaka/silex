@@ -1,4 +1,6 @@
 //! Presentation preferences and a local dashboard. No system polling on startup.
+mod combos;
+mod strip;
 use super::{Color32, Panel, egui};
 use serde_json::json;
 use silex::Launcher;
@@ -6,6 +8,8 @@ use std::time::Duration;
 
 #[derive(Clone)]
 pub(super) struct Studio {
+    emoji: combos::Grid,
+    strip: strip::Strip,
     alpha: u8,
     tint: [u8; 3],
     cards: [bool; 4],
@@ -15,6 +19,8 @@ pub(super) struct Studio {
 impl Default for Studio {
     fn default() -> Self {
         Self {
+            emoji: Default::default(),
+            strip: Default::default(),
             alpha: 255,
             tint: [15, 15, 16],
             cards: [true; 4],
@@ -25,7 +31,10 @@ impl Default for Studio {
 }
 impl Studio {
     pub(super) fn load(app: &Launcher) -> Self {
-        let mut settings = Self::default();
+        let mut settings = Self {
+            strip: strip::Strip::load(app),
+            ..Self::default()
+        };
         if !app.demo
             && let Ok(raw) = std::fs::read_to_string(app.home.join("config/studio.json"))
             && let Ok((opacity, color, widgets)) =
@@ -124,9 +133,27 @@ pub(super) fn paint_at(ctx: &egui::Context, t: f32, seed: u32, reduced: bool) {
     }
 }
 impl Panel {
+    pub(super) fn clipboard_draft(&mut self, ctx: &egui::Context) {
+        use crate::deck::Draft;
+        let Some(draft) = self.deck.draft.take() else {
+            return;
+        };
+        match draft {
+            Draft::Snippet(text) => {
+                let _ = self.app.set_mode("snippets");
+                self.editor.stage_clipboard_text(&self.app, text);
+            }
+            Draft::Question(text) => {
+                let _ = self.app.set_mode("ai");
+                self.services.prefill_prompt(&self.app, ctx, &text);
+            }
+        }
+        self.query.clear();
+        self.refresh();
+    }
+
     pub(super) fn studio_ui(&mut self, ui: &mut egui::Ui) {
         let style = &mut self.studio;
-        let mut chosen = None;
         if self.app.mode == "glass" {
             ui.heading("Glass Settings");
             ui.label("Launcher background");
@@ -150,51 +177,26 @@ impl Panel {
                 style.alpha = 255;
             }
         } else {
-            ui.heading("Widgets");
-            let clock = if self.app.demo {
-                "09:41".into()
-            } else {
-                chrono::Local::now().format("%H:%M").to_string()
-            };
-            let sections = [
-                ("Clock", clock, "timers"),
-                ("Applications", "Browse".into(), "app"),
-                ("Schedule", "Upcoming".into(), "schedule"),
-                ("System", "Monitor".into(), "monitor"),
-            ];
-            ui.horizontal_wrapped(|ui| {
-                for (i, (name, _, _)) in sections.iter().enumerate() {
-                    ui.checkbox(&mut style.cards[i], *name);
+            style.strip.customize(ui, &self.app);
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Save").clicked() {
+                if self.app.mode == "widgets" {
+                    style.message = match style.strip.save(&self.app) {
+                        Ok(()) => if self.app.demo {
+                            "Preview only"
+                        } else {
+                            "Saved"
+                        }
+                        .into(),
+                        Err(e) => e,
+                    };
+                } else {
+                    style.save(&self.app);
                 }
-            });
-            ui.add_space(12.);
-            ui.horizontal_wrapped(|ui| {
-                for (i, (title, subtitle, target)) in sections.iter().enumerate() {
-                    if style.cards[i]
-                        && ui
-                            .add_sized(
-                                [155., 98.],
-                                egui::Button::new(
-                                    egui::RichText::new(format!("{title}\n{subtitle}")).size(17.),
-                                ),
-                            )
-                            .clicked()
-                    {
-                        chosen = Some(*target);
-                    }
-                }
-            });
-            ui.ctx().request_repaint_after(Duration::from_secs(15));
-        }
-        ui.add_space(12.);
-        if ui.button("Save").clicked() {
-            style.save(&self.app);
-        }
-        ui.weak(&style.message);
-        if let Some(target) = chosen {
-            let _ = self.app.set_mode(target);
-            self.refresh();
-        }
+            }
+            ui.weak(&style.message);
+        });
     }
 }
 #[test]

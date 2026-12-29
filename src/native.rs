@@ -2,6 +2,8 @@
 //! Only an explicit desktop action can enter the confirmed dispatch path.
 #[path = "native/devices.rs"]
 pub mod devices;
+#[path = "native/linux_settings.rs"]
+mod linux_settings;
 #[path = "native/uninstall.rs"]
 pub mod uninstall;
 use std::{
@@ -92,9 +94,10 @@ fn open(os: &str, target: &str) -> Result<Command> {
 
 fn linux(key: &str) -> Result<Command> {
     Ok(match key {
-        "audio" => cmd("gnome-control-center", &["sound"]),
-        "bluetooth" => cmd("gnome-control-center", &["bluetooth"]),
-        "camera" => cmd("snapshot", &[]),
+        "audio" | "bluetooth" | "camera" => linux_settings::candidates(key, "")
+            .into_iter()
+            .next()
+            .ok_or(UNAVAILABLE)?,
         "mic-mute" => cmd("wpctl", &["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]),
         "copy-now-playing" => cmd(
             "playerctl",
@@ -358,13 +361,15 @@ fn plan(os: &str, key: &str) -> Result<Command> {
 
 /// Desktop applications can stay in the foreground until the user closes
 /// them. The command timeout is for short-lived providers only.
-fn launch(mut command: Command) -> Result<String> {
+fn launch(command: Command) -> Result<String> {
+    spawn_desktop(command).map_err(|_| "Could not open desktop application".into())
+}
+fn spawn_desktop(mut command: Command) -> std::io::Result<String> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "Could not open desktop application")?;
+        .spawn()?;
     thread::spawn(move || {
         let _ = child.wait();
     });
@@ -761,6 +766,11 @@ pub fn run_confirmed(key: &str) -> Result<String> {
 
 fn dispatch(os: &str, key: &str) -> Result<String> {
     match key {
+        "camera" | "audio" | "bluetooth" if os == "linux" => linux_settings::open(
+            key,
+            &env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
+            spawn_desktop,
+        ),
         "camera" | "audio" | "bluetooth" | "open-trash" | "feedback" | "check-updates" => {
             launch(plan(os, key)?)
         }

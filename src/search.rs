@@ -1,6 +1,7 @@
 //! Search over precomputed fields with optional user-defined overrides.
 mod matcher;
 mod profile;
+mod receipt;
 pub use matcher::{Class, Field, Match, rank_key};
 pub use profile::Profile;
 use std::cmp::Reverse;
@@ -92,6 +93,17 @@ impl Index {
         limit: usize,
         kind: Option<&str>,
     ) -> Vec<usize> {
+        self.ranked(query, profile, now, limit, kind, |i, _| i)
+    }
+    fn ranked<T>(
+        &self,
+        query: &str,
+        profile: &Profile,
+        now: i64,
+        limit: usize,
+        kind: Option<&str>,
+        map: impl Fn(usize, u64) -> T,
+    ) -> Vec<T> {
         if limit == 0 {
             return vec![];
         }
@@ -110,7 +122,18 @@ impl Index {
                 .iter()
                 .enumerate()
                 .filter(|(_, it)| in_scope(it) && !profile.hidden.contains(&it.id))
-                .map(|(i, _)| i)
+                .map(|(i, _)| {
+                    map(
+                        i,
+                        rank_key(
+                            3,
+                            0,
+                            0,
+                            0,
+                            u16::MAX.saturating_sub(u16::try_from(i).unwrap_or(u16::MAX)),
+                        ),
+                    )
+                })
                 .take(limit)
                 .collect();
         }
@@ -233,7 +256,9 @@ impl Index {
             hits.truncate(limit);
         }
         hits.sort_unstable();
-        hits.into_iter().map(|(_, i)| i).collect()
+        hits.into_iter()
+            .map(|(Reverse(key), i)| map(i, key))
+            .collect()
     }
 }
 

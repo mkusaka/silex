@@ -102,6 +102,8 @@ fn decode(raw: &str) -> Result<Reply, String> {
 }
 
 pub struct TranslatePanel {
+    demo_input: String,
+    demo_editing: bool,
     stop: Stop,
     loaded: bool,
     locked: bool,
@@ -117,6 +119,8 @@ pub struct TranslatePanel {
 impl Default for TranslatePanel {
     fn default() -> Self {
         Self {
+            demo_input: String::new(),
+            demo_editing: false,
             source: 0,
             stop: Stop::default(),
             loaded: false,
@@ -242,6 +246,8 @@ impl TranslatePanel {
         if app.demo {
             if demo_panel(
                 ui,
+                &mut self.demo_input,
+                &mut self.demo_editing,
                 app.options
                     .get("_card")
                     .and_then(Value::as_str)
@@ -267,7 +273,7 @@ impl TranslatePanel {
 
     fn draw(&mut self, ui: &mut egui::Ui, demo: bool) {
         if demo {
-            demo_panel(ui, "");
+            demo_panel(ui, &mut self.demo_input, &mut self.demo_editing, "");
             return;
         }
         ui.horizontal_wrapped(|ui| {
@@ -423,14 +429,29 @@ impl TranslatePanel {
     }
 }
 
-fn demo_panel(ui: &mut egui::Ui, card: &str) -> bool {
+fn demo_spanish(text: &str) -> &'static str {
+    match text.trim().to_lowercase().trim_end_matches(['!', '?', '.']) {
+        "" => "",
+        "hello" | "hi" => "Hola",
+        "hello world" => "Hola, mundo",
+        "how are you" => "¿Cómo estás?",
+        "good morning" => "Buenos días",
+        "good evening" | "good night" => "Buenas noches",
+        "thank you" | "thanks" => "Gracias",
+        "please" => "Por favor",
+        "goodbye" => "Adiós",
+        "where is the station" => "¿Dónde está la estación?",
+        _ => "Offline sample · Try “hello”, “good morning” or “thank you”.",
+    }
+}
+fn demo_panel(ui: &mut egui::Ui, input: &mut String, editing: &mut bool, card: &str) -> bool {
     use egui::{Align2, FontId, Stroke, vec2};
     let area = ui.max_rect().expand(8.);
     let sc = (area.width() / 750.)
         .min(area.height() / 460.)
         .clamp(0.55, 1.5);
     let point = |x: f32, y: f32| area.min + vec2(x * area.width() / 750., y * area.height() / 460.);
-    let p = ui.painter();
+    let p = ui.painter().clone();
     let fg = Color32::from_rgb(226, 229, 235);
     let dim = Color32::from_rgb(174, 181, 190);
     let low = Color32::from_rgb(137, 143, 151);
@@ -490,12 +511,26 @@ fn demo_panel(ui: &mut egui::Ui, card: &str) -> bool {
             "¿Podrías recomendarnos una cafetería tranquila cerca de la estación? Nos gustaría sentarnos fuera y trabajar durante una hora.",
         ),
     };
-    let right = if card == "translate-fallback" {
+    if !*editing {
+        left.clone_into(input);
+    }
+    crate::desktop::demo_edit::field(
+        ui,
+        egui::Rect::from_min_max(point(19., 56.), point(359., 389.)),
+        "translation-source",
+        input,
+        editing,
+        15.2 * sc,
+        true,
+    );
+    let right = if *editing && input != left {
+        demo_spanish(input)
+    } else if card == "translate-fallback" {
         "OpenCode is unavailable. Choose Google Translate to try again."
     } else {
         right
     };
-    for (x, text, selected) in [(19., left, true), (394., right, false)] {
+    for (x, text, selected) in [(19., input.as_str(), true), (394., right, false)] {
         let mut job = egui::text::LayoutJob::default();
         job.wrap.max_width = area.width() * 0.447;
         job.append(
@@ -531,13 +566,17 @@ fn demo_panel(ui: &mut egui::Ui, card: &str) -> bool {
                 ..Default::default()
             },
         );
-        p.with_clip_rect(egui::Rect::from_min_max(
-            point(x, 56.),
-            point(x + 340., 389.),
-        ))
-        .galley(point(x, 56.), p.layout_job(job), fg);
+        if !selected || !*editing {
+            p.with_clip_rect(egui::Rect::from_min_max(
+                point(x, 56.),
+                point(x + 340., 389.),
+            ))
+            .galley(point(x, 56.), p.layout_job(job), fg);
+        }
         let source = if selected || text.is_empty() {
             ""
+        } else if *editing {
+            "  ·  Offline sample"
         } else if card == "translate-fallback" {
             "  ·  Google"
         } else {
@@ -706,6 +745,25 @@ mod tests {
         assert_eq!(panel.input, "Hello");
     }
 
+    #[test]
+    fn demo_translation_uses_a_separate_buffer_and_no_worker() {
+        let ctx = egui::Context::default();
+        let mut panel = TranslatePanel::default();
+        for events in [vec![], vec![egui::Event::Text("Hello!".into())]] {
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| panel.draw(ui, true));
+                },
+            );
+        }
+        assert_eq!(panel.demo_input, "Hello!");
+        assert_eq!(demo_spanish(&panel.demo_input), "Hola");
+        assert!(panel.input.is_empty() && panel.pending.is_none() && panel.result.is_none());
+    }
     #[test]
     fn byte_limit_and_language_validation() {
         let mut panel = TranslatePanel::default();

@@ -34,6 +34,13 @@ impl NativeUi {
             || self.task.is_some()
     }
 }
+impl NativeUi {
+    pub(super) fn close_device_actions(&mut self) -> bool {
+        self.devices
+            .as_mut()
+            .is_some_and(devices::Devices::close_actions)
+    }
+}
 impl Panel {
     pub(super) fn start_native(&mut self, key: &'static str, ctx: &egui::Context, confirmed: bool) {
         if key == "camera" {

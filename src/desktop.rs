@@ -2,6 +2,7 @@ pub mod bench;
 mod bridge;
 #[cfg(feature = "capture")]
 pub mod capture;
+pub(crate) mod demo_edit;
 mod fonts;
 mod layout;
 mod native_ui;
@@ -121,6 +122,7 @@ struct Panel {
     monitor: crate::clipboard_os::Monitor,
     plugin: crate::plugin_panel::PluginPanel,
     root_plugins: crate::plugin_panel::RootPlugins,
+    quotes: crate::quote_panel::Quotes,
     services: crate::services_panel::ServicesPanel,
     lesson: usize,
     calc_history: crate::calc_history::CalcHistory,
@@ -169,6 +171,7 @@ impl Panel {
             monitor: Default::default(),
             plugin: Default::default(),
             root_plugins: Default::default(),
+            quotes: Default::default(),
             services: Default::default(),
             lesson,
             calc_history: Default::default(),
@@ -504,6 +507,12 @@ impl Panel {
         if self.layout_tick(ctx, esc) {
             return;
         }
+        if esc && self.app.mode == "gif" && self.services.gif_back() {
+            return;
+        }
+        if esc && self.app.mode == "emoji" && self.emoji_back() {
+            return;
+        }
         if esc && self.app.mode == "settings" && self.preferences.back() {
             return;
         }
@@ -638,7 +647,7 @@ impl Panel {
                         .inner_margin(8),
                 )
                 .show(ctx, |ui| {
-                    if self.app.mode != "ai"
+                    if !matches!(self.app.mode.as_str(), "ai" | "gif")
                         && !(self.app.demo
                             && matches!(self.app.mode.as_str(), "translate" | "dictionary"))
                         && !self.app.options.contains_key("_speed_demo")
@@ -662,6 +671,12 @@ impl Panel {
                         self.app.mode.as_str(),
                         "ai" | "ai-model" | "gif" | "dictionary"
                     ) {
+                        if self.app.mode == "gif" && !self.query.is_empty() {
+                            self.app.options.insert(
+                                "_gif_query".into(),
+                                std::mem::take(&mut self.query).into(),
+                            );
+                        }
                         self.services.show(ui, &mut self.app);
                     } else if matches!(self.app.mode.as_str(), "glass" | "widgets") {
                         self.studio_ui(ui);
@@ -678,6 +693,7 @@ impl Panel {
                     } else if self.app.mode == "clipboard" {
                         self.monitor.show(ui, &self.app);
                         self.deck.show(ui, &self.app);
+                        self.clipboard_draft(ui.ctx());
                     } else if self.app.mode == "shell" {
                         self.shell.show(ui, &self.app);
                     } else if self.app.mode == "plugin" {
@@ -714,17 +730,22 @@ impl Panel {
                 });
             return;
         }
+        if self.app.mode == "emoji" {
+            self.emoji_ui(ctx);
+            return;
+        }
+        let strip_input = self.strip_input(ctx, up, down, enter);
         if menu {
             self.actions_query.clear();
             self.actions = !self.actions
         }
-        if up {
+        if up && !strip_input {
             self.selected = self.selected.saturating_sub(1)
         }
-        if down {
+        if down && !strip_input {
             self.selected = (self.selected + 1).min(self.rows.len().saturating_sub(1))
         }
-        let mut activate = enter && !self.actions;
+        let mut activate = enter && !self.actions && !strip_input;
         let held = ctx.input(|i| i.modifiers.command) && !self.actions && self.inspection.is_none();
         if held
             && let Some(n) = [
@@ -812,6 +833,11 @@ impl Panel {
                     }
                 });
                 ui.add_space(13.);
+                if self.app.mode == "root" && self.quotes.show(ui, &self.app, &self.query, activate)
+                {
+                    activate = false;
+                    return;
+                }
                 let current = self.rows.get(self.selected);
                 let action = match current.map(|r| &r.action) {
                     Some(Action::Copy(_)) => "Copy",
@@ -853,6 +879,9 @@ impl Panel {
                             );
                         });
                     });
+                if self.root_strip(ui) {
+                    return;
+                }
                 let pinned = self
                     .rows
                     .iter()

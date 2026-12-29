@@ -99,7 +99,7 @@ fn output(root: &Path, name: &str, data: &[u8]) -> Res<()> {
     }
     Ok(())
 }
-fn import(root: &Path, name: &str, data: &[u8], caption: &str) -> Res<String> {
+fn import(root: &Path, name: &str, data: &[u8], caption: &str) -> Res<(String, PathBuf)> {
     crate::private_dir(root).map_err(|_| "Cannot create GIF library.")?;
     if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return Err("Choose a real GIF folder.".into());
@@ -158,14 +158,89 @@ fn import(root: &Path, name: &str, data: &[u8], caption: &str) -> Res<String> {
             message.push_str(" · Could not update tags");
         }
     }
-    Ok(message)
+    Ok((message, dir.join(format!("{unique}.gif"))))
+}
+/// Convert a user-selected local file. Return its exact import path, including
+/// the suffix chosen by the library when a name is already taken.
+pub fn gif_cli(home: &Path, args: &[String]) -> Res<String> {
+    let mut positionals = Vec::new();
+    let mut limit = None;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--max-kb" {
+            let n = iter
+                .next()
+                .and_then(|s| s.parse::<usize>().ok())
+                .filter(|n| (64..=16384).contains(n))
+                .ok_or("Expected --max-kb between 64 and 16384.")?;
+            limit = Some(n * 1024);
+        } else {
+            positionals.push(arg.as_str());
+        }
+    }
+    let source = positionals
+        .first()
+        .ok_or("Expected a local GIF or video file, optional range and caption.")?;
+    if source.contains("://") {
+        return Err("Select a local file.".into());
+    }
+    let source = std::path::absolute(source).map_err(|_| "Cannot resolve this file.")?;
+    let mut clip = Clip::from_path(&source);
+    let rest = &positionals[1..];
+    if let Some(span) = rest
+        .first()
+        .filter(|s| s.contains('-') && s.as_bytes().first().is_some_and(u8::is_ascii_digit))
+    {
+        clip.range = span.to_string();
+        clip.caption = rest[1..].join(" ");
+    } else {
+        clip.caption = rest.join(" ");
+    }
+    let (_, path) = clip.convert_to(home, &Cancel::default(), limit)?;
+    Ok(path.to_string_lossy().into_owned())
 }
 impl Clip {
+    pub fn from_path(path: &Path) -> Self {
+        let mut name = String::new();
+        for c in path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .chars()
+        {
+            if name.len() + c.len_utf8() > 96 {
+                break;
+            }
+            name.push(if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') {
+                c
+            } else {
+                '-'
+            });
+        }
+        if name.trim().is_empty() {
+            name = "clip".into();
+        }
+        Self {
+            source: path.to_string_lossy().into_owned(),
+            name,
+            ..Default::default()
+        }
+    }
     pub fn convert(&self, home: &Path, stop: &Cancel) -> Res<String> {
+        self.convert_to(home, stop, None)
+            .map(|(message, _)| message)
+    }
+    fn convert_to(
+        &self,
+        home: &Path,
+        stop: &Cancel,
+        override_bytes: Option<usize>,
+    ) -> Res<(String, PathBuf)> {
         if stop.load(Ordering::Relaxed) {
             return Err(STOP.into());
         }
         let (root, limit) = gif_settings(home)?;
+        let limit = override_bytes.unwrap_or(limit);
         let (start, duration) = range(&self.range)
             .ok_or("Use a positive range up to 30 seconds, such as 0:02-0:08.")?;
         let name = self.name.trim();
@@ -303,6 +378,25 @@ mod tests {
             "file\ttags\tsource\ngifs/demo-2.gif\thello world\t\ngifs/demo-3.gif\t\t\n"
         );
         assert_eq!(fs::read(root.join("gifs/Demo.GIF")).unwrap(), b"old");
+    }
+    #[test]
+    fn cli_generated_name_and_limits() {
+        let temp = super::super::tests::Temp::new();
+        let input = temp.0.join("A test.clip.gif");
+        fs::write(&input, b"GIF89a synthetic").unwrap();
+        let mut args = vec![
+            input.to_string_lossy().to_string(),
+            "--max-kb".into(),
+            "65".into(),
+        ];
+        let first = gif_cli(&temp.0, &args).unwrap();
+        let second = gif_cli(&temp.0, &args).unwrap();
+        assert!(first.ends_with("A test-clip.gif"));
+        assert!(second.ends_with("A test-clip-2.gif"));
+        assert_eq!(fs::read(second).unwrap(), b"GIF89a synthetic");
+        args[2] = "63".into();
+        assert!(gif_cli(&temp.0, &args).is_err());
+        assert!(gif_cli(&temp.0, &["https://example.test/movie".into()]).is_err());
     }
     #[test]
     fn ranges_and_non_overwrite() {

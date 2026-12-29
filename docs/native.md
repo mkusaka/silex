@@ -26,7 +26,7 @@ command line or restore a previous document.
 | --- | --- | --- | --- |
 | Audio & Volume | pactl | SwitchAudioSource and AppleScript | AudioDeviceCmdlets module |
 | Bluetooth | bluetoothctl | blueutil | PowerShell PnP inventory and Settings |
-| Camera | FFmpeg V4L2 or GNOME Snapshot | FFmpeg AVFoundation or Photo Booth | FFmpeg DirectShow or Camera application |
+| Camera | FFmpeg V4L2 or desktop camera app | FFmpeg AVFoundation or Photo Booth | FFmpeg DirectShow or Camera application |
 | Next Input Device, Next Output Device | pactl, excluding output monitors | SwitchAudioSource | AudioDeviceCmdlets module |
 | Toggle Microphone Mute | wpctl | Input volume toggles between zero and 75 percent | AudioDeviceCmdlets module |
 | Copy Now Playing | playerctl | Running Music or Spotify | Windows media session |
@@ -106,3 +106,15 @@ classification, display color formats, media titles, device cycling, download
 ordering and URI encoding. They use disposable files and never dispatch system
 actions. A desktop test checks demo suppression and cancelling an armed action.
 Interactive native service checks remain necessary on each OS.
+
+### Keyboard navigation and system settings
+
+Use Command on macOS and Ctrl on Linux or Windows. In either panel, **Ctrl+R** refreshes the device list and **Ctrl+K** toggles the action menu. Refresh preserves the selected endpoint when it remains visible. On Windows, activating a live Bluetooth row opens Bluetooth Settings. On Linux and macOS the menu offers Connect or Disconnect for the selected device. A disconnect still needs confirmation.
+
+In Audio, **Ctrl+B** opens Bluetooth, **Ctrl+M** toggles output mute and **Enter** selects the highlighted endpoint. Left and right change volume by five percentage points when the search box is empty. With a query, hold Ctrl as well. The volume keys require an available absolute volume reading. The separate media commands retain their platform-specific volume steps.
+
+**Shift+Enter** selects the output and input together only when exactly one endpoint in each direction has the same display name, ignoring case and surrounding spaces. The available providers expose separate endpoint identifiers. Identical names alone do not prove the endpoints share physical hardware. Silex skips ambiguous pairs. The output change can succeed before an input change fails. Refresh to check both defaults after an error.
+
+On Linux, **System Settings** chooses a fixed application for the desktop session. Plasma tries the audio or Bluetooth module through kcmshell6 then kcmshell5. GNOME and Ubuntu prefer GNOME Control Center. Other desktops try pavucontrol or Blueman Manager first. If a helper executable is missing, the launcher tries the next choice. A failed permission check stops the attempt. Camera application choices are Snapshot, Cheese and Kamoso, with Kamoso first on Plasma. Silex does not install any of these helpers. The settings button remains available on an empty result page, even when enumeration fails.
+
+The Linux helper tests use simulated program starts. egui input tests exercise the shortcuts, paired switching and selection changes on demo endpoints. They cannot establish whether the host has a compatible settings module or whether a specific headset accepts paired changes.

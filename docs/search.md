@@ -30,3 +30,33 @@ The first pass rejects single-field titles lacking any ASCII byte in the query. 
 - The file selection test exhausts 7,776 cases covering four equal-length names, three depth choices per name, every hidden subset and six output limits. Its independent oracle sorts by depth then input order. These queries have identical lexical scores and disable fuzzy fallback.
 
 These tests establish the stated finite cases only. They do not prove memory safety, unrestricted rank correctness or complete compatibility.
+
+### Linux scan-order ties
+
+A generated fixture creates 260 isolated desktop entries in 26 groups
+and compares 104 queries against the application rows in the pinned
+release's explain stream. Each group contains several overlapping title
+prefixes, two equally long titles and multi-word names. The first pass
+matched 78 queries. The other 26 reversed two equally scored entries.
+The reference breaks the tie by catalog position. Keeping Linux application
+discovery order instead of sorting titles fixed all 26 discrepancies on the
+test filesystem. Directory enumeration order can differ across filesystems.
+The test discovers the same folder on both sides and rejects empty results.
+File-only entries still sort by normalized title and path.
+
+Run with SILEX_REFERENCE set to the existing Linux executable.
+
+```sh
+cargo test --locked --no-default-features --test catalog -- --ignored
+```
+
+### Diagnostics
+
+Use `silex --demo --explain Notes` to inspect an isolated example. The
+diagnostic uses the same packed rank keys as the catalog search. It
+reports the tier, signed posterior, lexical and health fields, usage
+boosts and title highlight mask. Inline answers and fallback rows are
+marked unranked. The title match class is a separate title-only check,
+so a match in keywords or an alias can have no title highlights.
+Actions and full target paths are omitted. The report still contains the
+input query and displayed titles. Keep real catalog output private.

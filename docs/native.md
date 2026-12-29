@@ -26,7 +26,7 @@ command line or restore a previous document.
 | --- | --- | --- | --- |
 | Audio & Volume | pactl | SwitchAudioSource and AppleScript | AudioDeviceCmdlets module |
 | Bluetooth | bluetoothctl | blueutil | PowerShell PnP inventory and Settings |
-| Camera | GNOME Snapshot | Photo Booth | Camera application |
+| Camera | FFmpeg V4L2 or GNOME Snapshot | FFmpeg AVFoundation or Photo Booth | FFmpeg DirectShow or Camera application |
 | Next Input Device, Next Output Device | pactl, excluding output monitors | SwitchAudioSource | AudioDeviceCmdlets module |
 | Toggle Microphone Mute | wpctl | Input volume toggles between zero and 75 percent | AudioDeviceCmdlets module |
 | Copy Now Playing | playerctl | Running Music or Spotify | Windows media session |
@@ -48,7 +48,7 @@ command line or restore a previous document.
 The launcher neither installs optional tools nor requests elevated execution.
 On macOS, System Events actions can require Accessibility and Automation
 permission. Some operating systems apply preferences only after reopening
-the relevant app. Camera opens the operating system camera app.
+the relevant app. See [Camera](camera.md) for preview, scanning and capture.
 The color dialog returns the selected color as uppercase
 hexadecimal. Track copying uses a title and optional artist. The system
 clipboard receives these results only after a successful selection.

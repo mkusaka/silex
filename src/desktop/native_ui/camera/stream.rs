@@ -70,11 +70,15 @@ fn normalize(os: &str, output: &str) -> Vec<Device> {
                     });
                 }
             }
-            "linux" if line.strip_prefix("video").is_some_and(|id|id.parse::<u8>().is_ok()) => {
-                    devices.push(Device {
-                        name: line.into(),
-                        source: format!("/dev/{line}"),
-                    });
+            "linux"
+                if line
+                    .strip_prefix("video")
+                    .is_some_and(|id| id.parse::<u8>().is_ok()) =>
+            {
+                devices.push(Device {
+                    name: line.into(),
+                    source: format!("/dev/{line}"),
+                });
             }
             _ => {}
         }

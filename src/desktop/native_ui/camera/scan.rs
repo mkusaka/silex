@@ -30,7 +30,9 @@ pub(super) fn detect(pixels: &[u8]) -> Option<Hit> {
         return None;
     }
     let gray: Vec<u8> = pixels
-        .as_chunks::<4>().0.iter()
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| ((p[0] as u32 * 77 + p[1] as u32 * 150 + p[2] as u32 * 29) >> 8) as u8)
         .collect();
     let mut scanner = quircs::Quirc::default();
@@ -113,7 +115,9 @@ fn decode(runs: &[usize]) -> Option<String> {
     let mut digits = [0usize; 13];
     let mut parity = 0u8;
     for (i, bars) in widths[3..27]
-        .as_chunks::<4>().0.iter()
+        .as_chunks::<4>()
+        .0
+        .iter()
         .chain(widths[32..56].as_chunks::<4>().0)
         .enumerate()
     {
@@ -201,7 +205,9 @@ pub(super) fn fixture() -> Vec<u8> {
     for (i, width) in widths.into_iter().enumerate() {
         if i % 2 == 0 {
             for y in H / 3..H * 2 / 3 {
-                for p in frame[(y * W + x) * 4..(y * W + x + unit * width) * 4].as_chunks_mut::<4>().0
+                for p in frame[(y * W + x) * 4..(y * W + x + unit * width) * 4]
+                    .as_chunks_mut::<4>()
+                    .0
                 {
                     p.copy_from_slice(&[0, 0, 0, 255]);
                 }
@@ -243,5 +249,28 @@ mod tests {
             hit.payload = payload.into();
             assert!(hit.url().is_none());
         }
+    }
+
+    #[test]
+    fn qr_decodes_without_hardware() {
+        // Version 1-L byte-mode "SILEX", low bit is the leftmost module.
+        let rows: [u32; 21] = [
+            0x1fda7f, 0x104e41, 0x175b5d, 0x174a5d, 0x17545d, 0x105041, 0x1fd57f, 0x001b00,
+            0x046ff7, 0x0e41a0, 0x1f14c3, 0x10472d, 0x15504f, 0x04af00, 0x1ce97f, 0x01bd41,
+            0x1ce95d, 0x08c45d, 0x17175d, 0x08c141, 0x1e537f,
+        ];
+        let mut frame = vec![255; W * H * 4];
+        for y in 0..210 {
+            for x in 0..210 {
+                if rows[y / 10] & (1 << (x / 10)) != 0 {
+                    let start = ((y + 100) * W + x + 100) * 4;
+                    frame[start..start + 3].fill(0);
+                }
+            }
+        }
+        let hit = detect(&frame).unwrap();
+        assert_eq!(hit.kind, "QR");
+        assert_eq!(hit.payload, "SILEX");
+        assert!(hit.bounds[2] > hit.bounds[0] && hit.bounds[3] > hit.bounds[1]);
     }
 }

@@ -55,6 +55,7 @@ command above on the integrated build before comparing release binaries.
 
 | View | Changed | RGB MAE | Tile MAE |
 | --- | ---: | ---: | ---: |
+| Search | 5.95% | 4.56 | 2.7 |
 | Storage | 17.86% | 10.97 | 8.06 |
 | Schedule | 18.67% | 9.42 | 7.26 |
 | Weather | 16.55% | 13.65 | 9.93 |

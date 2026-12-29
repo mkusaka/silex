@@ -102,7 +102,19 @@ def smoke(binary, home, version):
     reply = json.loads(run("--demo", "ctl", "search", "20% off 150"))
     require(reply["ok"] is True and reply["data"][0]["copy_text"] == "120",
             "Unexpected demo result")
+    require(len(json.loads(run("--demo", "ctl", "config", "list"))["data"]) == 43,
+            "Packaged registry is incomplete")
+    entries = json.loads(run("--demo", "ctl", "commands"))["data"]
+    require(len({entry["key"] for entry in entries}) >= 111, "Missing launcher commands")
     require(not any(home.iterdir()), "Demo modified the synthetic home")
+    # Use a disposable live profile only after the demo isolation check.
+    def config(*args):
+        result = json.loads(run("ctl", "config", *args))
+        require(result["ok"] is True, "Packaged configuration operation failed")
+        return result["data"]
+    require(config("set", "window_gaps", "9")["changed"], "Could not persist a setting")
+    require(config("get", "window_gaps")["value"] == 9, "Could not reopen a setting")
+    require(config("reset", "window_gaps")["value"] == 0, "Could not restore a default")
 
 
 def main():

@@ -13,6 +13,7 @@ use std::{
 };
 
 enum Message {
+    Wake,
     Field(Value),
     Submit(Vec<Value>),
     Query(String),
@@ -28,6 +29,7 @@ impl Message {
         match self {
             Self::Field(row) => Event::Field(row),
             Self::Submit(rows) => Event::Submit(rows),
+            Self::Wake => Event::Wake,
             Self::Query(q) => Event::Query(q),
             Self::Select(id) => Event::Select(id),
             Self::Action(id, row) => Event::Action(id, row),
@@ -50,6 +52,7 @@ pub struct PluginPanel {
     worker: Option<Worker>,
     permission: Option<(plugin::Storage, bool)>,
     busy: bool,
+    wake: Option<std::time::Instant>,
     error: String,
     key: String,
     query: String,
@@ -197,11 +200,16 @@ impl PluginPanel {
                     return;
                 }
             };
+            let mut initial = initial;
+            initial["logs"] = serde_json::json!(session.logs().collect::<Vec<_>>());
             if tx.send(Ok(initial)).is_err() {
                 return;
             }
             for message in rx {
-                let response = session.send(message.event());
+                let mut response = session.send(message.event());
+                if let Ok(view) = &mut response {
+                    view["logs"] = serde_json::json!(session.logs().collect::<Vec<_>>());
+                }
                 let failed = response.is_err();
                 if tx.send(response).is_err() || failed {
                     break;
@@ -220,6 +228,9 @@ impl PluginPanel {
         }
         match response {
             Ok(Ok(view)) => {
+                self.wake = view["metadata"]["wake_ms"]
+                    .as_u64()
+                    .map(|n| std::time::Instant::now() + Duration::from_millis(n));
                 let selected = field(&view["metadata"], "selected");
                 if !selected.is_empty() {
                     self.selected = selected.into()
@@ -439,8 +450,27 @@ impl PluginPanel {
                 return;
             }
         }
+        if let Some(logs) = self.view["logs"].as_array().filter(|rows| !rows.is_empty()) {
+            ui.collapsing("Session diagnostics", |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("session-logs")
+                    .max_height(80.)
+                    .show(ui, |ui| {
+                        for text in logs.iter().filter_map(Value::as_str) {
+                            ui.monospace(text);
+                        }
+                    });
+            });
+        }
         if let Some(msg) = next {
             self.submit(ui, msg)
+        } else if let Some(at) = self.wake {
+            let delay = at.saturating_duration_since(std::time::Instant::now());
+            if delay.is_zero() {
+                self.submit(ui, Message::Wake)
+            } else {
+                ui.ctx().request_repaint_after(delay)
+            }
         }
     }
 }

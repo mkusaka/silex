@@ -509,7 +509,102 @@ impl Storage {
     }
 }
 
+struct Timer {
+    id: u64,
+    previous: u64,
+    due: u64,
+    interval: u64,
+    repeat: bool,
+}
+#[derive(Default)]
+struct Schedule {
+    timers: Vec<Timer>,
+    last_id: u64,
+    resume: Option<u64>,
+}
+fn wall_clock() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+impl Schedule {
+    fn schedule(&mut self, now: u64, ms: u32, repeat: bool) -> Option<u64> {
+        if self.timers.len() >= 64 {
+            return None;
+        }
+        let interval = u64::from(ms.max(16));
+        self.last_id = self.last_id.checked_add(1)?;
+        self.timers.push(Timer {
+            id: self.last_id,
+            previous: now,
+            due: now.saturating_add(interval),
+            interval,
+            repeat,
+        });
+        Some(self.last_id)
+    }
+    fn wait(&self, now: u64) -> Option<u64> {
+        self.timers
+            .iter()
+            .map(|t| t.due)
+            .chain(self.resume)
+            .min()
+            .map(|n| n.saturating_sub(now))
+    }
+    fn due(&mut self, now: u64) -> Option<Vec<u8>> {
+        let index = self
+            .timers
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.due <= now)
+            .min_by_key(|(_, t)| t.due)
+            .map(|(i, _)| i);
+        let mut e = Encoder::new(Vec::new());
+        if self
+            .resume
+            .is_some_and(|n| n <= now && index.is_none_or(|i| n <= self.timers[i].due))
+        {
+            self.resume = None;
+            e.map(1).unwrap().str("t").unwrap().str("cont").unwrap();
+        } else {
+            let mut t = self.timers.remove(index?);
+            e.map(5)
+                .unwrap()
+                .str("t")
+                .unwrap()
+                .str("tick")
+                .unwrap()
+                .str("i")
+                .unwrap()
+                .u64(t.id)
+                .unwrap()
+                .str("now")
+                .unwrap()
+                .u64(wall_clock())
+                .unwrap()
+                .str("mono")
+                .unwrap()
+                .u64(now)
+                .unwrap()
+                .str("dt")
+                .unwrap()
+                .u64(now.saturating_sub(t.previous).min(1000))
+                .unwrap();
+            if t.repeat {
+                t.previous = now;
+                t.due = now.saturating_add(t.interval);
+                self.timers.push(t)
+            }
+        }
+        Some(e.into_writer())
+    }
+}
+
 struct Host {
+    started: std::time::Instant,
+    schedule: Schedule,
+    logs: std::collections::VecDeque<String>,
     storage: Option<Storage>,
     disk_budget: usize,
     store_calls: u32,
@@ -532,7 +627,7 @@ impl Host {
             .ok_or_else(|| Error::new("plugin I/O budget exhausted"))?;
         Ok(())
     }
-    fn dispatch(&mut self, op: i32, payload: &[u8]) -> Wasm<i32> {
+    fn dispatch(&mut self, op: i32, payload: &[u8], fuel: u64) -> Wasm<i32> {
         if !self.allow {
             return Err(Error::new("host calls forbidden during pure stage"));
         }
@@ -575,6 +670,111 @@ impl Host {
                             .unwrap();
                     }
                 }
+            }
+            50..=52 => {
+                let mut id = None;
+                let mut ms = None;
+                for _ in 0..pairs(&mut d)? {
+                    match d.str().map_err(|_| malformed())? {
+                        "ms" => ms = Some(d.u32().map_err(|_| malformed())?),
+                        "i" => id = Some(d.u64().map_err(|_| malformed())?),
+                        _ => skip(&mut d)?,
+                    }
+                }
+                if d.position() != payload.len() {
+                    return Err(malformed());
+                }
+                if op == 52 {
+                    let id = id.ok_or_else(malformed)?;
+                    self.schedule.timers.retain(|t| t.id != id);
+                    e.map(1).unwrap().str("t").unwrap().str("ok").unwrap();
+                } else if let Some(id) = self.schedule.schedule(
+                    self.started.elapsed().as_millis() as u64,
+                    ms.ok_or_else(malformed)?,
+                    op == 51,
+                ) {
+                    e.map(2)
+                        .unwrap()
+                        .str("t")
+                        .unwrap()
+                        .str("timer")
+                        .unwrap()
+                        .str("i")
+                        .unwrap()
+                        .u64(id)
+                        .unwrap();
+                } else {
+                    e.map(2)
+                        .unwrap()
+                        .str("t")
+                        .unwrap()
+                        .str("err")
+                        .unwrap()
+                        .str("e")
+                        .unwrap()
+                        .map(1)
+                        .unwrap()
+                        .str("k")
+                        .unwrap()
+                        .str("quota")
+                        .unwrap();
+                }
+            }
+            60 => {
+                e.map(3)
+                    .unwrap()
+                    .str("t")
+                    .unwrap()
+                    .str("clk")
+                    .unwrap()
+                    .str("now")
+                    .unwrap()
+                    .u64(wall_clock())
+                    .unwrap()
+                    .str("mono")
+                    .unwrap()
+                    .u64(self.started.elapsed().as_millis() as u64)
+                    .unwrap();
+            }
+            62 => {
+                e.map(2)
+                    .unwrap()
+                    .str("t")
+                    .unwrap()
+                    .str("fuel")
+                    .unwrap()
+                    .str("v")
+                    .unwrap()
+                    .u64(fuel)
+                    .unwrap();
+            }
+            63 => {
+                self.schedule.resume =
+                    Some((self.started.elapsed().as_millis() as u64).saturating_add(16));
+                e.map(1).unwrap().str("t").unwrap().str("ok").unwrap();
+            }
+            70 => {
+                let mut message = None;
+                let mut level = None;
+                for _ in 0..pairs(&mut d)? {
+                    match d.str().map_err(|_| malformed())? {
+                        "l" => level = Some(d.str().map_err(|_| malformed())?),
+                        "m" => message = Some(d.str().map_err(|_| malformed())?),
+                        _ => skip(&mut d)?,
+                    }
+                }
+                let level = level
+                    .filter(|s| matches!(*s, "debug" | "info" | "warn" | "error"))
+                    .ok_or_else(malformed)?;
+                let message = sanitized(message.ok_or_else(malformed)?);
+                if self.logs.len() >= 128 {
+                    self.logs.pop_front();
+                }
+                self.logs.push_back(format!(
+                    "[{level}] {}",
+                    message.chars().take(128).collect::<String>()
+                ));
+                e.map(1).unwrap().str("t").unwrap().str("ok").unwrap();
             }
             61 => {
                 if d.map().ok() != Some(Some(1)) || d.str().ok() != Some("n") {
@@ -732,8 +932,9 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, wasmi::errors::LinkerError> {
         "env",
         "plugin_host_call",
         |mut c: Caller<'_, Host>, op: i32, p: u32, n: u32| -> Wasm<i32> {
+            let fuel = c.get_fuel()?;
             let (mem, state) = memory(&c)?.data_and_store_mut(&mut c);
-            state.dispatch(op, bytes(mem, p, n)?)
+            state.dispatch(op, bytes(mem, p, n)?, fuel)
         },
     )?;
     Ok(l)
@@ -967,6 +1168,7 @@ fn form_entry(e: &mut Encoder<Vec<u8>>, field: &Json) -> Wasm<()> {
 }
 
 pub enum Event<'a> {
+    Wake,
     Field(&'a Json),
     Submit(&'a [Json]),
     Query(&'a str),
@@ -1005,6 +1207,7 @@ impl Event<'_> {
                 }
                 return Ok(e.into_writer());
             }
+            Self::Wake => return Err(invalid()),
             Self::Query(q) => &[("t", "query"), ("q", q)],
             Self::Select(i) => &[("t", "select"), ("i", i)],
             Self::Action(a, m) => &[("t", "action"), ("i", a), ("m", m)],
@@ -1052,6 +1255,9 @@ impl Session {
             .trap_on_grow_failure(true)
             .build();
         let host = Host {
+            started: std::time::Instant::now(),
+            schedule: Schedule::default(),
+            logs: Default::default(),
             limits,
             storage: p.storage.clone(),
             disk_budget: PAYLOAD * 16,
@@ -1121,9 +1327,16 @@ impl Session {
         let handle = self.handle;
         let used = self.used;
         let mut update_fuel = 0;
-        if let Some(ev) = event {
+        let event = match event {
+            Some(Event::Wake) => {
+                let now = store.data().started.elapsed().as_millis() as u64;
+                store.data_mut().schedule.due(now)
+            }
+            Some(ev) => Some(ev.payload()?),
+            None => None,
+        };
+        if let Some(event) = event {
             store.data_mut().allow = true;
-            let event = ev.payload()?;
             let len = event.len();
             if len > PAYLOAD {
                 return Err(Error::new("query event too large"));
@@ -1155,6 +1368,13 @@ impl Session {
         let mut view = None;
         let mut items = Vec::new();
         let mut metadata = json!({});
+        if let Some(ms) = store
+            .data()
+            .schedule
+            .wait(store.data().started.elapsed().as_millis() as u64)
+        {
+            metadata["wake_ms"] = json!(ms);
+        }
         for _ in 0..pairs(&mut d)? {
             match d.str().map_err(|_| invalid())? {
                 "t" => view = Some(d.str().map_err(|_| invalid())?),
@@ -1194,6 +1414,9 @@ impl Session {
             json!({"slug":self.slug,"view":view,"items":items,"metadata":metadata,"previews":store.data().effects,
             "init_fuel":used,"update_fuel":update_fuel,"view_fuel":VIEW-store.get_fuel()?}),
         )
+    }
+    pub fn logs(&self) -> impl Iterator<Item = &str> {
+        self.store.data().logs.iter().map(String::as_str)
     }
     pub fn send(&mut self, event: Event<'_>) -> Result<Json, String> {
         if self.stopped {
@@ -1597,6 +1820,23 @@ mode="no-view"
                 .unwrap()
                 .starts_with(b"\xa2\x61t\x66submit\x61f\x81")
         );
+    }
+    #[test]
+    fn timer_deadlines_yield_and_quota() {
+        let mut s = Schedule::default();
+        assert_eq!(s.schedule(0, 1, false), Some(1));
+        assert_eq!(s.schedule(0, 20, true), Some(2));
+        assert_eq!(s.wait(4), Some(12));
+        assert!(s.due(15).is_none());
+        assert!(s.due(16).unwrap().starts_with(b"\xa5\x61t\x64tick"));
+        assert!(s.due(2000).is_some());
+        assert!(s.due(2000).is_none());
+        s.resume = Some(2001);
+        assert_eq!(s.due(2001).unwrap(), b"\xa1\x61t\x64cont");
+        for _ in 1..64 {
+            assert!(s.schedule(0, 1, false).is_some())
+        }
+        assert_eq!(s.schedule(0, 1, false), None);
     }
     #[test]
     fn enforce_limits() {

@@ -1,4 +1,6 @@
 //! Local iCalendar and vCard exports with separately stored Silex appointments.
+#[path = "agenda/source.rs"]
+pub mod source;
 use chrono::{Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde_json::{Value, json};
 use std::{fs::File, io::Read, path::Path};
@@ -140,11 +142,31 @@ fn contact(c: &Card, q: &[String]) -> Option<Value> {
         .into_iter()
         .map(|v| v.strip_prefix("tel:").unwrap_or(v))
         .collect::<Vec<_>>();
-    if name.is_empty() && emails.is_empty() && phones.is_empty() {
-        return None;
-    }
+    let addresses = c
+        .fields("ADR")
+        .into_iter()
+        .map(|a| {
+            a.split(';')
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .filter(|a| !a.is_empty())
+        .collect::<Vec<_>>();
     let title = c.get("TITLE");
     let nick = c.get("NICKNAME");
+    if name.is_empty() {
+        name = std::iter::once(nick)
+            .chain(emails.iter().copied())
+            .chain(phones.iter().copied())
+            .find(|v| !v.is_empty())
+            .unwrap_or_default()
+            .to_owned();
+    }
+    if name.is_empty() && addresses.is_empty() {
+        return None;
+    }
     let fields = [
         &name,
         &organization,
@@ -152,6 +174,8 @@ fn contact(c: &Card, q: &[String]) -> Option<Value> {
         nick,
         &emails.join(" "),
         &phones.join(" "),
+        &addresses.join(" "),
+        c.get("N"),
     ]
     .join("\n")
     .to_lowercase();
@@ -165,7 +189,7 @@ fn contact(c: &Card, q: &[String]) -> Option<Value> {
         return None;
     }
     Some(
-        json!({"name":name,"organization":organization,"title":title,"nickname":nick,"phones":phones,"emails":emails}),
+        json!({"name":name,"organization":organization,"title":title,"nickname":nick,"phones":phones,"emails":emails,"addresses":addresses,"birthday":c.get("BDAY")}),
     )
 }
 
@@ -307,9 +331,23 @@ impl<'a> Event<'a> {
 }
 
 fn render(raw: &str, verb: &str, args: &[&str], now: NaiveDateTime) -> Result<Value, String> {
+    let record = if verb == "contacts" {
+        "VCARD"
+    } else {
+        "VEVENT"
+    };
+    render_cards(&cards(raw, record)?, verb, args, now)
+}
+
+fn render_cards(
+    records: &[Card],
+    verb: &str,
+    args: &[&str],
+    now: NaiveDateTime,
+) -> Result<Value, String> {
     if verb == "contacts" {
         let query = terms(&args.join(" "));
-        let mut result = cards(raw, "VCARD")?
+        let mut result = records
             .iter()
             .filter_map(|c| contact(c, &query))
             .collect::<Vec<_>>();
@@ -336,10 +374,9 @@ fn render(raw: &str, verb: &str, args: &[&str], now: NaiveDateTime) -> Result<Va
         args = tail;
     }
     let query = terms(&args.join(" "));
-    let cards = cards(raw, "VEVENT")?;
     let mut events = Vec::new();
     let mut skipped = 0;
-    for card in &cards {
+    for card in records {
         let Some(event) = Event::parse(card) else {
             skipped += 1;
             continue;

@@ -9,16 +9,16 @@ without the corresponding user flow does not close a phase.
 |---|---|---|
 | P0 | Map reference surface and OS gates | Extracted 111 commands, 24 MCP operations and 188 source test files. All 111 actions activated and drawn in an isolated demo, including disabled side effects. Native outcomes require separate tests. |
 | P1 | Build and test on three systems | CI matrix configured. Verify all three jobs per revision. |
-| P2 | Replay the reference and compare outputs | Twenty-two CLI first rows, five synthetic app queries, all 24 MCP input schemas and eleven configuration steps matched. Five visual baselines exhibit differences. See visual.md. |
+| P2 | Replay the reference and compare outputs | 114 full CLI result lists (141 rows), five synthetic app queries, all 24 MCP input schemas and eleven configuration steps matched. 33 directly rendered scenes exhibit differences. See visual.md. |
 | P3 | Deterministic state and replaceable services | Shared launcher state and isolated demo. Finish service abstraction. |
 | P4 | Native shell and GPU proof on each OS | The desktop and demo PNG use wgpu. Offscreen regression checks use Linux Mesa. Native focus and IME checks remain. |
 | P5 | Search ordering matches fixed catalogs | Synthetic live comparison and generated ranking checks pass. Larger corpus comparison pending. |
 | P6 | Quick answers including error behavior | Arithmetic, color, units, emoji, dates and time have fixtures. Expand live error coverage. |
 | P7 | Reproduce UI primitives and motion | Offscreen 1500 by 920 renders revealed missing glyphs. The lens and return icon now use geometry. Motion comparison remains. |
 | P8 | Summon, select, act, restore focus | Global shortcut and keyboard actions implemented. Verify focus restoration on native desktops. |
-| P9 | Settings and reversible migrations | Preferences UI, usage, shortcut, pins and overrides covered by synthetic UI tests. Full profile migration remains. |
-| P10 | Clipboard and Paste Deck | Text history, retention and Paste Deck implemented. Opt-in text monitoring and delayed paste implemented on macOS and Windows. Rich formats, clipboard OCR and native verification remain. |
-| P11 | Productivity and imports | Editors, templates, timers, emoji, agenda, contacts, arithmetic history and import review available. Missing native account integrations. |
+| P9 | Settings and reversible migrations | Preferences UI, usage, shortcut, pins and overrides covered by synthetic UI tests. Allowlisted profile migration with optional histories, rollback and finalize exercised on disposable fixtures. Check remaining formats. |
+| P10 | Clipboard and Paste Deck | Text history, retention and Paste Deck implemented. Opt-in text monitoring and delayed paste implemented on macOS and Windows. Opt-in rich text, PNG handling and OCR tested with synthetic inputs. Native verification remains. |
+| P11 | Productivity and imports | Editors, templates, timers, emoji, agenda, contacts, arithmetic history and import review available. Native agenda and contact imports require explicit requests. Live account checks remain. |
 | P12 | Window and desktop control | 29 desktop window commands and six media actions wired to platform adapters. Browser tabs, menus and focus transfer implemented. Real sessions outstanding. |
 | P13 | System utilities | Process list, monitor and storage available. Device selectors and a reviewed macOS uninstall flow are wired. Hardware tests remain. |
 | P14 | Online features | Weather, rates and explicit translation covered by offline tests. AI, GIF and dictionary panels support cancellation. Verify live providers separately. |

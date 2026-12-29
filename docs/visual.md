@@ -178,3 +178,45 @@ Back button, background, dimensions and tolerance as the integrated shell.
 The reference showed a gray placeholder in the center. Silex displays the
 actual selected flint icon and Thread accent, so a visible difference is
 expected even when the strip and footer align.
+
+## Integrated rerun after the first layout pass
+
+All 33 paired renders completed with tolerance 8. This measurement
+precedes the camera, audio and Bluetooth redesign. Both executables
+used isolated homes and the same software Vulkan backend.
+
+| View | Changed | RGB MAE | Tile MAE |
+|---|---:|---:|---:|
+| root | 6.81% | 5.21 | 3.34 |
+| clipboard | 17.40% | 12.63 | 9.34 |
+| schedule | 12.51% | 8.36 | 6.56 |
+| weather | 16.48% | 14.72 | 10.97 |
+| storage | 13.05% | 10.83 | 7.97 |
+| monitor | 15.46% | 12.59 | 10.89 |
+| quicklinks | 32.17% | 11.37 | 10.04 |
+| snippets | 31.85% | 8.97 | 8.26 |
+| emoji | 23.90% | 20.99 | 19.51 |
+| translate | 10.63% | 7.53 | 6.82 |
+| timers | 21.78% | 10.74 | 9.64 |
+| contacts | 4.55% | 4.11 | 3.70 |
+| settings | 15.25% | 8.65 | 7.55 |
+| processes | 15.03% | 9.81 | 7.01 |
+| widgets | 26.09% | 13.92 | 12.24 |
+| tabs | 23.52% | 16.77 | 12.67 |
+| windows | 18.38% | 11.12 | 8.89 |
+| menus | 20.85% | 12.25 | 10.08 |
+| dictionary | 9.78% | 8.52 | 7.45 |
+| gif | 69.52% | 20.21 | 19.17 |
+| plugin | 43.81% | 12.02 | 11.68 |
+| ai | 9.20% | 9.21 | 3.84 |
+| history | 17.62% | 8.12 | 6.66 |
+| tour | 22.49% | 10.05 | 9.03 |
+| discount | 3.74% | 2.87 | 1.76 |
+| conversion | 5.45% | 3.23 | 2.80 |
+| search | 5.35% | 4.11 | 3.55 |
+| camera | 99.32% | 66.73 | 64.76 |
+| audio | 97.35% | 16.89 | 13.85 |
+| bluetooth | 97.52% | 15.69 | 13.39 |
+| speedtest | 4.18% | 4.56 | 1.64 |
+| studio3d | 4.15% | 2.84 | 2.11 |
+| actions | 32.70% | 14.60 | 13.30 |

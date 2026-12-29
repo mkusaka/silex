@@ -21,7 +21,7 @@ import zipfile
 # certificate imports, ad-hoc signing, private key paths, or password flags.
 PRIVACY = {
     "NSAppleEventsUsageDescription": (
-        "Silex controls apps for browser, media and window commands you choose."
+        "Silex reads Calendar or Contacts when you ask and controls apps for browser, media and window commands."
     ),
     "NSCameraUsageDescription": (
         "Start preview to see the camera, scan codes locally or take a photo."

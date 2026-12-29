@@ -166,3 +166,11 @@ include device synchronization and CPU row unpacking, followed by separate
 PNG encoding and file writing. Texture bytes count logical RGBA changes,
 and immediate repaints count zero-delay viewport requests. This is a
 synthetic timeline and cannot measure interactive frame rate.
+
+A 120-tick root demo on the shared Linux development host used 262,144
+logical texture bytes and requested 15 immediate repaints. Median CPU
+preparation was 700 µs, p95 was 1,377 µs and final preparation took 867 µs.
+Setup took 569 ms, draw plus readback 115 ms and writing a PNG 1,999 ms.
+This debug build used software Vulkan. These values cannot predict native
+GPU latency. Intermediate passes now skip tessellation while retaining all
+texture changes, and released textures are reclaimed before the next pass.

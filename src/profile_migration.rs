@@ -1,0 +1,507 @@
+//! Explicit offline migration. Never enumerate a home directory or run a provider.
+mod convert;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    io::{ErrorKind, Read},
+    path::{Path, PathBuf},
+};
+
+type Result<T> = std::result::Result<T, String>;
+const FILES: &[&str] = &[
+    "config/overrides.tsv",
+    "config/glass.tsv",
+    "config/snippets.tsv",
+    "config/quicklinks.tsv",
+    "share/timers.tsv",
+    "share/translator.tsv",
+    "share/usage.tsv",
+    "share/calc-history.tsv",
+    "share/clipboard.tsv",
+];
+const TYPED: &str = "config/control-settings.json";
+const JOURNAL: &str = "profile-rollback-v1.json";
+const LIMIT: u64 = 8 << 20;
+const JOURNAL_LIMIT: u64 = 64 << 20;
+const INVALID: &str = "Invalid profile data";
+const CONFLICT: &str = "Destination changed. Close Silex and review the migration again.";
+type Files = BTreeMap<String, String>;
+type Undo = BTreeMap<String, (Option<String>, String)>;
+
+fn read(path: &Path, limit: u64) -> Result<Option<String>> {
+    match path.symlink_metadata() {
+        Ok(m) if m.is_file() && m.len() <= limit => {}
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        _ => return Err("Expected a bounded regular file".into()),
+    }
+    let mut raw = String::new();
+    File::open(path)
+        .and_then(|f| f.take(limit + 1).read_to_string(&mut raw))
+        .map_err(|_| "Unreadable profile file")?;
+    if raw.len() as u64 > limit || raw.contains('\0') {
+        return Err(INVALID.into());
+    }
+    Ok(Some(raw))
+}
+fn directory(path: &Path) -> Result<bool> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        _ => Err("Expected a directory without symlinks".into()),
+    }
+}
+fn base(root: &Path, relative: &str) -> Result<PathBuf> {
+    let mut path = root.to_path_buf();
+    for part in relative.split('/') {
+        path.push(part);
+        directory(&path)?;
+    }
+    Ok(path)
+}
+fn source_dirs(source: &Path) -> Result<(PathBuf, PathBuf)> {
+    if !source.is_absolute() || !directory(source)? {
+        return Err("Choose an absolute Switchblade home directory".into());
+    }
+    let custom = base(source, "config")?;
+    let standard = base(source, ".config/switchblade")?;
+    match (custom.is_dir(), standard.is_dir()) {
+        (true, false) => Ok((custom, base(source, "share")?)),
+        (false, true) => Ok((standard, base(source, ".local/share/switchblade")?)),
+        (true, true) => Err("Ambiguous profile layout. Supply an isolated copy.".into()),
+        _ => Err("Missing Switchblade configuration directory".into()),
+    }
+}
+
+fn quicklink(line: &str) -> bool {
+    let line = line.trim();
+    if line.is_empty() || line.starts_with(['#', '-']) {
+        return true;
+    }
+    let mut parts = line.split('\t');
+    let (Some(keyword), Some(title), Some(url)) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    !keyword.is_empty()
+        && !title.is_empty()
+        && url::Url::parse(url).is_ok_and(|u| {
+            matches!(u.scheme(), "https" | "http")
+                && u.has_host()
+                && u.username().is_empty()
+                && u.password().is_none()
+        })
+}
+fn usage(line: &str) -> bool {
+    if line.starts_with('#') || line.is_empty() {
+        return true;
+    }
+    match line.split('\t').take(5).collect::<Vec<_>>().as_slice() {
+        ["U", _, t] | ["A", _, _, t] => t.parse::<i64>().is_ok(),
+        ["S", _, m, t] => m.parse::<u64>().is_ok() && t.parse::<i64>().is_ok(),
+        _ => false,
+    }
+}
+fn languages(line: &str) -> bool {
+    let parts = line.split('\t').take(5).collect::<Vec<_>>();
+    match parts.as_slice() {
+        ["v1", from, to] | ["v1", from, to, "opencode-only"] => [from, to].iter().all(|v| {
+            !v.is_empty()
+                && v.len() <= 16
+                && v.bytes().all(|c| c.is_ascii_alphabetic() || c == b'-')
+        }),
+        _ => false,
+    }
+}
+fn calculation(line: &str) -> bool {
+    let parts = line.split('\t').take(6).collect::<Vec<_>>();
+    match parts.as_slice() {
+        [stamp, "Calculator", q, title, result] => {
+            stamp.parse::<i64>().is_ok() && q.len() <= 512 && title == result
+        }
+        _ => false,
+    }
+}
+fn validate(name: &str, raw: &str) -> Result<()> {
+    let mut lines = raw.lines();
+    let first = lines.next().unwrap_or_default();
+    let valid = match name {
+        "config/snippets.tsv" => {
+            first == "SWITCHBLADE_SNIPPETS_V1"
+                && lines.all(|l| {
+                    l.is_empty() || l.starts_with('#') || {
+                        let mut parts = l.splitn(4, '\t');
+                        parts.next().is_some()
+                            && parts.next().is_some_and(|s| !s.trim().is_empty())
+                            && parts.nth(1).is_some()
+                    }
+                })
+        }
+        "config/quicklinks.tsv" => raw.lines().all(quicklink),
+        "share/usage.tsv" => raw.lines().all(usage),
+        "share/translator.tsv" => lines.next().is_none() && languages(first),
+        "share/timers.tsv" => crate::timers::valid_profile(raw),
+        "share/calc-history.tsv" => {
+            raw.len() <= 128 * 1024
+                && first == "SWITCHBLADE_CALC_HISTORY_V1"
+                && lines.all(calculation)
+        }
+        "share/clipboard.tsv" => {
+            first == "SWITCHBLADE_CLIP_V2" && crate::clipboard::History::decode(raw).skipped == 0
+        }
+        _ => false,
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(format!("Unsupported or malformed {name}"))
+    }
+}
+fn collect(root: &Path, source: &Path, history: bool) -> Result<(Files, usize, usize)> {
+    let (config, share) = source_dirs(source)?;
+    let mut files = Files::new();
+    let mut settings = convert::Settings::default();
+    let mut total = 0;
+    for &name in FILES {
+        if !history
+            && matches!(
+                name,
+                "share/usage.tsv" | "share/calc-history.tsv" | "share/clipboard.tsv"
+            )
+        {
+            continue;
+        }
+        let (dir, file) = name.split_once('/').unwrap();
+        let path = if dir == "config" {
+            config.join(file)
+        } else {
+            share.join(file)
+        };
+        let Some(mut raw) = read(&path, LIMIT)? else {
+            continue;
+        };
+        if let Ok(dst) = root.join(name).canonicalize()
+            && path.canonicalize().is_ok_and(|p| p == dst)
+        {
+            return Err("Source and destination must differ".into());
+        }
+        total += raw.len();
+        if total > 32 << 20 {
+            return Err("Profile exceeds the 32 MiB migration limit".into());
+        }
+        match name {
+            "config/overrides.tsv" => raw = settings.overrides(&raw)?,
+            "config/glass.tsv" => settings.glass(&raw)?,
+            _ => validate(name, &raw)?,
+        }
+        if raw.len() as u64 > LIMIT {
+            return Err(INVALID.into());
+        }
+        files.insert(name.into(), raw);
+    }
+    if files.is_empty() {
+        return Err("No supported profile files found".into());
+    }
+    if !settings.values.is_empty() {
+        let body = serde_json::to_string_pretty(&settings.values).map_err(|_| INVALID)?;
+        if body.len() as u64 > LIMIT {
+            return Err(INVALID.into());
+        }
+        files.insert(TYPED.into(), body);
+    }
+    Ok((files, settings.values.len(), settings.inert))
+}
+fn digest(s: &str) -> String {
+    format!("{:x}", Sha256::digest(s.as_bytes()))
+}
+
+struct Lock(File);
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+fn lock(root: &Path) -> Result<Lock> {
+    crate::private_dir(root).map_err(|_| "Cannot create destination")?;
+    let path = root.join("profile-migration.lock");
+    read(&path, 0)?;
+    let file = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|_| "Cannot lock profile")?;
+    file.try_lock().map_err(|_| "Migration in progress")?;
+    Ok(Lock(file))
+}
+
+fn recover(root: &Path, forget: bool) -> Result<Value> {
+    let _lock = lock(root)?;
+    let journal = root.join(JOURNAL);
+    let text = read(&journal, JOURNAL_LIMIT)?.ok_or("No migration backup")?;
+    let undo: Undo = serde_json::from_str(&text).map_err(|_| INVALID)?;
+    let mut restore = Vec::new();
+    for (name, (old, hash)) in &undo {
+        if (!FILES.contains(&name.as_str()) && name != TYPED)
+            || old.as_ref().is_some_and(|s| s.len() as u64 > LIMIT)
+            || hash.len() != 64
+            || !hash.bytes().all(|c| c.is_ascii_hexdigit())
+        {
+            return Err(INVALID.into());
+        }
+        if forget {
+            continue;
+        }
+        let path = root.join(name);
+        let current = read(&path, LIMIT)?;
+        if current == *old {
+            continue;
+        }
+        if !current.as_ref().is_some_and(|s| digest(s) == *hash) {
+            return Err(CONFLICT.into());
+        }
+        restore.push((path, old));
+    }
+    for (path, old) in &restore {
+        match old {
+            Some(raw) => crate::save(path, raw),
+            None => fs::remove_file(path),
+        }
+        .map_err(|_| "Rollback interrupted. Retry rollback.")?;
+    }
+    fs::remove_file(journal).map_err(|_| "Cannot remove migration backup")?;
+    Ok(json!({"restored":restore.len(),"backup_removed":true}))
+}
+
+pub fn cli(root: &Path, args: &[String]) -> Result<Value> {
+    if !root.is_absolute() {
+        return Err("Set an absolute SILEX_HOME".into());
+    }
+    directory(root)?;
+    base(root, "config")?;
+    base(root, "share")?;
+    match args {
+        [op] if op == "--rollback" || op == "--finalize" => {
+            return recover(root, op == "--finalize");
+        }
+        _ => {}
+    }
+    let (source, flags) = args
+        .split_first()
+        .ok_or("Expected an absolute Switchblade home")?;
+    let flag = |key: &str| flags.iter().any(|s| s == key);
+    if flags.iter().any(|s| {
+        !matches!(
+            s.as_str(),
+            "--history" | "--apply" | "--replace" | "--dry-run"
+        )
+    }) || flag("--apply") && flag("--dry-run")
+    {
+        return Err("Expected SOURCE [--history] [--replace] [--dry-run | --apply]".into());
+    }
+    let apply = flag("--apply");
+    let (files, count, inert) = collect(root, Path::new(source), flag("--history"))?;
+    let _lock = apply.then(|| lock(root)).transpose()?;
+    let mut undo = Undo::new();
+    let mut conflicts = Vec::new();
+    for (name, new) in &files {
+        let old = read(&root.join(name), LIMIT)?;
+        if old.as_ref() == Some(new) {
+            continue;
+        }
+        if old.is_some() {
+            conflicts.push(name);
+        }
+        undo.insert(name.clone(), (old, digest(new)));
+    }
+    if apply && !undo.is_empty() {
+        if !conflicts.is_empty() && !flag("--replace") {
+            return Err("Conflicting files. Review the preview before using --replace.".into());
+        }
+        let journal = root.join(JOURNAL);
+        if read(&journal, JOURNAL_LIMIT)?.is_some() {
+            return Err("Finalize or roll back the previous migration first".into());
+        }
+        let body = serde_json::to_string(&undo).map_err(|_| INVALID)?;
+        if body.len() as u64 > JOURNAL_LIMIT {
+            return Err("Migration backup too large".into());
+        }
+        crate::save(&journal, &body).map_err(|_| "Cannot save migration backup")?;
+        for (name, (old, _)) in &undo {
+            let path = root.join(name);
+            if read(&path, LIMIT)? != *old {
+                return Err(CONFLICT.into());
+            }
+            crate::private_dir(path.parent().ok_or(INVALID)?)
+                .and_then(|_| crate::save(&path, &files[name]))
+                .map_err(|_| "Write interrupted. Run migrate-profile --rollback.")?;
+        }
+    }
+    Ok(
+        json!({"applied":apply,"changes":undo.keys().collect::<Vec<_>>(),"conflicts":conflicts,"settings":count,"preserved_only":inert,"history":flag("--history")}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> (PathBuf, PathBuf, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("silex-migration-{}", getrandom::u64().unwrap()));
+        let source = dir.join("source");
+        fs::create_dir_all(source.join("config")).unwrap();
+        fs::create_dir_all(source.join("share")).unwrap();
+        let dst = dir.join("dest");
+        fs::write(source.join("config/overrides.tsv"),concat!(
+            "# switchblade-overrides v2\nP\tcommand:clipboard\t0\nA\tcb\tcommand:clipboard\nX\tcommand:emoji\n",
+            "K\tcmd+space\nC\t2\nAP\t1\nZ\tlarge\nDC\tjpy\nV\t0\nN\tvelvet-blood\n",
+            "HK\t1,rcmd,1,escape\nI\tEditor\nJ\tdev*\nLP\t0\nR\t3\nM\t2\nMB\t1\nE\t1\n",
+            "FB\tql:g\nXE\tcustom\nF\t1\nL\t1\nW\t1\n",
+        )).unwrap();
+        fs::write(
+            source.join("config/glass.tsv"),
+            "preset\t10\nbackdrop\tauto\n",
+        )
+        .unwrap();
+        fs::write(
+            source.join("config/snippets.tsv"),
+            "SWITCHBLADE_SNIPPETS_V1\n;hi\tGreeting\t\tmessage\n",
+        )
+        .unwrap();
+        fs::write(
+            source.join("config/quicklinks.tsv"),
+            "ref\tDocs\thttps://example.org/{query}\n",
+        )
+        .unwrap();
+        fs::write(
+            source.join("share/usage.tsv"),
+            "# switchblade-usage v2\nU\tcommand:clipboard\t100\n",
+        )
+        .unwrap();
+        fs::write(
+            source.join("share/timers.tsv"),
+            "SWITCHBLADE_TIMERS_V1\nS\t0\n",
+        )
+        .unwrap();
+        fs::write(
+            source.join("share/translator.tsv"),
+            "v1\ten\tja\topencode-only\n",
+        )
+        .unwrap();
+        fs::write(
+            source.join("share/calc-history.tsv"),
+            "SWITCHBLADE_CALC_HISTORY_V1\n100\tCalculator\t1+1\t2\t2\n",
+        )
+        .unwrap();
+        fs::write(
+            source.join("share/clipboard.tsv"),
+            "SWITCHBLADE_CLIP_V2\n0\t100\t0\t0\t0\t\tsample\n",
+        )
+        .unwrap();
+        (dir, source, dst)
+    }
+
+    #[test]
+    fn portable_profile_import_and_guarded_rollback() {
+        let (dir, source, dst) = fixture();
+        let path = source.to_string_lossy().into_owned();
+        let preview = cli(&dst, std::slice::from_ref(&path)).unwrap();
+        assert!(!dst.exists());
+        assert!(!preview.to_string().contains("message"));
+        assert_eq!(preview["changes"].as_array().unwrap().len(), 7);
+        let cmds = [path, "--history".into(), "--apply".into()];
+        let summary = cli(&dst, &cmds).unwrap();
+        assert_eq!(summary["changes"].as_array().unwrap().len(), 10);
+        assert!(
+            cli(&dst, &cmds).unwrap()["changes"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let values = crate::settings::registry::overrides(&dst.join("config")).unwrap();
+        for (key, value) in [
+            ("accent", json!("copper")),
+            ("app_icon", json!("velvet")),
+            ("app_icon_thread", json!(true)),
+            ("summon_hotkey", json!("cmd+space")),
+            ("clipboard.enabled", json!(false)),
+            ("clipboard.ignored_apps", json!(["Editor"])),
+            ("hyperkey.quick_press", json!("escape")),
+            ("glass.preset", json!("mist")),
+            ("default_currency", json!("JPY")),
+        ] {
+            assert_eq!(values[key], value, "{key}");
+        }
+        let keys = fs::read_to_string(dst.join("config/overrides.tsv")).unwrap();
+        let profile = crate::search::Profile::from_tsv("", &keys);
+        assert_eq!(profile.pins(), ["command:clipboard"]);
+        assert_eq!(profile.aliases()["command:clipboard"], "cb");
+        assert!(profile.hidden().contains("command:emoji"));
+        let changed = dst.join("share/usage.tsv");
+        fs::write(&changed, "new data").unwrap();
+        assert!(cli(&dst, &["--rollback".into()]).is_err());
+        assert!(dst.join(TYPED).exists());
+        fs::copy(source.join("share/usage.tsv"), changed).unwrap();
+        assert_eq!(cli(&dst, &["--rollback".into()]).unwrap()["restored"], 10);
+        assert!(!dst.join(TYPED).exists());
+        assert!(source.join("config/overrides.tsv").is_file());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn standard_layout_conflicts_and_legacy_override_escaping() {
+        let (dir, source, dst) = fixture();
+        let standard = source.join(".config/switchblade");
+        fs::create_dir_all(source.join(".config")).unwrap();
+        fs::rename(source.join("config"), &standard).unwrap();
+        fs::write(
+            standard.join("overrides.tsv"),
+            "# switchblade-overrides v1\nP\tfile:sample\\test\n",
+        )
+        .unwrap();
+        fs::create_dir_all(dst.join("config")).unwrap();
+        let previous = dst.join("config/overrides.tsv");
+        fs::write(&previous, "previous\n").unwrap();
+        let mut args = vec![source.to_string_lossy().into_owned(), "--apply".into()];
+        assert!(cli(&dst, &args).is_err());
+        assert_eq!(fs::read_to_string(&previous).unwrap(), "previous\n");
+        args.push("--replace".into());
+        cli(&dst, &args).unwrap();
+        assert!(
+            fs::read_to_string(&previous)
+                .unwrap()
+                .contains("sample\\\\test")
+        );
+        cli(&dst, &["--rollback".into()]).unwrap();
+        assert_eq!(fs::read_to_string(&previous).unwrap(), "previous\n");
+        cli(&dst, &args).unwrap();
+        cli(&dst, &["--finalize".into()]).unwrap();
+        assert!(!dst.join(JOURNAL).exists());
+        assert!(dst.join(TYPED).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_files_are_rejected_before_any_write() {
+        let (dir, source, dst) = fixture();
+        let args = vec![source.to_string_lossy().into_owned(), "--apply".into()];
+        assert!(cli(&source, &args).is_err());
+        fs::write(source.join("config/glass.tsv"), "preset\t999\n").unwrap();
+        assert!(cli(&dst, &args).is_err());
+        assert!(!dst.exists());
+        assert!(validate("share/translator.tsv", "v1\ten\tja\nbad").is_err());
+        assert!(validate("config/quicklinks.tsv", "abc\tbad\tfile:///demo").is_err());
+        #[cfg(unix)]
+        {
+            fs::remove_file(source.join("config/glass.tsv")).unwrap();
+            std::os::unix::fs::symlink(
+                source.join("config/overrides.tsv"),
+                source.join("config/glass.tsv"),
+            )
+            .unwrap();
+            assert!(cli(&dst, &args).unwrap_err().contains("regular file"));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

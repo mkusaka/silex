@@ -62,7 +62,7 @@ fn run() -> Result<(), String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "silex [--demo] [COMMAND]\n\nSearch: ctl search QUERY [--limit N], ctl commands, ctl status, ctl inspect\nProfile: settings, clipboard, quicklinks, snippets, import, timers\nSystem: windows, monitor, storage, schedule, contacts\nOnline: weather, rates, translate\nExtensions: ext, plugin\nOffline update rehearsal: update init | init-signed PUBLIC_KEY | stage | stage-signed PROFILE FILE SHA256 SIGNATURE | status | recover PROFILE | rollback\nAutomation: mcp, --headless-daemon --socket PATH, ctl --socket PATH COMMAND\nDev: --demo --dev-session NAME [inspect | clear | set MODE QUERY [BYTE_CURSOR [SELECTED]] ]\nDesktop: --mode MODE, --onboarding-step N, --root DIR, --glass PRESET, --hotkey CHORD, --background, --resident\nCapture: --demo screenshot OUTPUT.png [QUERY | --mode MODE], --demo --headless-render PNG [--headless-query TEXT] [--headless-downs N] [--headless-pin] [--headless-actions] [--headless-ticks N]\n\nRun without a command to open the launcher. Set SILEX_HOME for an isolated profile."
+                    "silex [--demo] [COMMAND]\n\nSearch: ctl search QUERY [--limit N], ctl commands, ctl status, ctl inspect\nProfile: migrate-profile SOURCE [--history] [--replace] [--apply], settings, clipboard, quicklinks, snippets, import, timers\nSystem: windows, monitor, storage, schedule, contacts\nOnline: weather, rates, translate\nExtensions: ext, plugin\nOffline update rehearsal: update init | init-signed PUBLIC_KEY | stage | stage-signed PROFILE FILE SHA256 SIGNATURE | status | recover PROFILE | rollback\nAutomation: mcp, --headless-daemon --socket PATH, ctl --socket PATH COMMAND\nDev: --demo --dev-session NAME [inspect | clear | set MODE QUERY [BYTE_CURSOR [SELECTED]] ]\nDesktop: --mode MODE, --onboarding-step N, --root DIR, --glass PRESET, --hotkey CHORD, --background, --resident\nCapture: --demo screenshot OUTPUT.png [QUERY | --mode MODE], --demo --headless-render PNG [--headless-query TEXT] [--headless-downs N] [--headless-pin] [--headless-actions] [--headless-ticks N]\n\nRun without a command to open the launcher. Set SILEX_HOME for an isolated profile."
                 );
                 return Ok(());
             }
@@ -127,6 +127,15 @@ fn run() -> Result<(), String> {
             drop(path);
             return Err("Unix sockets unavailable".into());
         }
+    }
+    if let [op, tail @ ..] = args.as_slice()
+        && op == "migrate-profile"
+    {
+        if demo || env::var_os("SILEX_HOME").is_none() {
+            return Err("Set a separate SILEX_HOME and leave demo mode for migration".into());
+        }
+        println!("{}", silex::profile_migration::cli(&home, tail)?);
+        return Ok(());
     }
     if let [flag, rest @ ..] = args.as_slice()
         && matches!(flag.as_str(), "--dev-session" | "dev-session")

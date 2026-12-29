@@ -18,6 +18,7 @@ pub mod online;
 pub mod platform;
 pub mod plugin;
 pub mod productivity;
+pub mod profile_migration;
 pub mod scripts;
 pub mod search;
 pub mod services;

@@ -3,7 +3,7 @@ use super::{edit, read, shortcut};
 use serde_json::{Map, Value, json};
 use std::{path::Path, sync::OnceLock};
 type Values = Map<String, Value>;
-fn specs() -> &'static [Value] {
+pub fn specs() -> &'static [Value] {
     static SPECS: OnceLock<Vec<Value>> = OnceLock::new();
     SPECS.get_or_init(|| {
         serde_json::from_str(include_str!("defaults.json")).expect("valid setting declarations")
@@ -52,7 +52,7 @@ pub fn hotkey(config: &Path) -> Option<String> {
     let key = map.get("summon_hotkey")?.as_str()?;
     shortcut(&key.replace("opt+", "Alt+")).ok()
 }
-fn validate(key: &str, v: Value) -> Result<Value, String> {
+pub fn validate(key: &str, v: Value) -> Result<Value, String> {
     let s = spec(key)?;
     if s["read_only"] == true {
         return Err("read-only setting".into());

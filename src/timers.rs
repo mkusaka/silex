@@ -248,6 +248,9 @@ struct Store {
     items: Vec<Timer>,
     selected: usize,
 }
+pub(crate) fn valid_profile(raw: &str) -> bool {
+    Store::decode(raw, 0).is_some()
+}
 impl Store {
     fn encode(&self) -> String {
         use std::fmt::Write;

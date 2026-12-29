@@ -1,10 +1,128 @@
 //! Calendar, meeting and contact panels. Creating an event requires explicit activation.
 use eframe::egui::{self, Color32, RichText};
 use serde_json::Value;
-use silex::Launcher;
+use silex::{
+    Launcher,
+    agenda::source::{Kind, Snapshot},
+};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+#[derive(Default)]
+struct Source {
+    pending: Option<Receiver<Result<Snapshot, String>>>,
+    loaded: Option<Snapshot>,
+    export: String,
+    editing: bool,
+    error: String,
+    name: String,
+    next_name: String,
+}
+
+impl Source {
+    fn start(&mut self, ctx: &egui::Context, kind: Kind, demo: bool, file: bool) {
+        if demo || self.pending.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        let path = file.then(|| std::path::PathBuf::from(self.export.trim()));
+        self.next_name = if file { "File".into() } else { "System".into() };
+        self.pending = Some(rx);
+        self.error.clear();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(kind.read(demo, path.as_deref()));
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll(&mut self) -> bool {
+        let Some(rx) = &self.pending else {
+            return false;
+        };
+        let result = match rx.try_recv() {
+            Ok(data) => data,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err("Read interrupted".into()),
+        };
+        self.pending = None;
+        match result {
+            Ok(snapshot) => {
+                self.name = std::mem::take(&mut self.next_name);
+                self.loaded = Some(snapshot);
+                self.editing = false;
+                self.export.clear();
+                true
+            }
+            Err(error) => {
+                self.error = error;
+                false
+            }
+        }
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui, kind: Kind, demo: bool) -> bool {
+        if demo {
+            return false;
+        }
+        let mut changed = self.poll();
+        ui.horizontal_wrapped(|ui| {
+            if self.pending.is_some() {
+                ui.spinner();
+                ui.label("Reading a local snapshot…");
+                return;
+            }
+            if self.loaded.is_some() {
+                ui.strong(format!("{} snapshot", self.name));
+                if ui.button("Use profile").clicked() {
+                    *self = Self::default();
+                    changed = true;
+                }
+            }
+            if let Some(label) = kind.label()
+                && ui
+                    .button(label)
+                    .on_hover_text(
+                        "Read once into memory. The system may ask for access or open the app.",
+                    )
+                    .clicked()
+            {
+                self.start(ui.ctx(), kind, demo, false);
+            }
+            ui.toggle_value(&mut self.editing, "Choose export…");
+        });
+        if self.editing {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.export)
+                        .char_limit(4096)
+                        .desired_width((ui.available_width() - 90.).max(120.))
+                        .hint_text(if kind == Kind::Contacts {
+                            "Absolute .vcf path"
+                        } else {
+                            "Absolute .ics path"
+                        }),
+                );
+                if ui
+                    .add_enabled(
+                        !self.export.is_empty() && self.pending.is_none(),
+                        egui::Button::new("Read file"),
+                    )
+                    .clicked()
+                {
+                    self.start(ui.ctx(), kind, demo, true);
+                }
+            });
+        }
+        if !self.error.is_empty() {
+            ui.colored_label(ui.visuals().error_fg_color, &self.error);
+        }
+        changed
+    }
+}
 
 #[derive(Default)]
 pub struct People {
+    source: Source,
     mode: String,
     location: String,
     created: Option<std::path::PathBuf>,
@@ -30,6 +148,30 @@ fn target(item: &Value, demo: bool) -> Option<&str> {
     let u = url::Url::parse(s).ok()?;
     (u.scheme() == "https" && u.has_host() && u.username().is_empty() && u.password().is_none())
         .then_some(s)
+}
+
+fn contact_values(item: &Value) -> Vec<(&'static str, &str)> {
+    let mut values = Vec::new();
+    for (label, key) in [
+        ("Name", "name"),
+        ("Email", "emails"),
+        ("Phone", "phones"),
+        ("Address", "addresses"),
+        ("Birthday", "birthday"),
+    ] {
+        let value = &item[key];
+        for s in value
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_else(|| std::slice::from_ref(value))
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            values.push((label, s));
+        }
+    }
+    values
 }
 
 impl People {
@@ -97,14 +239,21 @@ impl People {
         if !self.query.trim().is_empty() {
             args.push(self.query.trim().to_owned());
         }
-        let res = if app.demo {
-            silex::agenda::demo(&args)
+        let res = if !app.demo
+            && let Some(snapshot) = &self.source.loaded
+        {
+            snapshot.search(&args)
         } else {
-            silex::agenda::cli(&args, &app.home.join("config"))
+            (if app.demo {
+                silex::agenda::demo(&args)
+            } else {
+                silex::agenda::cli(&args, &app.home.join("config"))
+            })
+            .and_then(|s| {
+                serde_json::from_str::<Value>(&s).map_err(|_| "Could not read records".to_owned())
+            })
         };
-        match res.and_then(|s| {
-            serde_json::from_str::<Value>(&s).map_err(|_| "Could not read records".to_owned())
-        }) {
+        match res {
             Ok(mut data) => {
                 let key = if app.mode != "contacts" {
                     "events"
@@ -381,12 +530,18 @@ impl People {
             self.creator(ui, app);
             return;
         }
+        let kind = if contacts {
+            Kind::Contacts
+        } else {
+            Kind::Schedule
+        };
+        let changed = self.source.show(ui, kind, app.demo);
         if app.mode == "schedule" {
-            self.schedule(ui, app, first);
+            self.schedule(ui, app, first || changed);
             return;
         }
         let joining = app.mode == "join-meeting";
-        let mut refresh = first;
+        let mut refresh = first || changed;
         ui.horizontal(|ui| {
             ui.heading(if contacts {
                 "Contacts"
@@ -398,7 +553,9 @@ impl People {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 refresh |= ui.button("Refresh").clicked();
-                ui.weak(if contacts {
+                ui.weak(if self.source.loaded.is_some() {
+                    "Snapshot"
+                } else if contacts {
                     "contacts.vcf"
                 } else {
                     "calendar.ics"
@@ -444,11 +601,26 @@ impl People {
                 ui.push_id(i, |ui| {
                     if contacts {
                         let name = field(item, "name");
-                        ui.label(
-                            RichText::new(if name.is_empty() { "Contact" } else { name })
-                                .strong()
-                                .color(accent),
-                        );
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(if name.is_empty() { "Contact" } else { name })
+                                        .strong()
+                                        .color(accent),
+                                )
+                                .truncate(),
+                            );
+                            if !app.demo {
+                                ui.menu_button("Copy", |ui| {
+                                    for (label, value) in contact_values(item) {
+                                        if ui.button(format!("{label} · {value}")).clicked() {
+                                            ui.ctx().copy_text(value.to_owned());
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            }
+                        });
                         ui.label(
                             [field(item, "organization"), field(item, "title")]
                                 .into_iter()
@@ -456,7 +628,7 @@ impl People {
                                 .collect::<Vec<_>>()
                                 .join(" · "),
                         );
-                        let details = ["emails", "phones"]
+                        let details = ["emails", "phones", "addresses"]
                             .into_iter()
                             .filter_map(|k| item[k].as_array())
                             .flatten()
@@ -528,6 +700,19 @@ mod tests {
         assert!(target(&file, false).is_none());
     }
 
+    #[test]
+    fn personal_reads_and_clipboard_dispatch_require_explicit_activation() {
+        let mut source = Source::default();
+        let ctx = egui::Context::default();
+        source.start(&ctx, Kind::Contacts, true, false);
+        source.start(&ctx, Kind::Schedule, true, true);
+        assert!(source.pending.is_none());
+        let card = serde_json::json!({"name":"Fixture","emails":["one@example.test","two@example.test"],"phones":["555-0123"],"addresses":["Example Ave"]});
+        let entries = contact_values(&card);
+        assert_eq!(entries.len(), 5);
+        assert_eq!(entries[2], ("Email", "two@example.test"));
+        assert_eq!(entries[4], ("Address", "Example Ave"));
+    }
     #[test]
     fn synthetic_people_panel() {
         let mut app = Launcher::new(std::path::PathBuf::new(), true);

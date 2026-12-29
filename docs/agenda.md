@@ -1,6 +1,6 @@
 # Calendar and contacts
 
-Schedule and Contacts read explicit local exports. Silex saves new events separately. Place a UTF-8 calendar at `config/calendar.ics` and a vCard collection at `config/contacts.vcf` under the profile. Use the CLI's `--file` option to read a different regular file without copying it. Files are limited to 8 MiB and 100,000 unfolded lines. The demo data is synthetic and ignores profile files.
+Schedule and Contacts default to local exports. The desktop can also read a one-time snapshot on request. Silex saves new events separately. Place a UTF-8 calendar at `config/calendar.ics` and a vCard collection at `config/contacts.vcf` under the profile. Use the CLI's `--file` option to read a different regular file without copying it. Files are limited to 8 MiB and 100,000 unfolded lines. The demo data is synthetic and ignores profile files.
 
 ```sh
 silex schedule upcoming
@@ -9,6 +9,45 @@ silex schedule tomorrow design --file sample.ics
 silex schedule 2027-01-01
 silex contacts example --file sample.vcf
 ```
+
+## Read a snapshot in the desktop
+
+Open Contacts, Schedule or Join Next Meeting. Use **Choose export…**, enter
+an absolute path to a local UTF-8 .vcf or .ics file, then click **Read file**.
+The file is read once, without copying it into the profile. Choose **Use
+profile** to discard the snapshot. A snapshot replaces the current view
+while active. It does not merge profile appointments or modify the source.
+
+The following buttons also request a single read. They appear only in live
+desktop sessions on supported systems. Opening a view, typing, changing
+filters and pressing Refresh never initiate a native account read. Refresh
+recalculates the current results. Use the read button again for a new
+snapshot. An unsuccessful read leaves the previous selection visible.
+
+| Platform | Button | Source |
+| --- | --- | --- |
+| macOS | Read Contacts app | Contacts via JavaScript for Automation |
+| macOS | Read Calendar app | Calendar via JavaScript for Automation |
+| Windows | Read Windows Contacts | Local Contacts folder, regular .vcf and .contact XML cards |
+| Windows | Read open Outlook | Default calendar of an already running classic Outlook session |
+| Linux | Choose export… | Local .ics or .vcf file |
+
+macOS may open the app and ask for Automation permission. The Apple adapter
+uses the app's scripting interface. Its recurring event coverage may differ
+from EventKit. Windows uses Windows PowerShell and classic Outlook COM
+automation. New Outlook is unsupported. Outlook sorts appointments, enables
+recurring instances and restricts the result to the requested interval.
+Calendar requests cover 90 local days beginning at midnight today. Remote
+account synchronization, if enabled in the external app, remains under its
+control.
+
+The worker limits provider output to 8 MiB and waits up to 60 seconds.
+Snapshots accept at most 4,096 records. The app does not save a native
+snapshot, copy it to the clipboard, or write back to an account. Filters
+operate on in-memory records. Changing views clears the selection. An
+already requested read can finish after leaving a view. Windows XML reads
+reject DTDs, disable external resolution and skip file reparse points.
+Demo sessions disable personal source reads.
 
 ## Schedule
 
@@ -20,9 +59,9 @@ Search matches all terms across the title, location, category and recognized pro
 
 ## Contacts
 
-Search includes formatted and structured names, nicknames, organization, title, email and telephone. Phone searches also match normalized digits. The reader unfolds continuation lines, handles grouped vCard fields and standard text escapes, and skips images and encoded fields. It does not connect to a native address book. Select Refresh after changing an export.
+Search includes formatted and structured names, nicknames, organization, title, email and telephone. Phone searches also match normalized digits. The reader unfolds continuation lines, handles grouped vCard fields and standard text escapes, and skips images and encoded fields. Postal addresses and birthdays appear in the contact's Copy menu when available. Select one item to copy only that value. For profile exports, select Refresh after changing the file.
 
-The tests use synthetic records to cover midnight boundaries, all-day and ongoing events, date filters, rejected provider lookalikes, line folding, nested alarms and formatted phone numbers.
+The tests use synthetic records to cover midnight boundaries, all-day and ongoing events, date filters, rejected provider lookalikes, line folding, nested alarms and formatted phone numbers. Additional fixtures exercise structured provider responses, explicit file selection, type mismatches, embedded newlines, demo refusal and post-read filtering after the source file has been removed. The provider commands themselves require testing with dedicated native test accounts.
 
 ## Join Next Meeting
 

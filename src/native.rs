@@ -371,8 +371,16 @@ fn launch(mut command: Command) -> Result<String> {
     Ok("Requested application launch".into())
 }
 
-fn execute(mut command: Command, input: Option<&[u8]>, read: bool, timeout: u64) -> Result<String> {
-    const LIMIT: u64 = 64 * 1024;
+fn execute(command: Command, input: Option<&[u8]>, read: bool, timeout: u64) -> Result<String> {
+    execute_bounded::<65536>(command, input, read, timeout)
+}
+
+pub(crate) fn execute_bounded<const LIMIT: u64>(
+    mut command: Command,
+    input: Option<&[u8]>,
+    read: bool,
+    timeout: u64,
+) -> Result<String> {
     let mut child = command
         .stdin(if input.is_some() {
             Stdio::piped()

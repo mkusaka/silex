@@ -1,5 +1,5 @@
 //! Tab, window, and menu selection with explicit live reads.
-use eframe::egui::{self, Key, RichText};
+use eframe::egui::{self, Key};
 use silex::{
     Launcher,
     browser::{self, Item},
@@ -27,6 +27,7 @@ pub struct BrowserPanel {
     job: Option<Receiver<Result<Outcome, String>>>,
     loaded: bool,
     focus: bool,
+    actions: bool,
 }
 
 impl BrowserPanel {
@@ -129,6 +130,11 @@ impl BrowserPanel {
         if self.demo || self.job.is_some() {
             return;
         }
+        if !row.enabled() {
+            self.confirm = None;
+            self.notice = "The selected item is disabled".into();
+            return;
+        }
         if matches!(op, "close" | "invoke") && self.confirm != Some(op) {
             self.confirm = Some(op);
             return;
@@ -150,6 +156,22 @@ impl BrowserPanel {
             }
         }
         self.poll(ui.ctx());
+        if self.demo
+            && let Some(serde_json::Value::String(q)) = app.options.remove("_browser_query")
+        {
+            self.search = q;
+            self.selected = 0;
+        }
+        if self.mode != "save-tab" && self.loaded && self.edit.is_none() {
+            self.browse(ui, app);
+            return;
+        }
+        if self.mode != "save-tab" && ui.button("Back").clicked() {
+            if !self.back() {
+                let _ = app.set_mode("root");
+            }
+            return;
+        }
         let heading = match self.mode.as_str() {
             "windows" => "Switch Window",
             "menus" => "Search Menu Items",
@@ -199,153 +221,516 @@ impl BrowserPanel {
             ui.weak("No items found. Check permissions or refresh.");
             return;
         }
-        let input = ui.add(
-            egui::TextEdit::singleline(&mut self.search)
-                .hint_text("Filter titles, names or addresses")
-                .desired_width(f32::INFINITY)
-                .char_limit(256),
+        if let Some(item) = self.items.first().cloned()
+            && ui.button("Review").clicked()
+        {
+            self.begin_edit(app, item);
+        }
+    }
+    pub fn back(&mut self) -> bool {
+        if self.actions {
+            self.actions = false;
+        } else if self.confirm.take().is_some() || self.edit.take().is_some() {
+            self.notice.clear();
+        } else if !self.search.is_empty() {
+            self.search.clear();
+            self.selected = 0;
+        } else {
+            return false;
+        }
+        self.focus = true;
+        true
+    }
+
+    fn browse(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
+        use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, vec2};
+        let ctx = ui.ctx().clone();
+        let frame = ui.max_rect().expand(8.);
+        let scale = (frame.width() / 750.)
+            .min(frame.height() / 460.)
+            .clamp(0.5, 1.8);
+        let point =
+            |x: f32, y: f32| frame.min + vec2(x * frame.width() / 750., y * frame.height() / 460.);
+        let rect = |x, y, w: f32, h: f32| Rect::from_min_max(point(x, y), point(x + w, y + h));
+        let font = |s: f32| FontId::proportional(s * scale);
+        let dark = ui.visuals().dark_mode;
+        let ink = if dark {
+            Color32::from_gray(222)
+        } else {
+            Color32::from_gray(25)
+        };
+        let dim = if dark {
+            Color32::from_rgb(152, 157, 166)
+        } else {
+            Color32::from_gray(88)
+        };
+        let p = ui.painter().clone();
+        let tabs = self.mode == "tabs";
+        let menus = self.mode == "menus";
+        let noun = if tabs {
+            "Tabs"
+        } else if menus {
+            "Menu"
+        } else {
+            "Windows"
+        };
+        let owner = if menus {
+            self.items.first().map_or("", |item| item.app.as_str())
+        } else {
+            ""
+        };
+        let hint = if menus {
+            format!("Search {owner} menu items...")
+        } else if tabs {
+            "Search open browser tabs...".into()
+        } else {
+            "Search open windows...".into()
+        };
+        let label = if menus {
+            format!("{owner} Menu")
+        } else {
+            noun.to_string()
+        };
+        p.line(
+            vec![point(30., 24.), point(26., 28.), point(30., 32.)],
+            Stroke::new(1.5 * scale, ink),
         );
-        if self.focus {
+        if ui
+            .interact(
+                rect(8., 6., 36., 40.),
+                ui.id().with("browser.back"),
+                Sense::click(),
+            )
+            .clicked()
+        {
+            if !self.back() {
+                let _ = app.set_mode("root");
+            }
+            return;
+        }
+        let input = ui.put(
+            rect(48., 14., 640., 31.),
+            egui::TextEdit::singleline(&mut self.search)
+                .frame(false)
+                .font(font(19.))
+                .hint_text(hint),
+        );
+        if self.focus && self.confirm.is_none() {
             input.request_focus();
             self.focus = false;
         }
         if input.changed() {
             self.selected = 0;
             self.confirm = None;
+            self.actions = false;
         }
         let ranked = browser::rank(&self.items, &self.search);
-        let (up, down, enter) = ui.input(|i| {
+        if !menus {
+            p.text(
+                point(731., 28.),
+                Align2::RIGHT_CENTER,
+                ranked.len(),
+                font(12.),
+                dim,
+            );
+        }
+        let (up, down, enter, actions, refresh, close, mini, copy) = ui.input(|i| {
+            let chord = |key| i.modifiers.command && i.key_pressed(key);
             (
                 i.key_pressed(Key::ArrowUp),
                 i.key_pressed(Key::ArrowDown),
                 i.key_pressed(Key::Enter),
+                chord(Key::K),
+                chord(Key::R),
+                chord(Key::W),
+                chord(Key::M),
+                chord(Key::C),
             )
         });
         if up || down {
-            self.confirm = None;
             self.selected = if up {
                 self.selected.saturating_sub(1)
             } else {
                 self.selected + 1
             };
+            self.confirm = None;
+            self.actions = false;
         }
         self.selected = self.selected.min(ranked.len().saturating_sub(1));
-        let Some(&index) = ranked.get(self.selected) else {
-            ui.weak("No matches");
-            return;
-        };
-        let mut row = self.items[index].clone();
-        let primary = match self.mode.as_str() {
-            "menus" => "invoke",
-            "save-tab" => "save",
-            _ => "focus",
-        };
-        let mut op = if enter && (input.has_focus() || input.lost_focus()) && self.confirm.is_none()
+        let primary = if menus { "invoke" } else { "focus" };
+        let mut op = None;
+        if enter
+            && (input.has_focus() || input.lost_focus())
+            && !self.actions
+            && self.confirm.is_none()
         {
-            Some(primary)
+            op = Some(primary);
+        }
+        let chord = if cfg!(target_os = "macos") {
+            "Cmd"
         } else {
-            None
+            "Ctrl"
         };
-        let enabled = !self.demo && self.job.is_none();
-        ui.horizontal_wrapped(|ui| {
-            ui.weak(format!("{} of {}", self.selected + 1, ranked.len()));
-            if let Some(confirm) = self.confirm {
-                ui.label(if confirm == "invoke" {
-                    "Invoke selected menu item?"
+        let action = |x, width, title: &str, key: &str| {
+            let r = rect(x, 424., width, 28.);
+            let res = ui.interact(r, ui.id().with(title), Sense::click());
+            let mut edge = r.right_center() - vec2(2. * scale, 0.);
+            for glyph in key.split_whitespace().rev() {
+                let w = if glyph.chars().count() == 1 { 18. } else { 29. };
+                let chip =
+                    Rect::from_center_size(edge - vec2(w * scale / 2., 0.), vec2(w, 19.) * scale);
+                p.rect_filled(chip, 4., ink.gamma_multiply(0.12));
+                p.text(chip.center(), Align2::CENTER_CENTER, glyph, font(11.), ink);
+                edge = chip.left_center() - vec2(3. * scale, 0.);
+            }
+            p.text(
+                edge - vec2(4. * scale, 0.),
+                Align2::RIGHT_CENTER,
+                title,
+                font(12.),
+                if res.hovered() || matches!(title, "Switch" | "Press") {
+                    ink
                 } else {
-                    "Close selected item?"
-                });
-                if ui.button("Confirm").clicked() {
-                    op = Some(confirm);
-                }
-                if ui.button("Cancel").clicked() {
-                    self.confirm = None;
-                }
-            } else {
-                let label = match primary {
-                    "invoke" => "Invoke…",
-                    "save" => "Review",
-                    _ => "Switch",
-                };
-                if ui
-                    .add_enabled(enabled || primary == "save", egui::Button::new(label))
-                    .clicked()
-                {
+                    dim
+                },
+            );
+            res.clicked()
+        };
+        p.text(
+            point(20., 438.),
+            Align2::LEFT_CENTER,
+            format!("◉  {label}"),
+            font(12.),
+            dim,
+        );
+        if self.job.is_some() {
+            p.text(
+                point(225., 438.),
+                Align2::CENTER_CENTER,
+                "Working…",
+                font(12.),
+                dim,
+            );
+        } else if !self.notice.is_empty() {
+            let r = rect(125., 422., 160., 32.);
+            p.with_clip_rect(r).text(
+                r.left_center(),
+                Align2::LEFT_CENTER,
+                &self.notice,
+                font(12.),
+                dim,
+            );
+            ui.interact(r, ui.id().with("browser.notice"), Sense::hover())
+                .on_hover_text(&self.notice);
+        }
+        if self.confirm.is_none() {
+            if action(621., 112., "Actions", &format!("{chord} K")) || actions {
+                self.actions = !self.actions;
+            }
+            if menus {
+                if action(539., 76., "Press", "↵") {
                     op = Some(primary);
                 }
-                if self.mode == "windows"
-                    && ui
-                        .add_enabled(enabled, egui::Button::new("Minimize"))
-                        .clicked()
-                {
-                    op = Some("minimize");
+            } else {
+                if action(297., 76., "Switch", "↵") {
+                    op = Some(primary);
                 }
-                if matches!(self.mode.as_str(), "tabs" | "windows")
-                    && ui
-                        .add_enabled(enabled, egui::Button::new("Close…"))
-                        .clicked()
-                {
+                if action(378., 102., "Close", &format!("{chord} W")) || close {
                     op = Some("close");
                 }
-                if self.mode == "tabs" && !row.url.is_empty() {
-                    if ui.button("Save Quicklink").clicked() {
-                        op = Some("save");
-                    }
-                    if ui
-                        .add_enabled(enabled, egui::Button::new("Copy URL"))
-                        .clicked()
+                if tabs {
+                    if action(481., 134., "Copy URL", &format!("{chord} C"))
+                        || (copy && (self.search.is_empty() || !input.has_focus()))
                     {
-                        ui.ctx().copy_text(row.url.clone());
+                        op = Some("copy");
                     }
+                } else if action(481., 134., "Minimize", &format!("{chord} M")) || mini {
+                    op = Some("minimize");
                 }
             }
-        });
-        ui.separator();
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for (i, &idx) in ranked.iter().enumerate() {
-                    let item = &self.items[idx];
-                    let title = if item.title.is_empty() {
-                        item.url.as_str()
-                    } else {
-                        item.title.as_str()
-                    };
-                    let label = format!(
-                        "{}  ·  {}{}",
-                        title,
-                        item.app,
-                        if item.active { "  ·  Active" } else { "" }
-                    );
-                    let response = ui.add_sized(
-                        [ui.available_width(), 30.],
-                        egui::Button::selectable(
-                            i == self.selected,
-                            RichText::new(label).size(15.),
-                        )
-                        .truncate(),
-                    );
-                    if i == self.selected && (up || down) {
-                        response.scroll_to_me(None);
-                    }
-                    if response.clicked() {
-                        self.selected = i;
-                        self.confirm = None;
-                        if response.double_clicked() && primary == "focus" && enabled {
-                            row = item.clone();
-                            op = Some("focus");
+        } else {
+            op = None;
+        }
+        if refresh && self.job.is_none() {
+            self.actions = false;
+            self.confirm = None;
+            self.refresh(&ctx);
+            return;
+        }
+        if ranked.is_empty() {
+            p.text(
+                point(375., 190.),
+                Align2::CENTER_CENTER,
+                "No matches",
+                font(14.),
+                dim,
+            );
+        }
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(rect(12., 56., 726., 360.)),
+            |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.;
+                        for (i, &idx) in ranked.iter().enumerate() {
+                            let item = &self.items[idx];
+                            let (r, res) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), 36. * scale),
+                                Sense::click(),
+                            );
+                            if res.clicked() {
+                                self.selected = i;
+                                self.confirm = None;
+                                self.actions = false;
+                                op = None;
+                                if res.double_clicked() && !menus {
+                                    op = Some(primary);
+                                }
+                            }
+                            let active = i == self.selected;
+                            if active && (up || down || input.changed()) {
+                                res.scroll_to_me(None);
+                            }
+                            if !ui.is_rect_visible(r) {
+                                continue;
+                            }
+                            let p = ui.painter();
+                            if active || res.hovered() {
+                                p.rect_filled(
+                                    r,
+                                    8.,
+                                    if dark {
+                                        Color32::from_gray(37)
+                                    } else {
+                                        Color32::from_gray(218)
+                                    },
+                                );
+                            }
+                            let origin = r.left_center();
+                            let icon = origin + vec2(18. * scale, 0.);
+                            let white = Color32::from_gray(228);
+                            p.circle_filled(
+                                icon,
+                                11. * scale,
+                                if item.active {
+                                    Color32::from_rgb(28, 55, 124)
+                                } else {
+                                    Color32::from_white_alpha(45)
+                                },
+                            );
+                            let line = Stroke::new(1.1 * scale, white);
+                            if item.checked() {
+                                p.line(
+                                    vec![
+                                        icon + vec2(-4., 0.) * scale,
+                                        icon + vec2(-1., 3.) * scale,
+                                        icon + vec2(4., -3.) * scale,
+                                    ],
+                                    line,
+                                );
+                            } else if tabs {
+                                p.circle_stroke(icon, 5.5 * scale, line);
+                                for axis in [vec2(5., 0.), vec2(0., 5.)] {
+                                    p.line_segment(
+                                        [icon - axis * scale, icon + axis * scale],
+                                        line,
+                                    );
+                                }
+                            } else {
+                                p.rect_stroke(
+                                    Rect::from_center_size(
+                                        icon,
+                                        if menus { vec2(8., 8.) } else { vec2(11., 9.) } * scale,
+                                    ),
+                                    2.,
+                                    line,
+                                    egui::StrokeKind::Middle,
+                                );
+                                p.line_segment(
+                                    [icon - vec2(4., 1.) * scale, icon + vec2(4., -1.) * scale],
+                                    line,
+                                );
+                            }
+                            let mut right = r.right_center() - vec2(7. * scale, 0.);
+                            let badge = if tabs {
+                                item.app.strip_suffix(" Browser").unwrap_or(&item.app)
+                            } else if item.minimized() {
+                                "Minimized"
+                            } else {
+                                ""
+                            };
+                            if !badge.is_empty() {
+                                let w = (badge.chars().count() as f32 * 6.2 + 15.).min(128.);
+                                let chip = Rect::from_center_size(
+                                    right - vec2(w * scale / 2., 0.),
+                                    vec2(w, 18.) * scale,
+                                );
+                                p.rect_filled(chip, 9., ink.gamma_multiply(0.10));
+                                p.with_clip_rect(chip.intersect(ui.clip_rect())).text(
+                                    chip.center(),
+                                    Align2::CENTER_CENTER,
+                                    badge,
+                                    font(11.),
+                                    dim,
+                                );
+                                right = chip.left_center() - vec2(6. * scale, 0.);
+                            }
+                            if item.active {
+                                p.circle_filled(
+                                    right - vec2(3. * scale, 0.),
+                                    3. * scale,
+                                    Color32::from_rgb(166, 233, 197),
+                                );
+                                right.x -= 10. * scale;
+                            }
+                            if let Some(shortcut) = item.shortcut() {
+                                for k in shortcut
+                                    .rsplit([' ', '+'])
+                                    .filter(|k| !k.is_empty())
+                                    .take(5)
+                                {
+                                    let w = (k.chars().count() as f32 * 6. + 8.).clamp(18., 60.);
+                                    let chip = Rect::from_center_size(
+                                        right - vec2(w * scale / 2., 0.),
+                                        vec2(w, 18.) * scale,
+                                    );
+                                    p.rect_filled(chip, 4., ink.gamma_multiply(0.12));
+                                    p.with_clip_rect(chip.intersect(ui.clip_rect())).text(
+                                        chip.center(),
+                                        Align2::CENTER_CENTER,
+                                        k,
+                                        font(11.),
+                                        ink,
+                                    );
+                                    right = chip.left_center() - vec2(3. * scale, 0.);
+                                }
+                            }
+                            let title = if menus {
+                                item.title.rsplit(" › ").next().unwrap_or_default()
+                            } else if item.title.is_empty() {
+                                &item.url
+                            } else {
+                                &item.title
+                            };
+                            let detail = if menus {
+                                &item.title
+                            } else if !tabs {
+                                &item.app
+                            } else {
+                                item.url
+                                    .split_once("://")
+                                    .map_or(item.url.as_str(), |(_, v)| v)
+                            };
+                            let ink = if !item.enabled() {
+                                dim.gamma_multiply(0.5)
+                            } else {
+                                ink
+                            };
+                            let text = p.with_clip_rect(
+                                Rect::from_min_max(
+                                    r.min,
+                                    egui::pos2((right.x - 5. * scale).max(r.min.x), r.max.y),
+                                )
+                                .intersect(ui.clip_rect()),
+                            );
+                            text.text(
+                                origin + vec2(39., -6.5) * scale,
+                                Align2::LEFT_CENTER,
+                                title,
+                                font(14.),
+                                ink,
+                            );
+                            text.text(
+                                origin + vec2(39., 7.5) * scale,
+                                Align2::LEFT_CENTER,
+                                detail,
+                                font(12.),
+                                dim,
+                            );
+                            if !item.url.is_empty() {
+                                res.on_hover_text(&item.url);
+                            }
                         }
-                    }
-                    if !item.url.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(&item.url).weak()).truncate());
-                    }
-                }
-            });
+                    });
+            },
+        );
+        if self.actions {
+            let menu = egui::Area::new("browser_actions".into())
+                .anchor(Align2::RIGHT_BOTTOM, vec2(-10., -37.))
+                .order(egui::Order::Foreground)
+                .show(&ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        if ui.button("Refresh").clicked() {
+                            op = Some("refresh");
+                        }
+                        if ui.button(if menus { "Press…" } else { "Switch" }).clicked() {
+                            op = Some(primary);
+                        }
+                        if tabs
+                            && let Some(&index) = ranked.get(self.selected)
+                            && !self.items[index].url.is_empty()
+                        {
+                            if ui.button("Save Quicklink").clicked() {
+                                op = Some("save");
+                            }
+                            if ui.button("Copy URL").clicked() {
+                                op = Some("copy");
+                            }
+                        }
+                        if !tabs && !menus && ui.button("Minimize").clicked() {
+                            op = Some("minimize");
+                        }
+                        if !menus && ui.button("Close…").clicked() {
+                            op = Some("close");
+                        }
+                    });
+                });
+            if menu.response.clicked_elsewhere()
+                && !rect(621., 424., 112., 28.)
+                    .contains(ctx.pointer_latest_pos().unwrap_or_default())
+            {
+                self.actions = false;
+            }
+        }
+        if let Some(confirm) = self.confirm {
+            egui::Area::new("confirm_browser_action".into())
+                .anchor(Align2::RIGHT_BOTTOM, vec2(-15., -12.))
+                .order(egui::Order::Foreground)
+                .show(&ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(if confirm == "close" {
+                                "Close selected item?"
+                            } else {
+                                "Invoke selected menu item?"
+                            });
+                            if ui.button("Confirm").clicked() {
+                                op = Some(confirm);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                self.confirm = None;
+                                self.focus = true;
+                            }
+                        });
+                    });
+                });
+        }
         if let Some(op) = op {
-            if op == "save" {
-                self.begin_edit(app, row)
-            } else {
-                self.act(ui.ctx(), row, op)
+            self.actions = false;
+            if op == "refresh" && self.job.is_none() {
+                self.refresh(&ctx);
+            } else if let Some(&index) = ranked.get(self.selected) {
+                let row = self.items[index].clone();
+                if op == "save" {
+                    self.begin_edit(app, row);
+                } else if op == "copy" {
+                    if !self.demo && !row.url.is_empty() {
+                        ctx.copy_text(row.url);
+                    }
+                } else {
+                    self.act(&ctx, row, op);
+                }
             }
         }
     }
@@ -375,6 +760,28 @@ mod tests {
         assert!(
             !panel.loaded && panel.job.is_none() && panel.items.is_empty() && panel.edit.is_none()
         );
+    }
+    #[test]
+    fn filters_and_back_never_dispatch_demo_operations() {
+        let mut app = Launcher::new(Default::default(), true);
+        app.mode = "menus".into();
+        app.options.insert("_browser_query".into(), "Export".into());
+        let mut panel = BrowserPanel::default();
+        frame(&mut panel, &mut app);
+        assert_eq!(browser::rank(&panel.items, &panel.search).len(), 2);
+        panel.actions = true;
+        assert!(panel.back() && !panel.actions);
+        assert_eq!(panel.search, "Export");
+        assert!(panel.back() && panel.search.is_empty());
+        assert!(!panel.back());
+        let item = panel.items[0].clone();
+        panel.act(&egui::Context::default(), item, "invoke");
+        assert!(panel.job.is_none() && panel.confirm.is_none());
+        app.mode = "tabs".into();
+        frame(&mut panel, &mut app);
+        panel.begin_edit(&app, panel.items[0].clone());
+        assert!(panel.edit.is_some() && panel.back());
+        assert!(panel.edit.is_none() && panel.job.is_none());
     }
     #[test]
     fn invoke_and_close_require_a_second_action() {

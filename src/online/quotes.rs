@@ -306,8 +306,71 @@ pub fn format_price(v: &Value, currency: &str) -> String {
     };
     format!("{prefix}{}", &digits[1..])
 }
+fn conversion_row(app: &Launcher, q: &str) -> Option<Row> {
+    if q.len() > 128 {
+        return None;
+    }
+    let coin = |word: &str| {
+        COINS.iter().find(|(ticker, name, _, _)| {
+            word.eq_ignore_ascii_case(ticker) || word.eq_ignore_ascii_case(name)
+        })
+    };
+    let words = q.split_ascii_whitespace().collect::<Vec<_>>();
+    let (amount, from, to) = match words.as_slice() {
+        [n, s] => {
+            let c = coin(s)?;
+            (
+                crate::answers::number(n)?,
+                c.0.to_string(),
+                "USD".to_owned(),
+            )
+        }
+        [n, a, sep, b] => {
+            let ticker =
+                |word: &str| coin(word).map_or(word.to_ascii_uppercase(), |c| c.0.to_owned());
+            pair(&format!("{n} {} {sep} {}", ticker(a), ticker(b)))?
+        }
+        _ => pair(q)?,
+    };
+    let c = coin(&from).or_else(|| coin(&to))?;
+    let price = (!app.demo)
+        .then(|| conversion(&app.home, amount, &from, &to, crate::now()))
+        .flatten();
+    let (title, copy, detail) = match price {
+        Some((title, copy, at)) => (title, copy, format!("Crypto · {at}")),
+        None => ("USD price unavailable".into(), String::new(), c.1.into()),
+    };
+    Some(Row {
+        kind: "convert",
+        key: format!("crypto:{}", c.0),
+        title,
+        detail,
+        action: Action::Copy(copy),
+    })
+}
+#[test]
+fn unavailable_conversion_has_no_clipboard_value() {
+    let app = Launcher::new(Default::default(), true);
+    for q in [
+        "0.5 BTC to USD",
+        "10 USD to BTC",
+        "1 bitcoin to eur",
+        "1 BTC to ETH",
+        "0.5 BTC",
+    ] {
+        let row = conversion_row(&app, q).unwrap();
+        assert_eq!(row.key, "crypto:BTC");
+        assert_eq!(row.title, "USD price unavailable");
+        assert_eq!(row.detail, "Bitcoin");
+        assert_eq!(row.wire()["copy_text"], "");
+    }
+    assert!(conversion_row(&app, "BTC to EUR").is_none());
+    assert!(conversion_row(&app, "5 ft in cm").is_none());
+}
 pub fn rows(app: &Launcher, q: &str) -> Option<Vec<Row>> {
-    let s = symbol(q)?;
+    let Some(s) = symbol(q) else {
+        return conversion_row(app, q).map(|row| vec![row]);
+    };
     let data = view(app, &s, 0);
     let text = |k: &str| data[k].as_str().unwrap_or("").to_owned();
     let mut rows = Vec::new();
@@ -389,8 +452,13 @@ pub(super) fn conversion(
         let copy = title
             .split_whitespace()
             .next()?
-            .trim_start_matches(['$', '€', '¥', '£'])
-            .replace(',', "");
+            .replace(['$', '€', '¥', '£', ','], "")
+            .replace("Rp", "");
+        let copy = if copy.contains('.') && !copy.contains('e') {
+            copy.trim_end_matches('0').trim_end_matches('.').to_string()
+        } else {
+            copy
+        };
         (title, copy)
     };
     let ts = [from, to]

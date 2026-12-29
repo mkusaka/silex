@@ -1,6 +1,6 @@
 # Offline emoji search
 
-Open Emoji and search for a name, alias, symbol or Unicode scalar. Examples include `thumbs up`, `:thumbs_up:`, `lgtm`, `flag japan`, `⌘` and `U+1F525`. Selecting an entry copies the full symbol, including any variation selectors or joiners. Font support determines whether complex sequences render visually.
+Open Emoji and search for a name, alias, symbol or Unicode scalar. Examples include `thumbs up`, `:thumbs_up:`, `lgtm`, `flag japan`, `⌘` and `U+1F525`. Selecting an entry copies the full symbol, including any variation selectors or joiners. The eight-column grid renders native PNG strikes when it finds a supported system emoji font. Labels and copied Unicode remain independent of font coverage.
 
 Search first tries exact names, name prefixes, word boundaries, substrings, keywords and informal synonyms. All terms in multi-word input must match the same entry. A failed single-term search tries subsequences and single edits, including transpositions. A curated bonus and original catalog order break ties. The desktop grid shows saved combos before the built-in catalog on an empty query.
 
@@ -15,8 +15,11 @@ symbol. **Undo** removes one complete cluster. **Name combo** saves a
 run of one to six emoji. You can also type or paste a run directly in
 the search field, then use **Save combo**. A saved run offers **Edit
 combo** for renaming and confirmed removal. Enter or a direct click
-copies the selected result in a live session. Demo mode keeps edits
-local to the current grid and never copies anything to the OS clipboard.
+copies the selected result in a live session. Open Actions with Ctrl+K or Command+K for additional commands. On supported
+macOS and Windows hosts, **Paste in 3s** explicitly schedules a paste using
+the existing focus and consent checks. Enter and ordinary clicks continue
+to copy. Demo mode keeps edits local to the current grid and never copies
+anything to the OS clipboard.
 
 The starter set contains Always Has Been, This Is Fine, Ship It and Mind
 Blown. The saved store is `config/emoji-combos.tsv`. Names are unique
@@ -82,3 +85,18 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 ```
+
+## Rendering and navigation
+
+Up and Down step by eight entries. Left and Right step by one. Page keys
+advance five rows. The grid decodes only the visible cells and keeps at
+most 128 textures or fallback decisions in the active panel. Scroll and
+keyboard navigation preserve complete Unicode clusters when composing runs.
+
+No font files ship with Silex. The picker checks conventional system font
+locations for Noto Color Emoji, Apple Color Emoji and Segoe UI Emoji.
+It resolves simple glyphs and direct OpenType ligatures and uses embedded
+PNG bitmap strikes. Unsupported outlines, color layers and shaping rules
+fall back to the regular UI font. In particular, some Windows fonts have
+no PNG strikes. Linux rendering tests exercise the installed Noto font
+when available and cover a joined astronaut, a flag and a skin tone.

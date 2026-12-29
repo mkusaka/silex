@@ -20,6 +20,7 @@ minicbor = { version = "0.26", features = ["std"] }
 url = "2"
 wgpu = { version = "27", optional = true }
 toml = "0.9"
+ttf-parser = {version="0.25.1",optional=true}
 png = {version="0.18", optional=true}
 pollster = {version="0.4", optional=true}
 eframe = { version = "0.33", default-features = false, features = ["default_fonts","wgpu","wayland","x11"], optional = true }
@@ -36,7 +37,7 @@ winsafe = { version="0.0.29", features=["user"], optional=true }
 [features]
 default = ["desktop","hotkeys","capture"]
 capture = ["desktop","dep:png","dep:pollster"]
-desktop = ["dep:quircs","dep:eframe", "dep:wgpu","dep:objc2","dep:objc2-app-kit","dep:objc2-foundation","dep:dispatch2","dep:png"]
+desktop = ["dep:ttf-parser","dep:quircs","dep:eframe", "dep:wgpu","dep:objc2","dep:objc2-app-kit","dep:objc2-foundation","dep:dispatch2","dep:png"]
 hotkeys = ["desktop","dep:global-hotkey","dep:winsafe"]
 
 [profile.release]

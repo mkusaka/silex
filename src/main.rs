@@ -45,6 +45,8 @@ mod vision;
 fn run() -> Result<(), String> {
     let mut start = startup::Start::default();
     let mut args: Vec<String> = env::args().skip(1).collect();
+    #[cfg(feature = "desktop")]
+    let bare_launch = args.is_empty() && !cfg!(test) && env::var_os("SILEX_NO_HOTKEY").is_none();
     let mut socket = None;
     let mut demo = false;
     while !args.is_empty() {
@@ -307,6 +309,9 @@ fn run() -> Result<(), String> {
         None => {
             #[cfg(feature = "desktop")]
             {
+                if bare_launch && silex::settings::fresh_install(&app) {
+                    app.set_mode("tour")?;
+                }
                 desktop::show(app, start.query)
             }
             #[cfg(not(feature = "desktop"))]

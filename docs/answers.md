@@ -15,7 +15,20 @@ The normal test suite reads tab-separated fixtures under `src/answers`. The calc
 
 The 362 entries in `rows.tsv` came from running `switchblade ctl search QUERY` against v0.1.3 with a fresh, isolated `SWITCHBLADE_HOME` per query. Each row stores the query, kind, title, subtitle and copy text in that order. All 362 matched locally. Clock-dependent queries use frozen tests in place of snapshots that would go stale.
 
-Run `cargo test --no-default-features answers` with the local Ohm toolchain. The fixtures only cover the listed queries. Remaining work includes broader natural-language dates, holiday and working-day rules, live exchange-rate updates and exact handling of every partially entered unit name.
+Run `cargo test --no-default-features answers` with the local Ohm toolchain. The fixtures only cover the listed queries. The additional `clock.tsv` cases use fixed timestamps and local UTC offsets from
+the v0.1.3 date tests. Each row specifies the clock, offset, query, expected
+title, subtitle, copy value and rejection flag. Empty expectations skip a
+field when the original assertion covered only part of the answer. The
+181 cases cover relative dates, calendar arithmetic, time zones, business
+days and unsupported inputs. The initial run had 62 differences. All 181
+passed after adding calendar queries and correcting timestamp and clock
+recognition. The weekday calculation skips weekends without consulting
+national holiday calendars. The date grammar recognizes a small set of
+named holidays including US Thanksgiving.
+
+An offline cryptocurrency conversion with no recent price returns a
+non-copyable unavailable result. Looking up a cached conversion never
+starts a request. A refresh needs a separate action.
 
 ## Calculator History
 

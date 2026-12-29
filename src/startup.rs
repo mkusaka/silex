@@ -71,6 +71,15 @@ pub struct Start {
     settings_tab: Option<String>,
     settings_page: Option<String>,
 }
+fn tour_index(number: &str) -> Result<usize, String> {
+    number
+        .parse::<usize>()
+        .ok()
+        .filter(|n| (1..=4).contains(n))
+        .map(|n| n - 1)
+        .ok_or_else(|| "expected lesson 1 through 4".into())
+}
+
 impl Start {
     pub fn parse(&mut self, args: &mut Vec<String>) -> Result<bool, String> {
         let Some(flag) = args.first().cloned() else {
@@ -95,6 +104,14 @@ impl Start {
                 self.mode = value()?.trim().to_ascii_lowercase();
                 if self.mode.is_empty() {
                     return Err("expected a view".into());
+                }
+                if let Some(number) = self
+                    .mode
+                    .strip_prefix("onboarding-")
+                    .or_else(|| self.mode.strip_prefix("welcome-"))
+                {
+                    self.lesson = tour_index(number)?;
+                    self.mode = "tour".into();
                 }
             }
             "--show" | "--toggle" => self.hidden = false,
@@ -134,12 +151,7 @@ impl Start {
             "--blood" => self.thread = true,
             "--onboarding" => self.mode = "tour".into(),
             "--onboarding-step" => {
-                self.lesson = value()?
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|n| (1..=4).contains(n))
-                    .ok_or("expected lesson 1 through 4")?
-                    - 1;
+                self.lesson = tour_index(&value()?)?;
                 self.mode = "tour".into();
             }
             "--headless-render" => self.render = Some(value()?),
@@ -594,4 +606,25 @@ fn view_aliases_route_to_desktop_panels_and_overlays() {
             .apply(&mut Launcher::new(Default::default(), true))
             .is_err()
     );
+}
+
+#[test]
+fn numbered_tour_modes_use_the_same_range_as_the_step_flag() {
+    for flag in ["--mode", "--headless-mode"] {
+        for name in ["onboarding-2", "WELCOME-2"] {
+            let mut cli = Start::default();
+            cli.parse(&mut vec![flag.into(), name.into()]).unwrap();
+            let mut app = Launcher::new(Default::default(), true);
+            cli.apply(&mut app).unwrap();
+            assert_eq!(app.mode, "tour");
+            assert_eq!(app.options["_lesson"], 1);
+        }
+        for bad in ["onboarding-", "welcome-0", "onboarding-5", "welcome-2x"] {
+            assert!(
+                Start::default()
+                    .parse(&mut vec![flag.into(), bad.into()])
+                    .is_err()
+            );
+        }
+    }
 }

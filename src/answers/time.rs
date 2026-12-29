@@ -1,4 +1,6 @@
 //! Deterministic civil date and time queries. Days are counted from the Unix epoch.
+#[path = "calendar.rs"]
+mod calendar;
 const DAY: i64 = 86400;
 const HOUR: i64 = 3600;
 const MONTHS: [&str; 12] = [
@@ -274,6 +276,7 @@ fn parse_clock(s: &str) -> Option<(i64, &str)> {
     }
     let mut h = s[..i].parse::<i64>().ok()?;
     let mut rest = &s[i..];
+    let colon = rest.starts_with(':');
     let mut minute = 0;
     if let Some(r) = rest.strip_prefix(':') {
         let mm = r.get(..2)?;
@@ -293,6 +296,8 @@ fn parse_clock(s: &str) -> Option<(i64, &str)> {
         }
         h = h % 12 + if rest.starts_with('p') { 12 } else { 0 };
         rest = rest[2..].trim_start();
+    } else if !colon {
+        return None;
     }
     if h > 23 {
         return None;
@@ -444,6 +449,12 @@ fn timestamp(q: &str, now: i64, local: i64) -> Option<super::Row> {
         return None;
     }
     let n = s.parse::<i64>().ok()?;
+    if s == q
+        && !(1_000_000_000..=4_102_444_800).contains(&n)
+        && !(1_000_000_000_000..=4_102_444_800_000).contains(&n)
+    {
+        return None;
+    }
     let t = if digits.len() == 13 {
         n.div_euclid(1000)
     } else {
@@ -493,25 +504,138 @@ fn iso(text: &str) -> Option<i64> {
     let d = text[8..].parse::<i64>().ok()?;
     (y > 0 && (1..=12).contains(&m) && (1..=length(y, m)).contains(&d)).then(|| day(y, m, d))
 }
+fn date_operand(text: &str, today: i64) -> Option<i64> {
+    let text = text.trim();
+    if let Some(value) = iso(text) {
+        return Some(value);
+    }
+    if let Some(d) = calendar::named(text, today) {
+        return Some(d);
+    }
+    let year = civil(today).0;
+    match text {
+        "today" => return Some(today),
+        "tomorrow" => return Some(today + 1),
+        "yesterday" => return Some(today - 1),
+        "christmas" | "christmas day" => return Some(day(year, 12, 25)),
+        _ => {}
+    }
+    const FULL: [&str; 12] = [
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+    ];
+    let month = |s: &str| {
+        FULL.iter()
+            .position(|name| *name == s || &name[..3] == s)
+            .map(|n| n as i64 + 1)
+    };
+    let integer = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| s.parse::<i64>().ok())
+            .flatten()
+    };
+    let words: Vec<_> = text.split_whitespace().take(4).collect();
+    let (month, number, year) = match words.as_slice() {
+        [m, y] if y.len() == 4 && y.bytes().all(|b| b.is_ascii_digit()) && month(m).is_some() => {
+            (month(m)?, "1", integer(y)?)
+        }
+        [a, b] | [a, b, _] => {
+            let y = if words.len() == 3 {
+                if words[2].len() != 4 {
+                    return None;
+                }
+                integer(words[2])?
+            } else {
+                year
+            };
+            if let Some(m) = month(a) {
+                (m, *b, y)
+            } else {
+                (month(b)?, *a, y)
+            }
+        }
+        _ => return None,
+    };
+    let number = number.strip_suffix(',').unwrap_or(number);
+    let n = number.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let d = integer(n)?;
+    if !matches!(&number[n.len()..], "" | "st" | "nd" | "rd" | "th")
+        || !(1..=9999).contains(&year)
+        || !(1..=length(year, month)).contains(&d)
+    {
+        return None;
+    }
+    Some(day(year, month, d))
+}
+
+fn difference(a: i64, b: i64) -> super::Row {
+    if a == b {
+        return detail("0 days".into(), format!("Same day  ·  {}", iso_date(a)));
+    }
+    let (lo, hi, sign) = if a < b { (a, b, "-") } else { (b, a, "") };
+    let (y, m, d) = civil(lo);
+    let (yy, mm, dd) = civil(hi);
+    let months = (yy - y) * 12 + mm - m - i64::from(dd < d);
+    let index = y * 12 + m - 1 + months;
+    let anchor_year = index.div_euclid(12);
+    let anchor_month = index.rem_euclid(12) + 1;
+    let anchor = day(
+        anchor_year,
+        anchor_month,
+        d.min(length(anchor_year, anchor_month)),
+    );
+    let parts = |units: &[(i64, &str)]| {
+        units
+            .iter()
+            .filter(|(n, _)| *n != 0)
+            .map(|(n, u)| format!("{n} {u}{}", if *n == 1 { "" } else { "s" }))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let span = parts(&[
+        (months / 12, "year"),
+        (months % 12, "month"),
+        (hi - anchor, "day"),
+    ]);
+    let days = hi - lo;
+    let mut sub = format!("{sign}{}", parts(&[(days, "day")]));
+    if days >= 7 {
+        sub.push_str("  ·  ");
+        sub.push_str(&parts(&[(days / 7, "week"), (days % 7, "day")]));
+    }
+    sub.push_str(&format!("  ·  {} → {}", iso_date(b), iso_date(a)));
+    detail(format!("{sign}{span}"), sub)
+}
+
 fn dates(q: &str, now: i64) -> Option<super::Row> {
     let today = now.div_euclid(DAY);
-    if let Some((a, b)) = q
-        .strip_prefix("days between ")
-        .and_then(|s| s.split_once(" and "))
-    {
-        let n = (iso(a)? - iso(b)?).abs();
-        return Some(detail(
-            format!("{n} day{}", if n == 1 { "" } else { "s" }),
-            format!("{a} → {b}"),
-        ));
+    // A hyphen inside an ISO date cannot separate two complete operands.
+    for (offset, _) in q.match_indices('-').take(5) {
+        if let Some(a) = date_operand(&q[..offset], today)
+            && let Some(b) = date_operand(&q[offset + 1..], today)
+        {
+            return Some(difference(a, b));
+        }
     }
+    let absolute = (q != "today").then(|| date_operand(q, today)).flatten();
+    if let Some(answer) = calendar::query(q, today) {
+        return Some(answer);
+    }
+    let mut label = q.to_owned();
     let mut timed = false;
     let mut time = now.rem_euclid(DAY);
-    let d = if q == "tomorrow" {
-        today + 1
-    } else if q == "yesterday" {
-        today - 1
-    } else if let Some(n) = iso(q) {
+    let d = if let Some(n) = absolute {
         n
     } else {
         let (anchor, tail) = if let Some(s) = q.strip_prefix("today") {
@@ -519,15 +643,24 @@ fn dates(q: &str, now: i64) -> Option<super::Row> {
         } else if let Some(s) = q.strip_prefix("now") {
             timed = true;
             (today, s)
-        } else if let Some(s) = q.strip_suffix(" from today") {
+        } else if let Some(s) = q.strip_prefix("in ") {
             (today, s)
-        } else if let Some(s) = q.strip_suffix(" from now") {
-            timed = true;
-            (today, s)
+        } else if let Some((n, base)) = q.split_once(" from ") {
+            (
+                if base == "now" {
+                    today
+                } else {
+                    date_operand(base, today)?
+                },
+                n,
+            )
         } else if let Some(s) = q.strip_suffix(" ago") {
             (today, s)
         } else {
-            (iso(q.get(..10)?)?, &q[10..])
+            q.match_indices(['+', '-'])
+                .take(6)
+                .filter(|(i, _)| *i != 7 || !q.as_bytes().get(4).is_some_and(|b| *b == b'-'))
+                .find_map(|(i, _)| Some((date_operand(&q[..i], today)?, &q[i..])))?
         };
         let tail = tail.trim();
         let sign = if tail.starts_with('-') || q.ends_with(" ago") {
@@ -541,7 +674,28 @@ fn dates(q: &str, now: i64) -> Option<super::Row> {
         if n.abs() > 10_000_000 {
             return None;
         }
-        match tail[k..].trim() {
+        let unit = tail[k..].trim();
+        if q.starts_with("today") || q.starts_with("now") {
+            let base = if timed { "now" } else { "today" };
+            let name = match unit {
+                "d" | "day" | "days" => "day",
+                "w" | "wk" | "week" | "weeks" => "week",
+                "min" | "minute" | "minutes" => "minute",
+                "h" | "hour" | "hours" => "hour",
+                "business day" | "business days" | "weekdays" | "weekday" => "business day",
+                "mo" | "month" | "months" => "month",
+                "y" | "year" | "years" => "year",
+                _ => return None,
+            };
+            label = format!(
+                "{base} {} {} {name}{}",
+                if sign < 0 { "-" } else { "+" },
+                n.abs(),
+                if n.abs() == 1 { "" } else { "s" }
+            );
+        }
+        match unit {
+            "business day" | "business days" | "weekdays" | "weekday" => calendar::shift(anchor, n),
             "d" | "day" | "days" => anchor + n,
             "w" | "wk" | "week" | "weeks" => anchor + n * 7,
             "mo" | "month" | "months" | "y" | "year" | "years" => {
@@ -557,6 +711,9 @@ fn dates(q: &str, now: i64) -> Option<super::Row> {
                 day(y, m, d.min(length(y, m)))
             }
             "h" | "hour" | "hours" | "min" | "minute" | "minutes" => {
+                if q.starts_with("today") {
+                    return None;
+                }
                 timed = true;
                 time += n * if tail[k..].trim().starts_with('h') {
                     HOUR
@@ -579,7 +736,7 @@ fn dates(q: &str, now: i64) -> Option<super::Row> {
     };
     let title = format!("{}, {y}{suffix}", short(d));
     let date = iso_date(d);
-    if matches!(q, "tomorrow" | "yesterday") || iso(q).is_some() {
+    if absolute.is_some() {
         let delta = d - today;
         let desc = match delta {
             0 => "Today".into(),
@@ -599,9 +756,6 @@ fn dates(q: &str, now: i64) -> Option<super::Row> {
     } else {
         date
     };
-    let label = q
-        .replace(" min", " minutes")
-        .replace(" minutesutes", " minutes");
     Some(("datetime", title, format!("{label}  ·  {copy}"), copy))
 }
 pub(super) fn row(q: &str) -> Option<super::Row> {
@@ -652,6 +806,30 @@ fn evaluate(q: &str, now: i64, local: Option<i64>) -> Option<super::Row> {
 mod tests {
     use super::*;
     #[test]
+    fn calendar_difference_preserves_direction_and_partial_months() {
+        let now = day(2026, 12, 7) * DAY;
+        let positive = evaluate("today - nov 2024", now, Some(0)).unwrap();
+        assert_eq!(positive.1, "2 years, 1 month, 6 days");
+        assert_eq!(
+            positive.2,
+            "766 days  ·  109 weeks, 3 days  ·  2024-11-01 → 2026-12-07"
+        );
+        assert_eq!(positive.1, positive.3);
+        for (query, expected) in [
+            ("November 2024 - today", "-2 years, 1 month, 6 days"),
+            ("christmas-today", "18 days"),
+            ("2024-01-31 - 2024-03-30", "-1 month, 30 days"),
+            ("2024-02-29 - 2024-01-31", "29 days"),
+            ("Nov 1, 2024 - 1 November 2024", "0 days"),
+            ("25th December 2026", "Fri Dec 25, 2026"),
+        ] {
+            assert_eq!(answer_at(query, now, Some(0)).as_deref(), Some(expected));
+        }
+        for query in ["today - feb 31", "today - nov", "today - nov 0000"] {
+            assert!(answer_at(query, now, Some(0)).is_none());
+        }
+    }
+    #[test]
     fn civil_round_trip() {
         for d in -73048..73049 {
             let (y, m, n) = civil(d);
@@ -697,4 +875,30 @@ mod tests {
         );
         assert_eq!(answer_at("2023-02-29", now, None), None);
     }
+}
+
+#[test]
+fn frozen_clock_reference() {
+    let mut failures = 0;
+    for line in include_str!("clock.tsv").lines() {
+        let fields: Vec<_> = line.split('\t').collect();
+        let [now, offset, q, title, subtitle, copy, reject] = fields.as_slice() else {
+            panic!("invalid clock fixture")
+        };
+        let row = evaluate(q, now.parse().unwrap(), Some(offset.parse().unwrap()));
+        let good = match &row {
+            Some((_, a, b, c)) => {
+                *reject == "0"
+                    && [(title, a), (subtitle, b), (copy, c)]
+                        .iter()
+                        .all(|(want, got)| want.is_empty() || **want == got.as_str())
+            }
+            None => *reject == "1",
+        };
+        if !good {
+            failures += 1;
+            eprintln!("DIFF {line} => {row:?}");
+        }
+    }
+    assert_eq!(failures, 0);
 }

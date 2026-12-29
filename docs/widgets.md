@@ -1,10 +1,18 @@
 # Root widgets
 
-Open **Widgets** to enable and reorder seven slots. The preview and empty
-Root search show up to three enabled slots in order. Saving a ticker such
+Open **Widgets** to enable and reorder seven slots. Click a row or select it
+with Up and Down and press Enter to toggle it. Alt+Up and Alt+Down move the
+selected slot. The Actions menu offers the same operations and a price
+symbol editor. Press Ctrl+K on Linux or Windows, or Command+K on macOS.
+Back dismisses the menu, clears a ticker draft, then returns to search.
+
+The preview and empty Root search show up to three enabled slots in
+order. The default demo preview starts with one synthetic meeting.
+Type a symbol and press Enter to follow it. Saving a ticker such
 as `AAPL`, `BRK-B` or `BTC` enables Price. Move it into the first three
 enabled slots to make it visible. A fresh installation keeps the Root
-strip hidden until Save. The preferences use the Switchblade v1
+strip hidden until the first edit. Changes save immediately in a live profile.
+Demo edits are local to the preview session. The preferences use the Switchblade v1
 `config/widgets.tsv` format.
 
 Press Up from the first result to enter the strip. Left and Right move
@@ -34,3 +42,12 @@ opencode, timer, now_playing and price, along with upstream aliases such
 as calendar, clip, chat, countdown and music. Demo controls stay in
 memory. Tests cover TSV ordering, fallback defaults, quote validation,
 selection bounds, navigation, timer controls and demo isolation.
+
+## Dashboard comparison
+
+At tolerance 8, a pair of Linux 1500×920 demo frames for Widgets differed
+in 110,264 pixels (7.99%) after the switch and preview layout change.
+The prior frame differed in 297,506 pixels (21.56%). Mean absolute RGB
+error fell from 12.1083 to 6.3459 and tile mean absolute error fell
+from 10.6018 to 2.1711. This measures the customizer in its default state.
+The keyboard tests separately check toggle, reorder and follow behavior.

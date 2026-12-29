@@ -32,6 +32,9 @@ impl Default for Studio {
     }
 }
 impl Studio {
+    pub(super) fn widget_back(&mut self) -> bool {
+        self.strip.back()
+    }
     pub(super) fn load(app: &Launcher) -> Self {
         let mut settings = Self {
             strip: strip::Strip::load(app),
@@ -210,23 +213,12 @@ impl Panel {
                 style.alpha = 255;
             }
         } else {
-            style.strip.customize(ui, &self.app);
+            style.strip.customize(ui, &mut self.app);
+            return;
         }
         ui.horizontal_wrapped(|ui| {
             if ui.button("Save").clicked() {
-                if self.app.mode == "widgets" {
-                    style.message = match style.strip.save(&self.app) {
-                        Ok(()) => if self.app.demo {
-                            "Preview only"
-                        } else {
-                            "Saved"
-                        }
-                        .into(),
-                        Err(e) => e,
-                    };
-                } else {
-                    style.save(&self.app);
-                }
+                style.save(&self.app);
             }
             ui.weak(&style.message);
         });

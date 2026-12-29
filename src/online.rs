@@ -273,9 +273,9 @@ impl Rates {
         let plain = title
             .split_ascii_whitespace()
             .next()?
-            .trim_start_matches(['$', '€', '£', '¥'])
-            .replace(',', "");
-        let copy = if plain.contains('.') {
+            .replace(['$', '€', '£', '¥', ','], "")
+            .replace("Rp", "");
+        let copy = if plain.contains('.') && !plain.contains('e') {
             plain.trim_end_matches('0').trim_end_matches('.').to_owned()
         } else {
             plain

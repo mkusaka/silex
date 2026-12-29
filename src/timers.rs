@@ -1,4 +1,6 @@
 //! Countdown parsing, transitions and Switchblade V1 persistence.
+mod alarm;
+pub use alarm::{Alarm, Tick};
 use serde_json::{Value, json};
 use std::{
     fs::{self, OpenOptions},

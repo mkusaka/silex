@@ -39,6 +39,42 @@ fn edit(
     Ok(json!({"ok":true,"changed":changed}).to_string())
 }
 
+/// Inspect the two upstream first-run signals without opening personal data.
+/// Unreadable or non-regular paths are never treated as a new installation.
+pub fn fresh_install(app: &crate::Launcher) -> bool {
+    !app.demo
+        && app.mode == "root"
+        && ["config/overrides.tsv", "share/usage.tsv"]
+            .iter()
+            .all(|key| match app.home.join(key).symlink_metadata() {
+                Ok(meta) => meta.is_file() && meta.len() == 0,
+                Err(error) => error.kind() == io::ErrorKind::NotFound,
+            })
+}
+
+/// Save the walkthrough marker under the ordinary settings lock. Synchronize
+/// the live profile only after a successful write, so a later pin retains it.
+pub fn complete_tour(app: &mut crate::Launcher) -> Result<(), String> {
+    if app.demo || app.mode != "tour" {
+        return Ok(());
+    }
+    edit(&app.home.join("config/overrides.tsv"), |raw| {
+        let mut out = if raw.is_empty() {
+            "# switchblade-overrides v2\n".to_owned()
+        } else {
+            String::new()
+        };
+        for line in raw.lines().filter(|line| !line.starts_with("W\t")) {
+            out.push_str(line);
+            out.push('\n');
+        }
+        out.push_str("W\t1\n");
+        Ok(out)
+    })?;
+    app.profile.mark_tour_done();
+    Ok(())
+}
+
 fn validate_key(id: &str) -> Result<&str, String> {
     if id.chars().any(char::is_control)
         || !id
@@ -187,6 +223,44 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn initial_tour_reads_no_catalog_and_persists_exactly_one_marker() {
+        let home = Temp::new("first_tour");
+        let mut app = crate::Launcher::new(home.0.clone(), true);
+        assert!(!fresh_install(&app));
+        app.mode = "tour".into();
+        complete_tour(&mut app).unwrap();
+        assert_eq!(fs::read_dir(&home.0).unwrap().count(), 0);
+        app.demo = false;
+        app.mode = "root".into();
+        app.profile = Profile::default();
+        assert!(fresh_install(&app));
+        let config = home.0.join("config");
+        let overrides = config.join("overrides.tsv");
+        fs::create_dir(&config).unwrap();
+        fs::create_dir(home.0.join("share")).unwrap();
+        fs::write(&overrides, "").unwrap();
+        assert!(fresh_install(&app));
+        fs::write(home.0.join("share/usage.tsv"), "U\tcommand:settings\t1\n").unwrap();
+        assert!(!fresh_install(&app));
+        fs::remove_file(home.0.join("share/usage.tsv")).unwrap();
+        fs::write(&overrides, "A\tfoo\tapp:Notes\nW\t0\n").unwrap();
+        assert!(!fresh_install(&app));
+        app.profile = Profile::from_tsv("", &fs::read_to_string(&overrides).unwrap());
+        app.mode = "tour".into();
+        for _ in 0..2 {
+            complete_tour(&mut app).unwrap();
+        }
+        assert_eq!(
+            fs::read_to_string(&overrides).unwrap(),
+            "A\tfoo\tapp:Notes\nW\t1\n"
+        );
+        app.mode = "root".into();
+        app.pin("app:Notes", true).unwrap();
+        assert!(fs::read_to_string(&overrides).unwrap().contains("W\t1\n"));
+        assert!(!fresh_install(&app));
     }
 
     #[test]

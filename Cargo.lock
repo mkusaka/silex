@@ -2340,6 +2340,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "toml",
+ "ttf-parser",
  "uds_windows",
  "url",
  "wasmi",

@@ -69,3 +69,33 @@ so repeated frames agree. Normal interactive demo timers continue to tick.
 ```sh
 silex --demo --headless-render timers.png --headless-mode timers --headless-timers single
 ```
+
+### Paired Linux rendering check
+
+The initial `timers` comparison at tolerance 8 changed 331,771 pixels out
+of 1,380,000 (24.04%). Moving the clock, list, quick starts and footer into
+the reference layout reduced that to 78,663 pixels (5.70%). RGB mean
+absolute error went from 12.7686 to 4.4303. These measurements preceded
+the rolling digit and icon refinements. The two demo programs sample the
+clock independently and may show slightly different times. The comparison
+does not establish exact rendering equality.
+
+A follow-up after rolling digits and icon drawing measured 78,841 changed
+pixels (5.71%), RGB mean absolute error 4.4292 and tile mean absolute
+error 2.0756. Wall clock labels and countdown seconds remained dynamic.
+
+## Desktop expiry alerts
+
+The live window watches the timer profile and requests a repaint for the
+next known deadline. It sends a local, silent notification for each timer
+observed running that reaches its deadline. Timers that expired before
+startup are excluded. Changing a deadline, pausing or removing a timer
+replaces its pending alert. A shell notification service or permission may
+be unavailable. The launcher also reports a completion in its footer.
+No separate alarm process is installed. Multiple independent launchers
+may each alert on the same observed expiry. An external timer edit is
+noticed on the next window update, which can be later than a short timer
+started entirely outside the launcher.
+
+Tests check state transitions and the constructed Linux, macOS and Windows
+notification arguments without starting any desktop notification program.

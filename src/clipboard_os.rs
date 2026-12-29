@@ -32,7 +32,7 @@ fn pending_id() -> egui::Id {
 pub fn paste_back(ctx: &egui::Context, app: &Launcher, text: &str) -> Result<(), String> {
     if !SUPPORTED
         || app.demo
-        || !matches!(app.mode.as_str(), "clipboard" | "ai" | "snippets")
+        || !matches!(app.mode.as_str(), "clipboard" | "ai" | "snippets" | "emoji")
         || app.options.get("clipboard.enabled") == Some(&Value::Bool(false))
         || text.is_empty()
         || text.len() > MAX
@@ -207,7 +207,10 @@ impl Monitor {
     pub fn tick(&mut self, ctx: &egui::Context, app: &Launcher) {
         if app.demo
             || app.options.get("clipboard.enabled") == Some(&Value::Bool(false))
-            || !matches!(app.mode.as_str(), "clipboard" | "ai" | "gif" | "snippets")
+            || !matches!(
+                app.mode.as_str(),
+                "clipboard" | "ai" | "gif" | "snippets" | "emoji"
+            )
             || !SUPPORTED
         {
             *self = Self::default();

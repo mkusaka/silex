@@ -139,6 +139,7 @@ struct Panel {
     deck: crate::deck::Deck,
     forecast: crate::forecast::Forecast,
     translator: crate::translate_panel::TranslatePanel,
+    alarm: silex::timers::Alarm,
     countdown: crate::countdown::Countdown,
     preferences: crate::preferences::Preferences,
     #[cfg(feature = "hotkeys")]
@@ -190,6 +191,7 @@ impl Panel {
             deck: Default::default(),
             forecast: Default::default(),
             translator: Default::default(),
+            alarm: Default::default(),
             countdown: Default::default(),
             preferences: Default::default(),
             #[cfg(feature = "hotkeys")]
@@ -406,6 +408,10 @@ impl Panel {
                 };
                 return;
             }
+            Action::Copy(s) if s.is_empty() && row.key.starts_with("crypto:") => {
+                self.notice = "Price unavailable".into();
+                return;
+            }
             Action::Copy(s) => {
                 ctx.copy_text(s.clone());
                 self.notice = "Copied".into();
@@ -530,6 +536,15 @@ impl Panel {
         {
             return;
         }
+        if esc
+            && matches!(self.app.mode.as_str(), "tabs" | "windows" | "menus")
+            && self.browser.back()
+        {
+            return;
+        }
+        if esc && self.app.mode == "widgets" && self.studio.widget_back() {
+            return;
+        }
         if esc && self.app.mode == "timers" && self.countdown.back() {
             return;
         }
@@ -574,6 +589,10 @@ impl Panel {
                 }
                 self.inspection = Some(fields);
             }
+        }
+        if esc && self.app.mode == "tour" {
+            self.finish_tour();
+            return;
         }
         if esc {
             if self.actions {
@@ -669,7 +688,16 @@ impl Panel {
                 .show(ctx, |ui| {
                     if !matches!(
                         self.app.mode.as_str(),
-                        "ai" | "gif" | "snippets" | "quicklinks" | "timers" | "processes"
+                        "ai" | "gif"
+                            | "snippets"
+                            | "quicklinks"
+                            | "timers"
+                            | "processes"
+                            | "tabs"
+                            | "windows"
+                            | "menus"
+                            | "tour"
+                            | "widgets"
                     ) && !(self.app.demo
                         && matches!(
                             self.app.mode.as_str(),
@@ -700,6 +728,12 @@ impl Panel {
                         self.app.mode.as_str(),
                         "tabs" | "windows" | "save-tab" | "menus"
                     ) {
+                        if self.app.demo && !self.query.is_empty() {
+                            self.app.options.insert(
+                                "_browser_query".into(),
+                                std::mem::take(&mut self.query).into(),
+                            );
+                        }
                         self.browser.show(ui, &mut self.app);
                     } else if matches!(
                         self.app.mode.as_str(),
@@ -1101,6 +1135,16 @@ impl eframe::App for Panel {
             self.bridge = Some(bridge);
         }
         self.draw(ctx);
+        if !self.app.demo {
+            let tick = self.alarm.poll(&self.app.home.join("share"));
+            if let Some(delay) = tick.after {
+                ctx.request_repaint_after(delay);
+            }
+            if let Some(msg) = tick.notice {
+                self.notice = msg;
+                ctx.request_repaint();
+            }
+        }
         self.studio.paint(ctx);
         self.tick_session(ctx);
         if let Some(start) = trace {

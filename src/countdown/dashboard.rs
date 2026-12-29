@@ -265,7 +265,7 @@ impl Countdown {
             egui::TextEdit::singleline(&mut self.text)
                 .font(FontId::proportional(19. * s))
                 .frame(false)
-                .hint_text("Start a timer, e.g. 12m pasta"),
+                .hint_text(egui::RichText::new("Start a timer, e.g. 12m pasta").color(dim)),
         );
         if !self.menu {
             input.request_focus();
@@ -450,6 +450,11 @@ impl Countdown {
             let color = tint(row);
             if row["state"] == "running" {
                 p.circle_filled(pt(26., y), 3.5 * s, color);
+            } else if row["state"] == "done" {
+                let pen = Stroke::new(1.2 * s, green);
+                p.circle_stroke(pt(26., y), 5. * s, pen);
+                p.line_segment([pt(23.5, y), pt(25.5, y + 2.)], pen);
+                p.line_segment([pt(25.5, y + 2.), pt(29., y - 2.)], pen);
             } else {
                 p.circle_stroke(pt(26., y), 4. * s, Stroke::new(1.5 * s, color));
             }
@@ -487,8 +492,12 @@ impl Countdown {
             (n, 0) => format!("{n} done"),
             (n, m) => format!("{n} done · {m} active"),
         };
-        p.with_clip_rect(rect(19., 414., 266., 36.)).text(
-            pt(20., 438.),
+        let stroke = Stroke::new(1.25 * s, dim);
+        p.circle_stroke(pt(26., 439.), 4.5 * s, stroke);
+        p.line_segment([pt(24., 433.), pt(28., 433.)], stroke);
+        p.line_segment([pt(26., 436.), pt(26., 439.)], stroke);
+        p.with_clip_rect(rect(35., 414., 250., 36.)).text(
+            pt(38., 438.),
             Align2::LEFT_CENTER,
             if self.notice.is_empty() {
                 &summary
@@ -510,7 +519,25 @@ impl Countdown {
                 let w = k.len() as f32 * 6.5 + 10.;
                 right -= w;
                 p.rect_filled(rect(right, 428., w, 20.), 4., sel);
-                text(right + w / 2., 438., Align2::CENTER_CENTER, 11., k, dim);
+                if *k == "⌫" {
+                    let c = right + w / 2.;
+                    let pts = [
+                        pt(c - 6., 438.),
+                        pt(c - 3., 434.),
+                        pt(c + 6., 434.),
+                        pt(c + 6., 442.),
+                        pt(c - 3., 442.),
+                        pt(c - 6., 438.),
+                    ];
+                    for pair in pts.windows(2) {
+                        p.line_segment([pair[0], pair[1]], stroke);
+                    }
+                    for d in [-2., 2.] {
+                        p.line_segment([pt(c - 1., 438. - d), pt(c + 3., 438. + d)], stroke);
+                    }
+                } else {
+                    text(right + w / 2., 438., Align2::CENTER_CENTER, 11., k, dim);
+                }
                 right -= 4.;
             }
             let w = text(right - 2., 438., Align2::RIGHT_CENTER, 12., label, dim).width() / s;

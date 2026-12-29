@@ -25,6 +25,27 @@ pub struct Item {
     identity: Value,
 }
 
+impl Item {
+    pub fn minimized(&self) -> bool {
+        self.mode == "windows" && self.identity["minimized"] == true
+    }
+    pub fn enabled(&self) -> bool {
+        self.identity["enabled"] != false
+    }
+    pub fn checked(&self) -> bool {
+        self.mode == "menus" && self.identity["checked"] == true
+    }
+    /// Menu shortcuts are display labels only. Never replay the combination.
+    pub fn shortcut(&self) -> Option<&str> {
+        let key = self.identity["shortcut"].as_str()?.trim();
+        (self.mode == "menus"
+            && !key.is_empty()
+            && key.len() <= 48
+            && !key.chars().any(char::is_control))
+        .then_some(key)
+    }
+}
+
 fn page(raw: &str) -> Option<Url> {
     if raw.len() > 8192 || raw.contains(['{', '}', '\\']) || raw.contains(char::is_control) {
         return None;
@@ -83,10 +104,28 @@ fn demo(mode: &str) -> Value {
         {"app":"Safari","title":"Rust Ownership Explained — A Deep Dive","url":"https://www.youtube.com/watch?v=ownership-talk"}
         ]),
         "windows" => {
-            json!([{"app":"Editor","title":"Silex · main.rs"},{"app":"Safari","title":"The Rust Programming Language"},{"app":"Terminal","title":"Project tests"},{"app":"Calendar","title":"Today"}])
+            json!([{"app":"Terminal","title":"Switchblade — zsh","active":true},{"app":"Safari","title":"Design Tokens — Documentation"},{"app":"Notes","title":"Release Checklist"},{"app":"Terminal","title":"Logs — tail -f"},{"app":"Music","title":"Focus Playlist","minimized":true}])
         }
         "menus" => {
-            json!([{"app":"Editor","title":"File › New Window"},{"app":"Editor","title":"File › Save As…"},{"app":"Editor","title":"Edit › Select All"},{"app":"Editor","title":"View › Show Sidebar"}])
+            json!(
+                [
+                    "File › New Canvas",
+                    "File › Open…",
+                    "File › Save",
+                    "File › Export › PDF…",
+                    "File › Export › PNG Image…",
+                    "File › Revert to Saved",
+                    "Edit › Undo",
+                    "Edit › Find › Find…",
+                    "View › Show Grid",
+                    "Window › Minimize"
+                ]
+                .into_iter().zip(["Ctrl N","Ctrl O","Ctrl S","Shift Ctrl E","","","Ctrl Z","Ctrl F","Ctrl G","Ctrl M"])
+                .enumerate().map(|(index,(title,key))| json!({"app":"Sketchpad","title":title,
+                    "shortcut":if cfg!(target_os="macos"){key.replace("Ctrl","Cmd")}else{key.to_owned()},
+                    "enabled":!matches!(index,5|6),"checked":index==8
+                })).collect::<Vec<_>>()
+            )
         }
         _ => {
             json!([{"app":"Brave Browser","title":"anomalyco/switchblade — GitHub","url":"https://github.com/anomalyco/switchblade","active":true}])
@@ -356,7 +395,7 @@ pub fn snapshot(mode: &str, synthetic: bool) -> Result<Vec<Item>, String> {
     parse(mode, data)
 }
 
-pub fn activate(row: &Item, synthetic: bool, action: &str) -> Result<(), String> {
+fn validate_action(row: &Item, synthetic: bool, action: &str) -> Result<(), String> {
     if synthetic {
         return Err("Demo actions are disabled".into());
     }
@@ -368,6 +407,14 @@ pub fn activate(row: &Item, synthetic: bool, action: &str) -> Result<(), String>
     ) {
         return Err("Unknown desktop action".into());
     }
+    if !row.enabled() {
+        return Err("The selected item is disabled".into());
+    }
+    Ok(())
+}
+
+pub fn activate(row: &Item, synthetic: bool, action: &str) -> Result<(), String> {
+    validate_action(row, synthetic, action)?;
     let response = request(&row.mode, Some(&row.identity), action)?;
     if response["ok"] != true {
         return Err(STALE.into());
@@ -409,15 +456,31 @@ function run() {
       done=true; apply();
     }
   }
+  function attr(item,name,fallback) {
+    try {const value=item.attributes.byName(name).value(); return value==null?fallback:value;}catch(_){return fallback;}
+  }
+  function shortcut(item){
+    const key=attr(item,'AXMenuItemCmdChar','');
+    if(!key)return '';
+    const mask=Number(attr(item,'AXMenuItemCmdModifiers',0)), labels=[];
+    if(mask&1)labels.push('Shift');
+    if(mask&2)labels.push('Opt');
+    if(mask&4)labels.push('Ctrl');
+    if(!(mask&8))labels.push('Cmd');
+    labels.push(String(key));
+    return labels.join(' ');
+  }
   function walk(menu,base,prefix,path,depth) {
     if(depth>5||done||rows.length>=512)return;
     const items=menu.menuItems();
     for(let i=0;i<items.length&&!done&&rows.length<512;i++){
       const item=items[i],label=item.name();
-      if(!label || !item.enabled())continue;
+      if(!label || label==='—')continue;
+      const enabled=!!item.enabled();
       const title=prefix+' › '+label, id=path+'.'+i, sub=item.menus();
-      if(sub.length)walk(sub[0],base,title,id,depth+1);
-      else offer({pid:base.pid,app:base.app,id:id,title:title},()=>{
+      if(sub.length){if(enabled)walk(sub[0],base,title,id,depth+1);}
+      else offer({pid:base.pid,app:base.app,id:id,title:title,enabled:enabled,checked:!!attr(item,'AXMenuItemMarkChar',''),shortcut:shortcut(item)},()=>{
+        if(!enabled||!item.enabled())throw Error('Disabled');
         base.p.frontmost=true; item.click();
       });
     }
@@ -456,7 +519,7 @@ function run() {
           const wins=p.windows();
           for(let i=0;i<wins.length&&!done&&rows.length<512;i++){
             const w=wins[i];
-            offer({app:app,pid:pid,w:i,title:w.name()||app},()=>{
+            offer({app:app,pid:pid,w:i,title:w.name()||app,minimized:!!attr(w,'AXMinimized',false)},()=>{
               if(q.op==='close'){w.buttons.whose({subrole:'AXCloseButton'})[0].click();return;}
               w.attributes.byName('AXMinimized').value=q.op==='minimize';
               if(q.op==='focus'){ p.frontmost=true; w.actions.byName('AXRaise').perform(); }
@@ -510,6 +573,7 @@ foreach($win in $windows){
   $row=@{app=$name;pid=$w.ProcessId;w=$w.NativeWindowHandle;title=$w.Name}
   if ($q.mode -eq 'windows') {
     if ($w.ControlType -ne $T::Window) {continue}
+    try { $row.minimized=($win.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Current.WindowVisualState -eq [Windows.Automation.WindowVisualState]::Minimized) } catch { $row.minimized=$false }
     if (Matches $row){
       $p=$win.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern)
       if ($q.op -eq 'close') {$p.Close()}
@@ -528,9 +592,11 @@ foreach($win in $windows){
       foreach($m in (FindKind $bar $T::MenuItem $S::Descendants)){
         if($items.Count -ge 512){break}
         $i++
-        if(!$m.Current.IsEnabled -or !$m.Current.Name -or !$m.GetCurrentPropertyValue($A::IsInvokePatternAvailableProperty)){continue}
+        if(!$m.Current.Name -or !$m.GetCurrentPropertyValue($A::IsInvokePatternAvailableProperty)){continue}
         $entry=$row.Clone();$entry.id=$i;$entry.title=$m.Current.Name
-        if(Matches $entry){Press $m;'{"ok":true}';exit}
+        $entry.enabled=$m.Current.IsEnabled
+        $entry.shortcut=$m.Current.AcceleratorKey
+        if(Matches $entry){if(!$m.Current.IsEnabled){throw 'Disabled'};Press $m;'{"ok":true}';exit}
       }
     }
     if($items.Count){break}
@@ -655,6 +721,26 @@ mod tests {
         for mode in ["windows", "menus", "save-tab"] {
             assert!(!snapshot(mode, true).unwrap().is_empty());
         }
+        let windows = snapshot("windows", true).unwrap();
+        assert_eq!(windows.len(), 5);
+        assert!(windows[4].minimized());
+        assert!(windows[0].active);
+        assert_eq!(rank(&windows, "terminal").len(), 2);
+        let menus = snapshot("menus", true).unwrap();
+        assert_eq!(menus.len(), 10);
+        assert!(menus[8].checked());
+        assert!(menus[3].shortcut().unwrap().starts_with("Shift "));
+        assert!(!menus[5].enabled());
+        assert_eq!(
+            validate_action(&menus[5], false, "invoke").unwrap_err(),
+            "The selected item is disabled"
+        );
+        assert_eq!(rank(&menus, "Export").len(), 2);
+        assert!(validate_action(&menus[0], false, "invoke").is_ok());
+        assert!(validate_action(&menus[0], false, "close").is_err());
+        assert!(validate_action(&windows[0], false, "invoke").is_err());
+        let invalid=parse("menus",json!([{"title":"Example","app":"Test","shortcut":"Ctrl\nKey"},{"title":"Overflow","app":"Test","shortcut":"Z".repeat(49)}])).unwrap();
+        assert!(invalid.iter().all(|row| row.shortcut().is_none()));
         let mut app = Launcher::new(Default::default(), true);
         let data = active_tab(&app).unwrap();
         assert_eq!(data["browser"], "Brave Browser");

@@ -1,4 +1,5 @@
 //! The customizer and empty Root share the same ordered strip and hit targets.
+mod picker;
 use super::{Color32, Duration, Launcher, Panel, egui};
 use egui::{Align2, FontId, Key, Rect, Sense, Stroke, vec2};
 use silex::widgets::{Config, cached_price, symbol};
@@ -25,6 +26,7 @@ fn name(kind: &str) -> &'static str {
 #[derive(Default, Clone)]
 pub(super) struct Strip {
     config: Config,
+    picker: picker::Picker,
     enabled: bool,
     current: Vec<Card>,
     selected: Option<usize>,
@@ -298,62 +300,6 @@ impl Strip {
         );
         ui.add_space(5.);
         activate
-    }
-    pub(super) fn customize(&mut self, ui: &mut egui::Ui, app: &Launcher) {
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.ticker)
-                    .char_limit(13)
-                    .desired_width((ui.available_width() - 135.).max(80.))
-                    .hint_text("Follow a stock or crypto symbol, like AAPL or BTC"),
-            );
-            ui.weak(format!("Following {}", self.config.price));
-        });
-        self.sync(app, ui.ctx());
-        if self.current.is_empty() {
-            ui.weak("Enable a widget to preview the strip");
-        }
-        let _ = self.show(ui, true);
-        let mut swap = None;
-        ui.spacing_mut().item_spacing.y = 4.;
-        for (i, (kind, on)) in self.config.slots.iter_mut().enumerate() {
-            ui.push_id(i, |ui| {
-                ui.horizontal(|ui| {
-                    ui.set_min_height(31.);
-                    if ui.checkbox(on, name(kind)).changed() {
-                        self.until = 0.;
-                    }
-                    ui.weak(match *kind {
-                        "schedule" => "Open upcoming events and meetings",
-                        "weather" => "Uses your last saved forecast",
-                        "timer" => "Pause or resume a countdown",
-                        "clipboard" => "Open history without revealing its contents",
-                        "opencode" => "Ask a question",
-                        "now_playing" => "Play or pause media",
-                        _ => "Cached quote for the selected symbol",
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add_enabled(
-                                i + 1 < silex::widgets::KINDS.len(),
-                                egui::Button::new("↓"),
-                            )
-                            .clicked()
-                        {
-                            swap = Some(i + 1);
-                        }
-                        if ui.add_enabled(i > 0, egui::Button::new("↑")).clicked() {
-                            swap = Some(i);
-                        }
-                    });
-                });
-            });
-        }
-        if let Some(i) = swap {
-            self.config.slots.swap(i - 1, i);
-            self.until = 0.;
-        }
-        ui.weak("Root shows up to three enabled widgets in order.");
     }
 }
 

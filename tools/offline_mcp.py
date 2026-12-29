@@ -86,7 +86,17 @@ def exchange(binary, stage, demo, calls, desktop=False):
                                 cwd=stage, env=env, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         raise SystemExit("Could not run Silex MCP within 60 seconds") from None
-    require(result.returncode == 0, "MCP process failed")
+    if result.returncode:
+        # Classify failures without printing captured paths, tool arguments or environment.
+        stderr = result.stderr.lower()
+        markers = ("xkb", "x11", "xlib", "xcb", "xrandr", "xinput", "display", "wayland",
+                   "event loop", "winit", "window", "vulkan", "wgpu", "glx", "egl",
+                   "adapter", "device", "backend", "panicked", "failed to load",
+                   "not found", "permission", "broken pipe", "unsupported", "unknown",
+                   "invalid", "connection", "render", "font", "runtime", "surface")
+        tags = [key for key in markers if key.encode() in stderr]
+        mode = "desktop" if desktop else "stdio"
+        raise SystemExit(f"MCP {mode} exited {result.returncode} with markers {tags}")
     expected = {msg["id"] for msg in messages if "id" in msg}
     replies = {}
     for line in result.stdout.splitlines():

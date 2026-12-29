@@ -263,6 +263,11 @@ impl Profile {
         s
     }
 
+    pub(crate) fn mark_tour_done(&mut self) {
+        self.extra.retain(|line| !line.starts_with("W\t"));
+        self.extra.push("W\t1".into());
+    }
+
     pub fn overrides_tsv(&self) -> String {
         let mut s = "# switchblade-overrides v2\n".to_owned();
         for (i, id) in self.pins.iter().enumerate() {

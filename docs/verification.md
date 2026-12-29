@@ -52,7 +52,7 @@ python3 proofs/retention.py
 python3 tools/mutation.py
 ```
 
-Software Vulkan rendered the original 17 cases at 1500 by 920 with 16 unique
+Software Vulkan rendered 21 cases at 1500 by 920 with 20 unique
 outputs. The suite also covers the tour, process list, calculator history and import review. Monitor and Storage share the disabled live-data screen in demo
 mode. The checker rejects invalid PNG structure, missing data, implausibly
 flat outputs and unintended identical screens. It checks that the demo

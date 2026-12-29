@@ -71,7 +71,8 @@ fn init() -> Result<String> {
         use std::os::unix::fs::DirBuilderExt;
         dir.mode(0o700);
     }
-    dir.create(&path)
+    dir.recursive(false)
+        .create(&path)
         .map_err(|_| "Cannot create new temporary profile")?;
     create(&path.join(MARKER))?
         .write_all(name.as_bytes())

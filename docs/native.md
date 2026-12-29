@@ -52,6 +52,9 @@ the relevant app. See [Camera](camera.md) for preview, scanning and capture.
 The color dialog returns the selected color as uppercase
 hexadecimal. Track copying uses a title and optional artist. The system
 clipboard receives these results only after a successful selection.
+Opening a desktop application reports when the launch was requested. The
+launcher leaves the external app running until the user closes it.
+Short-lived provider commands still have a timeout.
 
 Keep Awake toggles a dedicated child process. A pipe closes when the
 launcher exits, allowing the child to release its request. Availability of

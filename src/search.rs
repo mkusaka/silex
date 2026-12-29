@@ -102,6 +102,18 @@ impl Index {
         let required = terms.iter().fold(0, |bits, t| bits | files::mask(t));
         let in_scope =
             |it: &Item| kind.is_none_or(|k| it.id.split_once(':').is_some_and(|(tag, _)| tag == k));
+        // Without pins or global usage every empty-query rank differs only by
+        // its descending tie field, then by the original position after saturation.
+        if terms.is_empty() && profile.default_order() {
+            return self
+                .0
+                .iter()
+                .enumerate()
+                .filter(|(_, it)| in_scope(it) && !profile.hidden.contains(&it.id))
+                .map(|(i, _)| i)
+                .take(limit)
+                .collect();
+        }
         let mut include_files = false;
         for (i, item) in self.0.iter().enumerate() {
             if !in_scope(item) {

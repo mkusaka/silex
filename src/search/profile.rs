@@ -65,6 +65,10 @@ fn add(map: &mut BTreeMap<String, f64>, key: String, ts: f64) {
 }
 
 impl Profile {
+    pub(super) fn default_order(&self) -> bool {
+        self.pins.is_empty() && self.scores.is_empty()
+    }
+
     pub fn pins(&self) -> &[String] {
         &self.pins
     }

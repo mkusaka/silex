@@ -64,3 +64,35 @@ fn latency() {
         }
     }
 }
+
+#[test]
+#[ignore = "compare default and fully ranked first pages on an idle machine"]
+fn first_page() {
+    let profile = Profile::default();
+    let mut full = profile.clone();
+    full.pin("app:absent", 0);
+    for size in [10_000, 100_000] {
+        let index = Index(
+            (0..size)
+                .map(|i| Item::new(format!("app:{i}"), "Sample"))
+                .collect(),
+        );
+        for (label, p) in [("full", &full), ("default", &profile)] {
+            let mut times = Vec::new();
+            for n in 0..272 {
+                let start = Instant::now();
+                let result = black_box(&index).search(black_box(""), black_box(p), 0, 10);
+                let elapsed = start.elapsed();
+                assert!(result.into_iter().eq(0..10));
+                if n >= 16 {
+                    times.push(elapsed.as_nanos());
+                }
+            }
+            times.sort_unstable();
+            println!(
+                "{label} N={size} p50={}ns p95={}ns p99={}ns",
+                times[127], times[243], times[253]
+            );
+        }
+    }
+}

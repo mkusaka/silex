@@ -8,6 +8,23 @@ The Shortcut tab validates and saves a global shortcut for the next launch. Rank
 
 The desktop tests drive egui with synthetic pointer and text events using an isolated profile. They cover filtering, alias editing, pinning, visibility, confirmation before clearing usage, saving a shortcut and avoiding writes during a demo.
 
+## Login
+
+On macOS and Windows, select **Preferences → Login** to record a startup
+preference in the profile or open the relevant system panel. These are
+separate actions. The `launch_at_login` value records a preference only.
+The operating system determines whether Silex runs at login.
+
+- On macOS, **Open Login Items** opens System Settings. Use the installed
+  Silex.app when adding or removing a login item.
+- On Windows, **Open Startup Apps** opens the Windows settings page.
+  The portable ZIP does not register an entry, so Silex may be absent.
+- Linux delegates startup to the desktop environment. The Login tab gives
+  guidance only.
+
+Demo mode disables both actions. The launcher never installs a script or
+changes startup registration on its own.
+
 ## Command line
 
 Use `silex settings show` to inspect the configured hotkey, ordered pins, aliases and hidden keys as JSON. This read creates no directories or files. The output can contain local paths. It omits usage history and clipboard data.
@@ -35,7 +52,10 @@ silex settings hotkey Ctrl+Shift+K
 silex settings hotkey default
 ```
 
-The desktop checks the typed `summon_hotkey` override first and falls back to `config/hotkey.txt` on startup. The default chord is Ctrl+Alt+Space. Combine Ctrl, Alt, Shift or Super with one letter, digit, Space, Tab, Enter, Escape or F1 through F24. The editor validates syntax. The desktop requires the hotkeys feature and an available OS binding. Platform shortcut registration can still fail if the chord is reserved or in use.
+The desktop, shortcut editor and `settings hotkey` command use an active
+typed `summon_hotkey` override first. If one exists, saving a shortcut or
+restoring the default updates that override and preserves the old shortcut
+file. Without an override they use `config/hotkey.txt`. The default chord is Ctrl+Alt+Space. Combine Ctrl, Alt, Shift or Super with one letter, digit, Space, Tab, Enter, Escape or F1 through F24. The editor validates syntax. The desktop requires the hotkeys feature and an available OS binding. Platform shortcut registration can still fail if the chord is reserved or in use.
 
 ## Reset learned ranking
 

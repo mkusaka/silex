@@ -356,6 +356,21 @@ fn plan(os: &str, key: &str) -> Result<Command> {
     }
 }
 
+/// Desktop applications can stay in the foreground until the user closes
+/// them. The command timeout is for short-lived providers only.
+fn launch(mut command: Command) -> Result<String> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Could not open desktop application")?;
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok("Requested application launch".into())
+}
+
 fn execute(mut command: Command, input: Option<&[u8]>, read: bool, timeout: u64) -> Result<String> {
     const LIMIT: u64 = 64 * 1024;
     let mut child = command
@@ -667,7 +682,7 @@ impl DownloadChoice {
         if Self::resolve()? != *self {
             return Err("Download changed. Select the command again.".into());
         }
-        apply(open(
+        launch(open(
             env::consts::OS,
             self.path.to_str().ok_or("Unsupported filename")?,
         )?)
@@ -738,6 +753,9 @@ pub fn run_confirmed(key: &str) -> Result<String> {
 
 fn dispatch(os: &str, key: &str) -> Result<String> {
     match key {
+        "camera" | "audio" | "bluetooth" | "open-trash" | "feedback" | "check-updates" => {
+            launch(plan(os, key)?)
+        }
         "latest-copy" => copy_file_for(os, &latest(&downloads(os)?)?),
         "latest-open" => Err("Confirm a specific download before opening".into()),
         "audio-next-input" | "audio-next-output" => cycle(os, key),

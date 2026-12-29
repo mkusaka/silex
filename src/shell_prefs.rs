@@ -1,4 +1,5 @@
 //! Live desktop appearance, plus an opt-in Spotlight shortcut repair.
+mod studio;
 use eframe::egui::{self, IconData, ViewportCommand};
 use silex::Launcher;
 use std::{fs, path::Path};
@@ -80,7 +81,13 @@ struct Profile {
 impl Profile {
     fn load(app: &Launcher) -> Self {
         if app.demo {
-            return Self::default();
+            return Self {
+                thread: app
+                    .options
+                    .get("app_icon_thread")
+                    .is_some_and(|v| v == true),
+                ..Self::default()
+            };
         }
         let config = app.home.join("config");
         if !config.join("control-settings.json").exists()
@@ -163,6 +170,7 @@ pub struct ShellPrefs {
     key: String,
     message: String,
     previews: Vec<(Style, egui::TextureHandle)>,
+    actions: bool,
     #[cfg(any(target_os = "macos", windows))]
     menu: Option<platform::Menu>,
 }
@@ -189,6 +197,8 @@ impl ShellPrefs {
 
     pub fn select(&mut self, key: &str) {
         self.key = key.to_owned();
+        self.actions = false;
+        self.message.clear();
     }
 
     fn icon(&mut self, ctx: &egui::Context) {
@@ -247,43 +257,11 @@ impl ShellPrefs {
         Ok(())
     }
 
-    fn picker(&mut self, ui: &mut egui::Ui, next: &mut Profile) {
-        ui.heading("App Icon");
-        ui.checkbox(&mut next.thread, "Thread accent");
-        if self.previews.is_empty() {
-            for style in [Style::Vamp, Style::Velvet] {
-                let icon = style.icon(next.thread);
-                let image = egui::ColorImage::from_rgba_unmultiplied(
-                    [icon.width as usize, icon.height as usize],
-                    &icon.rgba,
-                );
-                self.previews.push((
-                    style,
-                    ui.ctx()
-                        .load_texture(style.label(), image, Default::default()),
-                ));
-            }
-        }
-        ui.horizontal(|ui| {
-            for (style, texture) in &self.previews {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(100., 112.),
-                    egui::Layout::top_down(egui::Align::Center),
-                    |ui| {
-                        let preview = egui::Image::new((texture.id(), egui::vec2(82., 82.)));
-                        if ui
-                            .add(egui::Button::image(preview).selected(next.style == *style))
-                            .clicked()
-                        {
-                            next.style = *style;
-                        }
-                        ui.selectable_value(&mut next.style, *style, style.label());
-                    },
-                );
-            }
-        });
-    }
     pub fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
+        if matches!(self.key.as_str(), "" | "app-icon") {
+            self.picker(ui, app);
+            return;
+        }
         let mut next = self.profile;
         if app.demo {
             ui.label("Desktop changes are disabled in demo mode.");
@@ -323,7 +301,7 @@ impl ShellPrefs {
                 #[cfg(not(target_os = "macos"))]
                 ui.label("Spotlight is available on macOS.");
             }
-            _ => self.picker(ui, &mut next),
+            _ => {}
         });
         if !app.demo
             && next != self.profile

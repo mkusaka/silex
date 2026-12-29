@@ -21,6 +21,8 @@ pub fn render_with(
     if !app.demo {
         return Err("capture requires --demo".into());
     }
+    let trace = std::env::var_os("SILEX_CAPTURE_STATS").is_some();
+    let begin = std::time::Instant::now();
     let instance = gpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default()))?;
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
@@ -42,7 +44,17 @@ pub fn render_with(
     }
     panel.actions = start.actions;
     let mut jobs = Vec::new();
-    for frame_id in 0..start.ticks.unwrap_or(2).max(2) {
+    let ticks = start.ticks.unwrap_or(2).max(2);
+    let setup_us = begin.elapsed().as_micros();
+    let mut cpu = Vec::new();
+    let mut upload_bytes = 0_u64;
+    let mut repaint = 0_u64;
+    let mut free = Vec::new();
+    for frame_id in 0..ticks {
+        let before = std::time::Instant::now();
+        for id in free.drain(..) {
+            renderer.free_texture(&id);
+        }
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -57,11 +69,30 @@ pub fn render_with(
             .unwrap()
             .native_pixels_per_point = Some(2.);
         let frame = ctx.run(input, |c| panel.draw(c));
+        if trace
+            && frame.viewport_output[&egui::ViewportId::ROOT]
+                .repaint_delay
+                .is_zero()
+        {
+            repaint += 1;
+        }
+        free = frame.textures_delta.free;
         for (id, update) in frame.textures_delta.set {
+            if trace {
+                let [w, h] = update.image.size();
+                upload_bytes += w as u64 * h as u64 * 4;
+            }
             renderer.update_texture(&device, &queue, id, &update);
         }
-        jobs = ctx.tessellate(frame.shapes, 2.);
+        // Only the final pass reaches the GPU. Preserve prior texture changes.
+        if frame_id + 1 == ticks {
+            jobs = ctx.tessellate(frame.shapes, 2.);
+        }
+        if trace {
+            cpu.push(before.elapsed().as_micros());
+        }
     }
+    let gpu_start = std::time::Instant::now();
     let size = gpu::Extent3d {
         width: W,
         height: H,
@@ -135,11 +166,28 @@ pub fn render_with(
     {
         pixels.extend_from_slice(&line[..(W * 4) as usize]);
     }
+    let readback_us = gpu_start.elapsed().as_micros();
+    let encode = std::time::Instant::now();
     let output = OpenOptions::new().create_new(true).write(true).open(path)?;
     let mut png = png::Encoder::new(output, W, H);
     png.set_color(png::ColorType::Rgba);
     let mut writer = png.write_header()?;
     writer.write_image_data(&pixels)?;
     writer.finish()?;
+    if trace {
+        let png_us = encode.elapsed().as_micros();
+        let final_us = cpu.pop().unwrap();
+        cpu.sort_unstable();
+        eprintln!(
+            "{}",
+            serde_json::json!({
+                "ticks": ticks, "setup_us": setup_us, "texture_bytes": upload_bytes,
+                "immediate_repaints": repaint, "final_prepare_us": final_us,
+                "prepare_median_us": cpu[(cpu.len()-1)/2],
+                "prepare_p95_us": cpu[(cpu.len()*95).div_ceil(100)-1],
+                "draw_readback_us": readback_us, "png_us": png_us
+            })
+        );
+    }
     Ok(())
 }

@@ -126,14 +126,192 @@ impl Speed {
     }
 }
 
-pub(super) fn cards(ui: &mut egui::Ui, metrics: Metrics) {
-    let labels = metrics.labels();
-    ui.columns(3, |cols| {
-        for ((label, value), ui) in labels.iter().zip(cols) {
-            ui.group(|ui| {
-                ui.weak(*label);
-                ui.heading(value.as_deref().unwrap_or("—"));
-            });
+fn cards(ui: &mut egui::Ui, metrics: Metrics) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 150.), egui::Sense::hover());
+    let s = (rect.width() / 712.5).clamp(0.5, 1.);
+    let p = ui.painter();
+    for (i, (title, value)) in metrics.labels().iter().enumerate() {
+        let x = rect.left() + (i as f32 + 0.5) * rect.width() / 3.;
+        metric_icon(p, egui::pos2(x, rect.top() + 15.), i, 9.4 * s);
+        let (number, unit) = value
+            .as_deref()
+            .and_then(|v| v.split_once(' '))
+            .unwrap_or(("—", if i == 2 { "ms" } else { "Mbps" }));
+        for (text, y, size) in [(*title, 46., 15.), (number, 91., 46.), (unit, 132., 14.)] {
+            p.text(
+                egui::pos2(x, rect.top() + y),
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::proportional(size * s),
+                ui.visuals().strong_text_color(),
+            );
         }
-    });
+    }
+}
+
+fn metric_icon(p: &egui::Painter, center: egui::Pos2, i: usize, r: f32) {
+    use egui::{Color32, Stroke, vec2};
+    let color = [
+        Color32::from_rgb(122, 172, 255),
+        Color32::from_rgb(145, 228, 180),
+        Color32::from_gray(183),
+    ][i];
+    let stroke = Stroke::new(2_f32, color);
+    let line = |x: f32, y: f32, u: f32, v: f32| {
+        p.line_segment([center + vec2(x, y) * r, center + vec2(u, v) * r], stroke);
+    };
+    match i {
+        0 => {
+            p.circle_stroke(center, r, stroke);
+            line(0., -0.58, 0., 0.54);
+            line(-0.44, 0.05, 0., 0.54);
+            line(0.44, 0.05, 0., 0.54);
+        }
+        1 => {
+            p.rect_stroke(
+                egui::Rect::from_center_size(center, vec2(1.54, 1.54) * r),
+                4,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            p.circle_filled(center, r * 0.23, color);
+        }
+        _ => {
+            p.circle_stroke(center + vec2(0., r * 0.17), r * 0.86, stroke);
+            line(-0.37, -0.95, 0.37, -0.95);
+            line(0., -0.95, 0., -0.69);
+            line(0., -0.48, 0., 0.21);
+        }
+    }
+}
+
+pub(super) fn demo(ui: &mut egui::Ui) -> bool {
+    use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, pos2, vec2};
+    let rect = ui.max_rect().expand(8.);
+    let p = ui.painter();
+    let w = rect.width();
+    let h = rect.height();
+    let s = (w / 750.).min(h / 460.).clamp(0.55, 1.6);
+    let pt = |x: f32, y: f32| pos2(rect.left() + x * w / 750., rect.top() + y * h / 460.);
+    let bright = Color32::from_rgb(228, 230, 233);
+    let muted = Color32::from_rgb(173, 180, 188);
+    let line = Stroke::new(1_f32, Color32::from_gray(36));
+    p.rect_filled(rect, 18, Color32::from_gray(15));
+    let label = |x, y, size: f32, text: &str, color| {
+        p.text(
+            pt(x, y),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::proportional(size * s),
+            color,
+        );
+    };
+    p.line_segment([pt(30., 24.), pt(26., 28.)], Stroke::new(1.4_f32, muted));
+    p.line_segment([pt(26., 28.), pt(30., 32.)], Stroke::new(1.4_f32, muted));
+    label(90., 28., 16., "Speed Test", bright);
+    for x in [257., 494.] {
+        p.line_segment([pt(x, 102.), pt(x, 214.)], line);
+    }
+    let sample = Metrics {
+        download: Some(523.46),
+        upload: Some(41.23),
+        latency: Some(12.3),
+    };
+    for (i, (title, value)) in sample.labels().iter().enumerate() {
+        let x = [137.5, 375., 612.5][i];
+        metric_icon(p, pt(x, 101.), i, 9.4 * s);
+        label(x, 132., 15., title, bright);
+        let (number, unit) = value
+            .as_deref()
+            .unwrap_or_default()
+            .split_once(' ')
+            .unwrap_or_default();
+        label(x, 177., 46., number, bright);
+        label(x, 218., 14., unit, muted);
+        label(
+            x,
+            270.,
+            14.,
+            ["Network (ASN)", "Test server", "Server location"][i],
+            muted,
+        );
+        label(
+            x,
+            294.,
+            15.,
+            ["Example Fiber", "edge.example.com", "Not reported"][i],
+            if i == 2 {
+                Color32::from_gray(139)
+            } else {
+                bright
+            },
+        );
+    }
+    label(
+        375.,
+        355.,
+        15.,
+        "Test complete",
+        Color32::from_rgb(145, 228, 180),
+    );
+    label(375., 379., 14., "Finished in 17 s", muted);
+    let footer = |x, text: &str| label(x, 439., 12., text, muted);
+    let key = |x, text: &str, width| {
+        p.rect_filled(
+            Rect::from_center_size(pt(x, 439.), vec2(width, 20.) * s),
+            4,
+            Color32::from_gray(39),
+        );
+        footer(x, text);
+    };
+    let center = pt(26., 439.);
+    p.circle_stroke(center, 5. * s, Stroke::new(1_f32, muted));
+    p.line_segment(
+        [center - vec2(5., 0.) * s, center + vec2(5., 0.) * s],
+        Stroke::new(1_f32, muted),
+    );
+    p.add(egui::Shape::ellipse_stroke(
+        center,
+        vec2(2.5, 5.) * s,
+        Stroke::new(1_f32, muted),
+    ));
+    footer(60., "Network");
+    footer(435., "Copy");
+    key(
+        474.,
+        if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        },
+        30.,
+    );
+    key(503., "C", 20.);
+    footer(556., "Run Again");
+    key(601., "", 20.);
+    let stroke = Stroke::new(1_f32, muted);
+    p.line_segment([pt(597., 440.), pt(605., 440.)], stroke);
+    p.line_segment([pt(605., 440.), pt(605., 435.)], stroke);
+    for y in [437., 443.] {
+        p.line_segment([pt(597., 440.), pt(600., y)], stroke);
+    }
+    footer(660., "Actions");
+    key(
+        706.,
+        if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        },
+        30.,
+    );
+    key(730., "K", 20.);
+    ui.interact(
+        Rect::from_center_size(pt(28., 28.), vec2(36., 36.)),
+        ui.id().with("back-speed"),
+        Sense::click(),
+    )
+    .on_hover_text("Back")
+    .clicked()
 }

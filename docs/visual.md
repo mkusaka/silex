@@ -150,8 +150,8 @@ the error columns alongside the changed fraction when prioritizing work.
 
 A second build with the headless startup flags rendered the following four
 additional pairs without errors. All four exceeded the same budget.
-The Studio 3D flag opens Silex's Glass panel, which differs in scope from
-the upstream app icon editor. The Camera result has the largest mean
+This build opened the Glass panel for Studio 3D. The flag has since
+been redirected to the App Icon command. The Camera result has the largest mean
 channel error in these measurements.
 
 | Scene | Changed | RGB MAE | Tile MAE |
@@ -160,3 +160,21 @@ channel error in these measurements.
 | `speedtest` | 99.45% | 16.54 | 14.34 |
 | `studio3d` | 92.18% | 13.71 | 13.03 |
 | `actions` | 32.70% | 14.60 | 13.30 |
+
+The build with synthetic device lists also completed both additional
+device scenes without rendering errors.
+
+| Scene | Changed | RGB MAE | Tile MAE |
+| --- | ---: | ---: | ---: |
+| `audio` | 97.35% | 16.89 | 13.85 |
+| `bluetooth` | 97.52% | 15.69 | 13.39 |
+
+### App Icon iteration
+
+With the corrected Studio 3D routing, an isolated render of the new
+[App Icon picker](shell-prefs.md) against the live Linux reference measured
+**4.15%** changed pixels, RGB MAE 2.84 and tile MAE 2.11. It used the same
+Back button, background, dimensions and tolerance as the integrated shell.
+The reference showed a gray placeholder in the center. Silex displays the
+actual selected flint icon and Thread accent, so a visible difference is
+expected even when the strip and footer align.

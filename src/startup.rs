@@ -15,6 +15,7 @@ pub struct Start {
     hidden: bool,
     resident: bool,
     lesson: usize,
+    thread: bool,
 }
 impl Start {
     pub fn parse(&mut self, args: &mut Vec<String>) -> Result<bool, String> {
@@ -52,6 +53,7 @@ impl Start {
                 }
                 self.glass = Some(name);
             }
+            "--blood" => self.thread = true,
             "--onboarding" => self.mode = "tour".into(),
             "--onboarding-step" => {
                 self.lesson = value()?
@@ -87,7 +89,7 @@ impl Start {
         let mode = match self.mode.as_str() {
             "" => "root",
             "chat" => "ai",
-            "studio3d" => "glass",
+            "studio3d" | "3d" | "app-icon" | "app_icon" | "icon" => "shell",
             "onboarding" => "tour",
             "files" => "file",
             "camera" | "audio" | "bluetooth" | "speedtest" => {
@@ -98,6 +100,9 @@ impl Start {
             x => x,
         };
         app.set_mode(mode)?;
+        if app.demo && self.thread {
+            app.options.insert("app_icon_thread".into(), true.into());
+        }
         for (key, v) in [("glass.preset", &self.glass), ("_hotkey", &self.hotkey)] {
             if let Some(v) = v {
                 app.options.insert(key.into(), v.clone().into());

@@ -1,4 +1,5 @@
 //! Desktop views for optional provider requests and local media.
+mod chat;
 use eframe::egui::{self, Color32, RichText};
 use silex::{
     Launcher,
@@ -40,6 +41,8 @@ pub struct ServicesPanel {
     provider: Provider,
     models: Vec<String>,
     history: Vec<(String, String)>,
+    selection: bool,
+    chat_focus: bool,
     dictionary: Option<Entry>,
     recent: Vec<Entry>,
     tab: usize,
@@ -143,9 +146,10 @@ impl ServicesPanel {
             "ai" | "ai-model" => {
                 self.provider.model = "local/sample".into();
                 self.models = vec!["local/sample".into(), "local/editor".into()];
+                self.selection = true;
                 self.history.push((
-                    "How can I keep a note handy?".into(),
-                    "Save a snippet, then search by keyword whenever you need it.".into(),
+                    "Why does this crash when the window closes?".into(),
+                    chat::SAMPLE.into(),
                 ));
             }
             "dictionary" if self.demo => {
@@ -186,6 +190,10 @@ impl ServicesPanel {
             self.enter(app, ui.ctx());
         }
         self.poll();
+        if self.mode == "ai" {
+            self.chat(ui, app);
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             ui.heading(match self.mode.as_str() {
                 "ai" => "Ask AI",
@@ -209,75 +217,10 @@ impl ServicesPanel {
         }
         ui.add_space(6.);
         ui.add_enabled_ui(self.task.is_none(), |ui| match self.mode.as_str() {
-            "ai" => self.chat(ui, app),
             "ai-model" => self.settings(ui, app),
             "gif" => self.library(ui, app),
             _ => self.word(ui, app),
         });
-    }
-    fn chat(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Select model").clicked() {
-                let _ = app.set_mode("ai-model");
-            }
-            ui.colored_label(
-                ACCENT,
-                if self.provider.model.is_empty() {
-                    if self.provider.opencode {
-                        "OpenCode server default"
-                    } else {
-                        "No model configured"
-                    }
-                } else {
-                    &self.provider.model
-                },
-            );
-            if ui.button("New chat").clicked() {
-                self.history.clear();
-                self.query.clear();
-            }
-        });
-        ui.weak(format!(
-            "Send this message and up to eight recent exchanges to {}",
-            self.provider.endpoint
-        ));
-        egui::ScrollArea::vertical()
-            .stick_to_bottom(true)
-            .max_height((ui.available_height() - 130.).max(55.))
-            .show(ui, |ui| {
-                for (q, a) in &self.history {
-                    ui.label(RichText::new(q).strong().color(ACCENT));
-                    ui.add(egui::Label::new(a).wrap().selectable(true));
-                    if ui
-                        .add_enabled(!self.demo, egui::Button::new("Copy answer"))
-                        .clicked()
-                    {
-                        ui.ctx().copy_text(a.clone());
-                    }
-                    ui.separator();
-                }
-            });
-        ui.add(
-            egui::TextEdit::multiline(&mut self.query)
-                .hint_text("Write a message…")
-                .desired_rows(3)
-                .desired_width(f32::INFINITY)
-                .char_limit(16384),
-        );
-        let ready = !self.demo
-            && (self.provider.opencode || !self.provider.model.is_empty())
-            && !self.query.trim().is_empty()
-            && self.query.len() <= 16384;
-        if ui.add_enabled(ready, egui::Button::new("Send")).clicked() {
-            let (p, h, q) = (
-                self.provider.clone(),
-                self.history.clone(),
-                self.query.clone(),
-            );
-            self.start(ui.ctx(), move |stop| {
-                p.ask(&h, &q, stop).map(|a| Reply::Chat(q, a))
-            });
-        }
     }
     fn settings(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
         ui.horizontal(|ui| {

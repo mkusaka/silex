@@ -184,18 +184,10 @@ fn draw_form(ui: &mut egui::Ui, fields: &mut [Value], label: &str) -> Option<Mes
 }
 
 impl PluginPanel {
-    pub fn speed_demo(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Speedtest");
-        ui.weak("Demo · Simulated measurements · No network traffic");
-        ui.add_space(10.);
-        speed::cards(
-            ui,
-            silex::extensions::speedtest::Metrics {
-                download: Some(482.35),
-                upload: Some(92.7),
-                latency: Some(11.2),
-            },
-        );
+    pub fn speed_demo(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
+        if app.demo && speed::demo(ui) {
+            let _ = app.set_mode("root");
+        }
     }
     pub fn open(&mut self, app: &Launcher, id: &str) {
         self.open_arg(app, id, String::new());

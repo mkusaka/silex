@@ -451,6 +451,9 @@ impl Panel {
         if self.layout_tick(ctx, esc) {
             return;
         }
+        if esc && self.app.mode == "shell" && self.shell.dismiss_actions() {
+            return;
+        }
         if esc && self.inspection.take().is_some() {
             return;
         }
@@ -579,7 +582,10 @@ impl Panel {
                         .inner_margin(8),
                 )
                 .show(ctx, |ui| {
-                    if ui.button("Back").clicked() {
+                    if self.app.mode != "ai"
+                        && !self.app.options.contains_key("_speed_demo")
+                        && ui.button("Back").clicked()
+                    {
                         let _ = self.app.set_mode("root");
                         self.refresh();
                         return;
@@ -615,7 +621,7 @@ impl Panel {
                         self.shell.show(ui, &self.app);
                     } else if self.app.mode == "plugin" {
                         if self.app.demo && self.app.options.contains_key("_speed_demo") {
-                            self.plugin.speed_demo(ui);
+                            self.plugin.speed_demo(ui, &mut self.app);
                         } else {
                             self.plugin.show(ui, &self.app);
                         }

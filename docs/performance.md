@@ -90,3 +90,79 @@ Silex CLI results, while the reference CLI returned dictionary and search
 suggestions. Identical fixture inputs therefore do not establish identical
 catalog loading. This measurement is limited to a single calculator query.
 It does not measure indexed application search or time to an interactive UI.
+
+
+## Fresh demo process footprint
+
+Use a trusted native build on Linux, macOS or Windows with CPython 3.11 or
+later. The default binary is the release executable for the current OS.
+The probe also runs on the installed payload during native archive checks.
+
+```sh
+python3 tools/footprint.py --samples 30
+python3 tools/footprint.py --binary target/debug/silex --samples 10
+```
+
+Each sample starts a new process in an empty temporary home with a synthetic
+catalog. The timer includes process launch, `--demo ctl search "20% off 150"`,
+output capture and exit. Every response must contain a calculator result of
+`120`, and the demo home must remain empty. The first sample is included in
+the median and nearest-rank p95. No warm-up or OS page cache flush occurs.
+A fresh process measures a different workload from an interactive GUI startup
+or an indexed live-profile search.
+
+A separate validated invocation measures process memory. The JSON report
+uses bytes for binary size and peak resident memory. Linux GNU time reports
+KiB, which the probe multiplies by 1,024. macOS time reports bytes. Windows
+uses the peak working set from the CPython child handle. On Linux without
+GNU time, the probe uses `wait4` and includes a separate `/bin/true` baseline
+because the child may inherit a Python-sized peak at process creation.
+Avoid comparing readings near this floor. Never subtract the baseline from
+the reported peak. Compare like build profiles and memory sources on the same
+host. The three timing samples in archive checks exercise the probe and are
+too few for tail-latency decisions.
+
+One shared Linux x86-64 run used a local Ohm desktop debug executable of
+108,549,960 bytes. Ten fresh demo requests took 204.315 ms on the first
+invocation, 51.052 ms at the median and 228.980 ms at p95. The separate
+`wait4` reading was 17,244,160 bytes with a 12,845,056-byte baseline.
+This records a working measurement path under concurrent load. Release
+budgets still require native release builds on idle hardware.
+
+## Opening an unused catalog
+
+The first_page benchmark in tests/latency.rs compares an empty query with
+a fresh profile against the full ranking path forced by a pin outside the
+catalog. Both paths must return positions 0 through 9 in order. Only the
+first ten visible positions are needed when no global usage or pins exist.
+Aliases do not affect an empty query. Scoped and hidden rows are filtered
+before taking that prefix. Recorded use or pins still require full ranking.
+
+A shared Linux Ohm release run with mold gave these nearest ranks over
+256 timed samples per case after 16 warm-ups. Values are **nanoseconds**.
+
+| Items | Path | p50 | p95 | p99 |
+|---:|---|---:|---:|---:|
+| 10,000 | Full | 135110 | 12524276 | 43632570 |
+| 10,000 | Default | 211 | 231 | 250 |
+| 100,000 | Full | 10469331 | 74259960 | 124299834 |
+| 100,000 | Default | 161 | 201 | 260 |
+
+These figures only measure position selection on warm data. The control
+has one extra pin comparison per item, and concurrent compilation makes
+tail measurements noisy. They imply no improvement for nonempty queries.
+The Z3 model checks monotonicity of the saturated tie field over 64-bit
+positions. The differential test checks ordinary filtering and the switch
+back to full ranking after use. Neither proves the entire search pipeline.
+
+## Offscreen preparation
+
+Set SILEX_CAPTURE_STATS=1 when running a demo capture with
+`--headless-ticks 120`. The renderer emits a JSON line on stderr. Setup
+includes device creation and panel initialization. Preparation includes
+layout and texture updates. Its median and p95 exclude the final pass,
+which also tessellates. Only the last frame is submitted. Draw and readback
+include device synchronization and CPU row unpacking, followed by separate
+PNG encoding and file writing. Texture bytes count logical RGBA changes,
+and immediate repaints count zero-delay viewport requests. This is a
+synthetic timeline and cannot measure interactive frame rate.

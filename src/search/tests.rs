@@ -410,3 +410,270 @@ fn exhaustive_bounded_file_selection() {
         }
     }
 }
+
+// Run with cargo test --lib randomized_file_order. Failures print the seed,
+// corpus, query and limits. All paths are synthetic and independent of the OS.
+mod file_oracle {
+    use super::*;
+    use std::cmp::Reverse;
+
+    struct File {
+        path: String,
+        folded: String,
+        title: Field,
+        depth: u32,
+        hidden: bool,
+    }
+
+    impl File {
+        fn new(path: String, depth: u32, hidden: bool) -> Self {
+            let title = Field::new(path.rsplit(['/', '\\']).next().unwrap());
+            Self {
+                folded: path.to_lowercase(),
+                path,
+                title,
+                depth,
+                hidden,
+            }
+        }
+
+        // No byte-pair masks, substring score thresholds or early heap pruning.
+        fn score(&self, terms: &[&str], allow_path: bool, fuzzy: bool) -> Option<i64> {
+            let mut score = 0;
+            let mut path_only = true;
+            let mut floor = 0;
+            for term in terms {
+                let price = 210 * term.len() as i64;
+                floor += price;
+                let name = if fuzzy {
+                    self.title.full(term, true, false)
+                } else {
+                    self.title.contiguous(term)
+                };
+                if let Some(m) = name.filter(|m| terms.len() > 1 || m.score >= price) {
+                    score += m.score;
+                    path_only = false;
+                } else if allow_path && self.folded.contains(term) {
+                    score += price;
+                } else {
+                    return None;
+                }
+            }
+            if score < floor {
+                return None;
+            }
+            let depth = match self.depth {
+                0..=2 => 350,
+                3..=7 => -25 * i64::from(self.depth - 2),
+                _ => -150,
+            };
+            let path_cost = if path_only && !fuzzy { 600 } else { 0 };
+            Some(score + depth - path_cost - self.title.lower.len().min(40) as i64)
+        }
+    }
+
+    // Direct presence checks model the fuzzy candidate eligibility rule
+    // without depending on the production mask layout or hash functions.
+    fn contains_required_bytes(text: &str, term: &str) -> bool {
+        term.bytes().all(|b| match b {
+            b'/' | b'\\' => text.contains(['/', '\\']),
+            b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b'.' | b' ' => text.as_bytes().contains(&b),
+            _ => true,
+        })
+    }
+
+    fn reference<'a>(
+        files: &'a [File],
+        q: &str,
+        scope: bool,
+        catalog: usize,
+        k: usize,
+    ) -> (Vec<&'a str>, usize) {
+        let lower = q.to_lowercase();
+        let terms: Vec<_> = lower.split_whitespace().collect();
+        if terms.is_empty() || k == 0 {
+            return (vec![], 0);
+        }
+        let path = terms.len() > 1
+            || terms[0].len() >= 4
+            || (scope && terms[0].len() >= 3)
+            || q.contains(['/', '\\']);
+        let mut rows = vec![];
+        let mut pool = vec![];
+        for (i, f) in files.iter().enumerate() {
+            if f.hidden {
+                continue;
+            }
+            if let Some(score) = f.score(&terms, path, false) {
+                rows.push((Reverse(score), i));
+            }
+            if terms.iter().all(|t| contains_required_bytes(&f.folded, t))
+                && terms.iter().any(|t| {
+                    t.len() >= 2
+                        && contains_required_bytes(&f.title.lower, t)
+                        && f.title.anchored(t.as_bytes()[0])
+                })
+            {
+                pool.push((f.depth, f.title.lower.len(), i));
+            }
+        }
+        rows.sort();
+        rows.truncate(k);
+        let mut visited = 0;
+        let sparse = if scope {
+            rows.len() < 8
+        } else {
+            rows.len() + catalog < 3
+        };
+        if sparse {
+            pool.sort();
+            for (_, _, i) in pool.into_iter().take(250) {
+                if rows.iter().any(|&(_, j)| i == j) {
+                    continue;
+                }
+                visited += 1;
+                if let Some(score) = files[i].score(&terms, terms.len() > 1, true) {
+                    rows.push((Reverse(score), i));
+                    rows.sort();
+                    rows.truncate(k);
+                }
+            }
+        }
+        (
+            rows.iter().map(|&(_, i)| files[i].path.as_str()).collect(),
+            visited,
+        )
+    }
+
+    #[test]
+    fn randomized_file_order() {
+        const SEED: u64 = 0x7369_6c65_785f_7633;
+        let mut state = SEED;
+        let mut pick = |count: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as usize % count
+        };
+        let folders = [
+            "東京",
+            "大阪",
+            "emoji-🔥",
+            "work",
+            "src",
+            "資料",
+            "abc",
+            "👩‍💻",
+            "road-map",
+            "Notes",
+            "İstanbul",
+            "カタログ",
+        ];
+        let names = [
+            "東京議事録.md",
+            "会議資料.pdf",
+            "写真📸.jpg",
+            "shell_mac.m",
+            "ShellMac.rs",
+            "ShelterMap.csv",
+            "guide.txt",
+            "👩‍💻.txt",
+            "🔥東京.csv",
+            "東京🔥.txt",
+            "README",
+            "地図-京都.txt",
+            "Notebook.txt",
+            "aabba.md",
+            "İdea.txt",
+            "école.md",
+            "Ångström.md",
+            "カタログ.md",
+            "archive.tar.gz",
+        ];
+        let queries = [
+            "東京",
+            "資料",
+            "東京 🔥",
+            "写真",
+            "👩‍💻",
+            "📸",
+            "🔥",
+            "README",
+            "smac",
+            "sma",
+            "src smac",
+            "abc",
+            "abc/",
+            "src\\",
+            "📸.jpg",
+            "京都",
+            "Ａ",
+            "note",
+            "a",
+            "ab",
+            "txt",
+            "md",
+            "é",
+            "é",
+            "Å",
+            "İ",
+            "カタ",
+            "work  guide",
+            "shell\tmac",
+            "🗒️",
+            "   ",
+            "missing",
+            "map",
+            "東京/",
+            "👩‍💻.txt",
+        ];
+        let mut saw_fuzzy = false;
+        for corpus in 0..28 {
+            let mut files = Vec::new();
+            let mut index = FileIndex::default();
+            let mut profile = Profile::default();
+            for i in 0..(32 + pick(80)) {
+                let a = folders[pick(folders.len())];
+                let b = folders[pick(folders.len())];
+                let title = names[pick(names.len())];
+                let path = match pick(3) {
+                    0 => format!("fixtures/{i}/{a}/{b}/{title}"),
+                    1 => format!("fixtures\\{i}\\{a}\\{b}\\{title}"),
+                    _ => format!("fixtures/{i}\\{a}/{b}\\{title}"),
+                };
+                let f = File::new(path, pick(16) as u32, pick(5) == 0);
+                index.insert(&f.path, f.depth);
+                if f.hidden {
+                    profile.hide(&format!("file:{}", f.path), true)
+                }
+                files.push(f);
+            }
+            // Exercise replacement and the moved slot after removal, including
+            // tied ranks whose order follows the current slot sequence.
+            for _ in 0..5 {
+                let pos = pick(files.len());
+                let removed = files.swap_remove(pos);
+                assert!(index.remove(&removed.path));
+                let changed = pick(files.len());
+                let f = &mut files[changed];
+                f.depth = pick(11) as u32;
+                index.insert(&f.path, f.depth);
+            }
+            for q in queries {
+                for scope in [false, true] {
+                    let catalog = pick(5);
+                    let limit = [0, 1, 2, 3, 7, 10, 25, 125][pick(8)];
+                    let expected = reference(&files, q, scope, catalog, limit);
+                    let actual = index.search(q, scope, catalog, limit, &profile);
+                    saw_fuzzy |= actual.fuzzy_rows > 0;
+                    assert_eq!(
+                        (actual.paths, actual.fuzzy_rows),
+                        expected,
+                        "seed={SEED:x} corpus={corpus} query={q:?} files={scope} catalog={catalog} limit={limit}"
+                    );
+                }
+            }
+        }
+        assert!(saw_fuzzy);
+    }
+}

@@ -1,0 +1,124 @@
+"""Exercise Linux preview packaging with an existing binary in a temporary tree."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def check_cli(binary, expected_hash, version, env):
+    require(binary.is_file() and os.access(binary, os.X_OK), "Missing executable")
+    require(digest(binary) == expected_hash, "Packaged binary differs from input")
+
+    def run(*args):
+        return subprocess.check_output(
+            [binary, *args], cwd=env["HOME"], env=env, text=True, timeout=15
+        ).strip()
+
+    require(run("--version") == f"silex {version}", "Version mismatch")
+    reply = json.loads(run("--demo", "ctl", "search", "20% off 150"))
+    require(reply["ok"] is True and reply["data"][0]["copy_text"] == "120",
+            "Unexpected calculator result")
+    require(not any(Path(env["HOME"]).iterdir()), "Demo wrote to the test home")
+
+
+def smoke(stage, source):
+    home = stage / "home"
+    home.mkdir()
+    env = {
+        "HOME": str(home),
+        "SILEX_HOME": str(home / ".silex"),
+        "TMPDIR": str(stage),
+        "PATH": os.environ["PATH"],
+        "DPKG_DEB_THREADS_MAX": "1",
+    }
+    release = stage / "target/release"
+    release.mkdir(parents=True)
+    binary = release / "silex"
+    shutil.copy2(source, binary)
+    expected_hash = digest(binary)
+    for name in ("Cargo.toml", "README.md", "LICENSE"):
+        shutil.copyfile(ROOT / name, stage / name)
+    version = tomllib.loads((stage / "Cargo.toml").read_text())["package"]["version"]
+    subprocess.run([sys.executable, ROOT / "tools/package.py"], cwd=stage, env=env,
+                   check=True, timeout=300)
+    dist = stage / "dist"
+    stem = f"silex-{version}-linux-{platform.machine().lower()}"
+    archive = dist / f"{stem}.tar.gz"
+    deb = dist / f"{stem}.deb"
+    expected = set()
+    for artifact in (archive, deb):
+        checksum = dist / f"{artifact.name}.sha256"
+        expected.update((artifact, checksum))
+        require(checksum.read_text() == f"{digest(artifact)}  {artifact.name}\n",
+                f"Checksum mismatch for {artifact.name}")
+    require(set(dist.iterdir()) == expected, "Unexpected files in dist")
+
+    extracted = stage / "archive"
+    extracted.mkdir()
+    with tarfile.open(archive, "r:gz") as tar:
+        members = [m for m in tar if not (m.isdir() and m.name == ".")]
+        require(sorted(m.name.removeprefix("./") for m in members)
+                == ["LICENSE", "README.md", "silex"], "Unexpected archive contents")
+        for member in members:
+            require(member.isfile(), "Expected a regular archive member")
+            dest = extracted / Path(member.name).name
+            with tar.extractfile(member) as src, dest.open("wb") as out:
+                shutil.copyfileobj(src, out)
+            dest.chmod(member.mode & 0o777)
+    for name in ("README.md", "LICENSE"):
+        require(digest(extracted / name) == digest(stage / name), f"Wrong {name}")
+    check_cli(extracted / "silex", expected_hash, version, env)
+    shutil.rmtree(extracted)
+
+    arch = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip()
+    for field, value in (("Package", "silex"), ("Version", version), ("Architecture", arch)):
+        actual = subprocess.check_output(["dpkg-deb", "--field", deb, field], text=True)
+        require(actual.strip() == value, f"Incorrect Debian {field}")
+    prefix = stage / "prefix"
+    subprocess.run(["dpkg-deb", "--extract", deb, prefix], check=True)
+    files = sorted(p.relative_to(prefix).as_posix() for p in prefix.rglob("*")
+                   if p.is_symlink() or not p.is_dir())
+    require(files == ["usr/bin/silex", "usr/share/doc/silex/copyright"],
+            "Unexpected Debian payload")
+    require(digest(prefix / files[1]) == digest(stage / "LICENSE"), "Wrong Debian license")
+    check_cli(prefix / "usr/bin/silex", expected_hash, version, env)
+    print(f"Passed {stem} tar.gz and deb checksums, payloads and CLI smoke checks")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/silex")
+    args = parser.parse_args()
+    require(platform.system() == "Linux", "This smoke check requires Linux")
+    require(args.binary.is_file(), "Build silex first or supply --binary")
+    for tool in ("dpkg", "dpkg-deb"):
+        require(shutil.which(tool), f"Missing {tool}")
+    target = ROOT / "target"
+    target.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target, prefix="package smoke ") as stage:
+        smoke(Path(stage), args.binary)
+
+
+if __name__ == "__main__":
+    main()

@@ -335,6 +335,27 @@ fn index(s: &str, len: usize) -> Result<usize, String> {
 
 /// Explicit, local operations only. Clip contents for insertion arrive on stdin.
 pub fn cli(args: &[String], root: &Path) -> Result<String, String> {
+    operation(args, root, None)
+}
+
+/// A read-only UI snapshot. Writers replace the source file atomically.
+pub fn snapshot(root: &Path) -> Result<History, String> {
+    let mut history = load(&root.join("clipboard.tsv"))?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    history.prune(now, 7_776_000, 2000, 536_870_912);
+    Ok(history)
+}
+
+/// Verify the displayed row under the write lock before changing it.
+pub fn edit_selected(root: &Path, i: usize, expected: &Clip, delete: bool) -> Result<(), String> {
+    let op = if delete { "delete" } else { "pin" };
+    operation(&[op.to_owned(), i.to_string()], root, Some(expected)).map(|_| ())
+}
+
+fn operation(args: &[String], root: &Path, expected: Option<&Clip>) -> Result<String, String> {
     let mut dirs = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -383,6 +404,7 @@ pub fn cli(args: &[String], root: &Path) -> Result<String, String> {
         }
         "pin"|"delete" if rest.len()==1=>{
             let i=index(&rest[0],h.items.len())?;
+            if expected.is_some_and(|c|c!=&h.items[i]){return Err("history changed, refresh before editing".into());}
             if command=="pin"{h.items[i].pinned = !h.items[i].pinned;}else{h.items.remove(i);}
         }
         "clear" if rest.is_empty()=>h.items.retain(|c|c.pinned),

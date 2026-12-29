@@ -1,5 +1,15 @@
 # Local settings
 
+## Desktop
+
+Open **Preferences** from the launcher. In Applications or Commands, type a name or alias, then use the arrow keys or click a row. Save an alias with Enter or **Save alias**. The item editor also lets you clear the alias, pin the item first, unpin it, change its visibility, or reset its learned usage. Hidden items remain visible here so you can restore them. If the Preferences command itself is hidden, run `silex settings unhide command:settings` while the launcher is closed.
+
+The Shortcut tab validates and saves a global shortcut for the next launch. Ranking clears all learned preferences after confirmation. Item edits update the live session immediately. Demo edits affect only memory, and the Shortcut tab is disabled in demo mode.
+
+The desktop tests drive egui with synthetic pointer and text events using an isolated profile. They cover filtering, alias editing, pinning, visibility, confirmation before clearing usage, saving a shortcut and avoiding writes during a demo.
+
+## Command line
+
 Use `silex settings show` to inspect the configured hotkey, ordered pins, aliases and hidden keys as JSON. This read creates no directories or files. The output can contain local paths. It omits usage history and clipboard data.
 
 Use the exact stable key from a search result. Quoting is necessary for keys containing spaces.

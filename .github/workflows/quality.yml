@@ -1,0 +1,29 @@
+name: Extended verification
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y mold
+      - run: rustup toolchain install nightly --profile minimal
+      - run: cargo install cargo-fuzz --locked
+      - run: |
+          for target in history answers links; do
+            cargo +nightly fuzz run "$target" "fuzz/seeds/$target" -- -max_total_time=60 -max_len=16384
+          done
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y mold
+      - run: cargo install cargo-mutants --locked
+      - run: cargo mutants --no-default-features --file src/links.rs --file src/clipboard/policy.rs --timeout 120

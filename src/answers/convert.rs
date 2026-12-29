@@ -124,7 +124,7 @@ fn default_target(label: &str, x: f64) -> Option<Unit> {
     })
 }
 
-fn money(x: f64, code: &str) -> String {
+pub(crate) fn money(x: f64, code: &str) -> String {
     let n = if matches!(code, "JPY" | "KRW" | "IDR") {
         0
     } else {

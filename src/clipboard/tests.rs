@@ -182,3 +182,16 @@ fn denied_writes_leave_history_unchanged() {
         }
     }
 }
+
+#[test]
+fn stale_snapshot_never_edits_another_clip() {
+    let dir = std::env::temp_dir().join(format!("silex-test-stale-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("clipboard.tsv");
+    let h = History::decode("1\t1\t0\t0\t0\t\tfirst\n1\t1\t0\t0\t0\t\tsecond\n");
+    save(&file, &h).unwrap();
+    edit_selected(&dir, 0, &h.items[0], true).unwrap();
+    assert!(edit_selected(&dir, 0, &h.items[0], true).is_err());
+    assert_eq!(snapshot(&dir).unwrap().items[0].text, "second");
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -2231,6 +2231,8 @@ dependencies = [
  "getrandom",
  "global-hotkey",
  "minicbor",
+ "png",
+ "pollster",
  "serde_json",
  "toml",
  "url",

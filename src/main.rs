@@ -1,11 +1,19 @@
 use silex::{Launcher, control};
 use std::{env, path::PathBuf};
 #[cfg(feature = "desktop")]
+mod countdown;
+#[cfg(feature = "desktop")]
+mod deck;
+#[cfg(feature = "desktop")]
 mod desktop;
+#[cfg(feature = "desktop")]
+mod forecast;
 #[cfg(feature = "hotkeys")]
 mod hotkeys;
 #[cfg(feature = "desktop")]
 mod inspector;
+#[cfg(feature = "desktop")]
+mod people;
 #[cfg(feature = "desktop")]
 mod preferences;
 fn run() -> Result<(), String> {
@@ -45,6 +53,7 @@ fn run() -> Result<(), String> {
         .ok_or("missing home directory")?;
     if args.first().is_some_and(|s| s == "--headless-daemon") {
         args.remove(0);
+        #[cfg(unix)]
         if args.len() == 2 && args[0] == "--socket" {
             socket = Some(PathBuf::from(&args[1]));
         }
@@ -86,7 +95,12 @@ fn run() -> Result<(), String> {
     if let Some((verb, tail)) = args.split_first()
         && matches!(
             verb.as_str(),
-            "settings"
+            "weather"
+                | "rates"
+                | "schedule"
+                | "contacts"
+                | "windows"
+                | "settings"
                 | "monitor"
                 | "storage"
                 | "import"
@@ -97,10 +111,20 @@ fn run() -> Result<(), String> {
                 | "quicklinks"
         )
     {
+        if demo && matches!(verb.as_str(), "contacts" | "schedule") {
+            println!("{}", silex::agenda::demo(&args)?);
+            return Ok(());
+        }
         if demo {
             return Err("profile writes disabled in demo".into());
         }
-        let result = if verb == "settings" {
+        let result = if matches!(verb.as_str(), "weather" | "rates") {
+            silex::online::cli(&args)
+        } else if matches!(verb.as_str(), "schedule" | "contacts") {
+            silex::agenda::cli(&args, &home.join("config"))
+        } else if verb == "windows" {
+            silex::windows::cli(tail)
+        } else if verb == "settings" {
             silex::settings::cli(tail, &home)
         } else if matches!(verb.as_str(), "monitor" | "storage") {
             silex::system::cli(&args)
@@ -117,6 +141,24 @@ fn run() -> Result<(), String> {
         };
         println!("{}", result?);
         return Ok(());
+    }
+    #[cfg(feature = "capture")]
+    if let [op, path, rest @ ..] = args.as_slice()
+        && matches!(op.as_str(), "screenshot" | "--headless-render")
+    {
+        if !demo {
+            return Err("capture requires --demo".into());
+        }
+        let mut panel = Launcher::new(home, true);
+        let query = match rest {
+            [flag, mode] if flag == "--mode" => {
+                panel.set_mode(mode)?;
+                String::new()
+            }
+            _ => rest.join(" "),
+        };
+        return desktop::capture::render(panel, query, std::path::Path::new(path))
+            .map_err(|e| e.to_string());
     }
     let mut app = Launcher::new(home, demo);
     #[cfg(feature = "desktop")]

@@ -1,3 +1,6 @@
+#[cfg(feature = "capture")]
+pub mod capture;
+mod results;
 use eframe::egui::{self, Color32, Key, RichText, ViewportCommand};
 use silex::{Action, Launcher, Row};
 
@@ -39,6 +42,10 @@ struct Panel {
     actions: bool,
     notice: String,
     inspector: crate::inspector::Inspector,
+    people: crate::people::People,
+    deck: crate::deck::Deck,
+    forecast: crate::forecast::Forecast,
+    countdown: crate::countdown::Countdown,
     preferences: crate::preferences::Preferences,
     #[cfg(feature = "hotkeys")]
     shortcut: Option<crate::hotkeys::Shortcut>,
@@ -54,6 +61,10 @@ impl Panel {
             actions: false,
             notice: String::new(),
             inspector: Default::default(),
+            people: Default::default(),
+            deck: Default::default(),
+            forecast: Default::default(),
+            countdown: Default::default(),
             preferences: Default::default(),
             #[cfg(feature = "hotkeys")]
             shortcut: None,
@@ -143,14 +154,35 @@ impl Panel {
                 self.dismiss(ctx)
             }
         }
-        if matches!(self.app.mode.as_str(), "monitor" | "storage" | "settings") {
+        if self.app.mode != "clipboard" {
+            self.deck = Default::default();
+        }
+        if matches!(
+            self.app.mode.as_str(),
+            "clipboard"
+                | "weather"
+                | "timers"
+                | "monitor"
+                | "storage"
+                | "settings"
+                | "contacts"
+                | "schedule"
+        ) {
             egui::CentralPanel::default().show(ctx, |ui| {
                 if ui.button("← Back").clicked() {
                     let _ = self.app.set_mode("root");
                     self.refresh();
                     return;
                 }
-                if self.app.mode == "settings" {
+                if self.app.mode == "clipboard" {
+                    self.deck.show(ui, &self.app);
+                } else if self.app.mode == "weather" {
+                    self.forecast.show(ui, &self.app);
+                } else if self.app.mode == "timers" {
+                    self.countdown.show(ui, &self.app);
+                } else if matches!(self.app.mode.as_str(), "contacts" | "schedule") {
+                    self.people.show(ui, &self.app);
+                } else if self.app.mode == "settings" {
                     self.preferences.show(ui, &mut self.app);
                 } else if self.app.demo {
                     ui.label("Live data is disabled in demo mode.");
@@ -179,13 +211,7 @@ impl Panel {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Label::new(RichText::new("◆").size(22.).color(accent))
-                                .sense(egui::Sense::drag()),
-                        )
-                        .drag_started()
-                    {
+                    if results::lens(ui).drag_started() {
                         ctx.send_viewport_cmd(ViewportCommand::StartDrag);
                     }
                     if self.app.mode != "root" {
@@ -206,21 +232,50 @@ impl Panel {
                 });
                 ui.add_space(8.);
                 ui.separator();
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("SILEX").strong().color(accent));
-                    ui.label(&self.notice);
-                    if ui.small_button("Quit").clicked() {
-                        ctx.send_viewport_cmd(ViewportCommand::Close);
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Actions   ⌘ / Ctrl K").clicked() {
-                            self.actions = !self.actions;
-                        }
-                        if ui.button("Open   ↵").clicked() {
-                            activate = true;
-                        }
+                let current = self.rows.get(self.selected);
+                let action = match current.map(|r| &r.action) {
+                    Some(Action::Copy(_)) => "Copy",
+                    Some(Action::Timer(_)) => "Start",
+                    _ => "Open",
+                };
+                egui::TopBottomPanel::bottom("status")
+                    .exact_height(36.)
+                    .frame(egui::Frame::new().fill(Color32::from_rgb(24, 27, 33)))
+                    .show_inside(ui, |ui| {
+                        ui.horizontal_centered(|ui| {
+                            ui.label(RichText::new("SILEX").strong().color(accent));
+                            ui.label(&self.notice);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.button("Quit").clicked() {
+                                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                                    }
+                                    let chord = if cfg!(target_os = "macos") {
+                                        "Cmd K"
+                                    } else {
+                                        "Ctrl K"
+                                    };
+                                    if ui.button(format!("Actions   {chord}")).clicked() {
+                                        self.actions = !self.actions;
+                                    }
+                                    if ui.button(format!("{action}   Enter")).clicked() {
+                                        activate = true;
+                                    }
+                                },
+                            );
+                        });
                     });
-                });
+                ui.add_space(4.);
+                ui.label(
+                    RichText::new(if self.query.is_empty() {
+                        "Suggestions"
+                    } else {
+                        "Results"
+                    })
+                    .size(13.)
+                    .color(Color32::from_rgb(154, 166, 188)),
+                );
                 if self.actions
                     && let Some(row) = self.rows.get(self.selected)
                 {
@@ -247,15 +302,7 @@ impl Panel {
                     .show(ui, |ui| {
                         for (i, row) in self.rows.iter().enumerate() {
                             let selected = i == self.selected;
-                            let response = ui.add_sized(
-                                [ui.available_width(), 36.],
-                                egui::Button::selectable(
-                                    selected,
-                                    RichText::new(format!("{}     ·     {}", row.title, row.kind))
-                                        .size(16.),
-                                )
-                                .truncate(),
-                            );
+                            let response = results::row(ui, row, selected);
                             if selected && (up || down) {
                                 response.scroll_to_me(None);
                             }

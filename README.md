@@ -35,7 +35,7 @@ Never point a development instance at the only copy of a production profile.
 * Use `timers start 5m` and `timers list` to track a countdown.
 * Use `ext validate DIR` and `ext install DIR` for a local command pack.
 * Use `plugin validate DIR` and `plugin run DIR NAME` for a sandboxed guest.
-* Use `mcp` for line-delimited JSON-RPC search and status.
+* Use `mcp` for JSON-RPC search, view changes, inspection, settings and collection queries.
 * On Unix, pass `--demo --headless-daemon --socket PATH` in a private directory.
   Use `ctl --socket PATH search Safari` and `ctl --socket PATH quit`.
   The local socket transport currently connects Silex clients to Silex only.
@@ -47,3 +47,27 @@ See [phase criteria](docs/plan.md), [reference inventory](docs/reference.json),
 [clipboard](docs/clipboard.md), [extensions](docs/extensions.md) and
 [measurements](docs/performance.md). The port is incomplete. Desktop integration,
 data migration and distribution still require platform testing.
+
+## Desktop and tools
+
+The live launcher attempts to register Ctrl+Alt+Space. Set
+`SILEX_NO_HOTKEY=1` to disable registration. Change the chord in Preferences
+and restart. Use a compositor binding on Wayland if registration is unavailable.
+Use Quit to exit a resident panel.
+
+| Task | Example |
+| --- | --- |
+| Render a synthetic panel to a new file | `silex --demo screenshot preview.png "72 F to C"` |
+| Search emoji | `silex --demo ctl search :rocket:` |
+| Inspect shortcut and pins | `silex settings show` |
+| Add a snippet | `silex snippets set ';hello' Greeting 'Hello world'` |
+| Preview an import | `silex import collection.json` |
+| Review window geometry without moving a window | `silex windows plan left-half 0 0 1440 900 10 20 500 300` |
+| Read system metrics | `silex monitor` |
+| Read a local calendar | `silex schedule today` |
+| Preview contacts | `silex --demo contacts` |
+| Request a forecast | `silex weather Tokyo` |
+
+[Verification](docs/verification.md) covers the comparison fixtures and rank proof.
+[Preview packaging](docs/packaging.md) explains the unsigned archives.
+[Online lookups](docs/online.md) lists the data sent on explicit requests.

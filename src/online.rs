@@ -1,0 +1,400 @@
+//! Explicit lookups. Search only reads fresh local rate snapshots.
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+const GEO: &str = "https://geocoding-api.open-meteo.com/v1/search";
+const WEATHER: &str = "https://api.open-meteo.com/v1/forecast";
+const RATES: &str = "https://open.er-api.com/v6/latest/USD";
+const MAX: u64 = 512 * 1024;
+const TTL: i64 = 86400;
+const FX_SOURCE: &str = "https://www.exchangerate-api.com/";
+const WX_SOURCE: &str = "https://open-meteo.com/";
+
+fn decode_http(data: &[u8]) -> Result<Value, String> {
+    if data.len() as u64 > MAX + 4 {
+        return Err("response exceeded size limit".into());
+    }
+    let body = data
+        .strip_suffix(b"\n200")
+        .ok_or("provider did not return HTTP 200")?;
+    serde_json::from_slice(body).map_err(|_| "invalid provider response".into())
+}
+fn fetch(endpoint: &str) -> Result<Value, String> {
+    let (base, _) = endpoint.split_once('?').unwrap_or((endpoint, ""));
+    if !matches!(base, GEO | WEATHER | RATES) {
+        return Err("unsupported provider".into());
+    }
+    let mut command = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
+    let mut child = command
+        .args([
+            "--disable",
+            "--silent",
+            "--fail",
+            "--globoff",
+            "--proto",
+            "=https",
+            "--max-redirs",
+            "0",
+            "--connect-timeout",
+            "4",
+            "--max-time",
+            "10",
+            "--max-filesize",
+            "524288",
+            "--user-agent",
+            "Silex/0.1 (+https://github.com/mkusaka/silex)",
+            "--write-out",
+            "\n%{http_code}",
+            "--url",
+            endpoint,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "curl unavailable")?;
+    let mut bytes = Vec::new();
+    let read = child
+        .stdout
+        .take()
+        .ok_or("missing provider response")?
+        .take(MAX + 5)
+        .read_to_end(&mut bytes);
+    if read.is_err() || bytes.len() as u64 > MAX + 4 {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("provider response unreadable or too large".into());
+    }
+    if !child.wait().is_ok_and(|s| s.success()) {
+        return Err("provider request failed or timed out".into());
+    }
+    decode_http(&bytes)
+}
+
+fn field(s: &Value) -> Option<&str> {
+    s.as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control))
+}
+fn location(data: &Value) -> Option<(String, f64, f64)> {
+    let place = &data["results"][0];
+    let name = field(&place["name"])?;
+    let lat = place["latitude"].as_f64()?;
+    let lon = place["longitude"].as_f64()?;
+    if !(-90.0..=90.).contains(&lat) || !(-180.0..=180.).contains(&lon) {
+        return None;
+    }
+    let region = field(&place["admin1"]).or_else(|| field(&place["country"]));
+    let label = region
+        .filter(|s| *s != name)
+        .map_or_else(|| name.to_owned(), |s| format!("{name}, {s}"));
+    Some((label, lat, lon))
+}
+fn weather_url(lat: f64, lon: f64, imperial: bool) -> String {
+    let (temp, wind) = if imperial {
+        ("fahrenheit", "mph")
+    } else {
+        ("celsius", "kmh")
+    };
+    format!(
+        "{WEATHER}?latitude={lat:.4}&longitude={lon:.4}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&temperature_unit={temp}&wind_speed_unit={wind}&forecast_days=7&timezone=auto"
+    )
+}
+fn forecast(data: &Value, name: &str, imperial: bool) -> Option<Value> {
+    let current = &data["current"];
+    let at = field(&current["time"])?;
+    let time = chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M").ok()?;
+    let temp = current["temperature_2m"].as_f64()?;
+    let code = current["weather_code"].as_u64()?;
+    let hours = &data["hourly"];
+    let hourly = hours["time"]
+        .as_array()?
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| {
+            let timestamp = field(t)?;
+            let hour = chrono::NaiveDateTime::parse_from_str(timestamp, "%Y-%m-%dT%H:%M").ok()?;
+            if hour < time - duration_minutes(time) {
+                return None;
+            }
+            let temp = hours["temperature_2m"][i].as_f64()?;
+            let code = hours["weather_code"][i].as_u64()?;
+            Some(json!({
+                "time": timestamp, "temperature": temp, "weather_code": code,
+                "rain_percent": hours["precipitation_probability"][i].as_u64()
+            }))
+        })
+        .take(8)
+        .collect::<Vec<_>>();
+    let days = &data["daily"];
+    let daily = days["time"]
+        .as_array()?
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| {
+            let stamp = field(t)?;
+            let day = chrono::NaiveDate::parse_from_str(stamp, "%Y-%m-%d").ok()?;
+            if day < time.date() {
+                return None;
+            }
+            let max = days["temperature_2m_max"][i].as_f64()?;
+            let min = days["temperature_2m_min"][i].as_f64()?;
+            let code = days["weather_code"][i].as_u64()?;
+            Some(json!({
+                "date": stamp, "min": min, "max": max, "weather_code": code,
+                "rain_percent": days["precipitation_probability_max"][i].as_u64(),
+                "sunrise": field(&days["sunrise"][i]),
+                "sunset": field(&days["sunset"][i])
+            }))
+        })
+        .take(5)
+        .collect::<Vec<_>>();
+    if hourly.is_empty() || daily.is_empty() {
+        return None;
+    }
+    Some(
+        json!({"location":name,"source":WX_SOURCE,"temperature_unit":if imperial{"°F"}else{"°C"},"wind_unit":if imperial{"mph"}else{"km/h"},
+        "current":{"time":at,"temperature":temp,"weather_code":code,"apparent_temperature":current["apparent_temperature"].as_f64(),"humidity_percent":current["relative_humidity_2m"].as_u64(),"wind_speed":current["wind_speed_10m"].as_f64(),"wind_direction":current["wind_direction_10m"].as_u64()},
+        "hourly":hourly,"daily":daily}),
+    )
+}
+fn duration_minutes(t: chrono::NaiveDateTime) -> chrono::Duration {
+    use chrono::Timelike;
+    chrono::Duration::minutes(i64::from(t.minute()))
+}
+fn weather(
+    city: &str,
+    imperial: bool,
+    get: impl Fn(&str) -> Result<Value, String>,
+) -> Result<Value, String> {
+    let city = city.trim();
+    if city.is_empty() || city.len() > 128 || city.chars().any(char::is_control) {
+        return Err("specify a city name".into());
+    }
+    let mut params = url::form_urlencoded::Serializer::new(String::new());
+    params.append_pair("name", city);
+    let encoded = params.finish().replace('+', "%20");
+    let geodata = get(&format!("{GEO}?{encoded}&count=1&language=en&format=json"))?;
+    let (label, lat, lon) = location(&geodata).ok_or("no matching city")?;
+    let response = get(&weather_url(lat, lon, imperial))?;
+    forecast(&response, &label, imperial).ok_or_else(|| "unavailable forecast".into())
+}
+
+struct Rates {
+    as_of: i64,
+    values: BTreeMap<String, f64>,
+}
+fn code(s: &str) -> bool {
+    s.len() == 3 && s.bytes().all(|b| b.is_ascii_uppercase())
+}
+impl Rates {
+    fn from_json(data: &Value, now: i64) -> Option<Self> {
+        if data["result"] != "success" || data["base_code"] != "USD" {
+            return None;
+        }
+        let as_of = data["time_last_update_unix"].as_i64()?;
+        if as_of <= 0 || as_of > now.saturating_add(300) || now.saturating_sub(as_of) > 7 * TTL {
+            return None;
+        }
+        let mut values = BTreeMap::new();
+        for (key, rate) in data["rates"].as_object()? {
+            if code(key)
+                && let Some(rate) = rate.as_f64().filter(|x| (1e-12..=1e12).contains(x))
+            {
+                values.insert(key.clone(), rate);
+            }
+        }
+        if values.len() < 2 || values.get("USD") != Some(&1.0) {
+            return None;
+        }
+        Some(Self { as_of, values })
+    }
+    fn date(&self) -> Option<String> {
+        Some(
+            chrono::DateTime::from_timestamp(self.as_of, 0)?
+                .format("%Y-%m-%d")
+                .to_string(),
+        )
+    }
+    fn convert(&self, x: f64, from: &str, to: &str) -> Option<(String, String)> {
+        let amount = x / *self.values.get(from)? * *self.values.get(to)?;
+        if !amount.is_finite() {
+            return None;
+        }
+        let title = crate::answers::money(amount, to);
+        let plain = title
+            .split_ascii_whitespace()
+            .next()?
+            .trim_start_matches(['$', '€', '£', '¥'])
+            .replace(',', "");
+        let copy = if plain.contains('.') {
+            plain.trim_end_matches('0').trim_end_matches('.').to_owned()
+        } else {
+            plain
+        };
+        Some((title, copy))
+    }
+    fn store(&self, home: &Path, now: i64) -> Result<(), String> {
+        let directory = home.join("cache");
+        crate::private_dir(&directory).map_err(|_| "unable to create rate cache")?;
+        let record = json!({"result":"success","base_code":"USD","time_last_update_unix":self.as_of,"fetched":now,"rates":self.values});
+        crate::save(&directory.join("fiat.json"), &record.to_string())
+            .map_err(|_| "unable to save rate cache".into())
+    }
+    fn load(home: &Path, now: i64) -> Option<Self> {
+        let mut bytes = Vec::new();
+        fs::File::open(home.join("cache/fiat.json"))
+            .ok()?
+            .take(MAX + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 > MAX {
+            return None;
+        }
+        let record: Value = serde_json::from_slice(&bytes).ok()?;
+        let age = now.checked_sub(record["fetched"].as_i64()?)?;
+        if !(0..TTL).contains(&age) {
+            return None;
+        }
+        Self::from_json(&record, now)
+    }
+}
+fn pair(q: &str) -> Option<(f64, String, String)> {
+    if q.len() > 128 {
+        return None;
+    }
+    let parts = q.split_ascii_whitespace().collect::<Vec<_>>();
+    let (x, from, sep, to) = match parts.as_slice() {
+        [amount, from, sep, to] => (*amount, *from, *sep, *to),
+        [amount, sep, to] => {
+            let c = amount.chars().next()?;
+            let from = match c {
+                '$' => "USD",
+                '€' => "EUR",
+                '¥' => "JPY",
+                '£' => "GBP",
+                _ => return None,
+            };
+            (&amount[c.len_utf8()..], from, *sep, *to)
+        }
+        _ => return None,
+    };
+    if !matches!(
+        sep.to_ascii_lowercase().as_str(),
+        "to" | "in" | "as" | "->" | "→" | "="
+    ) {
+        return None;
+    }
+    let from = from.to_ascii_uppercase();
+    let to = to.to_ascii_uppercase();
+    if !code(&from) || !code(&to) {
+        return None;
+    }
+    Some((crate::answers::number(x)?, from, to))
+}
+pub fn cached_conversion(home: &Path, q: &str) -> Option<(&'static str, String, String, String)> {
+    let (x, from, to) = pair(q)?;
+    let rates = Rates::load(home, crate::now())?;
+    let (title, copy) = rates.convert(x, &from, &to)?;
+    Some(("convert", title, format!("Rate · {}", rates.date()?), copy))
+}
+
+pub fn cli(args: &[String]) -> Result<String, String> {
+    let home = std::env::var_os("SILEX_HOME")
+        .or_else(|| std::env::var_os("SWITCHBLADE_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(|p| PathBuf::from(p).join(".silex"))
+        })
+        .ok_or("missing home directory")?;
+    let result = match args {
+        [verb, city] if verb == "weather" => weather(city, false, fetch)?,
+        [verb, city, flag] if verb == "weather" && flag == "--fahrenheit" => {
+            weather(city, true, fetch)?
+        }
+        [verb, op] if verb == "rates" && op == "refresh" => {
+            let data = fetch(RATES)?;
+            let now = crate::now();
+            let rates = Rates::from_json(&data, now).ok_or("unusable exchange rates")?;
+            rates.store(&home, now)?;
+            json!({"source":FX_SOURCE,"as_of":rates.date(),"count":rates.values.len()})
+        }
+        [verb, op, n, from, to] if verb == "rates" && op == "convert" => {
+            let x = crate::answers::number(n).ok_or("invalid amount")?;
+            let rates = Rates::load(&home, crate::now()).ok_or("use rates refresh first")?;
+            let (title, copy) = rates
+                .convert(x, &from.to_ascii_uppercase(), &to.to_ascii_uppercase())
+                .ok_or("unknown currency or invalid amount")?;
+            json!({"title":title,"copy_text":copy,"source":FX_SOURCE,"as_of":rates.date()})
+        }
+        _ => return Err(
+            "expected weather CITY [--fahrenheit], rates refresh, or rates convert AMOUNT FROM TO"
+                .into(),
+        ),
+    };
+    Ok(result.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn restricted_requests() {
+        assert!(fetch("https://example.test/").is_err());
+        assert!(decode_http(b"{}\n302").is_err());
+        assert!(decode_http(&vec![b' '; MAX as usize + 5]).is_err());
+        assert_eq!(decode_http(b"{\"ok\":true}\n200").unwrap()["ok"], true);
+    }
+    #[test]
+    fn isolated_weather() {
+        let result=weather("Austin & rain",true,|url|{
+            if url.starts_with(GEO){
+                assert!(url.contains("name=Austin%20%26%20rain&count=1"));
+                return Ok(json!({"results":[{"name":"Austin","admin1":"Texas","latitude":30.2672,"longitude":-97.7431}]}))
+            }
+            assert!(url.starts_with("https://api.open-meteo.com/v1/forecast?latitude=30.2672&longitude=-97.7431&"));
+            assert!(url.contains("&temperature_unit=fahrenheit&"));
+            Ok(json!({"current":{"time":"2026-12-20T14:15","temperature_2m":74.24,"weather_code":1},
+                "hourly":{"time":["2026-12-20T13:00","2026-12-20T14:00","2026-12-20T15:00"],"temperature_2m":[70,74,76],"weather_code":[0,1,2]},
+                "daily":{"time":["2026-12-20","2026-12-21"],"temperature_2m_max":[78,75],"temperature_2m_min":[56,54],"weather_code":[0,61]}}))
+        }).unwrap();
+        assert_eq!(result["location"], "Austin, Texas");
+        assert_eq!(result["hourly"][0]["temperature"], 74.);
+        assert_eq!(result["daily"][1]["weather_code"], 61);
+        assert!(
+            location(&json!({"results":[{"name":"invalid","latitude":130.0,"longitude":0}]}))
+                .is_none()
+        )
+    }
+    #[test]
+    fn public_rate_sample_and_expiry() {
+        // ExchangeRate-API USD response, 2026-12-29. Only four rates are needed.
+        let now = 1798502551;
+        let mut record = json!({"result":"success","base_code":"USD","time_last_update_unix":now,"rates":{"USD":1,"EUR":0.936437,"JPY":162.57374,"GBP":0.782833}});
+        let rates = Rates::from_json(&record, now).unwrap();
+        assert_eq!(rates.convert(100., "USD", "EUR").unwrap().1, "93.64");
+        assert_eq!(rates.convert(100., "USD", "JPY").unwrap().0, "¥16,257");
+        assert_eq!(rates.date().unwrap(), "2026-12-29");
+        let root = std::env::temp_dir().join(format!("silex-rates-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        rates.store(&root, now).unwrap();
+        assert!(Rates::load(&root, now + TTL - 1).is_some());
+        assert!(Rates::load(&root, now + TTL).is_none());
+        assert!(Rates::load(&root, now - 1).is_none());
+        fs::remove_dir_all(&root).unwrap();
+        record["base_code"] = json!("EUR");
+        assert!(Rates::from_json(&record, now).is_none());
+        assert_eq!(
+            pair("$100 to eur"),
+            Some((100., "USD".into(), "EUR".into()))
+        );
+        assert_eq!(pair("1 km to mi"), None);
+    }
+}

@@ -11,4 +11,10 @@ Recording defaults to off. The local CLI accepts an explicit addition via standa
 
 The CLI applies 90 days, 2,000 items and 512 MiB of estimated storage to unpinned entries. Disk history additionally has a 128 MiB serialized file limit. Listing filters expired records in memory. Mutations persist the pruning. Read-only access does not purge expired data from disk.
 
-Six focused tests passed using the local Ohm compiler and mold. They cover an upstream escaped-row fixture, Unicode, malformed dimensions, deduplication, query operators, source exclusions, pinning, retention, Markdown ordering and private write/read/delete. These are source-derived tests. Live OS parity remains unverified.
+Ten focused tests passed using the local Ohm compiler and mold. They cover an upstream escaped-row fixture, Unicode, malformed dimensions, deduplication, query operators, source exclusions, pinning, retention, Markdown ordering and private write/read/delete. They also enumerate 10,000 short escaped strings, all eight-bit pin masks across eight caps and the combinations of three capture gates. These are source-derived tests. Live OS parity remains unverified.
+
+## Desktop controls
+
+Choose Clipboard, filter rows and select a clip to pin, unpin, copy or delete. A second activation confirms deletion. The write lock compares the stored entry against the displayed one before an edit, so a stale index cannot delete a different row. Refresh loads a fresh snapshot and clears the queue.
+
+Use Add to deck on text clips, then switch to Paste Deck to preview, rotate or clear the queue. Lines and Markdown modes use the same formatter as the CLI. Copy combined text copies the complete result. A preview only displays the first 8,192 Unicode scalar values. Images are shown as dimensions and cannot enter a text deck. Demo mode uses four synthetic clips and disables clipboard writes.

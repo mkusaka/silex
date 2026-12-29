@@ -413,7 +413,7 @@ mod tests {
         f.click("Save alias");
         assert_eq!(f.app.profile.aliases()[&id], "sf");
         f.click("Pin first");
-        assert_eq!(f.app.profile.pins(), [&id]);
+        assert_eq!(f.app.profile.pins(), std::slice::from_ref(&id));
         f.click("Hide");
         assert!(f.app.profile.hidden().contains(&id));
         f.click("Unhide");

@@ -15,7 +15,19 @@ pub fn parse(input: &str) -> Result<(String, String), String> {
     };
     if !matches!(
         mode,
-        "root" | "emoji" | "clipboard" | "quicklinks" | "snippets" | "calculator" | "file" | "app"
+        "schedule"
+            | "weather"
+            | "timers"
+            | "contacts"
+            | "settings"
+            | "root"
+            | "emoji"
+            | "clipboard"
+            | "quicklinks"
+            | "snippets"
+            | "calculator"
+            | "file"
+            | "app"
     ) {
         return Err("unknown mode".into());
     }

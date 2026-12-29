@@ -1,0 +1,56 @@
+# Offline emoji search
+
+Open Emoji and search for a name, alias, symbol or Unicode scalar. Examples include `thumbs up`, `:thumbs_up:`, `lgtm`, `flag japan`, `⌘` and `U+1F525`. Selecting an entry copies the full symbol, including any variation selectors or joiners. Font support determines whether complex sequences render visually.
+
+Search first tries exact names, name prefixes, word boundaries, substrings, keywords and informal synonyms. All terms in multi-word input must match the same entry. A failed single-term search tries subsequences and single edits, including transpositions. A curated bonus and original catalog order break ties. Empty queries return catalog order.
+
+The built-in catalog preserves all 1,979 distinct glyphs and names from the [Switchblade v0.1.3 catalog](https://github.com/anomalyco/switchblade/tree/v0.1.3/src/emoji), including 190 curated emoji, 1,717 additional entries and 72 Unicode symbols. The compact TSV has up to four columns per row, in order of glyph, display name, keywords and slang. It removes duplicate words and keywords already present in the name. It retains common slang on 308 rows. Some informal synonyms, personalized ranking, semantic suggestions, combinations and favorites remain outside this matcher.
+
+The test suite checks unique catalog entries, stable top-k prefixes, common shortcodes, direct glyph lookup, developer aliases, multi-term exclusions, abbreviations and typos.
+
+## Attribution
+
+The catalog and scoring logic are adapted from `emoji_data.blood`, `emoji_catalog_extra.blood`, `emoji_vibes.blood` and `emoji.blood`, copyright 2026 Anomaly under the [MIT license](../LICENSE). The following notice covers underlying Unicode and CLDR data. Names and annotations are repacked and filtered as described above.
+
+```text
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2023 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+
+```

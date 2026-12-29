@@ -37,7 +37,7 @@ fn base(s: &str) -> Option<(&str, u32)> {
         _ => None,
     }
 }
-pub(super) fn number(s: &str) -> Option<f64> {
+pub(crate) fn number(s: &str) -> Option<f64> {
     let integer = s
         .split_once('.')
         .map_or(s, |x| x.0)

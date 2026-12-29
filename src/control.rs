@@ -10,6 +10,51 @@ pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
         "inspect" | "tree" => Ok(
             json!({"mode":app.mode,"rows":app.search("",10).iter().map(crate::Row::wire).collect::<Vec<_>>()}),
         ),
+        "commands" => Ok(Value::Array(
+            app.preference_rows()
+                .iter()
+                .filter(|r| r.kind == "command")
+                .map(crate::Row::wire)
+                .collect(),
+        )),
+        "open-url" | "open_url" => {
+            let (mode, query) = crate::links::parse(rest.first().ok_or("expected link")?)?;
+            if mode == "clipboard" {
+                return Err("private view requires desktop".into());
+            }
+            app.set_mode(&mode)?;
+            dispatch(app, &["search".into(), query])
+        }
+        "config.list" | "config.get" => {
+            let settings = if app.demo {
+                json!({"hotkey":"Ctrl+Alt+Space","pins":[],"aliases":{},"hidden":[]})
+            } else {
+                let result = crate::settings::cli(&[], &app.home)?;
+                serde_json::from_str(&result).map_err(|_| "invalid settings")?
+            };
+            if cmd == "config.list" {
+                Ok(settings)
+            } else {
+                settings
+                    .get(rest.first().ok_or("expected key")?)
+                    .cloned()
+                    .ok_or("unknown key".into())
+            }
+        }
+        "quicklinks.list" | "snippets.list" => {
+            let kind = if cmd.starts_with("quick") {
+                "quicklink"
+            } else {
+                "snippet"
+            };
+            Ok(Value::Array(
+                app.preference_rows()
+                    .iter()
+                    .filter(|r| r.kind == kind)
+                    .map(crate::Row::wire)
+                    .collect(),
+            ))
+        }
         "search" => {
             let (words, limit) = if let [words @ .., flag, n] = rest
                 && flag == "--limit"
@@ -63,6 +108,12 @@ fn rpc(app: &mut Launcher, msg: Value) -> Option<Value> {
         }
         "ping" => json!({}),
         "tools/list" => json!({"tools":[
+            {"name":"switchblade_switch_mode","description":"Change the search view","inputSchema":{"type":"object","properties":{"mode":{"type":"string"}},"required":["mode"],"additionalProperties":false}},
+            {"name":"switchblade_config_get","description":"Read a setting","inputSchema":{"type":"object","properties":{"key":{"type":"string"}},"required":["key"],"additionalProperties":false}},
+            {"name":"switchblade_config_list","description":"List settings","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+            {"name":"switchblade_quicklinks_list","description":"List quicklinks","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+            {"name":"switchblade_snippets_list","description":"List snippets","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+            {"name":"switchblade_inspect","description":"Inspect current results","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
             {"name":"switchblade_search","description":"Search the launcher","inputSchema":{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":0}},"required":["query"],"additionalProperties":false}},
             {"name":"switchblade_status","description":"Read status","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}
         ]}),
@@ -87,6 +138,18 @@ fn rpc(app: &mut Launcher, msg: Value) -> Option<Value> {
                         limit.to_string(),
                     ]
                 }
+                Some("switchblade_inspect") => vec!["inspect".into()],
+                Some("switchblade_config_list") => vec!["config.list".into()],
+                Some("switchblade_snippets_list") => vec!["snippets.list".into()],
+                Some("switchblade_quicklinks_list") => vec!["quicklinks.list".into()],
+                Some("switchblade_config_get") => match a["key"].as_str() {
+                    Some(key) => vec!["config.get".into(), key.into()],
+                    None => return error(-32602, "Expected key"),
+                },
+                Some("switchblade_switch_mode") => match a["mode"].as_str() {
+                    Some(mode) => vec!["mode".into(), mode.into()],
+                    None => return error(-32602, "Expected mode"),
+                },
                 Some("switchblade_status") => vec!["status".into()],
                 _ => return error(-32602, "Unknown tool"),
             };

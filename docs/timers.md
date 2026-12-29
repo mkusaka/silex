@@ -25,3 +25,9 @@ The shared profile's `timers.tsv` uses `SWITCHBLADE_TIMERS_V1` and reads the leg
 
 The state machine reports an expiration once while running. Expirations during downtime reopen as completed without stale alerts. The CLI itself does not run a background notification service. The tests advance an injected clock and exercise persistence across separate command calls.
 
+
+## Desktop
+
+The timer dashboard offers six presets, free-form duration entry, pause, resume, reset, removal and clearing completed timers. Set the signed seconds control and select Adjust on a running or paused timer to change its duration. The panel refreshes once a second while visible. The live panel and CLI share the same profile.
+
+Demo mode starts two synthetic timers in memory. It shares parsing and transitions with the live profile and never opens the timer store. Changes survive navigation within the demo session and disappear on exit.

@@ -1,0 +1,33 @@
+# Explicit network lookups
+
+The Weather view and two explicit commands can contact providers. Running a search, opening the launcher or expanding a snippet never initiates a weather or rate request.
+
+```sh
+silex weather "San Francisco"
+silex weather Austin --fahrenheit
+silex rates refresh
+silex rates convert 100 USD JPY
+```
+
+## Weather
+
+The weather command sends the supplied name to [Open-Meteo Geocoding](https://open-meteo.com/en/docs/geocoding-api). It uses the first match and sends its coordinates rounded to four decimal places to the [Open-Meteo forecast service](https://open-meteo.com/en/docs). The response identifies the location and provider, current conditions, up to eight hourly readings beginning with the current hour and up to five days including today. Conditions use numeric WMO weather codes. No automatic IP lookup runs. City names appear in local command arguments and are not stored by Silex.
+
+## Fiat rates
+
+Refresh downloads the public USD rate table from [ExchangeRate-API](https://www.exchangerate-api.com/). It checks the base currency, timestamp and positive finite rates. The cache contains only the filtered table and timestamps, stored atomically as `cache/fiat.json`. Conversions divide the amount by the source rate and multiply by the target rate. The result includes the provider date.
+
+The cache is fresh for 24 hours. A failed refresh leaves the previous file intact. The explicit convert command requires a fresh snapshot. Ordinary searches retain the offline reference table for supported currencies when live data is missing. Cryptocurrency feeds and background refresh are outside this implementation.
+
+## Transport and tests
+
+The client invokes the OS curl binary directly. Configuration-file loading, URL globbing and redirects are disabled. The code permits only the three fixed HTTPS endpoint paths. It sets a four-second connection timeout, a ten-second total timeout per request and a 512 KiB response cap. Errors omit provider payloads, arguments and diagnostic output.
+
+Tests inject the geocoder and forecast payloads derived from Switchblade v0.1.3 weather tests. The USD fixture uses four values from the public endpoint dated 2026-12-29. Neither the test suite nor normal launcher startup requires network access.
+
+
+## Desktop forecast
+
+Type a city in Weather, select °C or °F and click **Get forecast**. Neither opening the view, typing nor switching units starts a request. Requests run in a worker and the input remains disabled until the worker returns. Check the location and observation time above the hourly and daily sections. Temperatures retain the unit from the last completed request.
+
+Demo mode renders synthetic San Francisco readings entirely offline. Its unit switch converts the displayed sample immediately. Headless tests cover the absence of automatic network requests, success and failure responses and a disconnected worker.

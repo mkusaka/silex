@@ -376,15 +376,34 @@ impl Store {
     }
 }
 
+/// An isolated, non-persistent timer session that uses the same transitions as the CLI.
+#[derive(Default)]
+pub struct DemoTimers(Store);
+
+impl DemoTimers {
+    pub fn execute(&mut self, args: &[String], now: i64) -> Result<Value, String> {
+        if args == ["presets"] {
+            return Ok(presets());
+        }
+        for item in &mut self.0.items {
+            item.tick(now);
+        }
+        self.0.execute(args, now)
+    }
+}
+
+pub fn presets() -> Value {
+    Value::Array(
+        PRESETS
+            .iter()
+            .map(|(s, label)| json!({"label":label,"total_s":s}))
+            .collect(),
+    )
+}
+
 pub fn cli(args: &[String], root: &Path) -> Result<String, String> {
     if args.len() == 1 && args[0] == "presets" {
-        return Ok(Value::Array(
-            PRESETS
-                .iter()
-                .map(|(s, label)| json!({"label":label,"total_s":s}))
-                .collect(),
-        )
-        .to_string());
+        return Ok(presets().to_string());
     }
     crate::private_dir(root).map_err(|e| e.to_string())?;
     let lock = OpenOptions::new()
@@ -495,5 +514,25 @@ mod tests {
         assert_eq!(call(&["list"])[0]["label"], "tea");
         assert_eq!(call(&["remove", "1"]), json!([]));
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn demo_uses_injected_clock_and_persisted_transitions() {
+        let mut session = DemoTimers::default();
+        let mut run = |args: &[&str], time| {
+            session
+                .execute(
+                    &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                    time,
+                )
+                .unwrap()
+        };
+        assert_eq!(run(&["presets"], 1).as_array().unwrap().len(), 6);
+        assert_eq!(run(&["start", "10s", "test"], 1)["left_s"], 10);
+        assert_eq!(run(&["pause", "1"], 3)["left_s"], 8);
+        assert_eq!(run(&["add", "1", "-3"], 50)["left_s"], 5);
+        assert_eq!(run(&["resume", "1"], 60)["ends_s"], 65);
+        assert_eq!(run(&["list"], 65)[0]["state"], "done");
+        assert_eq!(run(&["reset", "1"], 70)["left_s"], 7);
+        assert_eq!(run(&["clear-done"], 80), json!([]));
     }
 }

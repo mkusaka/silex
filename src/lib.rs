@@ -1,10 +1,13 @@
 //! Shared launcher state and side-effect-free search.
+pub mod agenda;
 pub mod answers;
 pub mod clipboard;
 pub mod control;
+pub mod emoji;
 pub mod extensions;
 pub mod links;
 pub mod migration;
+pub mod online;
 pub mod platform;
 pub mod plugin;
 pub mod productivity;
@@ -12,6 +15,7 @@ pub mod search;
 pub mod settings;
 pub mod system;
 pub mod timers;
+pub mod windows;
 use search::{Index, Item, Profile};
 use serde_json::{Value, json};
 use std::{
@@ -53,7 +57,6 @@ pub struct Launcher {
     pub home: PathBuf,
     pub demo: bool,
     pub profile: Profile,
-    clips: Option<clipboard::History>,
     rows: Vec<Row>,
     index: Index,
     pub mode: String,
@@ -115,7 +118,6 @@ impl Launcher {
             home,
             demo,
             profile,
-            clips: None,
             rows: vec![],
             index: Index::default(),
             mode: "root".into(),
@@ -142,8 +144,10 @@ impl Launcher {
         for (title, path) in apps {
             let kind = if path.ends_with(".app")
                 || path.ends_with(".desktop")
-                || path.ends_with(".lnk")
-                || path.ends_with(".exe")
+                || Path::new(&path)
+                    .extension()
+                    .and_then(|x| x.to_str())
+                    .is_some_and(|x| x.eq_ignore_ascii_case("lnk") || x.eq_ignore_ascii_case("exe"))
             {
                 "app"
             } else {
@@ -159,6 +163,10 @@ impl Launcher {
             ("Search Files", "file"),
             ("Applications", "app"),
             ("Calculator", "calculator"),
+            ("Schedule", "schedule"),
+            ("Weather", "weather"),
+            ("Timers", "timers"),
+            ("Contacts", "contacts"),
             ("System Monitor", "monitor"),
             ("Preferences", "settings"),
             ("Storage", "storage"),
@@ -224,6 +232,10 @@ impl Launcher {
                 | "emoji"
                 | "file"
                 | "app"
+                | "weather"
+                | "schedule"
+                | "timers"
+                | "contacts"
                 | "monitor"
                 | "settings"
                 | "storage"
@@ -231,46 +243,29 @@ impl Launcher {
         ) {
             return Err("unsupported mode".into());
         }
-        self.clips = if mode == "clipboard" && !self.demo {
-            let mut h = clipboard::load(&self.home.join("share/clipboard.tsv"))?;
-            h.prune(now(), 7_776_000, 2000, 536_870_912);
-            Some(h)
-        } else {
-            None
-        };
         self.mode = mode.into();
         Ok(())
     }
     pub fn search(&self, q: &str, limit: usize) -> Vec<Row> {
         let mut hits = vec![];
         let limit = if limit == 0 { 10 } else { limit.min(50) };
-        if self.mode == "clipboard" {
-            let Some(h) = &self.clips else { return hits };
-            return h
-                .search(
-                    q,
-                    now(),
-                    chrono::Local::now().offset().local_minus_utc() as i64,
-                )
+        if self.mode == "emoji" || (self.mode == "root" && emoji::is_shortcode(q)) {
+            return emoji::search(q, limit)
                 .into_iter()
-                .filter_map(|i| {
-                    let c = &h.items[i];
-                    if c.text.is_empty() {
-                        return None;
-                    }
-                    Some(Row {
-                        title: c.text.chars().take(96).collect(),
-                        kind: "clipboard",
-                        key: String::new(),
-                        detail: c.app.clone(),
-                        action: Action::Copy(c.text.clone()),
-                    })
+                .map(|(title, symbol)| Row {
+                    title,
+                    key: format!("emoji:{symbol}"),
+                    detail: symbol.clone(),
+                    kind: "emoji",
+                    action: Action::Copy(symbol),
                 })
-                .take(limit)
                 .collect();
         }
         if matches!(self.mode.as_str(), "root" | "calculator")
-            && let Some((kind, title, detail, value)) = answers::row(q)
+            && let Some((kind, title, detail, value)) = (!self.demo)
+                .then(|| online::cached_conversion(&self.home, q))
+                .flatten()
+                .or_else(|| answers::row(q))
         {
             hits.push(Row {
                 title,

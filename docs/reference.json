@@ -1,0 +1,848 @@
+{
+  "ref": "879c5aacf2e1ba1237c913aee35e36ca29a96b40",
+  "commands": [
+    {
+      "action": "OpenClipboard",
+      "platform": "All",
+      "title": "Clipboard"
+    },
+    {
+      "action": "OpenEmoji",
+      "platform": "All",
+      "title": "Emoji"
+    },
+    {
+      "action": "OpenCamera",
+      "platform": "MacAndWindows",
+      "title": "Camera"
+    },
+    {
+      "action": "OpenProcesses",
+      "platform": "All",
+      "title": "Processes"
+    },
+    {
+      "action": "OpenWeather",
+      "platform": "All",
+      "title": "Weather"
+    },
+    {
+      "action": "OpenSchedule",
+      "platform": "MacAndWindows",
+      "title": "Schedule"
+    },
+    {
+      "action": "SearchFiles",
+      "platform": "All",
+      "title": "Search Files"
+    },
+    {
+      "action": "OpenChat",
+      "platform": "All",
+      "title": "Ask AI"
+    },
+    {
+      "action": "OpenDictionary",
+      "platform": "All",
+      "title": "Dictionary & Thesaurus"
+    },
+    {
+      "action": "OpenTimers",
+      "platform": "All",
+      "title": "Timers & Countdowns"
+    },
+    {
+      "action": "OpenTabs",
+      "platform": "MacAndWindows",
+      "title": "Browser Tabs"
+    },
+    {
+      "action": "OpenWindows",
+      "platform": "MacAndWindows",
+      "title": "Switch Window"
+    },
+    {
+      "action": "OpenStorage",
+      "platform": "MacOnly",
+      "title": "Storage"
+    },
+    {
+      "action": "MediaPlayPause",
+      "platform": "All",
+      "title": "Play / Pause Media"
+    },
+    {
+      "action": "MediaNext",
+      "platform": "All",
+      "title": "Next Track"
+    },
+    {
+      "action": "MediaPrev",
+      "platform": "All",
+      "title": "Previous Track"
+    },
+    {
+      "action": "MediaCopyTrack",
+      "platform": "All",
+      "title": "Copy Now Playing"
+    },
+    {
+      "action": "PickColor",
+      "platform": "All",
+      "title": "Pick Color"
+    },
+    {
+      "action": "OpenGlassSettings",
+      "platform": "MacAndWindows",
+      "title": "Glass Settings"
+    },
+    {
+      "action": "OpenWidgets",
+      "platform": "All",
+      "title": "Widgets"
+    },
+    {
+      "action": "SleepDisplays",
+      "platform": "MacAndWindows",
+      "title": "Sleep Displays"
+    },
+    {
+      "action": "LockScreen",
+      "platform": "All",
+      "title": "Lock Screen"
+    },
+    {
+      "action": "StartScreenSaver",
+      "platform": "MacAndWindows",
+      "title": "Start Screen Saver"
+    },
+    {
+      "action": "ToggleDarkMode",
+      "platform": "MacAndWindows",
+      "title": "Toggle Dark Mode"
+    },
+    {
+      "action": "EmptyTrash",
+      "platform": "MacAndWindows",
+      "title": "Empty Trash"
+    },
+    {
+      "action": "ReindexFiles",
+      "platform": "All",
+      "title": "Reindex Apps & Files"
+    },
+    {
+      "action": "ReloadApps",
+      "platform": "All",
+      "title": "Reload Applications"
+    },
+    {
+      "action": "ResetAllRanking",
+      "platform": "All",
+      "title": "Reset All Ranking"
+    },
+    {
+      "action": "UnhideItems",
+      "platform": "All",
+      "title": "Unhide Hidden Items"
+    },
+    {
+      "action": "OpenAudio",
+      "platform": "All",
+      "title": "Audio & Volume"
+    },
+    {
+      "action": "OpenBluetooth",
+      "platform": "MacAndWindows",
+      "title": "Bluetooth"
+    },
+    {
+      "action": "AudioToggleMute",
+      "platform": "All",
+      "title": "Toggle Mute"
+    },
+    {
+      "action": "AudioVolumeUp",
+      "platform": "All",
+      "title": "Volume Up"
+    },
+    {
+      "action": "AudioVolumeDown",
+      "platform": "All",
+      "title": "Volume Down"
+    },
+    {
+      "action": "AudioNextOutput",
+      "platform": "All",
+      "title": "Next Output Device"
+    },
+    {
+      "action": "AudioNextInput",
+      "platform": "All",
+      "title": "Next Input Device"
+    },
+    {
+      "action": "ScreenOcr",
+      "platform": "All",
+      "title": "Screen OCR"
+    },
+    {
+      "action": "OpenSnippets",
+      "platform": "All",
+      "title": "Snippets"
+    },
+    {
+      "action": "CreateSnippet",
+      "platform": "All",
+      "title": "Create Snippet"
+    },
+    {
+      "action": "OpenPasteDeck",
+      "platform": "All",
+      "title": "Paste Deck"
+    },
+    {
+      "action": "ImportLauncher",
+      "platform": "MacOnly",
+      "title": "Import from Raycast or Alfred"
+    },
+    {
+      "action": "EditQuicklinks",
+      "platform": "All",
+      "title": "Quicklinks"
+    },
+    {
+      "action": "SaveCurrentPage",
+      "platform": "MacAndWindows",
+      "title": "Save Current Page as Quicklink"
+    },
+    {
+      "action": "OpenScriptsFolder",
+      "platform": "All",
+      "title": "Open Scripts Folder"
+    },
+    {
+      "action": "ReloadScripts",
+      "platform": "All",
+      "title": "Reload Scripts"
+    },
+    {
+      "action": "ToggleSummonHotkey",
+      "platform": "MacAndWindows",
+      "title": "Switch Summon Hotkey"
+    },
+    {
+      "action": "RestoreSpotlightHotkey",
+      "platform": "MacOnly",
+      "title": "Restore Spotlight ⌘Space"
+    },
+    {
+      "action": "ToggleDockIcon",
+      "platform": "MacOnly",
+      "title": "Toggle Dock Icon"
+    },
+    {
+      "action": "ToggleMenuBarIcon",
+      "platform": "MacAndWindows",
+      "title": "Toggle Menu Bar Icon"
+    },
+    {
+      "action": "OpenAppIconStudio",
+      "platform": "MacAndWindows",
+      "title": "App Icon"
+    },
+    {
+      "action": "CopyLatestDownload",
+      "platform": "All",
+      "title": "Copy Latest Download"
+    },
+    {
+      "action": "OpenLatestDownload",
+      "platform": "All",
+      "title": "Open Latest Download"
+    },
+    {
+      "action": "OpenSettings",
+      "platform": "All",
+      "title": "Switchblade Settings"
+    },
+    {
+      "action": "OpenOnboarding",
+      "platform": "All",
+      "title": "Welcome Tour"
+    },
+    {
+      "action": "CheckUpdates",
+      "platform": "All",
+      "title": "Check for Updates"
+    },
+    {
+      "action": "Confetti",
+      "platform": "MacAndWindows",
+      "title": "Confetti"
+    },
+    {
+      "action": "SendFeedback",
+      "platform": "All",
+      "title": "Send Feedback"
+    },
+    {
+      "action": "QuitSwitchblade",
+      "platform": "All",
+      "title": "Quit Switchblade"
+    },
+    {
+      "action": "Restart",
+      "platform": "All",
+      "title": "Restart"
+    },
+    {
+      "action": "ShutDown",
+      "platform": "All",
+      "title": "Shut Down"
+    },
+    {
+      "action": "LogOut",
+      "platform": "All",
+      "title": "Log Out"
+    },
+    {
+      "action": "Sleep",
+      "platform": "All",
+      "title": "Sleep"
+    },
+    {
+      "action": "EjectAllDisks",
+      "platform": "MacAndWindows",
+      "title": "Eject All Disks"
+    },
+    {
+      "action": "ToggleMicMute",
+      "platform": "All",
+      "title": "Toggle Microphone Mute"
+    },
+    {
+      "action": "KeepAwake",
+      "platform": "MacAndWindows",
+      "title": "Keep Awake"
+    },
+    {
+      "action": "ToggleHiddenFiles",
+      "platform": "MacAndWindows",
+      "title": "Toggle Hidden Files"
+    },
+    {
+      "action": "ShowDesktop",
+      "platform": "MacAndWindows",
+      "title": "Show Desktop"
+    },
+    {
+      "action": "HideOtherApps",
+      "platform": "MacAndWindows",
+      "title": "Hide All Apps Except Frontmost"
+    },
+    {
+      "action": "UnhideAllApps",
+      "platform": "MacAndWindows",
+      "title": "Unhide All Apps"
+    },
+    {
+      "action": "RestartFrontmostApp",
+      "platform": "MacAndWindows",
+      "title": "Restart Frontmost App"
+    },
+    {
+      "action": "DismissNotifications",
+      "platform": "MacOnly",
+      "title": "Dismiss Notifications"
+    },
+    {
+      "action": "OpenTrash",
+      "platform": "All",
+      "title": "Open Trash"
+    },
+    {
+      "action": "OpenMenuItems",
+      "platform": "MacAndWindows",
+      "title": "Search Menu Items"
+    },
+    {
+      "action": "JoinNextMeeting",
+      "platform": "MacAndWindows",
+      "title": "Join Next Meeting"
+    },
+    {
+      "action": "CreateEvent",
+      "platform": "MacAndWindows",
+      "title": "Create Event"
+    },
+    {
+      "action": "OpenCalcHistory",
+      "platform": "All",
+      "title": "Calculator History"
+    },
+    {
+      "action": "WindowLeftHalf",
+      "platform": "All",
+      "title": "Left Half"
+    },
+    {
+      "action": "WindowRightHalf",
+      "platform": "All",
+      "title": "Right Half"
+    },
+    {
+      "action": "WindowTopHalf",
+      "platform": "All",
+      "title": "Top Half"
+    },
+    {
+      "action": "WindowBottomHalf",
+      "platform": "All",
+      "title": "Bottom Half"
+    },
+    {
+      "action": "WindowFirstThird",
+      "platform": "All",
+      "title": "First Third"
+    },
+    {
+      "action": "WindowCenterThird",
+      "platform": "All",
+      "title": "Center Third"
+    },
+    {
+      "action": "WindowLastThird",
+      "platform": "All",
+      "title": "Last Third"
+    },
+    {
+      "action": "WindowFirstTwoThirds",
+      "platform": "All",
+      "title": "First Two Thirds"
+    },
+    {
+      "action": "WindowLastTwoThirds",
+      "platform": "All",
+      "title": "Last Two Thirds"
+    },
+    {
+      "action": "WindowTopLeftQuarter",
+      "platform": "All",
+      "title": "Top-Left Quarter"
+    },
+    {
+      "action": "WindowTopRightQuarter",
+      "platform": "All",
+      "title": "Top-Right Quarter"
+    },
+    {
+      "action": "WindowBottomLeftQuarter",
+      "platform": "All",
+      "title": "Bottom-Left Quarter"
+    },
+    {
+      "action": "WindowBottomRightQuarter",
+      "platform": "All",
+      "title": "Bottom-Right Quarter"
+    },
+    {
+      "action": "WindowMaximize",
+      "platform": "All",
+      "title": "Maximize"
+    },
+    {
+      "action": "WindowAlmostMaximize",
+      "platform": "All",
+      "title": "Almost Maximize"
+    },
+    {
+      "action": "WindowMaximizeWidth",
+      "platform": "All",
+      "title": "Maximize Width"
+    },
+    {
+      "action": "WindowMaximizeHeight",
+      "platform": "All",
+      "title": "Maximize Height"
+    },
+    {
+      "action": "WindowCenter",
+      "platform": "All",
+      "title": "Center"
+    },
+    {
+      "action": "WindowReasonableSize",
+      "platform": "All",
+      "title": "Reasonable Size"
+    },
+    {
+      "action": "WindowRestore",
+      "platform": "All",
+      "title": "Restore"
+    },
+    {
+      "action": "WindowNextDisplay",
+      "platform": "All",
+      "title": "Next Display"
+    },
+    {
+      "action": "WindowPreviousDisplay",
+      "platform": "All",
+      "title": "Previous Display"
+    },
+    {
+      "action": "WindowMakeLarger",
+      "platform": "All",
+      "title": "Make Larger"
+    },
+    {
+      "action": "WindowMakeSmaller",
+      "platform": "All",
+      "title": "Make Smaller"
+    },
+    {
+      "action": "WindowMoveUp",
+      "platform": "All",
+      "title": "Move Up"
+    },
+    {
+      "action": "WindowMoveDown",
+      "platform": "All",
+      "title": "Move Down"
+    },
+    {
+      "action": "WindowMoveLeft",
+      "platform": "All",
+      "title": "Move Left"
+    },
+    {
+      "action": "WindowMoveRight",
+      "platform": "All",
+      "title": "Move Right"
+    },
+    {
+      "action": "WindowToggleFullscreen",
+      "platform": "All",
+      "title": "Toggle Fullscreen"
+    },
+    {
+      "action": "OpenContacts",
+      "platform": "MacAndWindows",
+      "title": "Contacts"
+    },
+    {
+      "action": "OpenSystemMonitor",
+      "platform": "All",
+      "title": "System Monitor"
+    },
+    {
+      "action": "OpenTranslator",
+      "platform": "All",
+      "title": "Translate"
+    },
+    {
+      "action": "EditAiModel",
+      "platform": "All",
+      "title": "Set Default AI Command Model"
+    },
+    {
+      "action": "OpenGif",
+      "platform": "All",
+      "title": "GIF"
+    },
+    {
+      "action": "SearchScreenshots",
+      "platform": "MacOnly",
+      "title": "Search Screenshots"
+    }
+  ],
+  "tools": [
+    {
+      "name": "switchblade_status",
+      "operation": "status"
+    },
+    {
+      "name": "switchblade_inspect",
+      "operation": "inspect"
+    },
+    {
+      "name": "switchblade_screenshot",
+      "operation": "screenshot"
+    },
+    {
+      "name": "switchblade_logs_tail",
+      "operation": "logs.tail"
+    },
+    {
+      "name": "switchblade_quit",
+      "operation": "quit"
+    },
+    {
+      "name": "switchblade_show",
+      "operation": "show"
+    },
+    {
+      "name": "switchblade_hide",
+      "operation": "hide"
+    },
+    {
+      "name": "switchblade_switch_mode",
+      "operation": "mode"
+    },
+    {
+      "name": "switchblade_search",
+      "operation": "search"
+    },
+    {
+      "name": "switchblade_run",
+      "operation": "run"
+    },
+    {
+      "name": "switchblade_toast",
+      "operation": "toast"
+    },
+    {
+      "name": "switchblade_active_tab",
+      "operation": "active_tab"
+    },
+    {
+      "name": "switchblade_quicklinks_list",
+      "operation": "quicklinks.list"
+    },
+    {
+      "name": "switchblade_quicklinks_add",
+      "operation": "quicklinks.add"
+    },
+    {
+      "name": "switchblade_quicklinks_remove",
+      "operation": "quicklinks.remove"
+    },
+    {
+      "name": "switchblade_quicklinks_save_active_tab",
+      "operation": "quicklinks.save_tab"
+    },
+    {
+      "name": "switchblade_snippets_list",
+      "operation": "snippets.list"
+    },
+    {
+      "name": "switchblade_snippets_add",
+      "operation": "snippets.add"
+    },
+    {
+      "name": "switchblade_snippets_remove",
+      "operation": "snippets.remove"
+    },
+    {
+      "name": "switchblade_import",
+      "operation": "import"
+    },
+    {
+      "name": "switchblade_config_list",
+      "operation": "config.list"
+    },
+    {
+      "name": "switchblade_config_get",
+      "operation": "config.get"
+    },
+    {
+      "name": "switchblade_config_set",
+      "operation": "config.set"
+    },
+    {
+      "name": "switchblade_config_reset",
+      "operation": "config.reset"
+    }
+  ],
+  "suites": {
+    "app/app_back_tests.blood": 8,
+    "app/app_lifecycle_tests.blood": 10,
+    "app/app_motion_tests.blood": 1,
+    "app/app_system_monitor_tests.blood": 6,
+    "app/app_watch_tests.blood": 8,
+    "app/card_pickers_tests.blood": 4,
+    "app/focus_retry_tests.blood": 15,
+    "app/panel_card_tests.blood": 2,
+    "app/panel_placement_tests.blood": 2,
+    "app/summon_keys_tests.blood": 3,
+    "audio/audio_devices_tests.blood": 12,
+    "audio/audio_tests.blood": 16,
+    "audio/now_playing_tests.blood": 9,
+    "calc/calc_history_tests.blood": 10,
+    "calc/calc_tests.blood": 19,
+    "calc/color_tests.blood": 18,
+    "calc/convert_tests.blood": 27,
+    "calc/datetime_tests.blood": 33,
+    "calc/view_calc_preview_tests.blood": 2,
+    "calendar/app_calendar_tests.blood": 16,
+    "calendar/calendar_create_tests.blood": 25,
+    "calendar/schedule_entry_tests.blood": 4,
+    "calendar/schedule_tests.blood": 23,
+    "camera/camera_tests.blood": 28,
+    "chat/ai_commands_tests.blood": 26,
+    "chat/chat_scroll_tests.blood": 6,
+    "chat/chat_tests.blood": 26,
+    "chat/opencode_models_tests.blood": 17,
+    "chat/opencode_sessions_tests.blood": 10,
+    "chat/opencode_sse_tests.blood": 6,
+    "chat/opencode_tests.blood": 10,
+    "clipboard/clip_filters_tests.blood": 9,
+    "clipboard/clip_policy_tests.blood": 18,
+    "clipboard/clip_rich_tests.blood": 6,
+    "clipboard/clip_secrets_tests.blood": 4,
+    "clipboard/clip_transforms_tests.blood": 6,
+    "clipboard/clipboard_store_tests.blood": 8,
+    "clipboard/clipboard_tests.blood": 30,
+    "clipboard/paste_deck_tests.blood": 11,
+    "clipboard/paste_together_tests.blood": 6,
+    "clipboard/screenshots_tests.blood": 5,
+    "confetti/confetti_command_tests.blood": 6,
+    "confetti/confetti_tests.blood": 15,
+    "contacts/contacts_tests.blood": 31,
+    "control/control_cli_tests.blood": 14,
+    "control/control_config_tests.blood": 6,
+    "control/control_import_tests.blood": 2,
+    "control/control_tests.blood": 20,
+    "control/deep_link_tests.blood": 13,
+    "dev_session_tests.blood": 4,
+    "devtools/dev_inspector_tests.blood": 9,
+    "devtools/devtools_tests.blood": 9,
+    "dictionary/dictionary_tests.blood": 34,
+    "emoji/emoji_combos_tests.blood": 8,
+    "emoji/emoji_draft_tests.blood": 10,
+    "emoji/emoji_favorites_tests.blood": 8,
+    "emoji/emoji_semantic_tests.blood": 5,
+    "emoji/emoji_tests.blood": 23,
+    "extensions/ext_cli_tests.blood": 4,
+    "extensions/ext_icons_tests.blood": 4,
+    "extensions/ext_manifest_tests.blood": 17,
+    "extensions/ext_template_tests.blood": 6,
+    "extensions/ext_toggles_tests.blood": 12,
+    "extensions/scripts_tests.blood": 16,
+    "gif/app_gif_tests.blood": 17,
+    "gif/gif_library_tests.blood": 6,
+    "gif/gif_tests.blood": 11,
+    "host/abi_native_tests.blood": 2,
+    "host/abi_tests.blood": 14,
+    "host/host_ext_tests.blood": 1,
+    "host/host_store_tests.blood": 2,
+    "host/host_tabs_tests.blood": 1,
+    "host/http_tests.blood": 5,
+    "input/actions_tests.blood": 29,
+    "input/hotkey_recorder_tests.blood": 10,
+    "input/hotkeys_tests.blood": 8,
+    "input/hyperkey_tests.blood": 13,
+    "input/input_keys_tests.blood": 13,
+    "input/input_pointer_tests.blood": 3,
+    "input/pin_drag_tests.blood": 15,
+    "input/scroll_tests.blood": 22,
+    "input/summon_hotkey_tests.blood": 5,
+    "input/text_input_tests.blood": 4,
+    "input/text_tests.blood": 1,
+    "input/win_keys_tests.blood": 8,
+    "link_preview/link_preview_tests.blood": 21,
+    "main_tests.blood": 26,
+    "menus/app_menu_items_tests.blood": 10,
+    "menus/menu_items_tests.blood": 11,
+    "migration/import_formats_tests.blood": 12,
+    "migration/launcher_import_tests.blood": 4,
+    "migration/migration_plan_tests.blood": 8,
+    "migration/migration_tests.blood": 12,
+    "platform_tests.blood": 17,
+    "plugins/plugin_root_tests.blood": 5,
+    "plugins/plugin_store_tests.blood": 2,
+    "plugins/plugin_tests.blood": 11,
+    "quicklinks/quicklink_commit_tests.blood": 6,
+    "quicklinks/quicklinks_open_with_tests.blood": 19,
+    "quicklinks/quicklinks_tests.blood": 17,
+    "search/aliases_tests.blood": 26,
+    "search/catalog_tests.blood": 10,
+    "search/commands_tests.blood": 16,
+    "search/fallbacks_tests.blood": 9,
+    "search/file_action_tests.blood": 9,
+    "search/file_preview_tests.blood": 4,
+    "search/index_roots_tests.blood": 6,
+    "search/index_tests.blood": 30,
+    "search/matcher_tests.blood": 7,
+    "search/overrides_tests.blood": 19,
+    "search/rank_tests.blood": 10,
+    "search/results_tests.blood": 13,
+    "search/row_flip_tests.blood": 9,
+    "search/search_tests.blood": 7,
+    "search/system_cmds_tests.blood": 18,
+    "search/usage_tests.blood": 7,
+    "settings/ax_refresh_tests.blood": 4,
+    "settings/default_currency_tests.blood": 6,
+    "settings/onboarding_tests.blood": 13,
+    "settings/panes_tests.blood": 3,
+    "settings/settings_apps_tests.blood": 4,
+    "settings/settings_hotkeys_tests.blood": 15,
+    "settings/settings_scroll_tests.blood": 5,
+    "settings/settings_search_tests.blood": 6,
+    "settings/settings_tabs_tests.blood": 13,
+    "settings/settings_tests.blood": 17,
+    "settings/studio3d_tests.blood": 1,
+    "simulation/app_test_layers_tests.blood": 0,
+    "simulation/simulation_actions_tests.blood": 0,
+    "simulation/simulation_clipboard_tests.blood": 0,
+    "simulation/simulation_deck_tests.blood": 0,
+    "simulation/simulation_http_tests.blood": 3,
+    "simulation/simulation_imports_tests.blood": 0,
+    "simulation/simulation_navigation_tests.blood": 0,
+    "simulation/simulation_services_tests.blood": 6,
+    "simulation/simulation_storage_tests.blood": 0,
+    "simulation/simulation_tests.blood": 7,
+    "simulation/simulation_walk_tests.blood": 4,
+    "simulation/test_fixtures_tests.blood": 0,
+    "snippets/app_snippets_tests.blood": 6,
+    "snippets/selection_actions_tests.blood": 9,
+    "snippets/snippet_editor_tests.blood": 14,
+    "snippets/snippets_tests.blood": 34,
+    "snippets/template_fields_tests.blood": 10,
+    "speedtest/speedtest_tests.blood": 13,
+    "storage/storage_cache_tests.blood": 6,
+    "storage/storage_cleanup_tests.blood": 4,
+    "storage/storage_drill_tests.blood": 17,
+    "storage/storage_review_tests.blood": 5,
+    "storage/storage_tests.blood": 30,
+    "storage/uninstall_tests.blood": 12,
+    "system/bluetooth_tests.blood": 17,
+    "system/processes_tests.blood": 15,
+    "system/system_monitor_tests.blood": 18,
+    "tabs/browser_tabs_tests.blood": 13,
+    "tabs/tab_quicklink_tests.blood": 3,
+    "timers/timers_tests.blood": 32,
+    "translator/translator_context_tests.blood": 2,
+    "translator/translator_net_tests.blood": 4,
+    "translator/translator_tests.blood": 26,
+    "ui/glass_tests.blood": 15,
+    "ui/motion_audit_tests.blood": 9,
+    "ui/syntax_tests.blood": 8,
+    "ui/theme_tests.blood": 5,
+    "ui/ui_motion_tests.blood": 6,
+    "ui/ui_snapshot_tests.blood": 14,
+    "updater/release_protocol_tests.blood": 5,
+    "updater/updater_tests.blood": 13,
+    "views/view_inline_tests.blood": 5,
+    "views/view_modes_tests.blood": 13,
+    "views/view_row_icons_tests.blood": 8,
+    "views/view_tests.blood": 25,
+    "weather/weather_net_tests.blood": 12,
+    "weather/weather_scene_tests.blood": 19,
+    "weather/weather_tests.blood": 18,
+    "widgets/price_widget_tests.blood": 6,
+    "widgets/rates_tests.blood": 21,
+    "widgets/stocks_net_tests.blood": 7,
+    "widgets/stocks_tests.blood": 5,
+    "widgets/widgets_tests.blood": 8,
+    "windows/open_dialog_tests.blood": 5,
+    "windows/open_with_tests.blood": 6,
+    "windows/window_frames_linux_tests.blood": 11,
+    "windows/window_frames_tests.blood": 18,
+    "windows/window_frames_win_tests.blood": 5,
+    "windows/window_layouts_tests.blood": 9,
+    "windows/window_pairs_tests.blood": 8,
+    "windows/windows_tests.blood": 11
+  }
+}

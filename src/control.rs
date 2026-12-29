@@ -41,6 +41,22 @@ pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
                     .ok_or("unknown key".into())
             }
         }
+        "quicklinks.add" | "snippets.add" | "quicklinks.remove" | "snippets.remove" => {
+            if app.demo {
+                return Err("profile writes disabled in demo".into());
+            }
+            let (collection, verb) = cmd.split_once('.').ok_or("invalid operation")?;
+            let mut fields = vec![
+                collection.into(),
+                if verb == "add" { "set" } else { "remove" }.into(),
+            ];
+            fields.extend_from_slice(rest);
+            crate::productivity::cli(&fields, &app.home.join("config"))?;
+            let mode = app.mode.clone();
+            *app = Launcher::new(app.home.clone(), false);
+            app.set_mode(&mode)?;
+            Ok(json!({"updated":true}))
+        }
         "quicklinks.list" | "snippets.list" => {
             let kind = if cmd.starts_with("quick") {
                 "quicklink"
@@ -115,6 +131,10 @@ fn rpc(app: &mut Launcher, msg: Value) -> Option<Value> {
             {"name":"switchblade_snippets_list","description":"List snippets","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
             {"name":"switchblade_inspect","description":"Inspect current results","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
             {"name":"switchblade_search","description":"Search the launcher","inputSchema":{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":0}},"required":["query"],"additionalProperties":false}},
+            {"name":"switchblade_snippets_add","description":"Add a local snippet by keyword","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"},"name":{"type":"string"},"content":{"type":"string"}},"required":["keyword","name","content"],"additionalProperties":false}},
+            {"name":"switchblade_snippets_remove","description":"Remove a local snippet by keyword","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"}},"required":["keyword"],"additionalProperties":false}},
+            {"name":"switchblade_quicklinks_add","description":"Add a local quicklink by keyword","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"},"name":{"type":"string"},"url":{"type":"string"}},"required":["keyword","url"],"additionalProperties":false}},
+            {"name":"switchblade_quicklinks_remove","description":"Remove a local quicklink by keyword","inputSchema":{"type":"object","properties":{"keyword":{"type":"string"}},"required":["keyword"],"additionalProperties":false}},
             {"name":"switchblade_status","description":"Read status","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}
         ]}),
         "tools/call" => {
@@ -137,6 +157,40 @@ fn rpc(app: &mut Launcher, msg: Value) -> Option<Value> {
                         "--limit".into(),
                         limit.to_string(),
                     ]
+                }
+                Some(
+                    name @ ("switchblade_snippets_add"
+                    | "switchblade_snippets_remove"
+                    | "switchblade_quicklinks_add"
+                    | "switchblade_quicklinks_remove"),
+                ) => {
+                    let Some(fields) = a.as_object() else {
+                        return error(-32602, "Expected object");
+                    };
+                    let Some(keyword) = a["keyword"].as_str() else {
+                        return error(-32602, "Expected keyword");
+                    };
+                    let op = name.trim_start_matches("switchblade_").replace('_', ".");
+                    let mut values = vec![op, keyword.into()];
+                    let mut allowed = vec!["keyword"];
+                    if name.ends_with("_add") {
+                        let link = name.contains("quicklinks");
+                        let field = if link { "url" } else { "content" };
+                        let Some(body) = a[field].as_str() else {
+                            return error(-32602, "Expected text");
+                        };
+                        let title = match a.get("name") {
+                            Some(Value::String(s)) => s,
+                            None if link => keyword,
+                            _ => return error(-32602, "Expected name"),
+                        };
+                        allowed.extend(["name", field]);
+                        values.extend([title.into(), body.into()]);
+                    }
+                    if fields.keys().any(|k| !allowed.contains(&k.as_str())) {
+                        return error(-32602, "Unsupported field");
+                    }
+                    values
                 }
                 Some("switchblade_inspect") => vec!["inspect".into()],
                 Some("switchblade_config_list") => vec!["config.list".into()],

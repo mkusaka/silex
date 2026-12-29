@@ -1,5 +1,6 @@
 #[cfg(feature = "capture")]
 pub mod capture;
+mod fonts;
 mod results;
 use eframe::egui::{self, Color32, Key, RichText, ViewportCommand};
 use silex::{Action, Launcher, Row};
@@ -18,7 +19,7 @@ pub fn show(app: Launcher, query: String) -> Result<(), String> {
         "Silex",
         opts,
         Box::new(move |cc| {
-            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            fonts::configure(&cc.egui_ctx);
             let mut p = Panel::new(app);
             #[cfg(feature = "hotkeys")]
             if !p.app.demo && std::env::var_os("SILEX_NO_HOTKEY").is_none() {
@@ -46,6 +47,7 @@ struct Panel {
     editor: crate::editor::Editor,
     deck: crate::deck::Deck,
     forecast: crate::forecast::Forecast,
+    translator: crate::translate_panel::TranslatePanel,
     countdown: crate::countdown::Countdown,
     preferences: crate::preferences::Preferences,
     #[cfg(feature = "hotkeys")]
@@ -66,6 +68,7 @@ impl Panel {
             editor: Default::default(),
             deck: Default::default(),
             forecast: Default::default(),
+            translator: Default::default(),
             countdown: Default::default(),
             preferences: Default::default(),
             #[cfg(feature = "hotkeys")]
@@ -159,6 +162,9 @@ impl Panel {
         if !matches!(self.app.mode.as_str(), "snippets" | "quicklinks") {
             self.editor = Default::default();
         }
+        if self.app.mode != "translate" {
+            self.translator = Default::default();
+        }
         if self.app.mode != "clipboard" {
             self.deck = Default::default();
         }
@@ -168,6 +174,7 @@ impl Panel {
                 | "quicklinks"
                 | "clipboard"
                 | "weather"
+                | "translate"
                 | "timers"
                 | "monitor"
                 | "storage"
@@ -185,6 +192,8 @@ impl Panel {
                     self.editor.show(ui, &mut self.app);
                 } else if self.app.mode == "clipboard" {
                     self.deck.show(ui, &self.app);
+                } else if self.app.mode == "translate" {
+                    self.translator.show(ui, &self.app);
                 } else if self.app.mode == "weather" {
                     self.forecast.show(ui, &self.app);
                 } else if self.app.mode == "timers" {

@@ -71,3 +71,13 @@ Use Quit to exit a resident panel.
 [Verification](docs/verification.md) covers the comparison fixtures and rank proof.
 [Preview packaging](docs/packaging.md) explains the unsigned archives.
 [Online lookups](docs/online.md) lists the data sent on explicit requests.
+
+## Feature guides
+
+- [Preferences](docs/settings.md), [catalog discovery](docs/platform.md) and [window actions](docs/windows.md)
+- [Collection editor](docs/editor.md), [templates](docs/productivity.md) and [migration](docs/migration.md)
+- [Calendar and contacts](docs/agenda.md), [timers](docs/timers.md) and [translation](docs/translate.md)
+- [Automation](docs/automation.md), [WASM host](docs/plugin.md) and [Rust guest SDK](sdk/README.md)
+
+For Japanese text, install Noto Sans CJK on Linux. The renderer also looks for
+installed CJK fonts on macOS and Windows. No fonts are downloaded at startup.

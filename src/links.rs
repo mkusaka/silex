@@ -17,6 +17,7 @@ pub fn parse(input: &str) -> Result<(String, String), String> {
         mode,
         "schedule"
             | "weather"
+            | "translate"
             | "timers"
             | "contacts"
             | "settings"

@@ -335,7 +335,22 @@ fn index(s: &str, len: usize) -> Result<usize, String> {
 
 /// Explicit, local operations only. Clip contents for insertion arrive on stdin.
 pub fn cli(args: &[String], root: &Path) -> Result<String, String> {
-    operation(args, root, None)
+    let input = if args.first().is_some_and(|s| s == "add") && args.len() <= 2 {
+        let mut text = String::new();
+        std::io::stdin()
+            .take(LIMIT as u64 + 1)
+            .read_to_string(&mut text)
+            .map_err(|_| "invalid clipboard input")?;
+        Some(text)
+    } else {
+        None
+    };
+    operation(args, root, None, input)
+}
+
+/// A single user-initiated text paste, with no inferred source app.
+pub fn add_text(root: &Path, text: String) -> Result<(), String> {
+    operation(&["add".to_owned()], root, None, Some(text)).map(|_| ())
 }
 
 /// A read-only UI snapshot. Writers replace the source file atomically.
@@ -352,10 +367,15 @@ pub fn snapshot(root: &Path) -> Result<History, String> {
 /// Verify the displayed row under the write lock before changing it.
 pub fn edit_selected(root: &Path, i: usize, expected: &Clip, delete: bool) -> Result<(), String> {
     let op = if delete { "delete" } else { "pin" };
-    operation(&[op.to_owned(), i.to_string()], root, Some(expected)).map(|_| ())
+    operation(&[op.to_owned(), i.to_string()], root, Some(expected), None).map(|_| ())
 }
 
-fn operation(args: &[String], root: &Path, expected: Option<&Clip>) -> Result<String, String> {
+fn operation(
+    args: &[String],
+    root: &Path,
+    expected: Option<&Clip>,
+    input: Option<String>,
+) -> Result<String, String> {
     let mut dirs = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -395,8 +415,7 @@ fn operation(args: &[String], root: &Path, expected: Option<&Clip>) -> Result<St
             return h.together(&ids,md);
         }
         "add" if rest.len()<=1=>{
-            let mut text=String::new();
-            std::io::stdin().take(LIMIT as u64+1).read_to_string(&mut text).map_err(|_|"invalid clipboard input")?;
+            let text=input.ok_or("missing clipboard input")?;
             let mut clip=Clip::text(text,now);
             clip.app=rest.first().cloned().unwrap_or_default();
             let policy=Policy{recording:true,..Policy::default()};

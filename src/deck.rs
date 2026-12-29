@@ -16,6 +16,7 @@ pub struct Deck {
     confirm: Option<usize>,
     markdown: bool,
     preview: bool,
+    awaiting_paste: bool,
     prepared: Option<Result<String, String>>,
     notice: String,
 }
@@ -132,10 +133,47 @@ impl Deck {
             }
         }
     }
+    fn capture(&mut self, ui: &mut egui::Ui, app: &Launcher) {
+        ui.heading("Save one paste");
+        ui.label("Paste text now to save it in local history. Avoid private information.");
+        ui.weak("A successful save refreshes history and clears the deck.");
+        if ui.button("Cancel").clicked() || !ui.input(|i| i.focused) || app.demo {
+            self.awaiting_paste = false;
+            ui.ctx().request_repaint();
+            return;
+        }
+        let text = ui.input_mut(|i| {
+            let index = i
+                .events
+                .iter()
+                .position(|event| matches!(event, egui::Event::Paste(_)))?;
+            match i.events.remove(index) {
+                egui::Event::Paste(text) => Some(text),
+                _ => None,
+            }
+        });
+        if let Some(text) = text {
+            self.awaiting_paste = false;
+            match clipboard::add_text(&app.home.join("share"), text) {
+                Ok(()) => {
+                    self.load(app);
+                    if self.notice.is_empty() {
+                        self.notice = "Saved one paste".into();
+                    }
+                }
+                Err(e) => self.notice = e,
+            }
+            ui.ctx().request_repaint();
+        }
+    }
     pub fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
         let first = self.demo != Some(app.demo);
         if first {
             self.load(app);
+        }
+        if self.awaiting_paste {
+            self.capture(ui, app);
+            return;
         }
         ui.horizontal_wrapped(|ui| {
             ui.heading("Clipboard");
@@ -147,8 +185,16 @@ impl Deck {
             );
             if app.demo {
                 ui.weak("Demo · copying disabled");
-            } else if ui.button("Refresh").clicked() {
-                self.load(app);
+            } else {
+                if ui.button("Refresh").clicked() {
+                    self.load(app);
+                }
+                if ui.button("Save next paste").clicked() {
+                    self.awaiting_paste = true;
+                    self.confirm = None;
+                    self.notice.clear();
+                    ui.ctx().request_repaint();
+                }
             }
         });
         if !self.notice.is_empty() {
@@ -283,5 +329,66 @@ mod tests {
         deck.query = "from:browser".into();
         deck.filter();
         assert_eq!(deck.visible, [0]);
+    }
+
+    fn frame(
+        ctx: &egui::Context,
+        deck: &mut Deck,
+        app: &Launcher,
+        focused: bool,
+        events: Vec<egui::Event>,
+    ) {
+        let input = egui::RawInput {
+            focused,
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| deck.show(ui, app));
+        });
+    }
+
+    #[test]
+    fn paste_requires_opt_in_and_consumes_one_text_event() {
+        let home = std::env::temp_dir().join(format!("silex-deck-{}", std::process::id()));
+        std::fs::create_dir(&home).unwrap();
+        let app = Launcher::new(home.clone(), false);
+        let root = home.join("share");
+        let mut deck = Deck::default();
+        let ctx = egui::Context::default();
+        let paste = |text: &str| egui::Event::Paste(text.into());
+        frame(&ctx, &mut deck, &app, true, vec![]);
+        frame(&ctx, &mut deck, &app, true, vec![paste("search")]);
+        assert_eq!(deck.query, "search");
+        assert!(!root.join("clipboard.tsv").exists());
+        deck.awaiting_paste = true;
+        frame(&ctx, &mut deck, &app, false, vec![paste("focus lost")]);
+        assert!(!deck.awaiting_paste);
+        assert!(!root.join("clipboard.tsv").exists());
+        deck.awaiting_paste = true;
+        frame(
+            &ctx,
+            &mut deck,
+            &app,
+            true,
+            vec![paste("first\n雪"), paste("second")],
+        );
+        assert!(!deck.awaiting_paste);
+        assert_eq!(deck.visible, [0]);
+        assert!(deck.query.is_empty());
+        frame(&ctx, &mut deck, &app, true, vec![paste("unarmed")]);
+        let saved = clipboard::snapshot(&root).unwrap();
+        assert_eq!(saved.items.len(), 1);
+        assert_eq!(saved.items[0].text, "first\n雪");
+        deck.awaiting_paste = true;
+        frame(&ctx, &mut deck, &app, true, vec![paste("  ")]);
+        assert!(!deck.awaiting_paste);
+        assert_eq!(deck.notice, "clipboard input rejected");
+        let demo = Launcher::new(home.clone(), true);
+        frame(&ctx, &mut deck, &demo, true, vec![]);
+        deck.awaiting_paste = true;
+        frame(&ctx, &mut deck, &demo, true, vec![paste("demo")]);
+        assert_eq!(clipboard::snapshot(&root).unwrap().items, saved.items);
+        std::fs::remove_dir_all(home).unwrap();
     }
 }

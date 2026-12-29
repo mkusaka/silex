@@ -114,10 +114,18 @@ fn translate(
 }
 
 pub fn cli(args: &[String]) -> Result<String, String> {
-    translate(args, io::stdin(), |url, text| {
-        let curl = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
-        request(curl, url, text)
-    })
+    translate(args, io::stdin(), send)
+}
+fn send(url: &str, text: &str) -> Result<Vec<u8>, String> {
+    let curl = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
+    request(curl, url, text)
+}
+pub fn google(source: &str, target: &str, text: &str) -> Result<String, String> {
+    translate(
+        &["google".into(), source.into(), target.into()],
+        text.as_bytes(),
+        send,
+    )
 }
 
 #[cfg(test)]

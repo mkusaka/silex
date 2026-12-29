@@ -156,3 +156,47 @@ fn saved_productivity_entries_survive_relaunch() {
         assert_eq!(r["data"][0]["copy_text"], copy);
     }
 }
+
+#[test]
+fn collection_tools_refresh_the_current_session() {
+    use serde_json::json;
+    let home = Home::new("mcp-edits");
+    for (name, add) in [
+        (
+            "quicklinks",
+            json!({"keyword":"qdemo","url":"https://example.test","name":"Sample entry"}),
+        ),
+        (
+            "snippets",
+            json!({"keyword":"qdemo","name":"Sample entry","content":"hello"}),
+        ),
+    ] {
+        let mut stream = String::new();
+        for (id, (op, args)) in [
+            ("add", add),
+            ("list", json!({})),
+            ("remove", json!({"keyword":"qdemo"})),
+            ("list", json!({})),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            stream+=&json!({"jsonrpc":"2.0","method":"tools/call","id":id,"params":{"name":format!("switchblade_{name}_{op}"),"arguments":args}}).to_string();
+            stream.push('\n');
+        }
+        let preview = home.run(&["--demo", "mcp"], &stream);
+        assert!(preview.contains("profile writes disabled"));
+        let results = home.run(&["mcp"], &stream);
+        let rows = results
+            .lines()
+            .map(|s| serde_json::from_str::<Value>(s).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 4);
+        assert!(
+            rows.iter().all(|r| r["result"]["isError"] == false),
+            "{results}"
+        );
+        assert!(rows[1].to_string().contains("Sample entry"));
+        assert!(!rows[3].to_string().contains("Sample entry"));
+    }
+}

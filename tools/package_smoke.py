@@ -6,12 +6,14 @@ import json
 import os
 from pathlib import Path
 import platform
+import plistlib
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import tomllib
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -42,6 +44,45 @@ def check_cli(binary, expected_hash, version, env):
     require(not any(Path(env["HOME"]).iterdir()), "Demo wrote to the test home")
 
 
+def check_zip_layouts(stage, version, env):
+    """Exercise the real ZIP paths with placeholder bytes, without a native toolchain."""
+    driver = """
+import platform, runpy, sys
+system, script = sys.argv[1:]
+platform.system = lambda: system
+platform.machine = lambda: "fixture"
+sys.argv = [script, "--archive-only"]
+runpy.run_path(script, run_name="__main__")
+"""
+    for system in ("Darwin", "Windows"):
+        project = stage / system
+        release = project / "target/release"
+        release.mkdir(parents=True)
+        for name in ("Cargo.toml", "README.md", "LICENSE"):
+            shutil.copyfile(stage / name, project / name)
+        exe = "silex.exe" if system == "Windows" else "silex"
+        (release / exe).write_bytes(b"placeholder")
+        subprocess.run([sys.executable, "-c", driver, system, ROOT / "tools/package.py"],
+                       cwd=project, env=env, check=True, timeout=30)
+        archive = project / "dist" / f"silex-{version}-{system.lower()}-fixture.zip"
+        expected = ["LICENSE", "README.md"]
+        with zipfile.ZipFile(archive) as bundle:
+            if system == "Darwin":
+                plist = "Silex.app/Contents/Info.plist"
+                info = plistlib.loads(bundle.read(plist))
+                require(info["CFBundleVersion"] == version, "Wrong bundle version")
+                require(info["CFBundleExecutable"] == exe, "Wrong bundle executable")
+                exe = f"Silex.app/Contents/MacOS/{exe}"
+                expected.append(plist)
+            expected.append(exe)
+            require(sorted(bundle.namelist()) == sorted(expected), "Wrong ZIP layout")
+            require(bundle.getinfo(exe).external_attr >> 16 == 0o100755, "Wrong ZIP mode")
+            require(bundle.read(exe) == b"placeholder", "Wrong ZIP executable")
+        require(Path(f"{archive}.sha256").read_bytes()
+                == f"{digest(archive)}  {archive.name}\n".encode("ascii"), "Wrong ZIP digest")
+    print("Passed synthetic Windows and macOS archive checks")
+
+
 def smoke(stage, source):
     home = stage / "home"
     home.mkdir()
@@ -51,6 +92,8 @@ def smoke(stage, source):
         "TMPDIR": str(stage),
         "PATH": os.environ["PATH"],
         "DPKG_DEB_THREADS_MAX": "1",
+        "DPKG_DEB_COMPRESSOR_TYPE": "gzip",
+        "DPKG_DEB_COMPRESSOR_LEVEL": "1",
     }
     release = stage / "target/release"
     release.mkdir(parents=True)
@@ -60,8 +103,9 @@ def smoke(stage, source):
     for name in ("Cargo.toml", "README.md", "LICENSE"):
         shutil.copyfile(ROOT / name, stage / name)
     version = tomllib.loads((stage / "Cargo.toml").read_text())["package"]["version"]
+    check_zip_layouts(stage, version, env)
     subprocess.run([sys.executable, ROOT / "tools/package.py"], cwd=stage, env=env,
-                   check=True, timeout=300)
+                   check=True, timeout=600)
     dist = stage / "dist"
     stem = f"silex-{version}-linux-{platform.machine().lower()}"
     archive = dist / f"{stem}.tar.gz"
@@ -81,6 +125,8 @@ def smoke(stage, source):
         require(sorted(m.name.removeprefix("./") for m in members)
                 == ["LICENSE", "README.md", "silex"], "Unexpected archive contents")
         for member in members:
+            require(not (member.uid or member.gid or member.uname or member.gname),
+                    "Unexpected host ownership in archive")
             require(member.isfile(), "Expected a regular archive member")
             dest = extracted / Path(member.name).name
             with tar.extractfile(member) as src, dest.open("wb") as out:

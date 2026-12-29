@@ -18,6 +18,8 @@ mod inspector;
 mod people;
 #[cfg(feature = "desktop")]
 mod preferences;
+#[cfg(feature = "desktop")]
+mod translate_panel;
 fn run() -> Result<(), String> {
     let mut args: Vec<String> = env::args().skip(1).collect();
     let mut socket = None;
@@ -36,7 +38,7 @@ fn run() -> Result<(), String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "silex [--demo] [ctl search QUERY | ctl status | ctl inspect | ctl pin QUERY | ctl unpin QUERY | mcp | clipboard | ext | plugin | --headless-daemon --socket PATH]"
+                    "silex [--demo] [COMMAND]\n\nSearch: ctl search QUERY [--limit N], ctl commands, ctl status, ctl inspect\nProfile: settings, clipboard, quicklinks, snippets, import, timers\nSystem: windows, monitor, storage, schedule, contacts\nOnline: weather, rates, translate\nExtensions: ext, plugin\nAutomation: mcp, --headless-daemon --socket PATH, ctl --socket PATH COMMAND\nDesktop: --demo screenshot OUTPUT.png [QUERY | --mode MODE]\n\nRun without a command to open the launcher. Set SILEX_HOME for an isolated profile."
                 );
                 return Ok(());
             }

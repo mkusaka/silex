@@ -18,3 +18,9 @@ Ten focused tests passed using the local Ohm compiler and mold. They cover an up
 Choose Clipboard, filter rows and select a clip to pin, unpin, copy or delete. A second activation confirms deletion. The write lock compares the stored entry against the displayed one before an edit, so a stale index cannot delete a different row. Refresh loads a fresh snapshot and clears the queue.
 
 Use Add to deck on text clips, then switch to Paste Deck to preview, rotate or clear the queue. Lines and Markdown modes use the same formatter as the CLI. Copy combined text copies the complete result. A preview only displays the first 8,192 Unicode scalar values. Images are shown as dimensions and cannot enter a text deck. Demo mode uses four synthetic clips and disables clipboard writes.
+
+### Save one paste
+
+Activate **Save next paste**, then use the system paste shortcut while Silex has focus. The first text paste on the prompt goes through the same size, marker, deduplication and retention checks as `clipboard add`. A successful save refreshes the snapshot and clears the deck. Cancel, loss of window focus, leaving Clipboard or a rejected paste ends the request. Ordinary pastes in search only change the filter. Demo mode disables capture.
+
+The desktop receives plain text without a source app or concealment flag. App exclusion rules cannot identify its origin. History is a local plaintext file, so avoid pasting sensitive material. Silex sends no synthetic keystrokes and never polls the clipboard. Tests inject synthetic egui events and verify the persisted snapshot in a temporary profile. They do not exercise a native clipboard service.

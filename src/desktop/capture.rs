@@ -19,7 +19,7 @@ pub fn render(app: Launcher, query: String, path: &Path) -> Result<(), Box<dyn E
     let format = gpu::TextureFormat::Rgba8Unorm;
     let mut renderer = Renderer::new(&device, format, Default::default());
     let ctx = egui::Context::default();
-    ctx.set_visuals(egui::Visuals::dark());
+    super::fonts::configure(&ctx);
     let mut panel = Panel::new(app);
     panel.query = query;
     panel.refresh();

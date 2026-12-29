@@ -41,6 +41,7 @@ jobs:
           SILEX_REFERENCE="$ref" cargo +stable test --locked --no-default-features live_upstream_application_order -- --ignored
           cargo +stable build --locked --no-default-features
           python3 tools/differential.py "$ref" target/debug/silex
+          python3 tools/coverage.py --check
       - if: runner.os == 'Linux'
         name: Build and execute Rust guest
         run: |

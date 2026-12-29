@@ -166,6 +166,7 @@ impl Launcher {
             ("Calculator", "calculator"),
             ("Schedule", "schedule"),
             ("Weather", "weather"),
+            ("Translate", "translate"),
             ("Timers", "timers"),
             ("Contacts", "contacts"),
             ("System Monitor", "monitor"),
@@ -234,6 +235,7 @@ impl Launcher {
                 | "file"
                 | "app"
                 | "weather"
+                | "translate"
                 | "schedule"
                 | "timers"
                 | "contacts"

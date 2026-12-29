@@ -69,12 +69,48 @@ pub fn links(data: &[u8]) {
     }
 }
 
+pub fn inspector(data: &[u8]) {
+    if data.len() > 4096 {
+        return;
+    }
+    let Ok(text) = std::str::from_utf8(data) else {
+        return;
+    };
+    let clean = text.trim();
+    if let Some(row) = silex::devtools::row(clean) {
+        assert!(matches!(row.kind, "convert" | "transform"));
+        if let silex::Action::Copy(copy) = row.action {
+            if clean.starts_with(['{', '[']) {
+                let original: serde_json::Value = serde_json::from_str(clean).unwrap();
+                assert_eq!(
+                    original,
+                    serde_json::from_str::<serde_json::Value>(&copy).unwrap()
+                );
+            }
+        } else {
+            panic!("expected copy only");
+        }
+    }
+    if clean.is_empty() || clean.len() > 950 {
+        return;
+    }
+    for (enc, dec) in [("url encode", "url decode"), ("b64", "unb64")] {
+        let encoded = silex::devtools::row(&format!("{enc} {clean}"))
+            .unwrap()
+            .title;
+        let decoded = silex::devtools::row(&format!("{dec} {encoded}"))
+            .unwrap()
+            .title;
+        assert_eq!(decoded, clean);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn smoke() {
-        let checks: [fn(&[u8]); 3] = [history, answers, links];
+        let checks: [fn(&[u8]); 4] = [history, answers, links, inspector];
         for seed in [
             &include_bytes!("../seeds/history/rows")[..],
             include_bytes!("../seeds/history/rich"),
@@ -83,6 +119,8 @@ mod tests {
             include_bytes!("../seeds/answers/temperature"),
             include_bytes!("../seeds/links/search"),
             include_bytes!("../seeds/links/mode"),
+            include_bytes!("../seeds/inspector/interval"),
+            include_bytes!("../seeds/inspector/escaped"),
         ] {
             for check in checks {
                 check(seed);

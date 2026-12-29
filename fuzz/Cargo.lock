@@ -697,6 +697,7 @@ name = "silex-fuzz"
 version = "0.1.0"
 dependencies = [
  "libfuzzer-sys",
+ "serde_json",
  "silex",
 ]
 

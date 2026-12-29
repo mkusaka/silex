@@ -1,0 +1,201 @@
+//! Guest HTTP is queued without I/O. An approval applies to a single request.
+use super::*;
+use crate::services::{Cancel, checked};
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub(super) struct Queue {
+    pub domains: Vec<String>,
+    pub review: bool,
+    pub pending: BTreeMap<u64, String>,
+    serial: u64,
+}
+
+fn request(payload: &[u8], domains: &[String]) -> Wasm<String> {
+    if payload.len() > 4096 {
+        return Err(invalid());
+    }
+    let mut d = Decoder::new(payload);
+    let mut target = None;
+    let mut query = Vec::new();
+    for _ in 0..pairs(&mut d)? {
+        match d.str().map_err(|_| invalid())? {
+            "u" => target = Some(d.str().map_err(|_| invalid())?),
+            "m" if d.str().ok() == Some("GET") => (),
+            "s" if d.str().ok() == Some("memory") => (),
+            "to" => {
+                d.u32().map_err(|_| invalid())?;
+            }
+            "q" => {
+                let count = d
+                    .array()
+                    .ok()
+                    .flatten()
+                    .filter(|n| *n <= 32)
+                    .ok_or_else(invalid)?;
+                for _ in 0..count {
+                    let mut name = None;
+                    let mut value = "";
+                    for _ in 0..pairs(&mut d)? {
+                        match d.str().map_err(|_| invalid())? {
+                            "n" => name = Some(d.str().map_err(|_| invalid())?),
+                            "v" => value = d.str().map_err(|_| invalid())?,
+                            _ => return Err(invalid()),
+                        }
+                    }
+                    query.push((name.ok_or_else(invalid)?, value));
+                }
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    if d.position() != payload.len() {
+        return Err(invalid());
+    }
+    let raw =
+        approved_web_link(target.ok_or_else(invalid)?, &["https".into()]).ok_or_else(invalid)?;
+    let mut url = url::Url::parse(&raw).map_err(|_| invalid())?;
+    let host = url.domain().ok_or_else(invalid)?;
+    if !host.contains('.')
+        || host.ends_with(".local")
+        || host.ends_with(".localhost")
+        || host.ends_with('.')
+        || !domains.iter().any(|d| d == host)
+        || url.port().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(invalid());
+    }
+    if !query.is_empty() {
+        url.query_pairs_mut().extend_pairs(query);
+    }
+    if url.as_str().len() > 2048 {
+        return Err(invalid());
+    }
+    Ok(url.into())
+}
+impl Queue {
+    pub fn enqueue(&mut self, payload: &[u8]) -> Option<u64> {
+        if !self.review || self.pending.len() >= 16 {
+            return None;
+        }
+        let url = request(payload, &self.domains).ok()?;
+        self.serial = self.serial.checked_add(1)?;
+        self.pending.insert(self.serial, url);
+        Some(self.serial)
+    }
+}
+
+fn response(mut bytes: Vec<u8>) -> Option<(u16, Vec<u8>)> {
+    let start = bytes.len().checked_sub(3)?;
+    let status = std::str::from_utf8(&bytes[start..]).ok()?.parse().ok()?;
+    bytes.truncate(start);
+    (100..600).contains(&status).then_some((status, bytes))
+}
+fn get(url: &str, stop: &Cancel) -> Option<(u16, Vec<u8>)> {
+    let mut cmd = std::process::Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
+    cmd.args([
+        "-q",
+        "--silent",
+        "--globoff",
+        "--proto",
+        "=https",
+        "--noproxy",
+        "*",
+        "--max-time",
+        "10",
+        "--write-out",
+        "%{http_code}",
+        "--url",
+        url,
+    ]);
+    response(checked(&mut cmd, None, 1024 * 1024 + 3, stop, 11).ok()?)
+}
+pub(super) fn done(id: u64, result: Option<(u16, &[u8])>, approved: bool) -> Vec<u8> {
+    let mut e = Encoder::new(Vec::new());
+    e.map(3)
+        .unwrap()
+        .str("t")
+        .unwrap()
+        .str("hdone")
+        .unwrap()
+        .str("i")
+        .unwrap()
+        .u64(id)
+        .unwrap();
+    if let Some((status, data)) = result {
+        e.str("ok")
+            .unwrap()
+            .map(2)
+            .unwrap()
+            .str("s")
+            .unwrap()
+            .u16(status)
+            .unwrap()
+            .str("b")
+            .unwrap()
+            .bytes(data)
+            .unwrap();
+    } else {
+        e.str("err")
+            .unwrap()
+            .map(1)
+            .unwrap()
+            .str("k")
+            .unwrap()
+            .str(if approved { "io" } else { "denied" })
+            .unwrap();
+    }
+    e.into_writer()
+}
+
+impl Session {
+    /// Both the displayed URL and request ID must still match when approval arrives.
+    pub fn review_get(
+        &mut self,
+        id: u64,
+        url: &str,
+        approve: bool,
+        stop: &Cancel,
+    ) -> Result<Json, String> {
+        if self.stopped || self.store.data().queue.pending.get(&id).map(String::as_str) != Some(url)
+        {
+            return Err("This request is no longer active.".into());
+        }
+        self.store.data_mut().queue.pending.remove(&id);
+        let reply = if approve { get(url, stop) } else { None };
+        self.send(Event::Http(
+            id,
+            reply
+                .as_ref()
+                .map(|(status, body)| (*status, body.as_slice())),
+            approve,
+        ))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn queued_requests_have_no_ambient_transport() {
+        let raw = b"\xa2\x61u\x73https://example.org\x61q\x81\xa2\x61n\x61q\x61v\x63a&b";
+        let mut queue = Queue::default();
+        assert_eq!(queue.enqueue(raw), None);
+        queue.review = true;
+        assert_eq!(queue.enqueue(raw), None);
+        queue.domains.push("example.org".into());
+        assert_eq!(queue.enqueue(raw), Some(1));
+        assert_eq!(queue.pending[&1], "https://example.org/?q=a%26b");
+        assert_eq!(queue.enqueue(b"\xa1\x61u\x72http://example.org"), None);
+        assert_eq!(
+            queue.enqueue(b"\xa2\x61u\x73https://example.org\x62sk\x61a"),
+            None
+        );
+        assert_eq!(
+            queue.enqueue(b"\xa2\x61u\x73https://example.org\x61m\x64POST"),
+            None
+        );
+        assert_eq!(response(b"demo200".to_vec()), Some((200, b"demo".to_vec())));
+        assert_eq!(response(b"demo000".to_vec()), None);
+    }
+}

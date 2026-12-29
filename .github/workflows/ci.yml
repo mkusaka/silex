@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y mold mesa-vulkan-drivers xvfb xauth ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y mold mesa-vulkan-drivers xvfb xauth ffmpeg tesseract-ocr-eng tesseract-ocr
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: cargo +stable fmt --all --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
@@ -29,6 +29,7 @@ jobs:
         name: Render the desktop offline
         run: |
           cargo +stable test --locked --lib services::clip::tests::synthetic_clip -- --ignored
+          cargo +stable test --locked --bin silex vision::tests::synthetic_ocr -- --ignored
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           cargo +stable run --locked -- --demo screenshot "$RUNNER_TEMP/silex.png" "72 F to C"
           test -s "$RUNNER_TEMP/silex.png"
@@ -42,6 +43,10 @@ jobs:
           curl -fLsS --retry 3 https://github.com/anomalyco/switchblade/releases/download/v0.1.3/switchblade-0.1.3-linux-x64 -o "$ref"
           echo "e231ba6556ce31bb95bbc9950e1eb69e331a29b1ac29410bb63fe161dbe92b6d  $ref" | sha256sum -c -
           chmod +x "$ref"
+          python3 -m pip install Pillow==11.3.0
+          python3 tools/live_visual.py --reference "$ref" --binary target/debug/silex \
+            --scene root --scene discount --scene clipboard --scene schedule --scene weather --scene storage \
+            --tolerance 8 --report-only
           SILEX_REFERENCE="$ref" cargo +stable test --locked --no-default-features live_upstream_application_order -- --ignored
           cargo +stable build --locked --no-default-features
           python3 tools/differential.py "$ref" target/debug/silex

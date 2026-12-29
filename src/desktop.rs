@@ -6,6 +6,7 @@ mod layout;
 mod native_ui;
 mod results;
 mod script_ui;
+pub(crate) mod session;
 mod studio;
 mod tour;
 use eframe::egui::{self, Color32, Key, RichText, ViewportCommand};
@@ -15,7 +16,19 @@ pub fn show(app: Launcher, query: String) -> Result<(), String> {
     launch(app, query, false)
 }
 pub fn launch(app: Launcher, query: String, mcp: bool) -> Result<(), String> {
-    let opts = eframe::NativeOptions {
+    run(app, query, mcp, None)
+}
+pub fn dev(mut app: Launcher, session: silex::dev_session::Session) -> Result<(), String> {
+    session.initial.enter(&mut app)?;
+    run(app, String::new(), false, Some(session))
+}
+fn run(
+    app: Launcher,
+    query: String,
+    mcp: bool,
+    session: Option<silex::dev_session::Session>,
+) -> Result<(), String> {
+    let mut opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_icon(crate::shell_prefs::startup_icon(&app))
             .with_inner_size([750., 460.])
@@ -26,6 +39,19 @@ pub fn launch(app: Launcher, query: String, mcp: bool) -> Result<(), String> {
         centered: true,
         ..Default::default()
     };
+    if let Some(session) = &session {
+        let s = &session.initial;
+        opts.viewport = opts
+            .viewport
+            .with_inner_size([750., s.height.max(280) as f32])
+            .with_active(s.visible);
+        if let Some((x, y)) = s.origin {
+            opts.centered = false;
+            opts.viewport = opts
+                .viewport
+                .with_position([x as f32 / 100., y as f32 / 100.]);
+        }
+    }
     eframe::run_native(
         "Silex",
         opts,
@@ -45,22 +71,37 @@ pub fn launch(app: Launcher, query: String, mcp: bool) -> Result<(), String> {
             p.shell.start(&cc.egui_ctx, &p.app);
             #[cfg(feature = "hotkeys")]
             if !p.app.demo && std::env::var_os("SILEX_NO_HOTKEY").is_none() {
-                match crate::hotkeys::Shortcut::register(&cc.egui_ctx, &p.app.home.join("config")) {
+                match crate::hotkeys::Shortcut::register(
+                    &cc.egui_ctx,
+                    &p.app.home.join("config"),
+                    p.app.options.get("_hotkey").and_then(|v| v.as_str()),
+                ) {
                     Ok(key) => p.shortcut = Some(key),
                     Err(_) => p.notice = "Hotkey unavailable".into(),
                 }
+            }
+            #[cfg(feature = "hotkeys")]
+            if p.app.options.get("_hidden").is_some()
+                && let Some(key) = &p.shortcut
+            {
+                key.hide_after_launch(&cc.egui_ctx);
             }
             if mcp {
                 p.bridge = Some(bridge::Bridge::start(&cc.egui_ctx));
             }
             p.query = query;
             p.refresh();
+            if let Some(session) = session {
+                p.start_session(session);
+            }
             Ok(Box::new(p))
         }),
     )
     .map_err(|e| e.to_string())
 }
 struct Panel {
+    session: Option<silex::dev_session::Session>,
+    search_view: session::SearchView,
     app: Launcher,
     query: String,
     rows: Vec<Row>,
@@ -96,10 +137,18 @@ struct Panel {
 }
 impl Panel {
     fn new(app: Launcher) -> Self {
+        let lesson = app
+            .options
+            .get("_lesson")
+            .and_then(|v| v.as_u64())
+            .unwrap_or_default()
+            .min(3) as usize;
         let studio = studio::Studio::load(&app);
         let rows = app.search("", 50);
         Self {
             app,
+            session: None,
+            search_view: Default::default(),
             query: String::new(),
             rows,
             selected: 0,
@@ -116,7 +165,7 @@ impl Panel {
             monitor: Default::default(),
             plugin: Default::default(),
             services: Default::default(),
-            lesson: 0,
+            lesson,
             calc_history: Default::default(),
             imports: Default::default(),
             processes: Default::default(),
@@ -346,7 +395,8 @@ impl Panel {
                 self.layout.is_none()
                     && self.script.is_none()
                     && self.bridge.is_none()
-                    && !self.native.busy(),
+                    && !self.native.busy()
+                    && !self.app.options.contains_key("_resident"),
             )
         {
             self.native.reset_review_on_summon();
@@ -358,6 +408,7 @@ impl Panel {
         self.monitor.tick(ctx, &self.app);
         if self.app.mode != "plugin" {
             self.plugin = Default::default();
+            self.app.options.remove("_speed_demo");
         }
         let accent = match self.app.options.get("accent").and_then(|v| v.as_str()) {
             Some("copper") => Color32::from_rgb(222, 147, 103),
@@ -375,6 +426,22 @@ impl Panel {
                 i.modifiers.command && key(Key::K),
             )
         });
+        if let Some(mode) = self.app.options.remove("_overlay") {
+            match mode.as_str() {
+                Some("camera") => self.start_native("camera", ctx, false),
+                Some("audio") => self.start_native("audio", ctx, false),
+                Some("bluetooth") => self.start_native("bluetooth", ctx, false),
+                Some("speedtest") => {
+                    let _ = self.app.set_mode("plugin");
+                    if self.app.demo {
+                        self.app.options.insert("_speed_demo".into(), true.into());
+                    } else {
+                        self.plugin.open(&self.app, "ext:speedtest/run");
+                    }
+                }
+                _ => {}
+            }
+        }
         if self.script_tick(ctx, esc) {
             return;
         }
@@ -504,60 +571,71 @@ impl Panel {
                 | "contacts"
                 | "schedule"
         ) {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                if ui.button("Back").clicked() {
-                    let _ = self.app.set_mode("root");
-                    self.refresh();
-                    return;
-                }
-                if matches!(self.app.mode.as_str(), "snippets" | "quicklinks") {
-                    self.editor.show(ui, &mut self.app);
-                } else if matches!(
-                    self.app.mode.as_str(),
-                    "tabs" | "windows" | "save-tab" | "menus"
-                ) {
-                    self.browser.show(ui, &mut self.app);
-                } else if matches!(
-                    self.app.mode.as_str(),
-                    "ai" | "ai-model" | "gif" | "dictionary"
-                ) {
-                    self.services.show(ui, &mut self.app);
-                } else if matches!(self.app.mode.as_str(), "glass" | "widgets") {
-                    self.studio_ui(ui);
-                } else if matches!(self.app.mode.as_str(), "ocr" | "screenshots") {
-                    self.vision.show(ui, &self.app);
-                } else if self.app.mode == "tour" {
-                    self.tour(ui);
-                } else if self.app.mode == "import" {
-                    self.imports.show(ui, &mut self.app);
-                } else if self.app.mode == "processes" {
-                    self.processes.show(ui, &self.app);
-                } else if self.app.mode == "history" {
-                    self.calc_history.show(ui, &self.app);
-                } else if self.app.mode == "clipboard" {
-                    self.monitor.show(ui, &self.app);
-                    self.deck.show(ui, &self.app);
-                } else if self.app.mode == "shell" {
-                    self.shell.show(ui, &self.app);
-                } else if self.app.mode == "plugin" {
-                    self.plugin.show(ui, &self.app);
-                } else if self.app.mode == "translate" {
-                    self.translator.show(ui, &self.app);
-                } else if self.app.mode == "weather" {
-                    self.forecast.show(ui, &self.app);
-                } else if self.app.mode == "timers" {
-                    self.countdown.show(ui, &self.app);
-                } else if matches!(
-                    self.app.mode.as_str(),
-                    "contacts" | "schedule" | "create-event" | "join-meeting"
-                ) {
-                    self.people.show(ui, &self.app);
-                } else if self.app.mode == "settings" {
-                    self.preferences.show(ui, &mut self.app);
-                } else {
-                    self.inspector.show(ui, &self.app.mode, self.app.demo);
-                }
-            });
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(self.studio.color())
+                        .corner_radius(18)
+                        .inner_margin(8),
+                )
+                .show(ctx, |ui| {
+                    if ui.button("Back").clicked() {
+                        let _ = self.app.set_mode("root");
+                        self.refresh();
+                        return;
+                    }
+                    if matches!(self.app.mode.as_str(), "snippets" | "quicklinks") {
+                        self.editor.show(ui, &mut self.app);
+                    } else if matches!(
+                        self.app.mode.as_str(),
+                        "tabs" | "windows" | "save-tab" | "menus"
+                    ) {
+                        self.browser.show(ui, &mut self.app);
+                    } else if matches!(
+                        self.app.mode.as_str(),
+                        "ai" | "ai-model" | "gif" | "dictionary"
+                    ) {
+                        self.services.show(ui, &mut self.app);
+                    } else if matches!(self.app.mode.as_str(), "glass" | "widgets") {
+                        self.studio_ui(ui);
+                    } else if matches!(self.app.mode.as_str(), "ocr" | "screenshots") {
+                        self.vision.show(ui, &self.app);
+                    } else if self.app.mode == "tour" {
+                        self.tour(ui);
+                    } else if self.app.mode == "import" {
+                        self.imports.show(ui, &mut self.app);
+                    } else if self.app.mode == "processes" {
+                        self.processes.show(ui, &self.app);
+                    } else if self.app.mode == "history" {
+                        self.calc_history.show(ui, &self.app);
+                    } else if self.app.mode == "clipboard" {
+                        self.monitor.show(ui, &self.app);
+                        self.deck.show(ui, &self.app);
+                    } else if self.app.mode == "shell" {
+                        self.shell.show(ui, &self.app);
+                    } else if self.app.mode == "plugin" {
+                        if self.app.demo && self.app.options.contains_key("_speed_demo") {
+                            self.plugin.speed_demo(ui);
+                        } else {
+                            self.plugin.show(ui, &self.app);
+                        }
+                    } else if self.app.mode == "translate" {
+                        self.translator.show(ui, &self.app);
+                    } else if self.app.mode == "weather" {
+                        self.forecast.show(ui, &self.app);
+                    } else if self.app.mode == "timers" {
+                        self.countdown.show(ui, &self.app);
+                    } else if matches!(
+                        self.app.mode.as_str(),
+                        "contacts" | "schedule" | "create-event" | "join-meeting"
+                    ) {
+                        self.people.show(ui, &self.app);
+                    } else if self.app.mode == "settings" {
+                        self.preferences.show(ui, &mut self.app);
+                    } else {
+                        self.inspector.show(ui, &self.app.mode, self.app.demo);
+                    }
+                });
             return;
         }
         if menu {
@@ -598,6 +676,7 @@ impl Panel {
                             .desired_width(f32::INFINITY),
                     );
                     response.request_focus();
+                    self.search_view.edit(&response, &self.query);
                     if response.changed() {
                         self.notice.clear();
                         self.refresh();
@@ -621,7 +700,12 @@ impl Panel {
                             if results::lens(ui).drag_started() {
                                 ctx.send_viewport_cmd(ViewportCommand::StartDrag);
                             }
-                            ui.label(&self.notice);
+                            if self.notice.is_empty() && !self.query.is_empty() {
+                                let n = self.rows.len();
+                                ui.weak(format!("{n} result{}", if n == 1 { "" } else { "s" }));
+                            } else {
+                                ui.label(&self.notice);
+                            }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -649,13 +733,22 @@ impl Panel {
                     .count();
                 ui.add_space(4.);
                 ui.label(
-                    RichText::new(if pinned > 0 {
-                        "  Pinned"
-                    } else if self.query.is_empty() {
-                        "  Suggestions"
-                    } else {
-                        "Results"
-                    })
+                    RichText::new(
+                        if self.rows.first().is_some_and(|row| {
+                            matches!(
+                                row.kind,
+                                "calculator" | "convert" | "datetime" | "color" | "transform"
+                            )
+                        }) {
+                            "  Answer"
+                        } else if pinned > 0 {
+                            "  Pinned"
+                        } else if self.query.is_empty() {
+                            "  Suggestions"
+                        } else {
+                            "Results"
+                        },
+                    )
                     .size(13.)
                     .color(Color32::from_rgb(154, 166, 188)),
                 );
@@ -715,7 +808,9 @@ impl Panel {
                                 });
                         });
                 }
-                egui::ScrollArea::vertical()
+                let results = self
+                    .search_view
+                    .list()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.;
@@ -735,7 +830,7 @@ impl Panel {
                                 .options
                                 .get("search.hide_row_types")
                                 .is_some_and(|v| v == false);
-                            let response = results::row(ui, row, selected, types);
+                            let response = results::row(ui, row, selected, types, &self.query);
                             if selected && (up || down) {
                                 response.scroll_to_me(None);
                             }
@@ -745,6 +840,7 @@ impl Panel {
                             }
                         }
                     });
+                self.search_view.offset(results.state.offset.y);
             });
         if let Some(flag) = pin
             && let Some(row) = self.rows.get(self.selected)
@@ -769,7 +865,8 @@ impl eframe::App for Panel {
             self.bridge = Some(bridge);
         }
         self.draw(ctx);
-        self.studio.paint(ctx)
+        self.studio.paint(ctx);
+        self.tick_session(ctx);
     }
 }
 #[cfg(test)]

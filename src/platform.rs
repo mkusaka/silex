@@ -168,6 +168,10 @@ pub fn application_catalog() -> Vec<(String, String)> {
     collect(application_roots(), "")
 }
 
+pub fn explicit_catalog(roots: &[String]) -> Vec<(String, String)> {
+    collect(application_roots(), &roots.join("\n"))
+}
+
 pub fn catalog(config: &Path) -> Vec<(String, String)> {
     collect(
         application_roots(),

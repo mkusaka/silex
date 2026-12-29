@@ -142,10 +142,26 @@ fn badge(p: &egui::Painter, c: Pos2, row: &Row) {
         tone,
     );
 }
-pub(super) fn row(ui: &mut egui::Ui, row: &Row, selected: bool, types: bool) -> egui::Response {
+pub(super) fn row(
+    ui: &mut egui::Ui,
+    row: &Row,
+    selected: bool,
+    types: bool,
+    query: &str,
+) -> egui::Response {
+    let equation = row.kind == "calculator" && !query.is_empty() && ui.available_width() > 480.;
     let answer = matches!(row.kind, "calculator" | "convert" | "datetime" | "color");
     let (rect, response) = ui.allocate_exact_size(
-        vec2(ui.available_width(), if answer { 100. } else { 40. }),
+        vec2(
+            ui.available_width(),
+            if equation {
+                108.
+            } else if answer {
+                100.
+            } else {
+                40.
+            },
+        ),
         egui::Sense::click(),
     );
     if !ui.is_rect_visible(rect) {
@@ -188,6 +204,31 @@ pub(super) fn row(ui: &mut egui::Ui, row: &Row, selected: bool, types: bool) -> 
         .chars()
         .take(180)
         .collect::<String>();
+    if equation {
+        let ink = if light { Color32::from_gray(36) } else { TEXT };
+        let offset = rect.width() / 4.;
+        for (x, s) in [(-offset, query), (offset, title.as_str())] {
+            let pos = center + vec2(x, 0.);
+            let bounds = egui::Rect::from_center_size(pos, vec2(offset * 1.68, 75.))
+                .intersect(ui.clip_rect());
+            let size = if s.chars().count() > 16 { 18. } else { 28. };
+            p.with_clip_rect(bounds).text(
+                pos,
+                Align2::CENTER_CENTER,
+                s,
+                FontId::proportional(size),
+                ink,
+            );
+        }
+        p.text(
+            center,
+            Align2::CENTER_CENTER,
+            "=",
+            FontId::proportional(25.),
+            SUB,
+        );
+        return response;
+    }
     if answer {
         p.with_clip_rect(clip).text(
             left + vec2(18., -12.),

@@ -2,6 +2,7 @@ use super::{Receiver, egui, mpsc};
 use silex::native::devices::{self, Device, Kind, Snapshot};
 
 pub(super) struct Devices {
+    demo: bool,
     key: &'static str,
     data: Snapshot,
     tasks: Option<Receiver<Result<Snapshot, String>>>,
@@ -42,8 +43,9 @@ impl Task {
 }
 
 impl Devices {
-    pub(super) fn open(key: &'static str, ctx: &egui::Context) -> Self {
+    pub(super) fn open(key: &'static str, ctx: &egui::Context, demo: bool) -> Self {
         let mut panel = Self {
+            demo,
             key,
             data: Snapshot::default(),
             tasks: None,
@@ -55,7 +57,39 @@ impl Devices {
         panel.start(ctx, Task::Refresh);
         panel
     }
+    fn simulate(&mut self, task: Task) {
+        let data = &mut self.data;
+        match task {
+            Task::Refresh => *data = Snapshot::demo(self.key),
+            Task::Switch(selected) => {
+                for row in data
+                    .devices
+                    .iter_mut()
+                    .filter(|row| row.kind == selected.kind)
+                {
+                    let chosen = row.label == selected.label;
+                    if row.kind != Kind::Bluetooth {
+                        row.active = chosen;
+                    } else if chosen {
+                        row.active = !row.active;
+                    }
+                }
+            }
+            Task::Media("toggle-mute") => data.muted = data.muted.map(|m| !m),
+            Task::Media("volume-up") => data.volume = data.volume.map(|v| (v + 10).min(100)),
+            Task::Media("volume-down") => data.volume = data.volume.map(|v| v.saturating_sub(10)),
+            Task::Microphone => data.microphone_muted = data.microphone_muted.map(|m| !m),
+            Task::Volume(v) => data.volume = Some(v.min(100)),
+            Task::Settings | Task::Media(_) => {}
+        }
+        self.volume = data.volume;
+    }
     fn start(&mut self, ctx: &egui::Context, task: Task) {
+        if self.demo {
+            self.simulate(task);
+            ctx.request_repaint();
+            return;
+        }
         let ctx = ctx.clone();
         let key = self.key;
         let (tx, rx) = mpsc::sync_channel(1);
@@ -154,6 +188,9 @@ impl Devices {
                     ui.spinner();
                 }
             });
+            if self.demo {
+                ui.weak("Demo · changes affect sample devices only. Refresh to reset.");
+            }
             if !self.message.is_empty() {
                 ui.label(&self.message);
             }
@@ -165,7 +202,7 @@ impl Devices {
                     if ui.button("Refresh").clicked() {
                         action = Some(Task::Refresh);
                     }
-                    if ui.button("System Settings").clicked() {
+                    if !self.demo && ui.button("System Settings").clicked() {
                         action = Some(Task::Settings);
                     }
                 });
@@ -196,16 +233,16 @@ impl Devices {
                             ui.horizontal(|ui| {
                                 let is_bt = d.kind == Kind::Bluetooth;
                                 let label = match (is_bt, d.active) {
-                                    (true, true) if d.can_switch() => "Disconnect",
+                                    (true, true) if self.demo || d.can_switch() => "Disconnect",
                                     (true, true) => "Connected",
-                                    (true, false) if d.can_switch() => "Connect",
+                                    (true, false) if self.demo || d.can_switch() => "Connect",
                                     (true, false) => "Paired",
                                     (false, true) => "Default",
                                     (false, false) => "Select",
                                 };
                                 if ui
                                     .add_enabled(
-                                        d.can_switch() && (is_bt || !d.active),
+                                        (self.demo || d.can_switch()) && (is_bt || !d.active),
                                         egui::Button::new(label),
                                     )
                                     .clicked()
@@ -237,9 +274,41 @@ impl Devices {
 mod tests {
     use super::*;
     #[test]
+    fn simulated_controls_change_only_fixture_state_and_never_spawn() {
+        let ctx = egui::Context::default();
+        let mut audio = Devices::open("audio", &ctx, true);
+        assert_eq!(audio.volume, Some(60));
+        audio.start(&ctx, Task::Volume(99));
+        audio.start(&ctx, Task::Media("volume-up"));
+        assert_eq!(audio.volume, Some(100));
+        audio.start(&ctx, Task::Media("volume-down"));
+        audio.start(&ctx, Task::Media("toggle-mute"));
+        audio.start(&ctx, Task::Microphone);
+        assert_eq!(audio.volume, Some(90));
+        assert_eq!(audio.data.muted, Some(true));
+        assert_eq!(audio.data.microphone_muted, Some(true));
+        audio.start(&ctx, Task::Switch(audio.data.devices[1].clone()));
+        assert!(!audio.data.devices[0].active);
+        assert!(audio.data.devices[1].active && audio.data.devices[2].active);
+        audio.start(&ctx, Task::Refresh);
+        assert_eq!(audio.volume, Some(60));
+        audio.start(&ctx, Task::Settings);
+        assert!(audio.tasks.is_none());
+        let mut bt = Devices::open("bluetooth", &ctx, true);
+        bt.pending = Some(bt.data.devices[0].clone());
+        assert!(!bt.show(&ctx, true));
+        assert!(bt.data.devices[0].active);
+        bt.start(&ctx, Task::Switch(bt.data.devices[0].clone()));
+        assert!(!bt.data.devices[0].active);
+        assert!(bt.data.devices[1].active);
+        assert!(bt.tasks.is_none());
+    }
+
+    #[test]
     fn async_snapshot_and_cancel_without_hardware() {
         let (tx, rx) = mpsc::sync_channel(1);
         let mut panel = Devices {
+            demo: false,
             key: "audio",
             data: Snapshot::default(),
             tasks: Some(rx),

@@ -35,7 +35,7 @@ cargo test --locked --no-default-features --lib plugin::tests::upstream_samples 
 ```
 
 Set `SILEX_REFERENCE` to the binary and `SILEX_PLUGIN_FIXTURES` to the upstream
-plugins directory. The CLI comparison matched all seven first rows. The
+plugins directory. The CLI comparison matched 22 first rows, all 24 MCP tool input schemas, and 11 typed configuration steps across 43 settings. The
 ranking check matched five queries against seven synthetic applications.
 The guest suite treats permission-denied states as offline outcomes, so
 it does not establish parity of the network-backed features.
@@ -62,3 +62,27 @@ whether text is legible or the design matches the upstream renderer.
 The [command matrix](coverage.md) measures registration. The [suite
 inventory](suites.md) maps test topics. See [retention](retention.md) and
 [mutation results](mutation.md) for the bounds of the additional checks.
+
+## Two-way extension checks
+
+The [reference SDK run](https://github.com/mkusaka/silex/actions/runs/52577157412)
+built a Rust guest, installed it into the pinned upstream program, launched
+that program in a virtual X display and required a completion message from
+the guest. The [reference plugin run](https://github.com/mkusaka/silex/actions/runs/52577157457)
+checked upstream guests in Silex. These tests exercise distinct directions
+of interoperation. They do not cover all host capabilities or every event.
+
+## Demo navigation
+
+```sh
+silex --demo --headless-render frame.png --headless-query '20% off 150'
+silex --demo --headless-render choices.png --headless-downs 2 --headless-actions
+silex --demo --headless-mode camera --headless-render camera.png
+silex --demo --dev-session example set root Notes 5 0
+silex --demo --dev-session example inspect
+```
+
+Use an isolated writable profile for named development sessions. Standard
+demo runs use an in-memory catalog. The headless renderer supports selection,
+pinning and bounded ticks. It does not implement all upstream card fixtures.
+See [visual comparison](visual.md) for measured differences.

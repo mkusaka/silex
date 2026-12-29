@@ -1,0 +1,141 @@
+"""Render paired headless Switchblade and Silex demo frames in isolated homes."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from PIL import Image
+
+sys.dont_write_bytecode = True
+from visual_compare import flatten, metrics
+from visual_smoke import image_digest, require
+
+# Silex name -> Switchblade v0.1.3 ViewMode.parse spelling.
+MODES = {name: name for name in (
+    "root", "clipboard", "schedule", "weather", "storage", "monitor",
+    "quicklinks", "snippets", "emoji", "translate", "timers", "contacts",
+    "settings", "processes", "widgets", "tabs", "windows", "menus",
+    "dictionary", "gif", "plugin",
+)}
+MODES.update(ai="chat", history="calc-history", tour="onboarding")
+OVERLAYS = {name: ["--headless-mode", name] for name in (
+    "camera", "audio", "bluetooth", "speedtest", "studio3d",
+)}
+OVERLAYS["actions"] = ["--headless-actions"]
+QUERIES = {"discount": "20% off 150", "conversion": "72 F to C", "search": "Notes"}
+
+
+def frame(binary, reference, scene, stage):
+    """subprocess.run kills and reaps timed-out renderers before home cleanup."""
+    # Keep GPU driver discovery, drop session buses, proxies and user config.
+    env = {k: os.environ[k] for k in (
+        "VK_DRIVER_FILES", "VK_ICD_FILENAMES", "LD_LIBRARY_PATH", "SystemRoot",
+    ) if k in os.environ}
+    cache = stage / "cache"
+    stage = stage / scene
+    stage.mkdir(mode=0o700)
+    env.update(PATH=os.defpath, HOME=str(stage), USERPROFILE=str(stage),
+               TMPDIR=str(stage), TEMP=str(stage), TMP=str(stage),
+               SILEX_HOME=str(stage / "profile"), SWITCHBLADE_HOME=str(stage / "profile"),
+               SILEX_NO_HOTKEY="1", XDG_RUNTIME_DIR=str(stage),
+               XDG_CACHE_HOME=str(cache), XDG_CONFIG_HOME=str(stage / "config"),
+               XDG_DATA_HOME=str(stage / "data"), XDG_STATE_HOME=str(stage / "state"),
+               LP_NUM_THREADS="2", TZ="UTC", LANG="C.UTF-8")
+    output = stage / "frame.png"
+    if scene in OVERLAYS:
+        argv = [binary, "--demo"]
+        if reference:
+            argv.append("--synthetic-catalog")
+        argv += ["--headless-render", output, *OVERLAYS[scene]]
+    elif reference:
+        argv = [binary, "--demo", "--synthetic-catalog", "--headless-render", output]
+        argv += (["--headless-query", QUERIES[scene]] if scene in QUERIES
+                 else ["--headless-mode", MODES[scene]])
+    else:
+        argv = [binary, "--demo", "screenshot", output]
+        argv += [QUERIES[scene]] if scene in QUERIES else ["--mode", scene]
+    try:
+        result = subprocess.run(argv, cwd=stage, env=env, timeout=180,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE)
+    except (OSError, subprocess.TimeoutExpired):
+        raise ValueError("could not launch or timed out") from None
+    if result.returncode:
+        raise ValueError(f"renderer exited with {result.returncode}")
+    if b"wgpu adapter err" in result.stderr:
+        raise ValueError("renderer reported unavailable GPU adapter")
+    try:
+        image_digest(output)
+        with Image.open(output) as image:
+            rgb = flatten(image)
+    except (SystemExit, OSError, ValueError):
+        raise ValueError("invalid, empty or incorrectly sized PNG") from None
+    output.unlink()
+    return rgb
+
+
+def compare(args, stage):
+    rows, errors = {}, {}
+    binaries = {"reference": args.reference.resolve(), "silex": args.binary.resolve()}
+    seen = {side: {} for side in binaries}
+    originals = {}
+    for side, binary in binaries.items():
+        require(binary.is_file() and os.access(binary, os.X_OK), f"Missing {side} executable")
+        originals[side] = binary.stat()
+        (stage / side).mkdir()
+    for scene in args.scene or [*MODES, *QUERIES, *OVERLAYS]:
+        print(f"Rendering {scene}", file=sys.stderr, flush=True)
+        images = {}
+        for side, binary in binaries.items():
+            try:
+                rgb = frame(binary, side == "reference", scene, stage / side)
+                current = binary.stat()
+                original = originals[side]
+                if not os.path.samestat(current, original) or current.st_mtime_ns != original.st_mtime_ns:
+                    raise ValueError("renderer changed during comparison")
+                digest = hashlib.sha256(rgb.tobytes()).digest()
+                if digest in seen[side]:
+                    raise ValueError(f"identical to {seen[side][digest]}")
+                seen[side][digest] = scene
+                images[side] = rgb
+            except ValueError as exc:
+                errors.setdefault(scene, {})[side] = str(exc)
+            except OSError:
+                errors.setdefault(scene, {})[side] = "filesystem error"
+        if len(images) == 2:
+            rows[scene] = metrics(images["reference"], images["silex"], args.tolerance)
+    return rows, errors
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reference", type=Path, required=True, help="Switchblade v0.1.3 executable")
+    parser.add_argument("--binary", type=Path, default=Path("target/debug/silex"))
+    parser.add_argument("--scene", choices=[*MODES, *QUERIES, *OVERLAYS], action="append",
+                        help="Restrict comparison to this scene (repeatable)")
+    parser.add_argument("--tolerance", type=int, default=0)
+    parser.add_argument("--max-changed", type=float, default=0)
+    parser.add_argument("--report-only", action="store_true")
+    args = parser.parse_args()
+    require(0 <= args.tolerance < 255, "Tolerance must be in [0, 254]")
+    require(0 <= args.max_changed <= 1, "Expected fraction in [0, 1]")
+    require(not args.scene or len(set(args.scene)) == len(args.scene), "Duplicate scene")
+    with tempfile.TemporaryDirectory() as directory:
+        rows, errors = compare(args, Path(directory).resolve())
+    mismatches = [scene for scene, row in rows.items()
+                  if row["changed_fraction"] > args.max_changed]
+    matched = [scene for scene in rows if scene not in mismatches]
+    print(json.dumps({"reference": "v0.1.3", "tolerance": args.tolerance,
+                      "max_changed": args.max_changed, "views": rows,
+                      "matched": matched, "mismatches": mismatches, "errors": errors}, indent=2))
+    if errors or (mismatches and not args.report_only):
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

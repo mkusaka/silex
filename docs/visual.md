@@ -67,3 +67,96 @@ The first Clipboard iteration passed the interaction tests despite most rows
 falling outside the viewport. Inspecting an actual capture revealed the layout
 error. A regression now requires visible list entries, metadata and the deck
 action in the same viewport.
+
+## Paired live renders
+
+Use a trusted Switchblade v0.1.3 Linux executable and a capture-enabled
+Silex binary. Verify the upstream checksum before running either binary.
+The x86-64 release used here has SHA-256
+`e231ba6556ce31bb95bbc9950e1eb69e331a29b1ac29410bb63fe161dbe92b6d`.
+
+```sh
+python3 tools/live_visual.py --reference "$SWITCHBLADE_BINARY" \
+  --binary target/debug/silex --tolerance 8 --report-only
+```
+
+This compares fresh 1500 × 920 RGBA frames in sequence. Each command
+receives its own temporary home and profile. Only the shader cache is
+shared between scenes for the same binary. The harness sets UTC, removes
+desktop session variables, disables hotkeys and requests synthetic demo
+data. Both launchers render offscreen. A renderer that takes over 180
+seconds is killed and reaped. Images and temporary profiles are discarded
+at the end of the run.
+
+The JSON output separates matches, mismatches and rendering errors.
+`--report-only` still fails if any scene has a missing or malformed PNG,
+duplicate frame, GPU adapter error or unsuccessful process exit. Repeat
+`--scene` to select a subset, for example `--scene root --scene discount`.
+Omit `--report-only` to enforce the changed-pixel budget specified by
+`--max-changed`, which defaults to zero.
+
+The mode names `ai`, `history` and `tour` correspond to `chat`,
+`calc-history` and `onboarding` upstream. The three query cases exercise
+`20% off 150`, `72 F to C` and `Notes` at the root. Other panels that
+require activating a command or opening a secondary dialog are outside
+this comparison. The test measures all visible differences, including
+sample content, clock-dependent values, typefaces, chrome and spacing.
+
+Camera, Audio, Bluetooth, Speedtest and Studio 3D use the startup
+`--headless-mode` path. Actions uses `--headless-actions` without a query.
+These scenes need a build with startup flag parsing. Each runs with the
+same synthetic-data guard as the base comparisons. The default list covers
+33 cases. Avoid rebuilding either executable in place during a run.
+
+### Live baseline
+
+The first Linux software Vulkan run produced 27 valid, distinct pairs and
+no rendering errors. Every pair exceeded a zero changed-pixel budget at
+tolerance 8. The same metric definitions apply as above. A uniform shift
+of nine channel levels alone can mark most of a screen as changed. Use
+the error columns alongside the changed fraction when prioritizing work.
+
+| Scene | Changed | RGB MAE | Tile MAE |
+| --- | ---: | ---: | ---: |
+| `root` | 6.81% | 5.21 | 3.34 |
+| `clipboard` | 23.14% | 13.27 | 9.91 |
+| `schedule` | 18.23% | 9.00 | 7.12 |
+| `weather` | 16.42% | 14.00 | 10.25 |
+| `storage` | 18.28% | 11.36 | 8.36 |
+| `monitor` | 21.25% | 13.24 | 11.49 |
+| `quicklinks` | 78.25% | 16.25 | 13.84 |
+| `snippets` | 73.95% | 13.32 | 11.41 |
+| `emoji` | 23.90% | 20.99 | 19.51 |
+| `translate` | 99.37% | 17.02 | 14.55 |
+| `timers` | 93.74% | 17.53 | 14.48 |
+| `contacts` | 95.63% | 14.55 | 13.43 |
+| `settings` | 96.37% | 17.64 | 15.65 |
+| `processes` | 95.16% | 18.41 | 13.91 |
+| `widgets` | 99.08% | 21.60 | 17.59 |
+| `tabs` | 97.25% | 24.72 | 18.95 |
+| `windows` | 97.73% | 19.76 | 16.75 |
+| `menus` | 98.32% | 20.33 | 16.74 |
+| `dictionary` | 97.87% | 18.30 | 14.46 |
+| `gif` | 80.03% | 16.61 | 14.60 |
+| `plugin` | 62.18% | 13.49 | 12.41 |
+| `ai` | 72.80% | 16.80 | 13.33 |
+| `history` | 97.95% | 17.00 | 14.28 |
+| `tour` | 99.54% | 18.87 | 17.17 |
+| `discount` | 5.43% | 3.25 | 2.74 |
+| `conversion` | 5.42% | 3.22 | 2.80 |
+| `search` | 5.31% | 4.09 | 3.56 |
+
+### Startup flags
+
+A second build with the headless startup flags rendered the following four
+additional pairs without errors. All four exceeded the same budget.
+The Studio 3D flag opens Silex's Glass panel, which differs in scope from
+the upstream app icon editor. The Camera result has the largest mean
+channel error in these measurements.
+
+| Scene | Changed | RGB MAE | Tile MAE |
+| --- | ---: | ---: | ---: |
+| `camera` | 99.32% | 66.73 | 64.76 |
+| `speedtest` | 99.45% | 16.54 | 14.34 |
+| `studio3d` | 92.18% | 13.71 | 13.03 |
+| `actions` | 32.70% | 14.60 | 13.30 |

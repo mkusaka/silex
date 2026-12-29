@@ -8,6 +8,7 @@ enum Page {
     Apps,
     Commands,
     Shortcut,
+    Login,
     Ranking,
 }
 
@@ -29,6 +30,42 @@ fn persist(app: &Launcher, words: &[&str]) -> Result<(), String> {
     }
     let args: Vec<_> = words.iter().map(|s| s.to_string()).collect();
     settings::cli(&args, &app.home).map(|_| ())
+}
+
+/// These are the only OS destinations. No target comes from a saved profile.
+fn login_panel(os: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    match os {
+        "macos" => Some((
+            "Launch at Login",
+            "/usr/bin/open",
+            "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+        )),
+        "windows" => Some((
+            "Start with Windows",
+            "explorer.exe",
+            "ms-settings:startupapps",
+        )),
+        _ => None,
+    }
+}
+
+fn open_login_panel(os: &str, demo: bool) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    if demo {
+        return Err("System settings are disabled in demo mode.".into());
+    }
+    let (_, program, uri) = login_panel(os).ok_or("Login settings unavailable.")?;
+    let mut child = Command::new(program)
+        .arg(uri)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Cannot open login settings.")?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 impl Preferences {
@@ -73,6 +110,7 @@ impl Preferences {
                 (Page::Commands, "Commands"),
                 (Page::Shortcut, "Shortcut"),
                 (Page::Ranking, "Ranking"),
+                (Page::Login, "Login"),
             ] {
                 if ui.selectable_value(&mut self.page, page, label).changed() {
                     self.confirm = false;
@@ -94,6 +132,7 @@ impl Preferences {
         match self.page {
             Page::Apps | Page::Commands => self.items(ui, app),
             Page::Shortcut => self.shortcut(ui, app),
+            Page::Login => self.login(ui, app),
             Page::Ranking => {
                 ui.heading("Learned ranking");
                 ui.label("Clear launch frequency and query preferences for every result. Pins, hidden items and aliases will remain.");
@@ -297,6 +336,57 @@ impl Preferences {
         });
     }
 
+    fn login(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
+        let os = std::env::consts::OS;
+        let Some((title, _, _)) = login_panel(os) else {
+            ui.heading("Launch at Login");
+            ui.label("Login items are managed by your desktop environment. Silex supports this preference on macOS and Windows.");
+            return;
+        };
+        ui.heading(title);
+        ui.label("System Settings controls startup. Saving a preference here only records your choice in this profile.");
+        if os == "macos" {
+            ui.label("In Login Items, add or remove the installed Silex.app under Open at Login.");
+        } else {
+            ui.label("In Startup Apps, change Silex if it appears. The portable ZIP does not register a startup entry.");
+        }
+        if app.demo {
+            ui.weak("Login preferences and system settings are disabled in demo mode.");
+            return;
+        }
+        let mut desired = app
+            .options
+            .get("launch_at_login")
+            .and_then(|v| v.as_bool())
+            .unwrap_or_default();
+        if ui
+            .checkbox(&mut desired, "Remember that I want Silex to start at login")
+            .changed()
+        {
+            let result = settings::registry::command(
+                &app.home.join("config"),
+                false,
+                "set",
+                &["launch_at_login".into(), desired.to_string()],
+            )
+            .map(|_| {
+                app.options.insert("launch_at_login".into(), desired.into());
+            });
+            self.report(
+                result,
+                "Preference saved. Check the actual setting in the OS.",
+            );
+        }
+        let label = if os == "macos" {
+            "Open Login Items"
+        } else {
+            "Open Startup Apps"
+        };
+        if ui.button(label).clicked() {
+            self.report(open_login_panel(os, app.demo), "Requested system settings.");
+        }
+    }
+
     fn shortcut(&mut self, ui: &mut egui::Ui, app: &Launcher) {
         ui.heading("Global shortcut");
         ui.label("Combine Ctrl, Alt, Shift or Super with one key. Restart Silex to register the shortcut.");
@@ -411,6 +501,19 @@ mod tests {
     }
 
     #[test]
+    fn login_settings_are_fixed_destinations_and_disabled_in_demo() {
+        assert!(login_panel("linux").is_none());
+        assert_eq!(login_panel("windows").unwrap().2, "ms-settings:startupapps");
+        assert_eq!(
+            login_panel("macos").unwrap().2,
+            "x-apple.systempreferences:com.apple.LoginItems-Settings.extension"
+        );
+        for os in ["macos", "windows"] {
+            assert!(open_login_panel(os, true).is_err());
+        }
+    }
+
+    #[test]
     fn demo_preview_uses_only_synthetic_state() {
         let mut f = Fixture::new(true);
         f.click("Filter by name or alias");
@@ -441,6 +544,8 @@ mod tests {
         f.click("Confirm reset");
         assert_eq!(f.app.profile.global_score(&id, 100), 0.);
         f.click("Shortcut");
+        f.click("Login");
+        assert!(f.panel.page == Page::Login);
         assert_eq!(f.path.read_dir().unwrap().count(), 0);
     }
 

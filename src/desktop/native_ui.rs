@@ -41,16 +41,17 @@ impl Panel {
             ctx.request_repaint();
             return;
         }
-        if self.app.demo {
-            self.notice = "Demo · system actions disabled".into();
-            return;
-        }
         if self.native.task.is_some() {
             self.notice = "Another action is running".into();
             return;
         }
         if matches!(key, "audio" | "bluetooth") {
-            self.native.devices = Some(devices::Devices::open(key, ctx));
+            self.native.devices = Some(devices::Devices::open(key, ctx, self.app.demo));
+            ctx.request_repaint();
+            return;
+        }
+        if self.app.demo {
+            self.notice = "Demo · system actions disabled".into();
             return;
         }
         if !confirmed && native::requires_confirmation(key) {
@@ -208,7 +209,13 @@ fn demo_never_queries_devices_or_scans_an_application() {
     let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
     for key in ["audio", "bluetooth"] {
         panel.start_native(key, &ctx, false);
+        assert!(panel.native.devices.is_some());
+        let _ = ctx.run(Default::default(), |ctx| {
+            assert!(panel.poll_native(ctx, false));
+            assert!(panel.poll_native(ctx, true));
+        });
         assert!(panel.native.devices.is_none());
+        assert!(panel.native.task.is_none());
     }
     let row = silex::Row {
         kind: "app",

@@ -520,6 +520,17 @@ impl Vision {
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "Requires FFmpeg with drawtext and Tesseract with English data"]
+    fn synthetic_ocr() {
+        let flag = Cancel::default();
+        let data=checked(Command::new("ffmpeg").args([
+            "-v","error","-f","lavfi","-i",
+            "color=c=white:s=900x150,drawtext=text=HELLO WORLD:fontcolor=black:fontsize=80:x=40:y=20",
+            "-threads","1","-frames:v","1","-f","image2pipe","-vcodec","png","pipe:1",
+        ]),None,MAX,&flag,15).unwrap();
+        assert_eq!(recognize(data, "eng", &flag).unwrap(), "HELLO WORLD");
+    }
+    #[test]
     fn input_guards_and_jpeg_segment_boundaries() {
         let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x12\0\0\0\x34";
         let jpeg = b"\xff\xd8\xff\xe0\0\x04ab\xff\xc0\0\x07\x08\0\x34\0\x12";

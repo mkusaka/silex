@@ -15,6 +15,11 @@ import tempfile
 import tomllib
 import zipfile
 
+if __package__:
+    from .package import CODE_RESOURCES, PRIVACY, Signing
+else:
+    from package import CODE_RESOURCES, PRIVACY, Signing
+
 ROOT = Path(__file__).resolve().parents[1]
 EXECUTABLES = {
     "Linux": "silex",
@@ -29,14 +34,16 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def verify_dist(dist):
+def verify_dist(dist, *, detached=False):
     require(dist.is_dir(), "Missing distribution directory")
     files = set(dist.iterdir())
     require(all(p.is_file() and not p.is_symlink() for p in files),
             "Expected only regular files in dist")
-    artifacts = {p for p in files if p.suffix != ".sha256"}
-    require(artifacts and files == artifacts | {Path(f"{p}.sha256") for p in artifacts},
-            "Missing or orphaned checksum sidecar")
+    artifacts = {p for p in files if p.suffix not in {".sha256", ".asc"}}
+    expected = artifacts | {Path(f"{p}.sha256") for p in artifacts}
+    if detached:
+        expected |= {Path(f"{p}.asc") for p in artifacts}
+    require(artifacts and files == expected, "Missing or orphaned checksum or signature sidecar")
     for path in sorted(artifacts):
         require(path.name.endswith((".tar.gz", ".zip", ".deb", ".dmg")),
                 "Unexpected artifact type")
@@ -47,11 +54,13 @@ def verify_dist(dist):
     return artifacts
 
 
-def unpack(archive, root, system, version):
+def unpack(archive, root, system, version, *, signed=False):
     exe = EXECUTABLES[system]
     expected = {exe, "README.md", "LICENSE"}
     if system == "Darwin":
         expected.add(PLIST)
+        if signed:
+            expected.add(CODE_RESOURCES)
 
     def copy(name, mode, source):
         require(name in expected, "Unexpected or duplicate archive entry")
@@ -82,7 +91,10 @@ def unpack(archive, root, system, version):
         info = plistlib.loads((root / PLIST).read_bytes())
         require(info.get("CFBundleExecutable") == "silex"
                 and info.get("CFBundleShortVersionString") == version
-                and info.get("CFBundleVersion") == version, "Wrong macOS bundle metadata")
+                and info.get("CFBundleVersion") == version
+                and info.get("CFBundleIdentifier") == "io.github.mkusaka.silex"
+                and all(info.get(key) == value for key, value in PRIVACY.items()),
+                "Wrong macOS bundle metadata")
     return root / exe
 
 
@@ -119,19 +131,35 @@ def smoke(binary, home, version):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dist", type=Path, default=ROOT / "dist")
+    parser.add_argument("--dist", type=Path)
+    parser.add_argument("--signed", action="store_true",
+                        help="Require the expected native signer before smoke testing")
     args = parser.parse_args()
     system = platform.system()
     require(system in EXECUTABLES, "Unsupported host")
     with (ROOT / "Cargo.toml").open("rb") as manifest:
         version = tomllib.load(manifest)["package"]["version"]
-    artifacts = verify_dist(args.dist)
+    signer = Signing(system) if args.signed else None
+    dist = args.dist or ROOT / ("target/signed" if args.signed else "dist")
+    artifacts = verify_dist(dist, detached=args.signed and system == "Linux")
     suffix = "tar.gz" if system == "Linux" else "zip"
-    archive = args.dist / f"silex-{version}-{system.lower()}-{platform.machine().lower()}.{suffix}"
+    stem = f"silex-{version}-{system.lower()}-{platform.machine().lower()}"
+    archive = dist / f"{stem}.{suffix}"
     require(archive in artifacts, "No archive for the current host and manifest version")
+    if signer:
+        allowed = {archive}
+        if system in {"Darwin", "Linux"}:
+            allowed.add(dist / (stem + (".dmg" if system == "Darwin" else ".deb")))
+        require(artifacts <= allowed, "Unexpected artifact in the signed directory")
+        for artifact in artifacts:
+            if system == "Linux" or artifact.suffix == ".dmg":
+                signer.verify(artifact)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        binary = unpack(archive, root / "payload", system, version)
+        payload = root / "payload"
+        binary = unpack(archive, payload, system, version, signed=args.signed)
+        if signer and system != "Linux":
+            signer.verify(payload / "Silex.app" if system == "Darwin" else binary)
         smoke(binary, root / "home", version)
     print(f"Verified {len(artifacts)} checksums and launched {archive.name}")
 

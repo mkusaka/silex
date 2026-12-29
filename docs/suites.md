@@ -15,10 +15,10 @@ Run `python3 tools/suites.py --check` to validate the example names and this rep
 | camera | 1 | 28 | [`primer_and_demo_never_start_capture`](../src/desktop/native_ui/camera.rs) |
 | chat | 7 | 101 | [`opencode_profile_and_switching`](../src/services.rs) |
 | clipboard | 10 | 103 | [`privacy_precedes_insertion`](../src/clipboard/tests.rs) |
-| confetti | 2 | 21 | — |
+| confetti | 2 | 21 | [`confetti_stops_painting_and_can_restart`](../src/desktop/studio.rs) |
 | contacts | 1 | 31 | [`contacts_groups_and_phone_digits`](../src/agenda.rs) |
 | control | 5 | 55 | [`mcp_keeps_framing_after_errors`](../tests/e2e.rs) |
-| dev_session | 1 | 4 | — |
+| dev_session | 1 | 4 | [`tsv_roundtrip_and_boundary_repair`](../src/dev_session.rs) |
 | devtools | 2 | 18 | [`offline_transforms`](../src/devtools.rs) |
 | dictionary | 1 | 34 | [`dictionary_wire_and_providers`](../src/services.rs) |
 | emoji | 5 | 54 | [`multi_term_slang_and_exclusions`](../src/emoji.rs) |

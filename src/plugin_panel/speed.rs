@@ -108,14 +108,7 @@ impl Speed {
         }
         ui.add_space(10.);
         let labels = self.readings.labels();
-        ui.columns(3, |cols| {
-            for ((label, value), ui) in labels.iter().zip(cols) {
-                ui.group(|ui| {
-                    ui.weak(*label);
-                    ui.heading(value.as_deref().unwrap_or("—"));
-                });
-            }
-        });
+        cards(ui, self.readings);
         if ready {
             let status = if labels.iter().all(|(_, v)| v.is_some()) {
                 "Complete"
@@ -131,4 +124,16 @@ impl Speed {
             }
         }
     }
+}
+
+pub(super) fn cards(ui: &mut egui::Ui, metrics: Metrics) {
+    let labels = metrics.labels();
+    ui.columns(3, |cols| {
+        for ((label, value), ui) in labels.iter().zip(cols) {
+            ui.group(|ui| {
+                ui.weak(*label);
+                ui.heading(value.as_deref().unwrap_or("—"));
+            });
+        }
+    });
 }

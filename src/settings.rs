@@ -107,7 +107,10 @@ pub fn cli(args: &[String], home: &Path) -> Result<String, String> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     match args.as_slice(){
         []|["show"]|["list"]|["hotkey"]=>{
-            let spec=read(&hotkey)?;
+            let spec = match registry::hotkey(&config) {
+                Some(chord) => chord,
+                None => read(&hotkey)?,
+            };
             let value=if spec.is_empty(){DEFAULT_SHORTCUT}else{spec.trim()};
             if args==["hotkey"]{return Ok(json!({"hotkey":value}).to_string())}
             let p=Profile::from_tsv("",&read(&overrides)?);
@@ -120,6 +123,10 @@ pub fn cli(args: &[String], home: &Path) -> Result<String, String> {
         }),
         ["hotkey",spec]=>{
             let value=shortcut(spec)?;
+            if registry::hotkey(&config).is_some() {
+                let result = registry::command(&config, false, "set", &["summon_hotkey".into(), value])?;
+                return Ok(json!({"ok":true,"changed":result["changed"]}).to_string());
+            }
             edit(&hotkey,|_|Ok(format!("{value}\n")))
         }
         ["reset","usage",tail @ ..]=>edit(&home.join("share/usage.tsv"),|raw|{
@@ -225,6 +232,32 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
         }
+    }
+
+    #[test]
+    fn shortcut_commands_edit_the_effective_registry_value() {
+        let home = Temp::new("registry_shortcut");
+        home.run(&["hotkey", "Shift+Enter"]).unwrap();
+        let config = home.0.join("config");
+        registry::command(
+            &config,
+            false,
+            "set",
+            &["summon_hotkey".into(), "opt+k".into()],
+        )
+        .unwrap();
+        assert_eq!(home.run(&["hotkey"]).unwrap()["hotkey"], "Alt+K");
+        assert_eq!(
+            home.run(&["hotkey", "Ctrl+Shift+F2"]).unwrap()["changed"],
+            true
+        );
+        assert_eq!(registry::hotkey(&config).as_deref(), Some("Ctrl+Shift+F2"));
+        home.run(&["hotkey", "default"]).unwrap();
+        assert_eq!(registry::hotkey(&config).as_deref(), Some(DEFAULT_SHORTCUT));
+        assert_eq!(
+            read(&config.join("hotkey.txt")).unwrap().trim(),
+            "Shift+Enter"
+        );
     }
 
     #[test]

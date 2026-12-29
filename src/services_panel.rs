@@ -15,6 +15,7 @@ use std::{
 const ACCENT: Color32 = Color32::from_rgb(139, 226, 201);
 const AMBER: Color32 = Color32::from_rgb(255, 202, 133);
 enum Reply {
+    Notice(String),
     Chat(String, String),
     Models(Vec<String>),
     Word(Entry),
@@ -86,6 +87,7 @@ impl ServicesPanel {
         self.task = None;
         match reply {
             Err(e) => self.notice = e,
+            Ok(Reply::Notice(message)) => self.notice = message,
             Ok(Reply::Chat(q, a)) => {
                 self.query.clear();
                 self.history.push((q, a));
@@ -581,6 +583,12 @@ impl ServicesPanel {
                                 ..Default::default()
                             };
                             self.editing = true;
+                        }
+                        if ui.button("Copy GIF file").clicked() {
+                            let path = gif.path.clone();
+                            self.start(ui.ctx(), move |_| {
+                                silex::native::copy_file(&path).map(Reply::Notice)
+                            });
                         }
                         if ui.button("Copy path").clicked() {
                             ui.ctx().copy_text(gif.path.to_string_lossy().into_owned());

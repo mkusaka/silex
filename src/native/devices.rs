@@ -27,6 +27,41 @@ pub struct Snapshot {
     pub microphone_muted: Option<bool>,
 }
 
+impl Snapshot {
+    /// Demo rows deliberately have no usable OS identifier.
+    pub fn demo(key: &str) -> Self {
+        let row = |kind, name: &str, active, battery| Device {
+            id: String::new(),
+            label: name.into(),
+            kind,
+            active,
+            battery,
+        };
+        match key {
+            "audio" => Self {
+                devices: vec![
+                    row(Kind::Output, "Studio headphones", true, None),
+                    row(Kind::Output, "Built-in speakers", false, None),
+                    row(Kind::Input, "Built-in microphone", true, None),
+                    row(Kind::Input, "USB microphone", false, None),
+                ],
+                volume: Some(60),
+                muted: Some(false),
+                microphone_muted: Some(false),
+            },
+            "bluetooth" => Self {
+                devices: vec![
+                    row(Kind::Bluetooth, "Studio headphones", true, Some(78)),
+                    row(Kind::Bluetooth, "Wireless keyboard", true, Some(92)),
+                    row(Kind::Bluetooth, "Travel mouse", false, None),
+                ],
+                ..Self::default()
+            },
+            _ => Self::default(),
+        }
+    }
+}
+
 fn valid(id: &str) -> bool {
     !id.is_empty() && !id.starts_with('-') && id.len() <= 512 && !id.chars().any(char::is_control)
 }
@@ -298,6 +333,17 @@ pub fn load(key: &str) -> Result<Snapshot> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn demo_devices_have_no_operating_system_identifier() {
+        for key in ["audio", "bluetooth"] {
+            for device in super::Snapshot::demo(key).devices {
+                for os in ["macos", "windows", "linux"] {
+                    assert!(device.command(os).is_err());
+                }
+            }
+        }
+    }
+
     use super::*;
     #[test]
     fn audio_excludes_monitors_and_captures_current_state() {

@@ -72,6 +72,15 @@ runpy.run_path(script, run_name="__main__")
                 info = plistlib.loads(bundle.read(plist))
                 require(info["CFBundleVersion"] == version, "Wrong bundle version")
                 require(info["CFBundleExecutable"] == exe, "Wrong bundle executable")
+                require(info["CFBundleIdentifier"] == "io.github.mkusaka.silex",
+                        "Unexpected bundle ID")
+                for key in ("NSCameraUsageDescription", "NSAppleEventsUsageDescription",
+                            "NSBluetoothAlwaysUsageDescription", "NSAppBundlesUsageDescription",
+                            "NSDownloadsFolderUsageDescription", "NSDesktopFolderUsageDescription",
+                            "NSDocumentsFolderUsageDescription"):
+                    require(len(info.get(key, "").strip()) > 20, f"Missing privacy purpose {key}")
+                require("NSMicrophoneUsageDescription" not in info,
+                        "A video-only preview should not request microphone recording")
                 exe = f"Silex.app/Contents/MacOS/{exe}"
                 expected.append(plist)
             expected.append(exe)
@@ -80,6 +89,16 @@ runpy.run_path(script, run_name="__main__")
             require(bundle.read(exe) == b"placeholder", "Wrong ZIP executable")
         require(Path(f"{archive}.sha256").read_bytes()
                 == f"{digest(archive)}  {archive.name}\n".encode("ascii"), "Wrong ZIP digest")
+        # A signing request must stop before an OS tool is invoked when no
+        # identity was supplied. Never create keys or sign placeholder bytes.
+        rejected = subprocess.run(
+            [sys.executable, "-c", driver.replace('"--archive-only"', '"--archive-only", "--sign"'),
+             system, ROOT / "tools/package.py"],
+            cwd=project, env=env, capture_output=True, timeout=15,
+        )
+        require(rejected.returncode != 0 and b"SILEX_SIGN_IDENTITY" in rejected.stderr,
+                "Signing must require an explicit identity")
+        require(not (project / "target/signed").exists(), "Signing failure left a payload")
     print("Passed synthetic Windows and macOS archive checks")
 
 
@@ -104,6 +123,13 @@ def smoke(stage, source):
         shutil.copyfile(ROOT / name, stage / name)
     version = tomllib.loads((stage / "Cargo.toml").read_text())["package"]["version"]
     check_zip_layouts(stage, version, env)
+    for script, flag in (("package.py", "--sign"), ("native_archive.py", "--signed")):
+        rejected = subprocess.run(
+            [sys.executable, "-B", ROOT / "tools" / script, flag],
+            cwd=stage, env=env, capture_output=True, timeout=15,
+        )
+        require(rejected.returncode != 0 and b"SILEX_SIGN_IDENTITY" in rejected.stderr,
+                f"{script} must fail closed without a signing identity")
     subprocess.run([sys.executable, ROOT / "tools/package.py"], cwd=stage, env=env,
                    check=True, timeout=600)
     dist = stage / "dist"
@@ -118,6 +144,8 @@ def smoke(stage, source):
                 f"Checksum mismatch for {artifact.name}")
     require(set(dist.iterdir()) == expected, "Unexpected files in dist")
 
+    subprocess.run([sys.executable, "-B", ROOT / "tools/native_archive.py", "--dist", dist],
+                   cwd=stage, env=env, check=True, timeout=120)
     extracted = stage / "archive"
     extracted.mkdir()
     with tarfile.open(archive, "r:gz") as tar:

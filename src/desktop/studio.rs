@@ -197,3 +197,29 @@ fn demo_never_loads_studio_preferences() {
     assert_eq!(view.message, "Preview only");
     assert_eq!(view.color(), Color32::from_rgb(15, 15, 16));
 }
+
+#[test]
+fn confetti_stops_painting_and_can_restart() {
+    let ctx = egui::Context::default();
+    let mut view = Studio::default();
+    let mut render = |time: f64, begin: bool| {
+        let input = egui::RawInput {
+            time: Some(time),
+            ..Default::default()
+        };
+        ctx.run(input, |c| {
+            if begin {
+                view.celebrate(c);
+            }
+            view.paint(c);
+        })
+        .shapes
+        .len()
+    };
+    let idle = render(1., false);
+    assert!(render(2., true) > idle);
+    assert!(render(2.6, false) > idle);
+    assert_eq!(render(5., false), idle);
+    assert_eq!(render(6., false), idle);
+    assert!(render(7., true) > idle);
+}

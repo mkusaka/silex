@@ -1,4 +1,4 @@
-# Preview packages
+# Native packages
 
 The **Unsigned preview packages** workflow runs `tools/package.py` from
 the project root after a native release build. Packaging changes run a native smoke test. Only manual runs upload artifacts for review
@@ -48,10 +48,58 @@ subdirectories and unexpected file types stop the check before launch.
 The script selects the archive matching the host OS, machine and version.
 It extracts only the expected payload into a temporary directory, checks
 the macOS bundle metadata where applicable, and runs `--version` and a demo
-calculator search with a synthetic home. A successful run reports the number
+calculator search with a synthetic home. It checks the demo settings and command
+inventories, requires an untouched demo home, then uses a disposable live profile
+to set, reopen and reset a window gap. A successful run reports the number
 of verified checksums and the archive name. No package installation or disk
-image mount occurs. A deb or DMG in this directory receives only a checksum
-check. The Linux smoke test below separately examines the Debian payload.
+image mount occurs. Unsigned deb and DMG files receive only a checksum check. The Linux smoke test below separately examines the Debian payload.
+
+## Opt-in local signing
+
+Use a release build from a trusted checkout on a dedicated build host. Set
+`SILEX_SIGN_IDENTITY` in the local process environment to an independently
+verified public fingerprint from the appropriate store. Use full hexadecimal
+digits with no spaces or separators. Keep keys, account details and signing
+logs outside the repository. The signed artifacts can identify the publisher.
+Review them before sharing anything.
+
+| Host | Required local material | Signed content |
+| --- | --- | --- |
+| Linux | GnuPG and an unlocked signing key or subkey with its exact 40- or 64-digit fingerprint | Each tar.gz and deb gets a detached ASCII-armored .asc file |
+| macOS | Developer ID Application identity in Keychain with its 40-digit certificate fingerprint | Silex.app before packaging and the resulting DMG |
+| Windows | Windows SDK SignTool on PATH and a current-user Authenticode certificate with its 40-digit thumbprint | silex.exe before ZIP creation |
+
+Windows signing also requires `SILEX_TIMESTAMP_URL`, a trusted HTTPS RFC 3161
+endpoint with no credentials, query or fragment. Both Windows and macOS
+request timestamps over the network. The scripts neither provision keys nor
+handle passwords. Linux requires an available agent if the key is protected.
+Use an existing trusted public keyring on a Linux verifier.
+
+```sh
+python3 tools/package.py --sign
+python3 tools/native_archive.py --signed
+```
+
+Signed runs use `target/signed`. Move an earlier output aside before rebuilding.
+Add `--archive-only` to the first command to skip the deb or DMG. Always pass
+`--signed` to verification for a signed build, including with `--dist PATH`.
+Without this flag the verifier only checks integrity and layout before launch.
+Keep the expected fingerprint independent of the artifact source.
+
+Signing verifies each output before the staging directory is promoted. The
+second command repeats verification before any packaged code runs. It checks
+the pinned OpenPGP signer on every Linux artifact, the Developer ID requirement
+and pinned leaf on the extracted app and any DMG, or Authenticode validity,
+thumbprint and timestamp on the extracted executable. The Windows and macOS
+ZIP wrappers and their loose README and license files have checksum coverage
+only. No tool uploads, notarizes or publishes a release. The unsigned CI jobs
+exercise missing-identity failures without creating credentials.
+
+The macOS bundle declares purposes for camera, Apple events, Bluetooth,
+application removal, Downloads, Desktop and Documents access. The signed app
+uses hardened runtime with camera and Apple events entitlements. The preview
+uses video only. Permissions still depend on the OS and any external helper
+the user launches. Signing has a separate purpose from [update verification](updates.md).
 
 ## Linux smoke test
 
@@ -94,3 +142,47 @@ The smoke test exercises the CLI on the build host. It leaves clean-machine
 dependency resolution, system installation and removal, desktop startup,
 signing and notarization unverified. RPM and AppImage are unsupported.
 Neither `rpmbuild` nor `appimagetool` was available for local validation.
+
+
+## Clean installation and removal checklist
+
+Use an isolated VM or test machine matching the package OS and architecture.
+Start with a fresh ordinary user, no prior Silex install, no custom profile
+variables and a snapshot you can restore. Record the commit, version, OS
+version, architecture and artifact digest. Exclude account names, paths,
+screenshots containing private data and signing logs from public evidence.
+
+1. Verify the archive with the matching checkout as above. For release
+   candidates, require the independently pinned signer. Keep the verified
+   files unchanged. Stop on a signature, integrity or platform policy error.
+2. Install one format per clean snapshot.
+   - On Debian or Ubuntu, inspect the verified deb with `dpkg-deb --info`
+     and `dpkg-deb --contents`. Install the local file with the package
+     manager and confirm the version with `dpkg-query -W silex`. Check for
+     missing runtime libraries. For tar.gz, extract to an empty test folder
+     and use its executable directly.
+   - On macOS, verify the disk image with `hdiutil verify`, mount it read-only
+     and copy Silex.app to Applications. Eject the image before launch.
+     For ZIP, extract and copy the bundled app. For external distribution
+     require notarization and a successful `spctl --assess --type execute`
+     check of the installed app. Leave Gatekeeper enabled.
+   - On Windows, expand the verified ZIP to an empty test folder. Inspect
+     the executable's Digital Signatures tab for a signed candidate. Keep
+     Windows security controls enabled. There is no MSI installation step.
+3. Run the installed executable with `--version`, then with
+   `--demo ctl search "20% off 150"`. Expect the manifest version and
+   `120`. On macOS the executable is inside `Contents/MacOS` in Silex.app.
+   Open the desktop in demo mode, type the same expression and dismiss the
+   launcher. Check for unexpected prompts or profile changes.
+4. Start normally. Verify search, hide and summon on supported desktops,
+   change one harmless preference, quit and restart, then restore its default.
+   Decline optional permission prompts and confirm the launcher stays usable.
+   Record any missing helper or blocked feature without granting broad access.
+5. Quit the launcher and any test daemon. Remove the Debian package with
+   the package manager, or remove only the test app or extraction folder.
+   Confirm there is no installed executable or running process left. Record
+   whether per-user settings remain and restore the snapshot. Repeat on a
+   clean snapshot for each format.
+
+This checklist is manual. A successful archive smoke test does not establish
+an installed-desktop result or successful native signing.

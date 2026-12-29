@@ -8,6 +8,7 @@ use silex::{
 
 #[derive(Default)]
 pub struct Deck {
+    search_view: crate::desktop::session::SearchView,
     demo: Option<bool>,
     history: History,
     links: Cards,
@@ -359,6 +360,26 @@ fn preview(ui: &mut egui::Ui, clip: &Clip, height: f32, links: &mut Cards, app: 
 }
 
 impl Deck {
+    pub fn restore(&mut self, app: &Launcher, s: &silex::dev_session::Snapshot) {
+        self.load(app);
+        self.query = s.query.clone();
+        self.category = s.filter;
+        self.filter();
+        self.selected = self
+            .visible
+            .get(s.selected.min(self.visible.len().saturating_sub(1)))
+            .copied();
+        self.search_view.restore(s);
+    }
+    pub fn snapshot(&self, s: &mut silex::dev_session::Snapshot) {
+        s.filter = self.category;
+        let selected = self
+            .visible
+            .iter()
+            .position(|id| Some(*id) == self.selected)
+            .unwrap_or_default();
+        self.search_view.capture(s, &self.query, selected);
+    }
     pub fn open_queue(&mut self, app: &Launcher) {
         self.load(app);
         self.preview = true;
@@ -584,6 +605,8 @@ impl Deck {
                 .frame(false)
                 .hint_text("Search clipboard…"),
         );
+        self.search_view.enabled = app.demo;
+        self.search_view.edit(&response, &self.query);
         if first {
             response.request_focus();
         }
@@ -635,7 +658,9 @@ impl Deck {
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_width(width * 0.43);
-                    egui::ScrollArea::vertical()
+                    let list = self
+                        .search_view
+                        .list()
                         .id_salt("history-list")
                         .max_height(height)
                         .auto_shrink([false, false])
@@ -745,6 +770,7 @@ impl Deck {
                                 }
                             }
                         });
+                    self.search_view.offset(list.state.offset.y);
                 },
             );
             ui.separator();

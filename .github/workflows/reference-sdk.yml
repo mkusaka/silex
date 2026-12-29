@@ -3,7 +3,9 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'sdk/**'
+      - 'sdk/**/*.rs'
+      - 'sdk/Cargo.*'
+      - 'sdk/smoke/**'
       - 'tools/reference_sdk.py'
       - '.github/workflows/reference-sdk.yml'
 permissions:

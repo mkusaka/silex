@@ -89,6 +89,10 @@ Both panels open only after selecting the corresponding command. Changing a
 device queues a fresh snapshot. Escape cancels a pending disconnect or closes
 the panel. Closing a panel drops its receiver. A command already sent to the
 OS may still finish. Demo mode never starts discovery or changes a device.
+Use `silex --demo --mode audio` or `silex --demo --mode bluetooth` for
+interactive sample devices. Volume, mute, defaults and connection changes
+stay in memory. Refresh restores the initial sample, and the System Settings
+button is hidden. The sample devices have no OS identifiers.
 
 For application removal, see [Uninstall review](uninstall.md).
 

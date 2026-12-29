@@ -24,8 +24,8 @@ without the corresponding user flow does not close a phase.
 | P14 | Online features | Weather, rates and explicit translation covered by offline tests. AI, GIF and dictionary panels support cancellation. Verify live providers separately. |
 | P15 | Command packs | Bundled packs, local and app manifests, reviewed actions and registry. Verify third-party integrations. |
 | P16 | WASM host | Four unchanged guests exercised across seven triggers. Network and OS capabilities are denied in preview. |
-| P17 | Rust SDK | Rust guest executed in Silex and installed in the reference. Reference execution remains unverified. |
-| P18 | Automation | All 24 MCP names, desktop event loop, standard I/O and Unix transport. All 24 input schemas match the pinned executable. Windows transport and platform effects require verification. |
+| P17 | Rust SDK | Rust guest executed in both hosts. The reference SDK workflow confirmed the guest completion log under Xvfb. |
+| P18 | Automation | All 24 MCP names, desktop event loop, standard I/O and Unix transport. All 24 input schemas match the pinned executable. Windows AF_UNIX lifecycle passed on an earlier revision. Platform effects require verification. |
 | P19 | OS parity | Track each command against the platform matrix. |
 | P20 | Independent Rust build | Rust application builds without Blood. Recheck after parity. |
 | P21 | Differential suite | Reject unexplained differences across the complete inventory. |

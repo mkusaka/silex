@@ -9,3 +9,5 @@ On Linux and macOS, **Select screen region** launches an interactive system pick
 Inputs have a 32 MiB limit. The application checks PNG or JPEG header dimensions against a 32-megapixel ceiling before calling Tesseract. These header checks cannot guarantee decoder resource use. Only select trusted images. Recognition has a 30-second timeout and a 512 KiB output limit. Clear or leave the panel to discard text. The app does not maintain a screen capture history.
 
 Tests cover synthetic folder contents, JPEG and PNG bounds, language codes, Wayland rectangles, demo isolation and cancellation. They never capture a live desktop. Verify the native selector and permissions separately in a real desktop session.
+
+The ignored `vision::tests::synthetic_ocr` test uses FFmpeg drawtext to generate an in-memory PNG and checks the exact text from the real Tesseract engine with English data.

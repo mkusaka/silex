@@ -674,8 +674,15 @@ impl DownloadChoice {
     }
 }
 
-fn copy_download(os: &str) -> Result<String> {
-    let file = latest(&downloads(os)?)?;
+/// Copy an existing file after the user selects the file-copy action.
+pub fn copy_file(file: &Path) -> Result<String> {
+    if !file.is_absolute() || !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Err("Choose an existing regular file".into());
+    }
+    copy_file_for(env::consts::OS, file)
+}
+
+fn copy_file_for(os: &str, file: &Path) -> Result<String> {
     let path = file.to_str().ok_or("Unsupported filename")?;
     match os {
         "macos" => apply(cmd(
@@ -731,7 +738,7 @@ pub fn run_confirmed(key: &str) -> Result<String> {
 
 fn dispatch(os: &str, key: &str) -> Result<String> {
     match key {
-        "latest-copy" => copy_download(os),
+        "latest-copy" => copy_file_for(os, &latest(&downloads(os)?)?),
         "latest-open" => Err("Confirm a specific download before opening".into()),
         "audio-next-input" | "audio-next-output" => cycle(os, key),
         "keep-awake" => toggle_awake(os),
@@ -894,6 +901,12 @@ mod tests {
         assert!(next_device(&["Normal", "--help"], "Normal").is_err());
         assert!(next_device(&["Normal", "bad\nname"], "Normal").is_err());
     }
+    #[test]
+    fn copying_a_relative_file_or_folder_fails_before_opening_the_clipboard() {
+        assert!(copy_file(Path::new("Cargo.toml")).is_err());
+        assert!(copy_file(&env::temp_dir()).is_err());
+    }
+
     #[test]
     fn newest_regular_download_uses_name_to_break_ties() {
         let base = env::temp_dir().join(format!("silex-download-fixture-{}", std::process::id()));

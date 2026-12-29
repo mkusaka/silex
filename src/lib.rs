@@ -5,6 +5,7 @@ pub mod automation;
 pub mod browser;
 pub mod clipboard;
 pub mod control;
+pub mod dev_session;
 pub mod devtools;
 pub mod emoji;
 pub mod extensions;
@@ -129,6 +130,9 @@ impl Launcher {
         &self.rows
     }
     pub fn new(home: PathBuf, demo: bool) -> Self {
+        Self::with_roots(home, demo, &[])
+    }
+    pub fn with_roots(home: PathBuf, demo: bool, roots: &[String]) -> Self {
         let config = home.join("config");
         let profile = if demo {
             Profile::default()
@@ -173,7 +177,11 @@ impl Launcher {
             .map(|a| (a.into(), format!("{a}.app")))
             .collect()
         } else {
-            platform::catalog(&config)
+            if roots.is_empty() {
+                platform::catalog(&config)
+            } else {
+                platform::explicit_catalog(roots)
+            }
         };
         for (title, path) in apps {
             let kind = if path.ends_with(".app")

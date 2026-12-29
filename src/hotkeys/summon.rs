@@ -146,8 +146,20 @@ fn configured(config: &Path) -> Result<HotKey, String> {
     spec.trim().parse::<HotKey>().map_err(|e| e.to_string())
 }
 impl Shortcut {
-    pub fn register(ctx: &Context, config: &Path) -> Result<Self, String> {
-        let key = configured(config)?;
+    pub fn register(
+        ctx: &Context,
+        config: &Path,
+        override_spec: Option<&str>,
+    ) -> Result<Self, String> {
+        let key = if let Some(s) = override_spec {
+            s.to_ascii_lowercase()
+                .replace("opt+", "alt+")
+                .replace("cmd+", "super+")
+                .parse::<HotKey>()
+                .map_err(|e| e.to_string())?
+        } else {
+            configured(config)?
+        };
         let manager = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
         GlobalHotKeyEvent::set_event_handler(Some(|e: GlobalHotKeyEvent| {
             if let Ok(listener) = LISTENER.lock()

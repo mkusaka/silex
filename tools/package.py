@@ -1,8 +1,11 @@
-"""Create unsigned preview archives without publishing releases."""
+"""Build native packages locally. Signing requires explicit opt-in."""
 
 import argparse
 import gzip
 import hashlib
+import os
+import re
+from urllib.parse import urlsplit
 from pathlib import Path
 import platform
 import plistlib
@@ -14,6 +17,127 @@ import tomllib
 import zipfile
 
 
+# Only the named account's pre-existing signing material is eligible. No
+# certificate imports, ad-hoc signing, private key paths, or password flags.
+PRIVACY = {
+    "NSAppleEventsUsageDescription": (
+        "Silex controls apps for browser, media and window commands you choose."
+    ),
+    "NSCameraUsageDescription": (
+        "Start preview to see the camera, scan codes locally or take a photo."
+    ),
+    "NSBluetoothAlwaysUsageDescription": (
+        "Silex shows paired accessories and changes a connection when you ask."
+    ),
+    "NSAppBundlesUsageDescription": (
+        "Silex moves the selected application to Trash after you confirm removal."
+    ),
+    "NSDownloadsFolderUsageDescription": (
+        "Silex finds the most recent download when you request it."
+    ),
+    "NSDesktopFolderUsageDescription": (
+        "Silex searches for screenshots and files on your desktop."
+    ),
+    "NSDocumentsFolderUsageDescription": (
+        "Silex searches files in the folders you select."
+    ),
+}
+ENTITLEMENTS = {
+    "com.apple.security.automation.apple-events": True,
+    "com.apple.security.device.camera": True,
+}
+CODE_RESOURCES = "Silex.app/Contents/_CodeSignature/CodeResources"
+
+
+def run_private(command, *, timeout=180, env=None):
+    """Keep tool diagnostics, signing identities and scratch paths out of CI logs."""
+    try:
+        return subprocess.run(
+            command, check=True, timeout=timeout, env=env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ).stdout
+    except (subprocess.SubprocessError, OSError):
+        raise SystemExit(f"{Path(command[0]).name} failed. Check the local tool and identity.") from None
+
+
+class Signing:
+    def __init__(self, system, *, signing=False):
+        self.system = system
+        identity = os.environ.get("SILEX_SIGN_IDENTITY", "").strip()
+        lengths = (40, 64) if system == "Linux" else (40,)
+        if len(identity) not in lengths or not re.fullmatch("[a-fA-F0-9]+", identity):
+            raise SystemExit("Set SILEX_SIGN_IDENTITY to the exact signing fingerprint")
+        self.identity = identity.upper()
+        if system == "Windows" and signing:
+            self.timestamp = os.environ.get("SILEX_TIMESTAMP_URL", "")
+            try:
+                server = urlsplit(self.timestamp)
+                valid = (server.scheme == "https" and server.hostname and server.username is None
+                         and server.password is None and server.port != 0
+                         and not any(c in "?#" or ord(c) < 33 or ord(c) > 126 for c in self.timestamp))
+            except ValueError:
+                valid = False
+            if not valid:
+                raise SystemExit("Set SILEX_TIMESTAMP_URL to a trusted HTTPS timestamp endpoint")
+
+    def sign(self, path):
+        if self.system == "Darwin":
+            command = ["/usr/bin/codesign", "--force", "--timestamp", "--sign", self.identity]
+            if path.suffix == ".app":
+                entitlements = path.parent.parent / "entitlements.plist"
+                entitlements.write_bytes(plistlib.dumps(ENTITLEMENTS))
+                command.extend(["--options", "runtime", "--entitlements", entitlements])
+            run_private([*command, path])
+        elif self.system == "Windows":
+            run_private(["signtool.exe", "sign", "/sha1", self.identity, "/fd", "SHA256",
+                         "/tr", self.timestamp, "/td", "SHA256", path])
+        else:
+            run_private(["gpg", "--batch", "--no-tty", "--pinentry-mode", "error",
+                         "--local-user", self.identity + "!", "--armor", "--output",
+                         f"{path}.asc", "--detach-sign", path])
+        self.verify(path)
+
+    def verify(self, path):
+        if self.system == "Darwin":
+            # Require a Developer ID Application certificate and pin the
+            # same leaf fingerprint that selected the keychain identity.
+            requirement = ('=anchor apple generic and '
+                           'certificate leaf[field.1.2.840.113635.100.6.1.13] exists and '
+                           f'certificate leaf = H"{self.identity}"')
+            run_private(["/usr/bin/codesign", "--verify", "--strict", "-R", requirement, path])
+        elif self.system == "Windows":
+            run_private(["signtool.exe", "verify", "/pa", "/all", "/tw", path])
+            # The store selector is a public certificate thumbprint. Only a
+            # matching Authenticode signature is accepted for this payload.
+            script = (
+                "$ErrorActionPreference='Stop'; "
+                "$s=Get-AuthenticodeSignature -LiteralPath $env:SILEX_VERIFY_FILE; "
+                "if ($s.Status -ne 'Valid' -or "
+                "$s.SignerCertificate.Thumbprint -ne $env:SILEX_SIGN_IDENTITY.Trim() "
+                "-or !$s.TimeStamperCertificate) { exit 1 }"
+            )
+            powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+            run_private([powershell, "-NonInteractive", "-NoProfile", "-Command", script],
+                        env={**os.environ, "SILEX_VERIFY_FILE": str(path.resolve())})
+        else:
+            result = run_private(["gpg", "--batch", "--no-tty", "--no-auto-key-retrieve",
+                                  "--status-fd", "1", "--verify", f"{path}.asc", path])
+            signatures = []
+            for line in result.splitlines():
+                fields = line.split()
+                if not fields or fields[0] != b"[GNUPG:]":
+                    continue
+                if len(fields) > 1 and fields[1] in {
+                    b"BADSIG", b"ERRSIG", b"EXPSIG", b"EXPKEYSIG", b"REVKEYSIG",
+                    b"NO_PUBKEY", b"KEYEXPIRED", b"SIGEXPIRED",
+                }:
+                    raise SystemExit("OpenPGP verification refused the signing key or signature")
+                if len(fields) > 2 and fields[1] == b"VALIDSIG":
+                    signatures.append(fields[2])
+            if signatures != [self.identity.encode("ascii")]:
+                raise SystemExit("Expected one valid signature from the pinned signing key")
+
+
 def stage_files(root, binary, version, system):
     """Copy only the release payload, excluding filesystem extended attributes."""
     executable = root / binary.name
@@ -23,6 +147,9 @@ def stage_files(root, binary, version, system):
         executable.parent.mkdir(parents=True)
         info = dict(
             CFBundleName="Silex",
+            CFBundleDisplayName="Silex",
+            CFBundleInfoDictionaryVersion="6.0",
+            CFBundleDevelopmentRegion="en",
             CFBundleIdentifier="io.github.mkusaka.silex",
             CFBundleExecutable="silex",
             CFBundlePackageType="APPL",
@@ -30,6 +157,7 @@ def stage_files(root, binary, version, system):
             CFBundleVersion=version,
             NSHighResolutionCapable=True,
             LSMinimumSystemVersion="15.0",
+            **PRIVACY,
         )
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     shutil.copyfile(binary, executable)
@@ -84,7 +212,7 @@ def build_deb(base, pkg, executable, version):
         encoding="utf-8",
     )
     artifact = Path(f"{base}.deb")
-    subprocess.run(["dpkg-deb", "--root-owner-group", "--build", pkg, artifact], check=True)
+    run_private(["dpkg-deb", "--root-owner-group", "--build", pkg, artifact], timeout=540)
     return artifact
 
 
@@ -92,6 +220,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive-only", action="store_true",
                         help="Skip the Linux deb or macOS disk image")
+    parser.add_argument("--sign", action="store_true",
+                        help="Sign and verify using SILEX_SIGN_IDENTITY in an existing local store")
     args = parser.parse_args()
     system = platform.system()
     if system not in ("Linux", "Darwin", "Windows"):
@@ -105,28 +235,44 @@ def main():
     binary = Path(f"target/release/silex{suffix}")
     if not binary.is_file():
         parser.error(f"Build {binary} before packaging")
-    dest = Path("dist")
-    dest.mkdir(exist_ok=True)
-    base = dest / f"silex-{version}-{system.lower()}-{platform.machine().lower()}"
-    with tempfile.TemporaryDirectory() as tmp:
+    signer = Signing(system, signing=True) if args.sign else None
+    dest = Path("target/signed") if signer else Path("dist")
+    if signer and (dest.exists() or dest.is_symlink()):
+        parser.error("Move the prior target/signed directory before creating signed output")
+    name = f"silex-{version}-{system.lower()}-{platform.machine().lower()}"
+    with tempfile.TemporaryDirectory(dir="target") as tmp:
         root = Path(tmp) / "payload"
         root.mkdir()
+        staging = Path(tmp) / "artifacts"
+        staging.mkdir()
+        base = staging / name
         executable = stage_files(root, binary, version, system)
+        if signer and system != "Linux":
+            signer.sign(root / "Silex.app" if system == "Darwin" else executable)
         artifacts = [write_archive(base, root, executable, system)]
         if system == "Darwin" and not args.archive_only:
             dmg = Path(f"{base}.dmg")
-            subprocess.run(["hdiutil", "create", "-ov", "-volname", "Silex",
-                            "-srcfolder", root, "-format", "UDZO", dmg], check=True)
+            run_private(["/usr/bin/hdiutil", "create", "-volname", "Silex",
+                         "-srcfolder", root, "-format", "UDZO", dmg])
+            if signer:
+                signer.sign(dmg)
             artifacts.append(dmg)
         if system == "Linux" and not args.archive_only:
             artifacts.append(build_deb(base, Path(tmp) / "pkg", executable, version))
-
-    for artifact in artifacts:
-        with artifact.open("rb") as source:
-            digest = hashlib.file_digest(source, "sha256").hexdigest()
-        Path(f"{artifact}.sha256").write_text(
-            f"{digest}  {artifact.name}\n", encoding="ascii", newline="\n"
-        )
+        for artifact in artifacts:
+            if signer and system == "Linux":
+                signer.sign(artifact)
+            with artifact.open("rb") as source:
+                digest = hashlib.file_digest(source, "sha256").hexdigest()
+            Path(f"{artifact}.sha256").write_text(
+                f"{digest}  {artifact.name}\n", encoding="ascii", newline="\n"
+            )
+        if signer:
+            staging.rename(dest)
+        else:
+            dest.mkdir(exist_ok=True)
+            for artifact in staging.iterdir():
+                artifact.replace(dest / artifact.name)
 
 
 if __name__ == "__main__":

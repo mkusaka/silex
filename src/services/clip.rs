@@ -99,6 +99,67 @@ fn output(root: &Path, name: &str, data: &[u8]) -> Res<()> {
     }
     Ok(())
 }
+fn import(root: &Path, name: &str, data: &[u8], caption: &str) -> Res<String> {
+    crate::private_dir(root).map_err(|_| "Cannot create GIF library.")?;
+    if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err("Choose a real GIF folder.".into());
+    }
+    let nested = root.join("gifs");
+    let index = root.join("gifs.tsv");
+    let mut raw = read(&index, MAX_JSON)?;
+    let repository = nested.symlink_metadata().is_ok_and(|m| m.is_dir()) || !raw.is_empty();
+    let dir = if repository { nested.as_path() } else { root };
+    crate::private_dir(dir).map_err(|_| "Cannot create GIF folder.")?;
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err("Choose a real GIF folder.".into());
+    }
+    let mut taken = std::collections::BTreeSet::new();
+    for entry in fs::read_dir(dir)
+        .map_err(|_| "Cannot list GIF library.")?
+        .take(10001)
+    {
+        if taken.len() >= 10000 {
+            return Err("Library is full.".into());
+        }
+        taken.insert(
+            entry
+                .map_err(|_| "Cannot list GIF library.")?
+                .file_name()
+                .to_string_lossy()
+                .to_lowercase(),
+        );
+    }
+    let unique = (1..=10001)
+        .map(|i| {
+            if i == 1 {
+                name.to_string()
+            } else {
+                format!("{name}-{i}")
+            }
+        })
+        .find(|n| !taken.contains(&format!("{}.gif", n.to_lowercase())))
+        .ok_or("Library is full.")?;
+    output(dir, &unique, data)?;
+    let mut message = format!("Saved {unique}.gif · {} KiB", data.len().div_ceil(1024));
+    if repository {
+        if raw.is_empty() {
+            raw.push_str("file\ttags\tsource\n");
+        }
+        if !raw.ends_with('\n') {
+            raw.push('\n');
+        }
+        let tags = caption
+            .trim()
+            .to_lowercase()
+            .replace(['\n', '\r', '\t'], " ");
+        raw.push_str(&format!("gifs/{unique}.gif\t{tags}\t\n"));
+        if raw.len() > MAX_JSON || raw.lines().count() > 10000 || crate::save(&index, &raw).is_err()
+        {
+            message.push_str(" · Could not update tags");
+        }
+    }
+    Ok(message)
+}
 impl Clip {
     pub fn convert(&self, home: &Path, stop: &Cancel) -> Res<String> {
         if stop.load(Ordering::Relaxed) {
@@ -139,6 +200,20 @@ impl Clip {
             "webm" | "mkv" => "matroska",
             _ => return Err("Choose GIF, MP4, MOV or WebM.".into()),
         };
+        if kind == "gif" && self.caption.is_empty() && self.range.trim().is_empty() {
+            let mut bytes = Vec::new();
+            fs::File::open(source)
+                .and_then(|f| f.take(limit as u64 + 1).read_to_end(&mut bytes))
+                .map_err(|_| "Cannot read GIF.")?;
+            if bytes.len() <= limit
+                && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"))
+            {
+                if stop.load(Ordering::Relaxed) {
+                    return Err(STOP.into());
+                }
+                return import(&root, name, &bytes, "");
+            }
+        }
         let source = source
             .canonicalize()
             .map_err(|_| "Cannot locate local file.")?;
@@ -198,11 +273,7 @@ impl Clip {
                 return Err(STOP.into());
             }
             if data.len() <= limit && data.starts_with(b"GIF89a") {
-                output(&root, name, &data)?;
-                return Ok(format!(
-                    "Saved {name}.gif · {} KiB",
-                    data.len().div_ceil(1024)
-                ));
+                return import(&root, name, &data, &self.caption);
             }
         }
         Err("No GIF met the size target. Try a shorter clip.".into())
@@ -212,6 +283,27 @@ impl Clip {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nested_library_index_and_unchanged_import() {
+        let temp = super::super::tests::Temp::new();
+        let root = temp.0.join("config/gifs");
+        fs::create_dir_all(root.join("gifs")).unwrap();
+        fs::write(root.join("gifs/Demo.GIF"), "old").unwrap();
+        let data = b"GIF89a synthetic";
+        import(&root, "demo", data, "Hello\tworld").unwrap();
+        let clip = Clip {
+            source: root.join("gifs/demo-2.gif").to_string_lossy().into_owned(),
+            name: "demo".into(),
+            ..Default::default()
+        };
+        clip.convert(&temp.0, &Cancel::default()).unwrap();
+        assert_eq!(fs::read(root.join("gifs/demo-3.gif")).unwrap(), data);
+        assert_eq!(
+            fs::read_to_string(root.join("gifs.tsv")).unwrap(),
+            "file\ttags\tsource\ngifs/demo-2.gif\thello world\t\ngifs/demo-3.gif\t\t\n"
+        );
+        assert_eq!(fs::read(root.join("gifs/Demo.GIF")).unwrap(), b"old");
+    }
     #[test]
     fn ranges_and_non_overwrite() {
         assert_eq!(range("1:03.5-1:06"), Some((63500, 2500)));

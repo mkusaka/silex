@@ -34,17 +34,23 @@ mod processes;
 mod services_panel;
 #[cfg(feature = "desktop")]
 mod shell_prefs;
+mod startup;
 #[cfg(feature = "desktop")]
 mod translate_panel;
 #[cfg(feature = "desktop")]
 mod vision;
 fn run() -> Result<(), String> {
+    let mut start = startup::Start::default();
     let mut args: Vec<String> = env::args().skip(1).collect();
     let mut socket = None;
     let mut demo = false;
-    while let Some(flag) = args.first().map(String::as_str) {
+    while !args.is_empty() {
+        if start.parse(&mut args)? {
+            continue;
+        }
+        let flag = args[0].as_str();
         match flag {
-            "--demo" => demo = true,
+            "--dev" | "--demo" | "--synthetic-catalog" => demo = true,
             "--socket" if args.len() >= 2 => socket = Some(PathBuf::from(args.remove(1))),
             "ctl" => {
                 args.remove(0);
@@ -56,13 +62,16 @@ fn run() -> Result<(), String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "silex [--demo] [COMMAND]\n\nSearch: ctl search QUERY [--limit N], ctl commands, ctl status, ctl inspect\nProfile: settings, clipboard, quicklinks, snippets, import, timers\nSystem: windows, monitor, storage, schedule, contacts\nOnline: weather, rates, translate\nExtensions: ext, plugin\nOffline update rehearsal: update init | init-signed PUBLIC_KEY | stage | stage-signed PROFILE FILE SHA256 SIGNATURE | status | recover PROFILE | rollback\nAutomation: mcp, --headless-daemon --socket PATH, ctl --socket PATH COMMAND\nDesktop: --demo screenshot OUTPUT.png [QUERY | --mode MODE]\n\nRun without a command to open the launcher. Set SILEX_HOME for an isolated profile."
+                    "silex [--demo] [COMMAND]\n\nSearch: ctl search QUERY [--limit N], ctl commands, ctl status, ctl inspect\nProfile: settings, clipboard, quicklinks, snippets, import, timers\nSystem: windows, monitor, storage, schedule, contacts\nOnline: weather, rates, translate\nExtensions: ext, plugin\nOffline update rehearsal: update init | init-signed PUBLIC_KEY | stage | stage-signed PROFILE FILE SHA256 SIGNATURE | status | recover PROFILE | rollback\nAutomation: mcp, --headless-daemon --socket PATH, ctl --socket PATH COMMAND\nDev: --demo --dev-session NAME [inspect | clear | set MODE QUERY [BYTE_CURSOR [SELECTED]] ]\nDesktop: --mode MODE, --onboarding-step N, --root DIR, --glass PRESET, --hotkey CHORD, --background, --resident\nCapture: --demo screenshot OUTPUT.png [QUERY | --mode MODE], --demo --headless-render PNG [--headless-query TEXT] [--headless-downs N] [--headless-pin] [--headless-actions] [--headless-ticks N]\n\nRun without a command to open the launcher. Set SILEX_HOME for an isolated profile."
                 );
                 return Ok(());
             }
             _ => break,
         }
         args.remove(0);
+    }
+    if let Some(path) = start.render.take() {
+        args.splice(..0, ["screenshot".into(), path]);
     }
     let home = env::var_os("SILEX_HOME")
         .or_else(|| env::var_os("SWITCHBLADE_HOME"))
@@ -83,7 +92,7 @@ fn run() -> Result<(), String> {
         {
             silex::private_dir(&home).map_err(|e| e.to_string())?;
             return control::socket::serve(
-                &mut Launcher::new(home.clone(), demo),
+                &mut Launcher::with_roots(home.clone(), demo, &start.roots),
                 &socket.unwrap_or_else(|| home.join("control.sock")),
             )
             .map_err(|e| e.to_string());
@@ -118,6 +127,24 @@ fn run() -> Result<(), String> {
             drop(path);
             return Err("Unix sockets unavailable".into());
         }
+    }
+    if let [flag, rest @ ..] = args.as_slice()
+        && matches!(flag.as_str(), "--dev-session" | "dev-session")
+    {
+        let (name, commands) = rest
+            .split_first()
+            .ok_or("expected a development session name")?;
+        if !demo {
+            return Err("session requires --demo".into());
+        }
+        let mut app = Launcher::new(home, true);
+        let session = silex::dev_session::Session::open(&app, name)?;
+        #[cfg(feature = "desktop")]
+        if commands.is_empty() {
+            return desktop::dev(app, session);
+        }
+        println!("{}", session.command(&mut app, commands)?);
+        return Ok(());
     }
     if let Some((verb, tail)) = args.split_first()
         && verb == "plugin"
@@ -201,17 +228,20 @@ fn run() -> Result<(), String> {
             return Err("capture requires --demo".into());
         }
         let mut panel = Launcher::new(home, true);
+        start.apply(&mut panel)?;
         let query = match rest {
+            [] => start.query.clone(),
             [flag, mode] if flag == "--mode" => {
                 panel.set_mode(mode)?;
                 String::new()
             }
             _ => rest.join(" "),
         };
-        return desktop::capture::render(panel, query, std::path::Path::new(path))
+        return desktop::capture::render_with(panel, query, std::path::Path::new(path), &start)
             .map_err(|e| e.to_string());
     }
-    let mut app = Launcher::new(home, demo);
+    let mut app = Launcher::with_roots(home, demo, &start.roots);
+    start.apply(&mut app)?;
     #[cfg(feature = "desktop")]
     if let [link] = args.as_slice()
         && link.contains("://")
@@ -229,7 +259,7 @@ fn run() -> Result<(), String> {
         None => {
             #[cfg(feature = "desktop")]
             {
-                desktop::show(app, String::new())
+                desktop::show(app, start.query)
             }
             #[cfg(not(feature = "desktop"))]
             {

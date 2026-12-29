@@ -1,5 +1,7 @@
 //! Interactive, local Switchblade plugin ABI v1 host.
 //! Clipboard and toast requests are previews. No OS side effects are granted.
+#[path = "plugin_http.rs"]
+mod network;
 use minicbor::{Decoder, Encoder};
 use serde_json::{Value as Json, json};
 use std::{
@@ -25,6 +27,10 @@ struct Pack {
     commands: Vec<(String, String)>,
     mb: usize,
     copy: bool,
+    domains: Vec<String>,
+    review: bool,
+    schemes: Vec<String>,
+    clipboard: Option<String>,
     notify: bool,
     requests_store: bool,
     storage: Option<Storage>,
@@ -116,6 +122,29 @@ impl Pack {
             mb,
             commands,
             copy,
+            review: false,
+            domains: caps
+                .and_then(|c| c.get("http"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_ascii_lowercase)
+                .collect(),
+            schemes: caps
+                .and_then(|c| c.get("open"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_ascii_lowercase)
+                .collect(),
+            clipboard: matches!(
+                caps.and_then(|c| c.get("clipboard"))
+                    .and_then(Value::as_str),
+                Some("read" | "read_write")
+            )
+            .then(String::new),
             notify,
             requests_store: caps.and_then(|c| c.get("store")).and_then(Value::as_bool)
                 == Some(true),
@@ -602,6 +631,7 @@ impl Schedule {
 }
 
 struct Host {
+    queue: network::Queue,
     started: std::time::Instant,
     schedule: Schedule,
     logs: std::collections::VecDeque<String>,
@@ -616,8 +646,31 @@ struct Host {
     effects: Vec<Json>,
     allow: bool,
     copy: bool,
+    schemes: Vec<String>,
+    clipboard: Option<String>,
     notify: bool,
     remaining: usize,
+}
+fn approved_web_link(raw: &str, schemes: &[String]) -> Option<String> {
+    if raw.len() > 2048 || !raw.bytes().all(|b| b.is_ascii_graphic() && b != b'\\') {
+        return None;
+    }
+    let (scheme, rest) = raw.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if !matches!(scheme.as_str(), "https" | "http")
+        || !schemes
+            .iter()
+            .any(|s| s == &scheme || s == &format!("{scheme}:") || s == &format!("{scheme}://"))
+        || rest.starts_with('/')
+        || rest.split(['/', '?', '#']).next()?.contains('@')
+    {
+        return None;
+    }
+    let url = url::Url::parse(raw).ok()?;
+    if !url.has_host() || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    Some(url.into())
 }
 impl Host {
     fn charge(&mut self, n: usize) -> Wasm<()> {
@@ -636,6 +689,32 @@ impl Host {
         let mut e = Encoder::new(Vec::new());
         let malformed = || Error::new("malformed plugin request");
         match op {
+            1 if self.queue.review => {
+                if let Some(id) = self.queue.enqueue(payload) {
+                    e.map(2)
+                        .unwrap()
+                        .str("t")
+                        .unwrap()
+                        .str("req")
+                        .unwrap()
+                        .str("i")
+                        .unwrap()
+                        .u64(id)
+                        .unwrap();
+                } else {
+                    self.reply = b"\xa2\x61t\x63err\x61e\xa1\x61k\x66denied".to_vec();
+                    return Ok(self.reply.len() as i32);
+                }
+            }
+            2 if self.queue.review => {
+                if pairs(&mut d)? != 1 || d.str().ok() != Some("i") {
+                    return Err(malformed());
+                }
+                self.queue
+                    .pending
+                    .remove(&d.u64().map_err(|_| malformed())?);
+                e.map(1).unwrap().str("t").unwrap().str("ok").unwrap();
+            }
             20..=24 if self.storage.is_some() => {
                 let result = if self.store_calls == 0 {
                     Err("quota")
@@ -670,6 +749,63 @@ impl Host {
                             .unwrap();
                     }
                 }
+            }
+            10 if self.clipboard.as_ref().is_some_and(|text| !text.is_empty()) => {
+                let mut max = None;
+                for _ in 0..pairs(&mut d)? {
+                    match d.str().map_err(|_| malformed())? {
+                        "n" => max = Some(d.u32().map_err(|_| malformed())? as usize),
+                        _ => skip(&mut d)?,
+                    }
+                }
+                if d.position() != payload.len() {
+                    return Err(malformed());
+                }
+                let text = self.clipboard.as_deref().ok_or_else(malformed)?;
+                let text =
+                    &text[..text.floor_char_boundary(max.ok_or_else(malformed)?.min(text.len()))];
+                e.map(2)
+                    .unwrap()
+                    .str("t")
+                    .unwrap()
+                    .str("clip")
+                    .unwrap()
+                    .str("c")
+                    .unwrap()
+                    .map(1)
+                    .unwrap()
+                    .str("t")
+                    .unwrap()
+                    .str(text)
+                    .unwrap();
+                self.charge(e.writer().len())?;
+            }
+            40 | 41 => {
+                if self.effects.len() >= 64 {
+                    return Err(Error::new("too many previews"));
+                }
+                let mut raw = None;
+                for _ in 0..pairs(&mut d)? {
+                    match d.str().map_err(|_| malformed())? {
+                        "u" => raw = Some(d.str().map_err(|_| malformed())?),
+                        _ => skip(&mut d)?,
+                    }
+                }
+                if d.position() != payload.len() {
+                    return Err(malformed());
+                }
+                if op == 41 {
+                    self.effects
+                        .push(json!({"kind":"close","text":"Close this session"}));
+                } else if let Some(url) =
+                    approved_web_link(raw.ok_or_else(malformed)?, &self.schemes)
+                {
+                    self.effects.push(json!({"kind":"open","text":url}));
+                } else {
+                    self.reply = b"\xa2\x61t\x63err\x61e\xa1\x61k\x66denied".to_vec();
+                    return Ok(self.reply.len() as i32);
+                }
+                e.map(1).unwrap().str("t").unwrap().str("ok").unwrap();
             }
             50..=52 => {
                 let mut id = None;
@@ -981,7 +1117,10 @@ fn validate(module: &Module, mb: usize) -> Result<(), String> {
 }
 
 fn sanitized(value: &str) -> String {
-    value.chars().filter(|c|!c.is_control()&&!matches!(*c,'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'|'\u{feff}')).take(2048).collect()
+    clean_text(value, false)
+}
+fn clean_text(value: &str, multiline: bool) -> String {
+    value.chars().filter(|c| (multiline && matches!(*c,'\n'|'\t')) || !c.is_control()&&!matches!(*c,'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'|'\u{feff}')).take(2048).collect()
 }
 
 fn invalid() -> Error {
@@ -1044,10 +1183,27 @@ fn read_items(d: &mut Decoder<'_>, items: &mut Vec<Json>, sections: bool) -> Was
         .filter(|&n| n <= 4096)
         .ok_or_else(invalid)?;
     for _ in 0..n {
+        let start = items.len();
         let mut item = json!({});
         for _ in 0..pairs(d)? {
             match d.str().map_err(|_| invalid())? {
                 "it" if sections => read_items(d, items, false)?,
+                "t" if sections => {
+                    item["section"] = json!(sanitized(d.str().map_err(|_| invalid())?))
+                }
+                "kw" if !sections => {
+                    let count = d
+                        .array()
+                        .ok()
+                        .flatten()
+                        .filter(|n| *n <= 64)
+                        .ok_or_else(invalid)?;
+                    let mut words = Vec::new();
+                    for _ in 0..count {
+                        words.push(sanitized(d.str().map_err(|_| invalid())?));
+                    }
+                    item["keywords"] = json!(words);
+                }
                 "i" if !sections => item["id"] = json!(identifier(d)?),
                 "a" if !sections => item["actions"] = json!(actions(d)?),
                 k @ ("t" | "s" | "cp" | "ac" | "md") if !sections => {
@@ -1058,12 +1214,16 @@ fn read_items(d: &mut Decoder<'_>, items: &mut Vec<Json>, sections: bool) -> Was
                         "ac" => "accessory",
                         _ => "completion",
                     };
-                    item[name] = json!(sanitized(d.str().map_err(|_| invalid())?));
+                    item[name] = json!(clean_text(d.str().map_err(|_| invalid())?, k == "md"));
                 }
                 _ => skip(d)?,
             }
         }
-        if !sections && items.len() < 128 {
+        if sections {
+            for row in &mut items[start..] {
+                row["section"] = item["section"].clone();
+            }
+        } else if items.len() < 128 {
             items.push(item);
         }
     }
@@ -1168,6 +1328,7 @@ fn form_entry(e: &mut Encoder<Vec<u8>>, field: &Json) -> Wasm<()> {
 }
 
 pub enum Event<'a> {
+    Http(u64, Option<(u16, &'a [u8])>, bool),
     Wake,
     Field(&'a Json),
     Submit(&'a [Json]),
@@ -1182,6 +1343,7 @@ impl Event<'_> {
     fn payload(&self) -> Wasm<Vec<u8>> {
         let mut e = Encoder::new(Vec::new());
         let fields: &[(&str, &str)] = match self {
+            Self::Http(id, result, approved) => return Ok(network::done(*id, *result, *approved)),
             Self::Field(field) => {
                 e.map(3).unwrap().str("t").unwrap().str("field").unwrap();
                 form_entry(&mut e, field)?;
@@ -1254,7 +1416,11 @@ impl Session {
             .instances(1)
             .trap_on_grow_failure(true)
             .build();
+        let mut queue = network::Queue::default();
+        queue.domains = p.domains.clone();
+        queue.review = p.review;
         let host = Host {
+            queue,
             started: std::time::Instant::now(),
             schedule: Schedule::default(),
             logs: Default::default(),
@@ -1268,6 +1434,8 @@ impl Session {
             effects: Vec::new(),
             allow: false,
             copy: p.copy,
+            schemes: p.schemes.clone(),
+            clipboard: p.clipboard.clone(),
             notify: p.notify,
             remaining: PAYLOAD * 4,
         };
@@ -1368,6 +1536,20 @@ impl Session {
         let mut view = None;
         let mut items = Vec::new();
         let mut metadata = json!({});
+        if !store.data().queue.pending.is_empty() {
+            metadata["requests"] = json!(
+                store
+                    .data()
+                    .queue
+                    .pending
+                    .iter()
+                    .map(|(i, url)| json!({"id":i,"url":url}))
+                    .collect::<Vec<_>>()
+            );
+        }
+        if store.data().clipboard.is_some() {
+            metadata["clipboard_input"] = json!(true);
+        }
         if let Some(ms) = store
             .data()
             .schedule
@@ -1378,6 +1560,25 @@ impl Session {
         for _ in 0..pairs(&mut d)? {
             match d.str().map_err(|_| invalid())? {
                 "t" => view = Some(d.str().map_err(|_| invalid())?),
+                "co" => metadata["columns"] = json!(d.u8().map_err(|_| invalid())?.clamp(1, 8)),
+                "ld" => metadata["loading"] = json!(d.bool().map_err(|_| invalid())?),
+                "mt" => metadata["attributes"] = json!(form_fields(&mut d, true)?),
+                "cm" => metadata["command"] = json!(identifier(&mut d)?),
+                "ar" => metadata["arg"] = json!(identifier(&mut d)?),
+                "em" => {
+                    for _ in 0..pairs(&mut d)? {
+                        match d.str().map_err(|_| invalid())? {
+                            k @ ("t" | "m") => {
+                                metadata[if k == "t" {
+                                    "empty_title"
+                                } else {
+                                    "empty_message"
+                                }] = json!(sanitized(d.str().map_err(|_| invalid())?))
+                            }
+                            _ => skip(&mut d)?,
+                        }
+                    }
+                }
                 "f" => metadata["fields"] = json!(form_fields(&mut d, false)?),
                 "sb" => metadata["submit"] = json!(sanitized(d.str().map_err(|_| invalid())?)),
                 "it" => read_items(&mut d, &mut items, false)?,
@@ -1394,7 +1595,10 @@ impl Session {
                         "md" | "d" => "detail",
                         _ => "placeholder",
                     };
-                    metadata[name] = json!(sanitized(d.str().map_err(|_| invalid())?));
+                    metadata[name] = json!(clean_text(
+                        d.str().map_err(|_| invalid())?,
+                        matches!(k, "md" | "d")
+                    ));
                 }
                 _ => skip(&mut d)?,
             }
@@ -1439,6 +1643,12 @@ impl Session {
         Self::prepare(home, key)?.launch()
     }
     pub fn prepare(home: &Path, key: &str) -> Result<Prepared, String> {
+        Self::prepare_with_argument(home, key, "")
+    }
+    pub fn prepare_with_argument(home: &Path, key: &str, arg: &str) -> Result<Prepared, String> {
+        if arg.len() > 2048 {
+            return Err("Argument too long.".into());
+        }
         let (slug, name) = key
             .strip_prefix("ext:")
             .and_then(|s| s.split_once('/'))
@@ -1455,7 +1665,7 @@ impl Session {
         if p.requests_store {
             p.storage = Some(Storage::new(home, slug, &raw, &binary));
         }
-        let input = p.input(name, "")?;
+        let input = p.input(name, arg)?;
         Ok(Prepared { module, p, input })
     }
 }
@@ -1467,6 +1677,17 @@ pub struct Prepared {
 impl Prepared {
     pub fn storage(&self) -> Option<Storage> {
         self.p.storage.clone()
+    }
+    pub fn review_requests(mut self) -> Self {
+        self.p.review = true;
+        self
+    }
+    pub fn with_clipboard(mut self, text: String) -> Result<Self, String> {
+        if text.len() > 16384 || self.p.clipboard.is_none() {
+            return Err("Clipboard text unavailable or too long.".into());
+        }
+        self.p.clipboard = Some(text);
+        Ok(self)
     }
     pub fn launch(self) -> Result<(Session, Json), String> {
         let mut state =
@@ -1704,6 +1925,40 @@ mode="no-view"
         execute(&m, &p, p.input("show", "")?, Some("query")).map_err(|e| e.to_string())
     }
     #[test]
+    fn web_preview_and_manual_input() {
+        let allowed = vec!["https://".to_owned()];
+        assert_eq!(
+            approved_web_link("https://example.org", &allowed).as_deref(),
+            Some("https://example.org/")
+        );
+        for url in [
+            "file:///x",
+            "http://example.org",
+            "https://a@example.org",
+            "https://foo\\bar",
+            "https:///example.org",
+            "https://a\nb",
+        ] {
+            assert!(approved_web_link(url, &allowed).is_none());
+        }
+        let mut p =
+            Pack::parse(&SAMPLE.replace("notify=true", "clipboard='read'\nopen=['https://']"))
+                .unwrap();
+        assert_eq!(p.schemes, allowed);
+        p.clipboard = Some("a日本".into());
+        let module = Module::new(&engine(), GUEST).unwrap();
+        let mut session = Session::start(&module, &p, p.input("show", "").unwrap()).unwrap();
+        let host = session.store.data_mut();
+        host.allow = true;
+        host.dispatch(10, b"\xa1\x61n\x02", 0).unwrap();
+        assert_eq!(host.reply, b"\xa2\x61t\x64clip\x61c\xa1\x61t\x61a");
+        host.dispatch(40, b"\xa1\x61u\x73https://example.org", 0)
+            .unwrap();
+        assert_eq!(host.effects[0]["text"], "https://example.org/");
+        host.dispatch(41, b"\xa0", 0).unwrap();
+        assert_eq!(host.effects[1]["kind"], "close");
+    }
+    #[test]
     fn call_permission_and_cbor_view() {
         let j = run(GUEST, SAMPLE).unwrap();
         assert_eq!(j["view"], "none");
@@ -1803,6 +2058,17 @@ mode="no-view"
         fs::remove_dir_all(home).unwrap();
     }
 
+    #[test]
+    fn section_metadata_after_rows() {
+        let bytes = b"\x81\xa2\x62it\x81\xa2\x62kw\x81\x61k\x62md\x63a\nb\x61t\x61S";
+        let mut items = Vec::new();
+        read_items(&mut Decoder::new(bytes), &mut items, true).unwrap();
+        assert_eq!(
+            items[0],
+            json!({"keywords":["k"],"section":"S","detail":"a\nb"})
+        );
+        assert_eq!(clean_text("hello\u{202e}\nworld", false), "helloworld");
+    }
     #[test]
     fn form_values_and_secret_denial() {
         let bytes = b"\x82\xa3\x61t\x65check\x61i\x61x\x61v\xf5\xa2\x61t\x66secret\x61i\x61s";
@@ -1951,6 +2217,19 @@ mode="no-view"
             1
         );
         assert_eq!(quick.send(Event::Query("no")).unwrap()["items"], json!([]));
+        install(&home, &Path::new(&root).join("hackernews")).unwrap();
+        let (mut hn, start) = Session::prepare(&home, "ext:hackernews/top")
+            .unwrap()
+            .review_requests()
+            .launch()
+            .unwrap();
+        assert_eq!(
+            start["metadata"]["requests"][0]["url"],
+            "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=30"
+        );
+        let sample = br#"{"hits":[{"objectID":"42","title":"Synthetic story"}]}"#;
+        let results = hn.send(Event::Http(1, Some((200, sample)), true)).unwrap();
+        assert_eq!(results["items"][0]["title"], "Synthetic story");
         fs::remove_dir_all(home).unwrap();
         let paste = invoke("uuid", "paste", "");
         assert_eq!(paste["previews"][0]["kind"], "paste");

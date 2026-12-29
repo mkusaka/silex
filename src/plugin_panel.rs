@@ -1,4 +1,5 @@
 //! One worker per active command. Closing the panel disconnects both channels.
+mod demo;
 mod inline;
 mod pack;
 pub use inline::RootPlugins;
@@ -58,6 +59,7 @@ struct Worker {
 
 #[derive(Default)]
 pub struct PluginPanel {
+    stories: demo::Stories,
     demo_timer: Option<std::time::Instant>,
     pack: Option<pack::PackPanel>,
     worker: Option<Worker>,
@@ -349,13 +351,17 @@ impl PluginPanel {
             }
         }
     }
-    pub fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
-        ui.heading("Extensions");
+    pub fn show(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
         if app.demo {
-            *self = Self::default();
-            ui.label("Plugin execution is disabled in demo mode.");
+            if self.worker.is_some() || self.pack.is_some() {
+                *self = Self::default();
+            }
+            if self.stories.show(ui) {
+                let _ = app.set_mode("root");
+            }
             return;
         }
+        ui.heading("Extensions");
 
         if self.key.is_empty() {
             if ui.button("Reload installed commands").clicked() {

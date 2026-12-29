@@ -14,6 +14,8 @@ The default report is Markdown. After reviewing changes, replace the text
 under **Inventory snapshot** with that output. The check compares that section
 against a fresh report. It fails on drift even when a new tool closes a gap.
 The JSON option emits the same classifications for automation.
+The check also validates the [reviewed platform matrix](command-platforms.md)
+against the pinned command tags, resolved local keys and native routes.
 
 ## How to interpret the counts
 

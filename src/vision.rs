@@ -123,8 +123,38 @@ fn geometry(text: &str) -> bool {
         && h > 0
         && u64::from(w) * u64::from(h) <= 32_000_000
 }
+fn windows_picker() -> Command {
+    let mut cmd = Command::new("powershell.exe");
+    cmd.args([
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-STA",
+        "-Command",
+    ]);
+    cmd
+}
+
+const WINDOWS_PICKER: &str = concat!(
+    "$ErrorActionPreference='Stop'\n",
+    "Add-Type -ReferencedAssemblies System.Drawing,System.Windows.Forms -TypeDefinition @'\n",
+    include_str!("vision/region.cs"),
+    "\n'@\n"
+);
+
+fn windows_region(stop: &Cancel) -> Res<Vec<u8>> {
+    let mut cmd = windows_picker();
+    cmd.arg(format!("{WINDOWS_PICKER}[SilexScreenRegion]::Choose()"));
+    let data = checked(&mut cmd, None, MAX, stop, 60)?;
+    if data.is_empty() {
+        return Err("No screen region selected.".into());
+    }
+    Ok(data)
+}
+
 fn region(stop: &Cancel) -> Res<Vec<u8>> {
     match std::env::consts::OS {
+        "windows" => windows_region(stop),
         "linux" if std::env::var_os("WAYLAND_DISPLAY").is_some() => {
             let bounds = checked(&mut Command::new("slurp"), None, 128, stop, 60)?;
             let bounds = std::str::from_utf8(&bounds)
@@ -427,7 +457,7 @@ impl Vision {
                     {
                         self.read(ui.ctx(), Some(self.location.clone().into()));
                     }
-                    if cfg!(any(target_os = "linux", target_os = "macos"))
+                    if cfg!(any(target_os = "linux", target_os = "macos", windows))
                         && ui
                             .add_enabled(!self.demo, egui::Button::new("Select screen region"))
                             .clicked()
@@ -435,6 +465,9 @@ impl Vision {
                         self.read(ui.ctx(), None);
                     }
                 });
+                if cfg!(windows) && !self.demo {
+                    ui.weak("Drag a region, then press Enter to capture or Esc to cancel.");
+                }
                 ui.weak("Processing stays on this computer. Text is copied only on request.");
             }
         });
@@ -530,6 +563,42 @@ mod tests {
         ]),None,MAX,&flag,15).unwrap();
         assert_eq!(recognize(data, "eng", &flag).unwrap(), "HELLO WORLD");
     }
+    #[test]
+    fn windows_capture_requires_an_explicit_selection_and_review() {
+        let canceled = Cancel::default();
+        canceled.store(true, Ordering::Relaxed);
+        assert!(windows_region(&canceled).is_err());
+        assert!(!WINDOWS_PICKER.contains("Clipboard"));
+        assert!(!WINDOWS_PICKER.contains("::Choose()"));
+        let confirm = WINDOWS_PICKER
+            .find("form.ShowDialog() != DialogResult.OK")
+            .unwrap();
+        let capture = WINDOWS_PICKER
+            .find("graphics.CopyFromScreen(selection.Location")
+            .unwrap();
+        assert!(confirm < capture);
+        assert_eq!(WINDOWS_PICKER.matches("CopyFromScreen").count(), 1);
+        assert!(WINDOWS_PICKER.contains("Keys.Enter && !dragging && SilexSelection.Valid(box)"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_picker_geometry_without_opening_a_window() {
+        let script = r#"
+$a=[SilexSelection]::Fit(140,80,5,7,120,100)
+if ($a.X -ne 5 -or $a.Y -ne 7 -or $a.Width -ne 115 -or $a.Height -ne 73) { exit 1 }
+$b=[SilexSelection]::Fit(-40,-10,30,20,100,100)
+if ($b.X -ne 0 -or $b.Y -ne 0 -or $b.Width -ne 30 -or $b.Height -ne 20) { exit 2 }
+if ([SilexSelection]::Valid([SilexSelection]::Fit(1,2,1,3,4,5))) { exit 3 }
+if ([SilexSelection]::Valid([SilexSelection]::Fit(0,0,8000,4001,9000,6000))) { exit 4 }
+if (-not [SilexSelection]::Valid([SilexSelection]::Fit(0,0,8000,4000,9000,6000))) { exit 5 }
+"#;
+        let mut command = windows_picker();
+        command.arg(format!("{WINDOWS_PICKER}{script}"));
+        let out = checked(&mut command, None, 1024, &Cancel::default(), 30).unwrap();
+        assert!(out.is_empty());
+    }
+
     #[test]
     fn input_guards_and_jpeg_segment_boundaries() {
         let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x12\0\0\0\x34";

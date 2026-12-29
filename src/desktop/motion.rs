@@ -125,6 +125,7 @@ fn audit(name: &str, verbose: bool) -> Result<(), String> {
     }
     if name == "storage_scan" {
         p.app.set_mode("storage")?;
+        p.inspector.start_scan_animation(5. / 120.);
     }
     frame(&mut p, &ctx, 0, vec![])?;
     let origin = if pins {
@@ -186,8 +187,6 @@ fn audit(name: &str, verbose: bool) -> Result<(), String> {
                 selected: 4,
                 ..Default::default()
             });
-        } else if name == "storage_scan" && n == 5 {
-            p.inspector.start_scan_animation(5. / 120.);
         }
         frame(&mut p, &ctx, n, events)?;
         let now = match name {

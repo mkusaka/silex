@@ -1,5 +1,5 @@
 """Compare full control rows using isolated, synthetic queries only."""
-import json, os, subprocess, sys, tempfile
+import json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
 queries = ["20% off 150", "72 F to C", "3pm pst in est", "oklch(55% 0.186 23)", "#fff", "5 km to m", "1+2"]
@@ -102,9 +102,65 @@ queries += [
     "title don't STOP-now"
 ]
 
+def environment(root):
+    return dict(HOME=root, SILEX_HOME=root, SWITCHBLADE_HOME=root, XDG_DATA_DIRS=root,
+                XDG_DATA_HOME=root, XDG_CONFIG_HOME=Path(root)/".config", TZ="UTC",
+                LANG="C.UTF-8", PATH=os.defpath,
+                LD_LIBRARY_PATH=os.environ.get("LD_LIBRARY_PATH", ""))
+
+
+def receipts(binary, root, query):
+    result = subprocess.run([Path(binary).resolve(), "--explain", query],
+                            env=environment(root), cwd=root, capture_output=True,
+                            check=True, text=True, timeout=15)
+    rows = []
+    pattern = (r"  #(\d+) (.+?) +Application +S(\d+) (\w+) +post=(-?\d+) "
+               r"\(pri=(-?\d+) hlt=(-?\d+) frc=(-?\d+) lex=(-?\d+) aff=(-?\d+)\) hl=(\d+)")
+    for line in (result.stdout + result.stderr).splitlines():
+        if not line.startswith("  #") or " Application " not in line:
+            continue
+        # The reference includes a local path after the score. Silex omits it.
+        match = re.fullmatch(pattern + r"(?: \[.*\])?", line)
+        if not match:
+            raise ValueError(f"Unexpected --explain row for fixture {query}")
+        rows.append(match.groups())
+    if not rows:
+        raise ValueError(f"No --explain receipts for fixture {query}")
+    return rows
+
+
+def explain(binaries, root):
+    # Share one read-only catalog between the two runs to preserve scan-order ties.
+    apps = root/"applications"
+    apps.mkdir(parents=True)
+    cases = []
+    for stem, icon in (("Asterwood", "Icon=terminal\n"), ("Zephyrplain", "")):
+        names = [stem, f"{stem} Ed", f"{stem} Edit", f"{stem} Editor", f"{stem}Editor",
+                 f"My {stem} Editor", f"{stem} Studio Pro", f"{stem} Studio",
+                 f"{stem} Studio Cloud", f"The {stem} Suite"]
+        for i, name in enumerate(names):
+            (apps/f"{stem}{i}.desktop").write_text(
+                f"[Desktop Entry]\nType=Application\nName={name}\nExec=true\n{icon}")
+        cases.extend([stem.lower(), stem.upper(), stem[:-2], f"{stem} edit",
+                      f"{stem}studio", f"{stem} suite", f"{stem} studio pro",
+                      stem[:4] + stem[5] + stem[4] + stem[6:], stem[:-1] + "z" + stem[-1]])
+    errors = checked = 0
+    fields = "rank title stratum class post pri hlt frc lex aff hl".split()
+    for query in cases:
+        left, right = [receipts(b, root, query) for b in binaries]
+        checked += len(left)
+        if left != right:
+            errors += 1
+            changed = {k for a, b in zip(left, right)
+                       for k, x, y in zip(fields, a, b, strict=True) if x != y}
+            print("--explain", query, "counts", len(left), len(right), "changed", sorted(changed))
+    print(f"{len(cases)-errors}/{len(cases)} --explain application lists matched ({checked} reference receipts)")
+    return errors
+
+
 def rows(binary, root, q):
     Path(root).mkdir(exist_ok=True)
-    env = dict(os.environ, HOME=root, SILEX_HOME=root, SWITCHBLADE_HOME=root, XDG_DATA_DIRS=root, TZ="UTC")
+    env = environment(root)
     result = subprocess.check_output([binary, "ctl", "search", q], env=env, timeout=45)
     rows = json.loads(result)["data"]
     if not isinstance(rows,list) or not rows:
@@ -112,7 +168,7 @@ def rows(binary, root, q):
     return rows
 
 def schemas(binary, root):
-    env = dict(os.environ, HOME=root, SILEX_HOME=root, SWITCHBLADE_HOME=root)
+    env = environment(root)
     request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     data = subprocess.check_output([binary, "mcp"], input=json.dumps(request) + "\n",
                                    text=True, env=env, timeout=15)
@@ -124,7 +180,7 @@ def schemas(binary, root):
 
 def configuration(binary, root):
     root.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, HOME=root, SILEX_HOME=root, SWITCHBLADE_HOME=root)
+    env = environment(root)
     cases = [
         ("list", "--json"), ("get", "accent", "--json"),
         ("set", "accent", "copper"), ("set", "window_gaps", "7"),
@@ -139,7 +195,7 @@ def configuration(binary, root):
     return results
 
 with tempfile.TemporaryDirectory() as tmp:
-    mismatches = 0
+    mismatches = explain(sys.argv[1:], Path(tmp)/"ranking")
     checked = 0
     for query in queries:
         ref, port = [rows(binary, str(Path(tmp)/str(i)), query) for i,binary in enumerate(sys.argv[1:])]

@@ -105,3 +105,22 @@ and checks Rust source fragments for drift. It assumes a single removal
 and insertion. It does not prove filesystem atomicity. The integration
 test in `tests/pin_drag.rs` separately checks successful persisted moves,
 unknown keys and an injected write failure.
+
+## Parser campaigns
+
+The [extended run](https://github.com/mkusaka/silex/actions/runs/52590929190)
+on revision `4223466` completed these 61-second libFuzzer runs.
+
+| Target | Executions |
+|---|---:|
+| History | 571,635 |
+| Answers | 834,440 |
+| Links | 974,818 |
+| Inspector | 1,485,175 |
+
+Previous runs exposed escaped history metadata exceeding the decoded
+field budget and a one-ULP JSON number change after formatting. Repeat
+the seed tests with the fuzz manifest. The inspector case uses 109
+integer digits and 77 fractional digits. The JSON parser now enables
+the float round-trip feature. A time-limited campaign covers only
+the generated inputs.

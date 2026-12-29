@@ -1,5 +1,6 @@
 //! Explicit, bounded requests and an offline GIF library. No ambient provider credentials.
 mod clip;
+mod first_frame;
 mod opencode;
 pub use clip::{Clip, gif_cli};
 use serde_json::{Value, json};
@@ -802,6 +803,15 @@ pub fn filter(items: &[Gif], query: &str) -> Vec<usize> {
 pub const SIZE: [usize; 2] = [256, 144];
 pub const FRAME: usize = SIZE[0] * SIZE[1] * 4;
 pub fn preview(path: &Path, stop: &Cancel) -> Res<Vec<u8>> {
+    decode_gif(path, stop, false)
+}
+pub fn thumbnail(path: &Path, stop: &Cancel) -> Res<Vec<u8>> {
+    decode_gif(path, stop, true)
+}
+fn decode_gif(path: &Path, stop: &Cancel, still: bool) -> Res<Vec<u8>> {
+    if stop.load(Ordering::Relaxed) {
+        return Err(STOP.into());
+    }
     if !path
         .symlink_metadata()
         .is_ok_and(|m| m.is_file() && m.len() <= 16 * 1024 * 1024)
@@ -820,11 +830,19 @@ pub fn preview(path: &Path, stop: &Cancel) -> Res<Vec<u8>> {
     {
         return Err("Unsupported GIF dimensions or format.".into());
     }
+    if still {
+        first_frame::isolate(&mut bytes).ok_or("Invalid first frame.")?;
+    }
     let mut cmd = Command::new(if cfg!(windows) {
         "ffmpeg.exe"
     } else {
         "ffmpeg"
     });
+    let filter = if still {
+        "scale=256:144:force_original_aspect_ratio=decrease,pad=256:144:(ow-iw)/2:(oh-ih)/2"
+    } else {
+        "fps=8,scale=256:144:force_original_aspect_ratio=decrease,pad=256:144:(ow-iw)/2:(oh-ih)/2"
+    };
     cmd.args([
         "-v",
         "error",
@@ -832,6 +850,8 @@ pub fn preview(path: &Path, stop: &Cancel) -> Res<Vec<u8>> {
         "1",
         "-filter_threads",
         "1",
+        "-max_pixels",
+        "16777216",
         "-protocol_whitelist",
         "pipe",
         "-f",
@@ -839,16 +859,22 @@ pub fn preview(path: &Path, stop: &Cancel) -> Res<Vec<u8>> {
         "-i",
         "pipe:0",
         "-frames:v",
-        "64",
+        if still { "1" } else { "64" },
         "-vf",
-        "fps=8,scale=256:144:force_original_aspect_ratio=decrease,pad=256:144:(ow-iw)/2:(oh-ih)/2",
+        filter,
         "-pix_fmt",
         "rgba",
         "-f",
         "rawvideo",
         "pipe:1",
     ]);
-    let data = checked(&mut cmd, Some(bytes), FRAME * 64, stop, 10)?;
+    let data = checked(
+        &mut cmd,
+        Some(bytes),
+        if still { FRAME } else { FRAME * 64 },
+        stop,
+        if still { 4 } else { 10 },
+    )?;
     if data.is_empty() || !data.len().is_multiple_of(FRAME) {
         return Err("GIF could not be decoded.".into());
     }

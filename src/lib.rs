@@ -177,16 +177,12 @@ impl Launcher {
                 "Maps",
             ]
             .into_iter()
-            .map(|a| (a.into(), format!("{a}.app")))
+            .map(|a| (a.into(), format!("{a}.app"), false))
             .collect()
         } else {
-            if roots.is_empty() {
-                platform::catalog(&config)
-            } else {
-                platform::explicit_catalog(roots)
-            }
+            platform::ranked_catalog(&config, roots)
         };
-        for (title, path) in apps {
+        for (title, path, icon) in apps {
             let kind = if path.ends_with(".app")
                 || path.ends_with(".desktop")
                 || Path::new(&path)
@@ -204,6 +200,9 @@ impl Launcher {
                 continue;
             }
             s.add(kind, &title, &path, Action::Open(path.clone()), "");
+            if let Some(item) = s.index.0.last_mut() {
+                item.icon = icon;
+            }
         }
         if demo {
             s.profile.pin("app:Notes.app", 0);

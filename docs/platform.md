@@ -20,6 +20,10 @@ Headless tests use synthetic desktop entries and temporary file trees. Command-c
 
 ## Command coverage (P19)
 
+See [all 111 reference actions](command-platforms.md) for the OS-by-OS
+review of desktop panels, profile commands and native actions. The table
+below details the 65 commands registered by the three native dispatchers.
+
 This matrix describes dispatch code. A named adapter still needs an installed helper, an active session, any required permissions and a compatible device. “Unavailable” means there is no corresponding implementation. The source links and checks below distinguish dispatch coverage from verification on a live desktop.
 
 ### Registered actions

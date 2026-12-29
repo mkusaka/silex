@@ -21,7 +21,7 @@ fn label(class: Class) -> &'static str {
 }
 
 impl Launcher {
-    /// Print the actual packed rank fields of indexed rows. Inline answers and
+    /// Print query rank components before applying the application length penalty. Inline answers and
     /// fallback rows have no catalog key and are identified separately.
     pub fn explain(&self, query: &str) -> String {
         let now = crate::now();
@@ -57,26 +57,36 @@ impl Launcher {
             };
             let item = &self.index.0[i];
             let tier = key >> 60;
-            let post = ((key >> 44) & 65535) as i64 - 32768;
-            let lex = (key >> 28) & 65535;
-            let health = (key >> 16) & 4095;
-            let (frc, aff, _) = self.profile.boosts(&item.id, &q, now);
-            let mut class = "None";
-            let mut hl = 0;
-            for term in q.split_whitespace() {
-                if let Some(m) = item
-                    .title
-                    .full(term, false, item.app())
-                    .or_else(|| item.title.swap(term))
-                    .or_else(|| item.title.typo(term))
-                {
-                    class = label(m.class);
-                    hl |= m.highlight;
-                }
-            }
+            let lex = ((key >> 28) & 65535) as i64;
+            let health = ((key >> 16) & 4095) as i64;
+            let terms: Vec<_> = q.split_whitespace().collect();
+            let alias = self
+                .profile
+                .aliases
+                .get(&item.id)
+                .is_some_and(|a| a.starts_with(&q));
+            let typo = tier == 2 && lex == 1000;
+            let (frc, aff, _) = if typo {
+                (0, 0, false)
+            } else {
+                self.profile.boosts(&item.id, &q, now)
+            };
+            let matched = if typo {
+                item.title.typo(&q)
+            } else {
+                item.score(&terms, alias)
+            };
+            let (class, hl) = matched.map_or(("None", 0), |m| (label(m.class), m.highlight));
+            // Switchblade's receipt sums the evidence before subtracting the
+            // length penalty. Empty and file hits use a different packed score.
+            let (prior, post) = if q.is_empty() || item.file.is_some() {
+                (0, ((key >> 44) & 65535) as i64 - 32768)
+            } else {
+                (item.prior(), item.prior() + health + frc + lex + aff)
+            };
             let _ = writeln!(
                 text,
-                "S{tier} {class:10} post={post} (hlt={health} frc={frc} lex={lex} aff={aff}) hl={hl}"
+                "S{tier} {class:10} post={post} (pri={prior} hlt={health} frc={frc} lex={lex} aff={aff}) hl={hl}"
             );
         }
         text
@@ -91,4 +101,26 @@ fn explanation_reports_only_display_data() {
     assert!(result.contains("Notes") && result.contains("Exact") && result.contains("lex="));
     assert!(!app.explain("unique-fixture").contains("private-catalog"));
     assert!(app.explain("1+1").contains("unranked"));
+}
+
+#[test]
+fn app_receipts_keep_health_but_omit_length_penalties() {
+    use crate::Action;
+    let mut app = Launcher::new(Default::default(), true);
+    for name in ["Asterwood Studio", "Asterwood"] {
+        app.add("app", name, name, Action::Open(name.into()), "");
+        app.index.0.last_mut().unwrap().icon = true;
+    }
+    let exact = app.explain("Asterwood");
+    assert!(exact.contains("#1 Asterwood "));
+    assert!(exact.contains("post=5010 (pri=1200 hlt=270 frc=0 lex=3540 aff=0) hl=511"));
+    let typo = app.explain("Asterwoood");
+    assert!(typo.contains("#1 Asterwood "));
+    assert_eq!(
+        typo.matches("post=2470 (pri=1200 hlt=270 frc=0 lex=1000 aff=0) hl=511")
+            .count(),
+        2
+    );
+    app.index.0.last_mut().unwrap().icon = false;
+    assert!(app.explain("Asterwoood").contains("#1 Asterwood Studio"));
 }

@@ -91,7 +91,12 @@ impl Start {
                 }
                 self.roots.push(root);
             }
-            "--mode" | "--headless-mode" => self.mode = value()?,
+            "--mode" | "--headless-mode" => {
+                self.mode = value()?.trim().to_ascii_lowercase();
+                if self.mode.is_empty() {
+                    return Err("expected a view".into());
+                }
+            }
             "--show" | "--toggle" => self.hidden = false,
             "--hidden" | "--background" => self.hidden = true,
             "--resident" | "--pin-dev" => self.resident = true,
@@ -238,14 +243,43 @@ impl Start {
     }
     pub fn apply(&self, app: &mut Launcher) -> Result<(), String> {
         let mode = match self.mode.as_str() {
-            "" => "root",
-            "chat" => "ai",
+            "" | "main" | "home" => "root",
+            "clip" => "clipboard",
+            "gifs" => "gif",
+            "cam" | "mirror" => "camera",
+            "proc" | "procs" | "kill" => "processes",
+            "dict" | "define" => "dictionary",
+            "thesaurus" | "etymology" | "etym" => {
+                let tab = if self.mode == "thesaurus" { 1 } else { 2 };
+                app.options.insert("_dictionary_tab".into(), tab.into());
+                "dictionary"
+            }
+            "timer" | "countdown" => "timers",
+            "tab" => "tabs",
+            "window" | "win" | "switcher" => "windows",
+            "menu_items" | "menu-items" | "menuitems" | "menu" => "menus",
+            "calc-history" | "calc_history" | "calchistory" => "history",
+            "calendar" | "cal" => "schedule",
+            "contact" | "people" | "addressbook" => "contacts",
+            "system-monitor" | "system_monitor" | "sysmon" => "monitor",
+            "translator" | "translation" => "translate",
+            "chat" | "opencode" | "ask" => "ai",
+            "disk" => "storage",
+            "widget" => "widgets",
+            "sound" | "volume" => "audio",
+            "bt" => "bluetooth",
+            "snippet" | "snip" => "snippets",
+            "quicklink" | "ql" => "quicklinks",
+            "prefs" | "preferences" => "settings",
             "studio3d" | "3d" | "app-icon" | "app_icon" | "icon" => "shell",
-            "onboarding" => "tour",
+            "onboarding" | "welcome" => "tour",
+            "plugins" => "plugin",
             "files" => "file",
+            x => x,
+        };
+        let mode = match mode {
             "camera" | "audio" | "bluetooth" | "speedtest" => {
-                app.options
-                    .insert("_overlay".into(), self.mode.clone().into());
+                app.options.insert("_overlay".into(), mode.into());
                 "root"
             }
             x => x,
@@ -484,4 +518,80 @@ fn legacy_capture_options_leave_the_single_output_unchanged() {
     assert_eq!(start.render.as_deref(), Some("frame.png"));
     assert_eq!(start.mode, "settings");
     assert!(start.parse(&mut vec!["--png-main".into()]).is_err());
+}
+
+#[test]
+fn view_aliases_route_to_desktop_panels_and_overlays() {
+    for (name, expected) in [
+        (" MAIN ", "root"),
+        ("CLIP", "clipboard"),
+        ("gifs", "gif"),
+        ("procs", "processes"),
+        ("define", "dictionary"),
+        ("countdown", "timers"),
+        ("tab", "tabs"),
+        ("switcher", "windows"),
+        ("menu_items", "menus"),
+        ("calc-history", "history"),
+        ("cal", "schedule"),
+        ("people", "contacts"),
+        ("sysmon", "monitor"),
+        ("translation", "translate"),
+        ("opencode", "ai"),
+        ("disk", "storage"),
+        ("widget", "widgets"),
+        ("snip", "snippets"),
+        ("ql", "quicklinks"),
+        ("preferences", "settings"),
+        ("icon", "shell"),
+        ("welcome", "tour"),
+        ("plugins", "plugin"),
+    ] {
+        let mut start = Start::default();
+        start
+            .parse(&mut vec!["--mode".into(), name.into()])
+            .unwrap();
+        let mut app = Launcher::new(Default::default(), true);
+        start.apply(&mut app).unwrap();
+        assert_eq!(app.mode, expected, "{name}");
+    }
+    for (name, expected) in [
+        ("mirror", "camera"),
+        ("volume", "audio"),
+        ("BT", "bluetooth"),
+    ] {
+        let mut start = Start::default();
+        start
+            .parse(&mut vec!["--headless-mode".into(), name.into()])
+            .unwrap();
+        let mut app = Launcher::new(Default::default(), true);
+        start.apply(&mut app).unwrap();
+        assert_eq!(app.mode, "root");
+        assert_eq!(app.options["_overlay"], expected);
+    }
+    for (name, tab) in [("thesaurus", 1), ("etym", 2)] {
+        let mut app = Launcher::new(Default::default(), true);
+        Start {
+            mode: name.into(),
+            ..Default::default()
+        }
+        .apply(&mut app)
+        .unwrap();
+        assert_eq!(app.mode, "dictionary");
+        assert_eq!(app.options["_dictionary_tab"], tab);
+    }
+    let mut start = Start::default();
+    assert!(
+        start
+            .parse(&mut vec!["--mode".into(), "  ".into()])
+            .is_err()
+    );
+    start
+        .parse(&mut vec!["--mode".into(), "unknown-view".into()])
+        .unwrap();
+    assert!(
+        start
+            .apply(&mut Launcher::new(Default::default(), true))
+            .is_err()
+    );
 }

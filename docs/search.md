@@ -52,11 +52,24 @@ cargo test --locked --no-default-features --test catalog -- --ignored
 
 ### Diagnostics
 
-Use `silex --demo --explain Notes` to inspect an isolated example. The
-diagnostic uses the same packed rank keys as the catalog search. It
-reports the tier, signed posterior, lexical and health fields, usage
-boosts and title highlight mask. Inline answers and fallback rows are
-marked unranked. The title match class is a separate title-only check,
-so a match in keywords or an alias can have no title highlights.
-Actions and full target paths are omitted. The report still contains the
-input query and displayed titles. Keep real catalog output private.
+Use `silex --demo --explain Notes` for an isolated example. The app
+receipt shows the tier, match class, prior, health, frequency, lexical
+score, query affinity and highlight mask. Following [the v0.1.3
+inspector](https://github.com/anomalyco/switchblade/blob/v0.1.3/src/bench.blood),
+`post` sums the five score components. Sorting subtracts up to 40 bytes
+of title length from that sum. A title and a longer title can therefore
+have the same displayed score and different sort keys. Desktop entries
+with a nonempty Icon in the main section receive an extra 120 health
+points. The one-edit fallback also uses health and title length.
+Matches from alternatives or keywords clear their title highlights.
+
+The first live probe caught discrepancies on all 18 application queries.
+Silex had printed the packed score, ignored Linux icons and ordered
+one-edit app hits by scan order alone. [The differential
+test](../tools/differential.py) builds two ten-entry desktop catalogs
+in one temporary directory, with and without icons. It compares all
+114 reference application receipts by position, title, tier, class,
+every numeric component and highlight mask. The comparison excludes
+header timing, total catalog sizes, subtitle paths and non-application
+rows. Inline and fallback rows in Silex are still marked unranked.
+Keep real reports private because they include the query and display titles.

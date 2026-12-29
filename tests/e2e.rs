@@ -255,3 +255,27 @@ fn typed_config_crosses_mcp_and_cli_and_controls_retention() {
             .contains("synthetic row")
     );
 }
+
+#[test]
+fn desktop_aliases_and_invalid_modes() {
+    let home = Home::new("modes");
+    for (flag, alias, mode) in [
+        ("--mode", " Preferences ", "settings"),
+        ("--headless-mode", "CAL", "schedule"),
+        ("--mode", "thesaurus", "dictionary"),
+        ("--headless-mode", "sysmon", "monitor"),
+        ("--mode", "menu-items", "menus"),
+    ] {
+        let output = home.run(&["--demo", flag, alias, "ctl", "status"], "");
+        let result: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(result["data"]["mode"], mode);
+    }
+    for args in [
+        &["--demo", "--mode", "unsupported-view", "ctl", "status"][..],
+        &["--demo", "--headless-mode", " ", "ctl", "status"],
+        &["--demo", "ctl", "mode", "clip"],
+    ] {
+        assert!(!home.cmd(args).output().unwrap().status.success());
+    }
+    assert_eq!(std::fs::read_dir(&home.0).unwrap().count(), 0);
+}

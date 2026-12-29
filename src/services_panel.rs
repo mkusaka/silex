@@ -109,6 +109,7 @@ impl ServicesPanel {
             Ok(Reply::Word(item)) => self.remember(item),
             Ok(Reply::Created(message, items)) => {
                 self.notice = message;
+                self.gallery.invalidate();
                 self.gifs = items;
                 self.editing = false;
                 self.clip = Default::default();
@@ -120,6 +121,7 @@ impl ServicesPanel {
                     .selected
                     .and_then(|i| self.gifs.get(i))
                     .and_then(|old| items.iter().position(|item| item.path == old.path));
+                self.gallery.invalidate();
                 self.gifs = items;
                 self.select(selected);
             }
@@ -179,7 +181,16 @@ impl ServicesPanel {
                     chat::SAMPLE.into(),
                 ));
             }
-            "dictionary" if self.demo => {
+            "dictionary" => {
+                self.tab = app
+                    .options
+                    .get("_dictionary_tab")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0)
+                    .min(2) as usize;
+                if !self.demo {
+                    return;
+                }
                 self.query = "ephemeral".into();
                 self.remember(dictionary::sample());
             }

@@ -45,9 +45,10 @@ fn application_roots() -> Vec<PathBuf> {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn desktop_title(text: &str) -> Option<String> {
+fn desktop_entry(text: &str) -> Option<(String, bool)> {
     let mut active = false;
     let mut title = None;
+    let mut icon = false;
     let mut app = false;
     let mut launchable = false;
     for line in text.lines().map(str::trim) {
@@ -62,6 +63,7 @@ fn desktop_title(text: &str) -> Option<String> {
             continue;
         };
         match (key.trim(), value.trim()) {
+            ("Icon", s) if !s.is_empty() => icon = true,
             ("Type", "Application") => app = true,
             ("NoDisplay" | "Hidden", "true") => return None,
             ("Name", s) if !s.is_empty() => title = Some(s.replace("\\s", " ")),
@@ -70,10 +72,14 @@ fn desktop_title(text: &str) -> Option<String> {
             _ => (),
         }
     }
-    if app && launchable { title } else { None }
+    if app && launchable {
+        title.map(|title| (title, icon))
+    } else {
+        None
+    }
 }
 
-fn apps(roots: Vec<PathBuf>) -> Vec<(String, String)> {
+fn apps(roots: Vec<PathBuf>) -> Vec<(String, String, bool)> {
     let mut out = Vec::new();
     #[cfg(target_os = "linux")]
     let mut seen = HashSet::new();
@@ -98,7 +104,7 @@ fn apps(roots: Vec<PathBuf>) -> Vec<(String, String)> {
                 let Some(s) = path.to_str() else { continue };
                 #[cfg(target_os = "macos")]
                 if name.ends_with(".app") && path.join("Contents/Info.plist").is_file() {
-                    out.push((name.trim_end_matches(".app").into(), s.into()));
+                    out.push((name.trim_end_matches(".app").into(), s.into(), false));
                     continue;
                 }
                 if kind.is_dir() && level < 8 {
@@ -115,14 +121,14 @@ fn apps(roots: Vec<PathBuf>) -> Vec<(String, String)> {
                     if seen.insert(id)
                         && path.metadata().is_ok_and(|m| m.len() <= 1024 * 1024)
                         && let Ok(data) = fs::read_to_string(&path)
-                        && let Some(title) = desktop_title(&data)
+                        && let Some((title, icon)) = desktop_entry(&data)
                     {
-                        out.push((title, s.to_owned()));
+                        out.push((title, s.to_owned(), icon));
                     }
                 }
                 #[cfg(windows)]
                 if kind.is_file() && name.to_ascii_lowercase().ends_with(".lnk") {
-                    out.push((name[..name.len() - 4].into(), s.into()));
+                    out.push((name[..name.len() - 4].into(), s.into(), false));
                 }
             }
         }
@@ -130,12 +136,12 @@ fn apps(roots: Vec<PathBuf>) -> Vec<(String, String)> {
     out
 }
 
-fn collect(roots: Vec<PathBuf>, files: &str) -> Vec<(String, String)> {
+fn collect(roots: Vec<PathBuf>, files: &str) -> Vec<(String, String, bool)> {
     let mut entries = apps(roots);
     let mut paths = HashSet::new();
-    entries.retain(|(_, path)| paths.insert(path.clone()));
+    entries.retain(|(_, path, _)| paths.insert(path.clone()));
     #[cfg(not(target_os = "linux"))]
-    entries.sort_by_cached_key(|(title, path)| (title.to_lowercase(), path.clone()));
+    entries.sort_by_cached_key(|(title, path, _)| (title.to_lowercase(), path.clone()));
     // Linux matches the scan-order tie breaker in the reference app rank.
     // Only file-root entries are alphabetized after application discovery.
     let first_file = entries.len();
@@ -159,36 +165,50 @@ fn collect(roots: Vec<PathBuf>, files: &str) -> Vec<(String, String)> {
         for s in index.paths() {
             if let Some(title) = Path::new(s).file_name().and_then(|v| v.to_str()) {
                 if paths.insert(s.to_owned()) {
-                    entries.push((title.to_owned(), s.to_owned()));
+                    entries.push((title.to_owned(), s.to_owned(), false));
                 }
                 remaining -= 1;
             }
         }
     }
-    entries[first_file..].sort_by_cached_key(|(title, path)| (title.to_lowercase(), path.clone()));
+    entries[first_file..]
+        .sort_by_cached_key(|(title, path, _)| (title.to_lowercase(), path.clone()));
     entries
+}
+
+fn paths(entries: Vec<(String, String, bool)>) -> Vec<(String, String)> {
+    entries
+        .into_iter()
+        .map(|(title, path, _)| (title, path))
+        .collect()
+}
+
+pub(crate) fn ranked_catalog(config: &Path, roots: &[String]) -> Vec<(String, String, bool)> {
+    let files = if roots.is_empty() {
+        fs::read_to_string(config.join("roots.txt")).unwrap_or_default()
+    } else {
+        roots.join("\n")
+    };
+    collect(application_roots(), &files)
 }
 
 /// Discover applications under explicitly supplied directories in platform order.
 /// Duplicate desktop identifiers are resolved by root priority.
 pub fn applications_in(roots: Vec<PathBuf>) -> Vec<(String, String)> {
-    collect(roots, "")
+    paths(collect(roots, ""))
 }
 
 /// Only application roots, excluding the user's general file search paths.
 pub fn application_catalog() -> Vec<(String, String)> {
-    collect(application_roots(), "")
+    applications_in(application_roots())
 }
 
 pub fn explicit_catalog(roots: &[String]) -> Vec<(String, String)> {
-    collect(application_roots(), &roots.join("\n"))
+    paths(collect(application_roots(), &roots.join("\n")))
 }
 
 pub fn catalog(config: &Path) -> Vec<(String, String)> {
-    collect(
-        application_roots(),
-        &fs::read_to_string(config.join("roots.txt")).unwrap_or_default(),
-    )
+    paths(ranked_catalog(config, &[]))
 }
 
 fn launch_command(target: &str) -> Result<Command, String> {
@@ -239,10 +259,18 @@ mod tests {
     #[test]
     fn desktop_sections_and_visibility() {
         let raw = "[Desktop Entry]\nType=Application\nName=Foo\\sBar\nExec=fake %U\n[Desktop Action Test]\nName=Wrong";
-        assert_eq!(desktop_title(raw).as_deref(), Some("Foo Bar"));
+        assert_eq!(desktop_entry(raw), Some(("Foo Bar".into(), false)));
+        assert_eq!(
+            desktop_entry(&raw.replace("Exec=", "Icon=example\nExec=")),
+            Some(("Foo Bar".into(), true))
+        );
+        assert_eq!(
+            desktop_entry(&format!("{raw}\nIcon=ignored")),
+            Some(("Foo Bar".into(), false))
+        );
         for hidden in ["Hidden", "NoDisplay"] {
             assert!(
-                desktop_title(&raw.replace("Exec=", &format!("{hidden}=true\nExec="))).is_none()
+                desktop_entry(&raw.replace("Exec=", &format!("{hidden}=true\nExec="))).is_none()
             )
         }
     }

@@ -306,6 +306,11 @@ fn expand(
     out.push_str(s);
     Ok(out)
 }
+/// Display a template without accessing selection or clipboard contents.
+pub fn snippet_preview(template: &str) -> String {
+    expand(template, Local::now().naive_local(), &Fields::new(), None)
+        .unwrap_or_else(|_| template.to_owned())
+}
 pub fn snippets(config: &Path) -> Vec<Entry> {
     let dt = Local::now().naive_local();
     crate::text(&config.join("snippets.tsv"))

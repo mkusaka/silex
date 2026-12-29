@@ -1,0 +1,175 @@
+# Reference commands by platform
+
+This review covers 111 actions from [Switchblade 0.1.3](reference.json).
+The reference labels apply to the upstream catalog. **All** means Linux,
+macOS and Windows, **MacAndWindows** excludes Linux, and **MacOnly** is
+specific to macOS. Silex registers the same rows across platforms and can
+expose a narrower operation or an unsupported message. Each cell names the
+implementation available in the default desktop build. “Unavailable” means
+there is no matching adapter. Source links show the implementation path,
+without claiming the device, permissions or operating system were tested.
+
+| Action | Silex key | Reference | Linux | macOS | Windows | Source |
+| --- | --- | --- | --- | --- | --- | --- |
+| `OpenClipboard` | `command:clipboard` | All | History and manual copy | History and opt-in source filter | History and opt-in owner filter | [clipboard_os](../src/clipboard_os.rs) |
+| `OpenEmoji` | `command:emoji` | All | Bundled emoji search | Bundled emoji search | Bundled emoji search | [emoji](../src/emoji.rs) |
+| `OpenCamera` | `command:camera` | MacAndWindows | FFmpeg V4L2 | FFmpeg AVFoundation | FFmpeg DirectShow | [camera](../src/desktop/native_ui/camera.rs) |
+| `OpenProcesses` | `command:processes` | All | Read-only procfs snapshot | Read-only process snapshot | Read-only CIM snapshot | [processes](../src/processes.rs) |
+| `OpenWeather` | `command:weather` | All | Local cache and requested forecast | Local cache and requested forecast | Local cache and requested forecast | [forecast](../src/forecast.rs) |
+| `OpenSchedule` | `command:schedule` | MacAndWindows | iCalendar files | Calendar automation and files | Open classic Outlook and files | [source](../src/agenda/source.rs) |
+| `SearchFiles` | `command:file` | All | Configured roots and xdg-open | Configured roots and open | Configured roots and Explorer | [platform](../src/platform.rs) |
+| `OpenChat` | `command:ai` | All | Configured chat provider | Configured chat provider | Configured chat provider | [services_panel](../src/services_panel.rs) |
+| `OpenDictionary` | `command:dictionary` | All | Local lookup and optional network providers | Local lookup and optional network providers | Local lookup and optional network providers | [services_panel](../src/services_panel.rs) |
+| `OpenTimers` | `command:timers` | All | Local countdowns | Local countdowns | Local countdowns | [countdown](../src/countdown.rs) |
+| `OpenTabs` | `command:tabs` | MacAndWindows | Unavailable | Safari and Chromium Apple events | Exposed UI Automation tabs | [browser](../src/browser.rs) |
+| `OpenWindows` | `command:windows` | MacAndWindows | X11 wmctrl | System Events windows | UI Automation windows | [browser](../src/browser.rs) |
+| `OpenStorage` | `command:storage` | MacOnly | Bounded directory scans | Bounded directory scans | Bounded directory scans | [inspector](../src/inspector.rs) |
+| `MediaPlayPause` | `command:play-pause` | All | playerctl MPRIS | Music or Spotify | Shell app command | [media](../src/media.rs) |
+| `MediaNext` | `command:next-track` | All | playerctl MPRIS | Music or Spotify | Shell app command | [media](../src/media.rs) |
+| `MediaPrev` | `command:previous-track` | All | playerctl MPRIS | Music or Spotify | Shell app command | [media](../src/media.rs) |
+| `MediaCopyTrack` | `command:copy-now-playing` | All | playerctl metadata | Music or Spotify | Media session | [native](../src/native.rs) |
+| `PickColor` | `command:pick-color` | All | Zenity | System color dialog | Windows Forms | [native](../src/native.rs) |
+| `OpenGlassSettings` | `command:glass` | MacAndWindows | Compositor-dependent tint and opacity | Compositor-dependent tint and opacity | Compositor-dependent tint and opacity | [studio](../src/desktop/studio.rs) |
+| `OpenWidgets` | `command:widgets` | All | Local widget strip and actions | Local widget strip and actions | Local widget strip and actions | [widgets](../src/widgets.rs) |
+| `SleepDisplays` | `command:sleep-displays` | MacAndWindows | X11 xset | pmset | Monitor power message | [native](../src/native.rs) |
+| `LockScreen` | `command:lock-screen` | All | loginctl | System Events shortcut | LockWorkStation | [native](../src/native.rs) |
+| `StartScreenSaver` | `command:screen-saver` | MacAndWindows | xdg-screensaver | ScreenSaverEngine | Screen saver message | [native](../src/native.rs) |
+| `ToggleDarkMode` | `command:dark-mode` | MacAndWindows | GNOME settings | Appearance preferences | Current user theme settings | [native](../src/native.rs) |
+| `EmptyTrash` | `command:empty-trash` | MacAndWindows | GIO | Finder | Clear-RecycleBin | [native](../src/native.rs) |
+| `ReindexFiles` | `command:reindex` | All | Rebuild catalog and configured file roots | Rebuild catalog and configured file roots | Rebuild catalog and configured file roots | [lib](../src/lib.rs) |
+| `ReloadApps` | `command:reload-apps` | All | XDG desktop entries | Application bundles | Start Menu shortcuts | [platform](../src/platform.rs) |
+| `ResetAllRanking` | `command:reset-ranking` | All | Review and reset learned scores | Review and reset learned scores | Review and reset learned scores | [preferences](../src/preferences.rs) |
+| `UnhideItems` | `command:unhide` | All | Profile visibility settings | Profile visibility settings | Profile visibility settings | [desktop](../src/desktop.rs) |
+| `OpenAudio` | `command:audio` | All | PulseAudio-compatible pactl | SwitchAudioSource | AudioDeviceCmdlets | [devices](../src/native/devices.rs) |
+| `OpenBluetooth` | `command:bluetooth` | MacAndWindows | bluetoothctl | blueutil | PnP inventory and Settings only | [devices](../src/native/devices.rs) |
+| `AudioToggleMute` | `command:toggle-mute` | All | wpctl | System output volume | Shell app command | [media](../src/media.rs) |
+| `AudioVolumeUp` | `command:volume-up` | All | wpctl | System output volume | Shell app command | [media](../src/media.rs) |
+| `AudioVolumeDown` | `command:volume-down` | All | wpctl | System output volume | Shell app command | [media](../src/media.rs) |
+| `AudioNextOutput` | `command:audio-next-output` | All | PulseAudio-compatible pactl | SwitchAudioSource | AudioDeviceCmdlets | [native](../src/native.rs) |
+| `AudioNextInput` | `command:audio-next-input` | All | PulseAudio-compatible pactl | SwitchAudioSource | AudioDeviceCmdlets | [native](../src/native.rs) |
+| `ScreenOcr` | `command:ocr` | All | Tesseract with grim or ImageMagick | Tesseract with screencapture | Tesseract with Windows Forms region picker | [vision](../src/vision.rs) |
+| `OpenSnippets` | `command:snippets` | All | Local snippet editor | Local snippet editor | Local snippet editor | [editor](../src/editor.rs) |
+| `CreateSnippet` | `command:new-snippet` | All | Open blank snippet editor | Open blank snippet editor | Open blank snippet editor | [editor](../src/editor.rs) |
+| `OpenPasteDeck` | `command:deck` | All | Compose and copy queue | Queue and guarded paste | Queue and guarded paste | [deck](../src/deck.rs) |
+| `ImportLauncher` | `command:import` | MacOnly | Local export preview and import | Local export preview and import | Local export preview and import | [import_panel](../src/import_panel.rs) |
+| `EditQuicklinks` | `command:quicklinks` | All | Template editor and OS opener | Template editor and OS opener | Template editor and OS opener | [editor](../src/editor.rs) |
+| `SaveCurrentPage` | `command:save-tab` | MacAndWindows | Unavailable | Active Safari or Chromium page | Recognized address bar | [browser](../src/browser.rs) |
+| `OpenScriptsFolder` | `command:scripts-dir` | All | xdg-open scripts directory | open scripts directory | Explorer scripts directory | [desktop](../src/desktop.rs) |
+| `ReloadScripts` | `command:reload-scripts` | All | Local scripts catalog rescan | Local scripts catalog rescan | Local scripts catalog rescan | [scripts](../src/scripts.rs) |
+| `ToggleSummonHotkey` | `command:shortcut` | MacAndWindows | Edit X11 shortcut, restart | Edit shortcut, restart | Edit shortcut, restart | [summon](../src/hotkeys/summon.rs) |
+| `RestoreSpotlightHotkey` | `command:restore-spotlight` | MacOnly | Unavailable | Symbolic hotkey preferences | Unavailable | [shell_prefs](../src/shell_prefs.rs) |
+| `ToggleDockIcon` | `command:dock-icon` | MacOnly | Unavailable | AppKit activation policy | Unavailable | [shell_prefs](../src/shell_prefs.rs) |
+| `ToggleMenuBarIcon` | `command:menu-icon` | MacAndWindows | Unavailable | AppKit status item | Windows Forms tray | [shell_prefs](../src/shell_prefs.rs) |
+| `OpenAppIconStudio` | `command:app-icon` | MacAndWindows | egui viewport icon | Viewport and Dock icons | egui viewport icon | [shell_prefs](../src/shell_prefs.rs) |
+| `CopyLatestDownload` | `command:latest-copy` | All | wl-copy or xclip URI list | POSIX file reference | Clipboard file drop list | [native](../src/native.rs) |
+| `OpenLatestDownload` | `command:latest-open` | All | xdg-open | open | Explorer | [native](../src/native.rs) |
+| `OpenSettings` | `command:settings` | All | Preferences and typed settings | Preferences and typed settings | Preferences and typed settings | [preferences](../src/preferences.rs) |
+| `OpenOnboarding` | `command:tour` | All | Interactive welcome tour | Interactive welcome tour | Interactive welcome tour | [desktop](../src/desktop.rs) |
+| `CheckUpdates` | `command:check-updates` | All | xdg-open | open | Explorer | [native](../src/native.rs) |
+| `Confetti` | `command:confetti` | MacAndWindows | egui animation | egui animation | egui animation | [studio](../src/desktop/studio.rs) |
+| `SendFeedback` | `command:feedback` | All | xdg-open | open | Explorer | [native](../src/native.rs) |
+| `QuitSwitchblade` | `command:quit` | All | Request viewport close | Request viewport close | Request viewport close | [desktop](../src/desktop.rs) |
+| `Restart` | `command:restart` | All | systemctl | System Events | shutdown.exe | [native](../src/native.rs) |
+| `ShutDown` | `command:shut-down` | All | systemctl | System Events | shutdown.exe | [native](../src/native.rs) |
+| `LogOut` | `command:log-out` | All | GNOME session | System Events | shutdown.exe | [native](../src/native.rs) |
+| `Sleep` | `command:sleep` | All | systemctl suspend | System Events | Windows Forms | [native](../src/native.rs) |
+| `EjectAllDisks` | `command:eject-all` | MacAndWindows | Unavailable | Finder ejectable disks | Removable logical disks | [native](../src/native.rs) |
+| `ToggleMicMute` | `command:mic-mute` | All | wpctl | Input gain 0 or 75 | AudioDeviceCmdlets | [native](../src/native.rs) |
+| `KeepAwake` | `command:keep-awake` | MacAndWindows | systemd-inhibit | caffeinate | Execution state request | [native](../src/native.rs) |
+| `ToggleHiddenFiles` | `command:hidden-files` | MacAndWindows | GTK file chooser | Finder shortcut | Explorer settings | [native](../src/native.rs) |
+| `ShowDesktop` | `command:show-desktop` | MacAndWindows | X11 wmctrl | F11 or System Events | Shell minimize or undo | [native](../src/native.rs) |
+| `HideOtherApps` | `command:hide-others` | MacAndWindows | Unavailable | System Events | Foreground window and minimize | [native](../src/native.rs) |
+| `UnhideAllApps` | `command:unhide-all` | MacAndWindows | X11 wmctrl | F11 or System Events | Shell minimize or undo | [native](../src/native.rs) |
+| `RestartFrontmostApp` | `command:restart-frontmost` | MacAndWindows | Unavailable | AppKit | Foreground process window | [native](../src/native.rs) |
+| `DismissNotifications` | `command:dismiss-notifications` | MacOnly | Unavailable | English Notification Center accessibility controls | Unavailable | [native](../src/native.rs) |
+| `OpenTrash` | `command:open-trash` | All | xdg-open trash URI | Finder | Recycle Bin | [native](../src/native.rs) |
+| `OpenMenuItems` | `command:menus` | MacAndWindows | Unavailable | System Events menu leaves | Invokable UI Automation entries | [browser](../src/browser.rs) |
+| `JoinNextMeeting` | `command:join-meeting` | MacAndWindows | Local invitation links | Calendar exports or automation | Calendar exports or open Outlook | [agenda](../src/agenda.rs) |
+| `CreateEvent` | `command:create-event` | MacAndWindows | Local iCalendar file and OS handoff | Local iCalendar file and OS handoff | Local iCalendar file and OS handoff | [agenda](../src/agenda.rs) |
+| `OpenCalcHistory` | `command:history` | All | Local calculations log | Local calculations log | Local calculations log | [calc_history](../src/calc_history.rs) |
+| `WindowLeftHalf` | `command:window_left-half` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowRightHalf` | `command:window_right-half` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowTopHalf` | `command:window_top-half` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowBottomHalf` | `command:window_bottom-half` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowFirstThird` | `command:window_first-third` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowCenterThird` | `command:window_center-third` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowLastThird` | `command:window_last-third` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowFirstTwoThirds` | `command:window_first-two-thirds` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowLastTwoThirds` | `command:window_last-two-thirds` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowTopLeftQuarter` | `command:window_top-left-quarter` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowTopRightQuarter` | `command:window_top-right-quarter` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowBottomLeftQuarter` | `command:window_bottom-left-quarter` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowBottomRightQuarter` | `command:window_bottom-right-quarter` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowMaximize` | `command:window_maximize` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowAlmostMaximize` | `command:window_almost-maximize` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowMaximizeWidth` | `command:window_maximize-width` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowMaximizeHeight` | `command:window_maximize-height` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowCenter` | `command:window_center` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowReasonableSize` | `command:window_reasonable-size` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowRestore` | `command:window_restore` | All | Per-window history | Per-window history | Per-window history | [window_extra](../src/window_extra.rs) |
+| `WindowNextDisplay` | `command:window_next-display` | All | X11 with xrandr, sway, Hyprland | AppKit screens | Windows Forms work areas | [windows](../src/windows.rs) |
+| `WindowPreviousDisplay` | `command:window_previous-display` | All | X11 with xrandr, sway, Hyprland | AppKit screens | Windows Forms work areas | [windows](../src/windows.rs) |
+| `WindowMakeLarger` | `command:window_make-larger` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowMakeSmaller` | `command:window_make-smaller` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowMoveUp` | `command:window_move-up` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowMoveDown` | `command:window_move-down` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowMoveLeft` | `command:window_move-left` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowMoveRight` | `command:window_move-right` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
+| `WindowToggleFullscreen` | `command:window_toggle-fullscreen` | All | Window manager or compositor | Accessibility fullscreen attribute | F11 | [windows](../src/windows.rs) |
+| `OpenContacts` | `command:contacts` | MacAndWindows | vCard files | Contacts automation and files | Local Contacts directory and files | [source](../src/agenda/source.rs) |
+| `OpenSystemMonitor` | `command:monitor` | All | procfs and network counters | Process and memory estimates | CIM and working sets | [system](../src/system.rs) |
+| `OpenTranslator` | `command:translate` | All | Explicit provider request | Explicit provider request | Explicit provider request | [translate_panel](../src/translate_panel.rs) |
+| `EditAiModel` | `command:ai-model` | All | Configured model selector | Configured model selector | Configured model selector | [services_panel](../src/services_panel.rs) |
+| `OpenGif` | `command:gif` | All | Local gallery, copy and export | Local gallery and guarded file paste | Local gallery and guarded file paste | [services_panel](../src/services_panel.rs) |
+| `SearchScreenshots` | `command:screenshots` | MacOnly | Selected image folder | Folder or Spotlight | Selected image folder | [vision](../src/vision.rs) |
+
+## Gaps and scope
+
+The pinned inventory has 79 All, 26 MacAndWindows and six MacOnly actions.
+These labels describe 295 action and OS combinations. The table records a
+route on each of those combinations. Some routes cover only part of the
+reference behavior. The additional Applications and Calculator commands in
+[the demo inventory](coverage.md) have no upstream action in this list.
+
+**Linux** has ten unavailable routes. Browser tabs, saving the active page,
+application menus, ejecting all disks, hiding other apps, restarting the
+foreground app, dismissing notifications, a tray icon, Dock visibility and
+Spotlight repair have no Linux adapter. Window listing requires X11.
+Positioning also supports sway and Hyprland. The global shortcut and focus
+restore path depends on X11. History recording and timed paste have no Linux
+adapter. Files and plain text can still be copied explicitly.
+
+**Windows** has no Dock, Spotlight repair or dismiss-notifications adapter.
+Bluetooth uses the system panel for connection changes. UI Automation can
+only act on controls applications actually expose. Read-only Outlook access
+requires an already running classic Outlook session.
+
+**macOS** has a route for every listed action. Browser and menu commands
+depend on supported applications and Accessibility or Automation permission.
+The notification controls depend on English accessibility labels. The
+calendar and contact readers use app automation. Storage and import use
+explicit local paths.
+
+**Shared limitations** include read-only process inspection, creating
+local iCalendar files for manual import, and saving a shortcut for the next
+launch. Glass preferences control tint and opacity, with compositor-dependent
+results. Check for Updates opens the releases page. See [native actions](native.md),
+[window handling](windows.md), [clipboard](clipboard.md), [OCR](vision.md),
+[calendar and contacts](agenda.md) and [desktop settings](settings.md) for
+the separate permission, helper and file requirements.
+
+## Maintaining the review
+
+Run `python3 tools/coverage.py --check --binary PATH` against a current
+Silex build. It compares the action and platform tags with
+[reference.json](reference.json), resolves local keys through the same
+one-to-one matching used by the inventory, checks each linked Rust source
+exists, and requires exact OS descriptions for the 65 commands in the
+[native action table](platform.md). Update both tables when an adapter
+changes. Recheck narrowed behavior in this section even when titles and
+keys are unchanged.
+
+The check never executes the actions. The desktop test
+`every_reference_command_activates_and_draws_in_an_isolated_demo` separately
+activates all 111 rows with synthetic state and suppressed OS effects.
+Neither check establishes what happens on a real user's desktop.

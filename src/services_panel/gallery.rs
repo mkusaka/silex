@@ -1,15 +1,22 @@
 //! Four-column GIF browser, with local-only previews and explicit file actions.
+mod thumbnails;
 use super::*;
 use egui::{Align2, FontId, Key, Rect, Sense, Ui, vec2};
 
 #[derive(Default)]
 pub(super) struct State {
+    thumbs: thumbnails::Cache,
     focused: bool,
     actions: bool,
     reveal: bool,
     scenario: String,
     pub(super) copied: Option<(std::path::PathBuf, u64)>,
     paste_deadline: Option<Instant>,
+}
+impl State {
+    pub(super) fn invalidate(&mut self) {
+        self.thumbs = Default::default();
+    }
 }
 const COLS: usize = 4;
 const MUTED: Color32 = Color32::from_gray(148);
@@ -408,6 +415,7 @@ impl ServicesPanel {
             }
         } else {
             self.movie_texture(ui.ctx());
+            self.gallery.thumbs.poll(ui.ctx());
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
@@ -445,9 +453,16 @@ impl ServicesPanel {
                                 );
                                 let display =
                                     Rect::from_min_max(r.min + vec2(6., 6.), r.max - vec2(6., 32.));
-                                if selected && let Some(tex) = &self.texture {
+                                let texture = if selected && self.texture.is_some() {
+                                    self.texture.as_ref().map(egui::TextureHandle::id)
+                                } else if !self.demo {
+                                    self.gallery.thumbs.tile(ui.ctx(), id, &self.gifs[id])
+                                } else {
+                                    None
+                                };
+                                if let Some(tex) = texture {
                                     p.image(
-                                        tex.id(),
+                                        tex,
                                         display,
                                         Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
                                         Color32::WHITE,

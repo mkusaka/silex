@@ -1,3 +1,4 @@
+mod actions;
 pub mod bench;
 mod bridge;
 #[cfg(feature = "capture")]
@@ -112,6 +113,7 @@ struct Panel {
     selected: usize,
     actions: bool,
     actions_query: String,
+    menu_index: usize,
     notice: String,
     vision: crate::vision::Vision,
     studio: studio::Studio,
@@ -162,6 +164,7 @@ impl Panel {
             selected: 0,
             actions: false,
             actions_query: String::new(),
+            menu_index: 0,
             notice: String::new(),
             vision: Default::default(),
             studio,
@@ -523,6 +526,10 @@ impl Panel {
         if esc && self.app.mode == "emoji" && self.emoji_back() {
             return;
         }
+        if esc && matches!(self.app.mode.as_str(), "snippets" | "quicklinks") && self.editor.back()
+        {
+            return;
+        }
         if esc && self.app.mode == "settings" && self.preferences.back() {
             return;
         }
@@ -657,9 +664,14 @@ impl Panel {
                         .inner_margin(8),
                 )
                 .show(ctx, |ui| {
-                    if !matches!(self.app.mode.as_str(), "ai" | "gif")
-                        && !(self.app.demo
-                            && matches!(self.app.mode.as_str(), "translate" | "dictionary"))
+                    if !matches!(
+                        self.app.mode.as_str(),
+                        "ai" | "gif" | "snippets" | "quicklinks"
+                    ) && !(self.app.demo
+                        && matches!(
+                            self.app.mode.as_str(),
+                            "translate" | "dictionary" | "plugin"
+                        ))
                         && !self.app.options.contains_key("_speed_demo")
                         && ui.button("Back").clicked()
                     {
@@ -713,7 +725,7 @@ impl Panel {
                         if self.app.demo && self.app.options.contains_key("_speed_demo") {
                             self.plugin.speed_demo(ui, &mut self.app);
                         } else {
-                            self.plugin.show(ui, &self.app);
+                            self.plugin.show(ui, &mut self.app);
                         }
                     } else if self.app.mode == "translate" {
                         self.translator.show(ui, &mut self.app);
@@ -747,15 +759,16 @@ impl Panel {
             self.emoji_ui(ctx);
             return;
         }
-        let strip_input = self.strip_input(ctx, up, down, enter);
+        let strip_input = !self.actions && self.strip_input(ctx, up, down, enter);
         if menu {
+            self.menu_index = 0;
             self.actions_query.clear();
             self.actions = !self.actions
         }
-        if up && !strip_input {
+        if up && !self.actions && !strip_input {
             self.selected = self.selected.saturating_sub(1)
         }
-        if down && !strip_input {
+        if down && !self.actions && !strip_input {
             self.selected = (self.selected + 1).min(self.rows.len().saturating_sub(1))
         }
         let mut activate = enter && !self.actions && !strip_input;
@@ -779,7 +792,7 @@ impl Panel {
             self.selected = n;
             activate = true;
         }
-        let mut pin = None;
+        let was_open = self.actions;
         let mut reorder = None;
         egui::CentralPanel::default()
             .frame(
@@ -884,6 +897,8 @@ impl Panel {
                                         "Ctrl K"
                                     };
                                     if ui.button(format!("Actions   {chord}")).clicked() {
+                                        self.actions_query.clear();
+                                        self.menu_index = 0;
                                         self.actions = !self.actions;
                                     }
                                     if ui.button(format!("{action}   Enter")).clicked() {
@@ -924,37 +939,6 @@ impl Panel {
                     .size(13.)
                     .color(Color32::from_rgb(154, 166, 188)),
                 );
-                let opacity = self.motion.opacity(ctx, self.actions);
-                if opacity > 0.
-                    && let Some(row) = self.rows.get(self.selected)
-                {
-                    ui.horizontal(|ui| {
-                        ui.set_opacity(opacity);
-                        if !self.actions {
-                            ui.disable();
-                        }
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.actions_query)
-                                .hint_text("Filter actions…")
-                                .desired_width(140.),
-                        )
-                        .request_focus();
-                        let filter = self.actions_query.to_ascii_lowercase();
-                        if "pin first".contains(&filter) && ui.button("Pin first").clicked() {
-                            pin = Some(true)
-                        }
-                        if "unpin".contains(&filter) && ui.button("Unpin").clicked() {
-                            pin = Some(false)
-                        }
-                        if "uninstall".contains(&filter) {
-                            self.native.uninstall_action(ui, row, self.app.demo);
-                        }
-                        if "copy title".contains(&filter) && ui.button("Copy title").clicked() {
-                            ctx.copy_text(row.title.clone());
-                            self.actions = false;
-                        }
-                    });
-                }
                 ui.add_space(2.);
                 if self.app.mode == "root"
                     && self.root_plugins.show(
@@ -1057,10 +1041,10 @@ impl Panel {
                                     ui.visuals().text_color(),
                                 );
                             }
-                            if selected && (up || down) {
+                            if selected && !self.actions && (up || down) {
                                 response.scroll_to_me(None);
                             }
-                            if response.clicked() {
+                            if response.clicked() && !self.actions {
                                 self.selected = i;
                                 activate = true
                             }
@@ -1068,6 +1052,8 @@ impl Panel {
                     });
                 self.search_view.offset(results.state.offset.y);
             });
+        let (picked, pin) = self.action_menu(ctx, up, down, enter);
+        activate = picked || (activate && !was_open);
         if let Some((from, to)) = reorder {
             if let Err(e) = self.reorder(from, to) {
                 self.notice = e;

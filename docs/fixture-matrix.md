@@ -83,3 +83,18 @@ GPU readback and PNG timing in offscreen runs. Output goes to standard
 error and excludes search terms and profile paths. `--lab-gif` turns on
 the GIF lab for the current demo session. Opening GIF directly in a demo
 also turns it on. The GIF command remains available in Silex by default.
+
+## View aliases
+
+Desktop startup accepts the aliases in the upstream
+[view parser](https://github.com/anomalyco/switchblade/blob/v0.1.3/src/control/control.blood)
+for `--mode`, `--headless-mode` and the `screenshot` command's trailing
+`--mode`. Names are trimmed and case-insensitive. For example, `sysmon`
+opens Monitor, `volume` opens Audio over Root and `etym` selects Etymology
+in Dictionary. Blank and unknown view names fail. Remote control access
+checks remain separate. The card runner compares the decoded output for
+`screenshot … --mode QL` with the Quicklinks baseline.
+
+Two upstream switches remain intentionally unavailable. The Silex renderer
+cannot hot-reload Switchblade's Metal include files via `--shader-dir`.
+There is no `--allow-private` override for private views.

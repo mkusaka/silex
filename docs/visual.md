@@ -264,3 +264,23 @@ field. The basic device glyphs and volume slider still differ.
 | Camera | 99.3% | 2.58% | 1.58 | 1.15 |
 | Audio | 97.3% | 16.31% | 9.40 | 8.62 |
 | Bluetooth | 97.5% | 8.79% | 5.82 | 4.32 |
+
+## Collection and action panels
+
+The same pinned release, 1500 by 920 frames and per-channel tolerance
+of eight were used before and after this pass. The table shows the
+fraction of pixels with at least one channel outside tolerance.
+
+| Scene | Before | After |
+|---|---:|---:|
+| Plugin | 43.81% | 4.14% |
+| Snippets | 34.34% | 3.55% |
+| Quicklinks | 33.38% | 4.59% |
+| Actions | 33.09% | 11.55% |
+| Storage | 13.05% | 13.05% |
+
+The plugin and collection views now show details next to the list.
+Actions appear over the results without moving the selected row.
+The storage comparison uses a settled frame and does not measure
+intermediate scan changes. See [motion](motion.md) for that test.
+None of these comparisons matched exactly.

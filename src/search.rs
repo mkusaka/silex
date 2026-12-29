@@ -37,7 +37,32 @@ impl Item {
     fn app(&self) -> bool {
         self.id.starts_with("app:")
     }
-    fn score(&self, terms: &[&str], alias: bool) -> Option<i64> {
+    fn prior(&self) -> i64 {
+        if self.app() {
+            1200
+        } else if self.id.starts_with("ql:") || self.id.starts_with("quicklink:") {
+            1050
+        } else {
+            1150
+        }
+    }
+    fn health(&self) -> i64 {
+        if self.app() {
+            150 + 180 * i64::from(self.running) + 120 * i64::from(self.icon)
+        } else {
+            0
+        }
+    }
+    fn length_penalty(&self) -> i64 {
+        if self.app() {
+            self.title.lower.len().min(40) as i64
+        } else {
+            0
+        }
+    }
+    fn score(&self, terms: &[&str], alias: bool) -> Option<Match> {
+        let mut highlight = 0;
+        let mut class = None;
         let mut total = 0;
         let mut loose = false;
         for term in terms {
@@ -58,6 +83,7 @@ impl Item {
                     };
                     m.score = m.score * scale / 100;
                     if best.is_none_or(|b| b.score < m.score) {
+                        m.highlight = 0;
                         best = Some(m)
                     }
                 }
@@ -66,15 +92,22 @@ impl Item {
                 if let Some(mut m) = field.contiguous(term) {
                     m.score = m.score * 62 / 100;
                     if best.is_none_or(|b| b.score < m.score) {
+                        m.highlight = 0;
                         best = Some(m)
                     }
                 }
             }
             let m = best?;
             total += m.score;
+            class = Some(m.class);
+            highlight |= m.highlight;
             loose |= m.class == Class::LooseFuzzy;
         }
-        Some(if loose { -total } else { total })
+        Some(Match {
+            score: total,
+            highlight,
+            class: if loose { Class::LooseFuzzy } else { class? },
+        })
     }
 }
 
@@ -178,32 +211,22 @@ impl Index {
             {
                 continue;
             }
-            let raw = item.score(&terms, alias.is_some()).unwrap_or(0);
-            if alias.is_none() && raw.abs() < floor {
+            let matched = item.score(&terms, alias.is_some());
+            let raw = matched.map_or(0, |m| m.score);
+            if alias.is_none() && raw < floor {
                 continue;
             }
-            let lex = if raw == 0 { 2000 } else { raw.abs() };
+            let lex = if raw == 0 { 2000 } else { raw };
             let (frequency, affinity, latched) = profile.boosts(id, &q, now);
             let tier = match alias {
                 Some(a) if a == &q => 6,
                 Some(_) => 5,
                 None if latched => 4,
-                None if raw < 0 && affinity == 0 => 2,
+                None if affinity == 0 && matched.is_some_and(|m| m.class == Class::LooseFuzzy) => 2,
                 None => 3,
             };
-            let health = if item.app() {
-                150 + 180 * i64::from(item.running) + 120 * i64::from(item.icon)
-            } else {
-                0
-            };
-            let prior = if item.app() {
-                1200 - item.title.lower.len().min(40) as i64
-            } else if id.starts_with("ql:") {
-                1050
-            } else {
-                1150
-            };
-            let post = prior + health + frequency + affinity + lex;
+            let health = item.health();
+            let post = item.prior() + health + frequency + affinity + lex - item.length_penalty();
             hits.push((Reverse(rank_key(tier, post, lex, health, tie)), i))
         }
         if hits.is_empty() && terms.len() == 1 && q.len() >= 4 && !q.contains(['/', '\\']) {
@@ -212,14 +235,14 @@ impl Index {
                     && (required & !item.title.mask).count_ones() <= 1
                     && in_scope(item)
                     && !profile.hidden.contains(&item.id)
-                    && item.title.typo(&q).is_some()
+                    && let Some(m) = item.title.typo(&q)
                 {
                     hits.push((
                         Reverse(rank_key(
                             2,
-                            if item.app() { 2350 } else { 2150 },
-                            1000,
-                            0,
+                            item.prior() + item.health() + m.score - item.length_penalty(),
+                            m.score,
+                            item.health(),
                             0,
                         )),
                         i,

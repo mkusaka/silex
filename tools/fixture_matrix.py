@@ -62,7 +62,7 @@ def options(mode):
     return ("--headless-mode", mode)
 
 
-def render(binary, stage, cache, args):
+def render(binary, stage, cache, args, command):
     env = {key: os.environ[key] for key in (
         "VK_DRIVER_FILES", "VK_ICD_FILENAMES", "LD_LIBRARY_PATH", "SystemRoot",
     ) if key in os.environ}
@@ -76,7 +76,7 @@ def render(binary, stage, cache, args):
     output = stage / "frame.png"
     try:
         run = subprocess.run(
-            [binary, "--demo", "--headless-render", output, *args], cwd=stage,
+            [binary, "--demo", command, output, *args], cwd=stage,
             env=env, timeout=180, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, check=False,
         )
@@ -100,12 +100,12 @@ def matrix(binary, cards):
     with tempfile.TemporaryDirectory(prefix="silex-cards-") as folder:
         temp = Path(folder).resolve()
 
-        def capture(args):
+        def capture(args, command="--headless-render"):
             current = binary.stat()
             if not os.path.samestat(original, current) or current.st_mtime_ns != original.st_mtime_ns:
                 raise ValueError("executable changed")
             with tempfile.TemporaryDirectory(dir=temp) as scene:
-                return render(binary, Path(scene), temp / "cache", args)
+                return render(binary, Path(scene), temp / "cache", args, command)
 
         for name in cards:
             group = CARDS[name]
@@ -115,6 +115,10 @@ def matrix(binary, cards):
             try:
                 if baseline not in baselines:
                     baselines[baseline] = capture(options(baseline))
+                    if baseline == "quicklinks":
+                        alias = capture(("--mode", "QL"), "screenshot")
+                        if alias != baselines[baseline]:
+                            result["errors"]["screenshot --mode QL"] = "alias differs from quicklinks"
                 digest = capture((*options(group), "--headless-card", name))
                 if digest == baselines[baseline]:
                     result["same_as_baseline"].append(name)

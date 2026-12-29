@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -118,6 +119,42 @@ def markdown(report):
     return "\n".join(lines) + "\n"
 
 
+def platform_check(reference, report, matrix, native):
+    """Check the reviewed routes without invoking an OS action."""
+    expected = index(reference["commands"], "action")
+    require(not report["missing"], "Missing commands have no platform routing")
+    routes = {}
+    for row in native.split("### Registered actions", 1)[-1].split("### Other platform", 1)[0].splitlines():
+        if row.startswith("| `"):
+            fields = [s.strip() for s in row.strip("|").split("|")]
+            require(len(fields) == 5, "Malformed native action row")
+            for command in fields[0].split():
+                key = command.strip("`")
+                require(key not in routes, f"Repeated native command {key}")
+                routes[key] = fields[1:4]
+    require(routes, "No native command routes")
+
+    seen = set()
+    for row in matrix.splitlines():
+        if not row.startswith("| `"):
+            continue
+        cells = [s.strip() for s in row.strip("|").split("|")]
+        require(len(cells) == 7, "Malformed platform matrix row")
+        action, key = (s.strip("`") for s in cells[:2])
+        require(action in expected and action not in seen, f"Unexpected platform row {action}")
+        seen.add(action)
+        require(key == report["matched"][action][1], f"Incorrect local key for {action}")
+        require(cells[2] == expected[action]["platform"], f"Wrong upstream OS tag for {action}")
+        require(all(cells[3:6]), f"Missing OS description for {action}")
+        route = key.removeprefix("command:").removeprefix("window_")
+        if route in routes:
+            require(cells[3:6] == routes.pop(route), f"Conflicting native routes for {action}")
+        source = re.fullmatch(r"\[[a-z_]+\]\(\.\./(src/[a-z0-9_/]+\.rs)\)", cells[6])
+        require(source and (ROOT / source[1]).is_file(), f"Missing Rust source for {action}")
+    require(seen == set(expected), "Reference commands missing from platform matrix")
+    require(not routes, "Native command map contains an unreviewed command")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     executable = "silex.exe" if os.name == "nt" else "silex"
@@ -133,7 +170,10 @@ def main():
         doc = (ROOT / "docs/coverage.md").read_text(encoding="utf-8")
         require(doc.partition("## Inventory snapshot\n\n")[2] == markdown(report),
                 "Inventory differs from docs/coverage.md. Review the new report.")
-        print("Demo inventory matches docs/coverage.md")
+        platform_check(reference, report,
+                       (ROOT / "docs/command-platforms.md").read_text(encoding="utf-8"),
+                       (ROOT / "docs/platform.md").read_text(encoding="utf-8"))
+        print("Demo inventory and platform matrix match the reference")
     elif args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:

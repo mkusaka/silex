@@ -534,6 +534,12 @@ mod tests {
         clip.convert(&temp.0, &Cancel::default()).unwrap();
         let library = gifs(&temp.0).unwrap();
         assert_eq!(library[0].name, "synthetic");
+        assert_eq!(
+            thumbnail(&library[0].path, &Cancel::default())
+                .unwrap()
+                .len(),
+            FRAME
+        );
         assert!(
             !preview(&library[0].path, &Cancel::default())
                 .unwrap()

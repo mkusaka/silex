@@ -21,13 +21,12 @@ releases it two rows below the original pin.
 | scroll_down | 1 | 8.3 | 8.3 |
 | pin_reorder | 38 | 316.7 | 308.3 |
 | pin_drag | 70 | 583.3 | 183.3 |
-| storage_scan | 213 | 1041.7 | 666.7 |
+| storage_scan | 213 | 1041.7 | 1350.0 |
 
 The action strip reports opacity, pins report vertical displacement in
 logical points, and storage reports normalized radial growth. The mode
-and scroll scenarios check the final state after one frame. A single
-scan result drives the storage animation. Switchblade feeds several
-intermediate snapshots. Switchblade also compares relative icon and
+and scroll scenarios check the final state after one frame. The storage fixture feeds five snapshots at frames 5, 29, 53, 75 and 87.
+The final growth response still takes longer to settle than the reference. Switchblade also compares relative icon and
 text coordinates, selection geometry and clipping. Silex checks mesh
 validity and motion direction but does not yet reproduce those geometry
 checks. Compare movement and timing separately from GPU frame pacing.

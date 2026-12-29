@@ -1,4 +1,5 @@
 //! Non-blocking local tools. Each view owns at most one in-flight request.
+mod scan;
 use eframe::egui::{self, Color32, RichText};
 use serde_json::{Value, json};
 use std::{
@@ -288,7 +289,10 @@ fn storage_chart(
         let span = |value: &Value| {
             TAU * (value["bytes"].as_u64().unwrap_or_default() as f64 / total as f64).min(1.) as f32
         };
-        let end = current + span(row) * progress;
+        let width = row["sector"]
+            .as_f64()
+            .map_or_else(|| span(row) * progress, |share| TAU * share as f32);
+        let end = current + width;
         let hovered = hover.is_some_and(|v| {
             let angle = (v.angle() + FRAC_PI_2).rem_euclid(TAU) - FRAC_PI_2;
             (current..end).contains(&angle)
@@ -388,6 +392,11 @@ impl Inspector {
         self.scan_started = now.is_finite().then_some(now);
     }
     pub fn scan_progress(&self, now: f64) -> f32 {
+        if self.demo
+            && let Some(first) = self.scan_started
+        {
+            return scan::progress(first, now);
+        }
         scan_spring(self.scan_started, now, 0.42)
     }
     pub fn show(&mut self, ui: &mut egui::Ui, mode: &str, demo: bool, fixture: &str) {
@@ -617,7 +626,14 @@ impl Inspector {
         }
         let progress = self.scan_progress(now);
         let opacity = scan_spring(self.scan_started, now, 0.32);
-        if progress < 1. {
+        let simulation = if self.demo {
+            self.scan_started.map(|first| scan::frame(first, now))
+        } else {
+            None
+        };
+        if progress < 1.
+            || (simulation.is_some() && self.scan_started.is_some_and(|first| now - first < 1.5))
+        {
             ui.ctx().request_repaint();
         }
         let busy = self.storage.pending.is_some();
@@ -657,7 +673,11 @@ impl Inspector {
         if let Some(e) = &self.storage.error {
             ui.colored_label(AMBER, e);
         }
-        let Some(report) = &self.storage.data else {
+        let Some(report) = simulation
+            .as_ref()
+            .map(|s| &s.report)
+            .or(self.storage.data.as_ref())
+        else {
             if !busy && !start && self.storage.error.is_none() {
                 ui.weak("Read-only scan. Results stay in this window.");
             }
@@ -708,6 +728,17 @@ impl Inspector {
                 .max_height(height)
                 .show(&mut cols[0], |ui| {
                     let mut found = false;
+                    let layout = simulation
+                        .as_ref()
+                        .filter(|_| needle.is_empty())
+                        .map(|sample| {
+                            let stride = 30. + ui.spacing().item_spacing.y;
+                            let (_, bounds) = ui.allocate_space(egui::vec2(
+                                ui.available_width(),
+                                stride * rows.len() as f32,
+                            ));
+                            (sample, stride, bounds)
+                        });
                     for (i, item) in rows.iter().enumerate() {
                         let name = item["name"].as_str().unwrap_or("Unknown");
                         if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
@@ -718,11 +749,31 @@ impl Inspector {
                             .as_array()
                             .is_some_and(|list| !list.is_empty());
                         let n = item["bytes"].as_u64().unwrap_or_default();
-                        let (rect, response) = ui.allocate_exact_size(
-                            egui::vec2(ui.available_width(), 30.),
-                            egui::Sense::click(),
-                        );
-                        let painter = ui.painter_at(rect);
+                        let (rect, response, alpha) = if let Some((sample, stride, bounds)) = layout
+                        {
+                            let pose = sample.rows[i];
+                            let alpha = pose.alpha();
+                            if alpha <= 0. {
+                                continue;
+                            }
+                            let rect = egui::Rect::from_min_size(
+                                bounds.min + egui::vec2(0., pose.top * stride),
+                                egui::vec2(bounds.width(), 30. * pose.height),
+                            );
+                            (
+                                rect,
+                                ui.interact(rect, ui.id().with(("scan", i)), egui::Sense::click()),
+                                alpha,
+                            )
+                        } else {
+                            let (rect, response) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), 30.),
+                                egui::Sense::click(),
+                            );
+                            (rect, response, 1.)
+                        };
+                        let mut painter = ui.painter_at(rect);
+                        painter.multiply_opacity(alpha);
                         if response.hovered() || (i == 0 && needle.is_empty()) {
                             if response.hovered() {
                                 hover = Some(i);
@@ -747,7 +798,7 @@ impl Inspector {
                             rect.max - egui::vec2(98., 0.),
                         );
                         if text.width() > 0. {
-                            ui.painter_at(text).text(
+                            painter.with_clip_rect(text).text(
                                 text.left_center(),
                                 egui::Align2::LEFT_CENTER,
                                 name,
@@ -793,7 +844,9 @@ impl Inspector {
         }
         ui.separator();
         ui.horizontal_wrapped(|ui| {
-            if self.demo {
+            if simulation.is_some() {
+                ui.weak(format!("Demo   ·   {} items", report["visited"]));
+            } else if self.demo {
                 ui.weak("Demo   ·   68.0 GB free   ·   612,942 items");
             } else {
                 ui.weak(format!(
@@ -803,7 +856,9 @@ impl Inspector {
                     report["accounting"].as_str().unwrap_or_default()
                 ));
             }
-            if report["partial"] == true {
+            if report["scanning"] == true {
+                ui.weak("Scanning…");
+            } else if report["partial"] == true {
                 ui.colored_label(
                     AMBER,
                     format!("Partial scan   ·   {} skipped", report["skipped"]),

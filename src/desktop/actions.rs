@@ -1,0 +1,206 @@
+//! Result actions are an overlay. Filtering must never reflow the selected row.
+use super::{Action, Color32, Panel, egui};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Choice {
+    Activate,
+    Folder,
+    Pin,
+    Unpin,
+    Copy,
+    Preview,
+}
+type Line = (&'static str, &'static str, &'static str, Choice);
+fn lines(app: bool, folder: bool, demo: bool, pinned: bool, filter: &str) -> Vec<Line> {
+    let mut rows: Vec<Line> = vec![(
+        "↗",
+        if app || folder { "Open" } else { "Select" },
+        "Enter",
+        Choice::Activate,
+    )];
+    if app && demo {
+        rows.extend([
+            ("−", "Hide", "Ctrl  H", Choice::Preview),
+            ("⟳", "Restart", "Ctrl  R", Choice::Preview),
+            ("×", "Quit", "Ctrl  ⌫", Choice::Preview),
+            ("×", "Force Quit", "Alt  Ctrl  ⌫", Choice::Preview),
+        ]);
+    }
+    if folder {
+        rows.push(("□", "Show in Folder", "Ctrl  Enter", Choice::Folder));
+    }
+    if pinned {
+        rows.push(("−", "Unpin", "", Choice::Unpin));
+    }
+    rows.extend([
+        ("+", "Pin first", "", Choice::Pin),
+        ("≡", "Copy title", "", Choice::Copy),
+    ]);
+    let q = filter.trim().to_lowercase();
+    rows.retain(|r| r.1.to_lowercase().contains(&q));
+    rows
+}
+impl Panel {
+    pub(super) fn action_menu(
+        &mut self,
+        ctx: &egui::Context,
+        up: bool,
+        down: bool,
+        enter: bool,
+    ) -> (bool, Option<bool>) {
+        let opacity = self.motion.opacity(ctx, self.actions);
+        let Some(row) = self.rows.get(self.selected).filter(|_| opacity > 0.) else {
+            return (false, None);
+        };
+        let app = row.kind == "app";
+        let folder = matches!(row.action, Action::Open(_)) && (app || row.kind == "file");
+        let pinned = self.app.profile.pins().contains(&row.key);
+        let rows = lines(app, folder, self.app.demo, pinned, &self.actions_query);
+        let last = rows.len().saturating_sub(1);
+        self.menu_index = self.menu_index.min(last);
+        if up {
+            self.menu_index = self.menu_index.saturating_sub(1);
+        }
+        if down {
+            self.menu_index = (self.menu_index + 1).min(last);
+        }
+        let mut selected = None;
+        let area = egui::Area::new("result-actions".into())
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-10., -10.))
+            .movable(false)
+            .fade_in(false)
+            .show(ctx, |ui| {
+                ui.set_opacity(opacity);
+                if !self.actions {
+                    ui.disable();
+                }
+                egui::Frame::new()
+                    .inner_margin(6)
+                    .fill(Color32::from_gray(43))
+                    .stroke(egui::Stroke::new(1_f32, Color32::from_gray(59)))
+                    .corner_radius(10)
+                    .show(ui, |ui| {
+                        ui.set_width(274.);
+                        ui.spacing_mut().item_spacing.y = 0.;
+                        egui::ScrollArea::vertical()
+                            .max_height(180.)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                for (i, (icon, label, hint, choice)) in rows.iter().enumerate() {
+                                    let (rect, r) = ui.allocate_exact_size(
+                                        egui::vec2(ui.available_width(), 30.),
+                                        egui::Sense::click(),
+                                    );
+                                    if r.hovered()
+                                        && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO)
+                                    {
+                                        self.menu_index = i;
+                                    }
+                                    let active = i == self.menu_index;
+                                    let painter = ui.painter();
+                                    if active {
+                                        painter.rect_filled(rect, 6., Color32::from_gray(72));
+                                        if up || down {
+                                            r.scroll_to_me(None);
+                                        }
+                                    }
+                                    let color = if label.contains("Quit") {
+                                        Color32::from_rgb(255, 140, 105)
+                                    } else {
+                                        Color32::from_gray(228)
+                                    };
+                                    for (x, text) in [(10., icon), (30., label)] {
+                                        painter.text(
+                                            rect.left_center() + egui::vec2(x, 0.),
+                                            egui::Align2::LEFT_CENTER,
+                                            text,
+                                            egui::FontId::proportional(13.),
+                                            color,
+                                        );
+                                    }
+                                    let mut right = rect.right_center() - egui::vec2(9., 0.);
+                                    for key in hint.split_whitespace().rev() {
+                                        let width = if key.len() > 1 { 28. } else { 17. };
+                                        let chip = egui::Rect::from_center_size(
+                                            right - egui::vec2(width / 2., 0.),
+                                            egui::vec2(width, 18.),
+                                        );
+                                        painter.rect_filled(
+                                            chip,
+                                            4.,
+                                            Color32::from_white_alpha(31),
+                                        );
+                                        painter.text(
+                                            chip.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            key,
+                                            egui::FontId::proportional(10.),
+                                            Color32::from_gray(211),
+                                        );
+                                        right.x -= width + 3.;
+                                    }
+                                    if r.clicked() || (active && enter) {
+                                        selected = Some(*choice);
+                                    }
+                                }
+                                if "uninstall".contains(&self.actions_query.to_lowercase()) {
+                                    self.native.uninstall_action(ui, row, self.app.demo);
+                                }
+                                if rows.is_empty() {
+                                    ui.weak("No matching actions");
+                                }
+                            });
+                        ui.separator();
+                        let input = ui.add(
+                            egui::TextEdit::singleline(&mut self.actions_query)
+                                .frame(false)
+                                .font(egui::FontId::proportional(13.))
+                                .hint_text("Filter actions...")
+                                .desired_width(f32::INFINITY),
+                        );
+                        if self.actions {
+                            input.request_focus();
+                        }
+                        if input.changed() {
+                            self.menu_index = 0;
+                            selected = None;
+                        }
+                    });
+            });
+        if !self.actions {
+            return (false, None);
+        }
+        if area.response.clicked_elsewhere() || selected.is_some() {
+            self.actions = false;
+        }
+        match selected {
+            Some(Choice::Activate) => return (true, None),
+            Some(Choice::Pin) => return (false, Some(true)),
+            Some(Choice::Unpin) => return (false, Some(false)),
+            Some(Choice::Copy) => ctx.copy_text(row.title.clone()),
+            Some(Choice::Folder) if !self.app.demo => {
+                if let Action::Open(target) = &row.action
+                    && let Some(dir) = std::path::Path::new(target)
+                        .parent()
+                        .and_then(|p| p.to_str())
+                {
+                    self.notice = silex::platform::open(dir).err().unwrap_or_default();
+                }
+            }
+            Some(_) => self.notice = "Demo · no system changes".into(),
+            None => {}
+        }
+        (false, None)
+    }
+}
+#[test]
+fn demo_actions_never_become_live_operations() {
+    assert_eq!(lines(true, true, true, true, "quit").len(), 2);
+    assert!(lines(true, true, false, true, "quit").is_empty());
+    assert_eq!(
+        lines(true, true, false, false, " FOLDER ")[0].3,
+        Choice::Folder
+    );
+    assert!(lines(false, false, false, false, "folder").is_empty());
+}

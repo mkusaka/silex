@@ -262,15 +262,15 @@ fn run() -> Result<(), String> {
             return Err("capture requires --demo".into());
         }
         let mut panel = Launcher::new(home, true);
-        start.apply(&mut panel)?;
         let query = match rest {
             [] => start.query.clone(),
-            [flag, mode] if flag == "--mode" => {
-                panel.set_mode(mode)?;
+            [flag, _] if flag == "--mode" => {
+                start.parse(&mut rest.to_vec())?;
                 String::new()
             }
             _ => rest.join(" "),
         };
+        start.apply(&mut panel)?;
         return desktop::capture::render_with(panel, query, std::path::Path::new(path), &start)
             .map_err(|e| e.to_string());
     }

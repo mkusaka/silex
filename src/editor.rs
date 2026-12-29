@@ -1,5 +1,6 @@
 //! Editing and activation share the same profile-backed template implementation as the CLI.
-use eframe::egui::{self, RichText};
+mod browse;
+use eframe::egui;
 use silex::{Launcher, productivity};
 use std::path::Path;
 
@@ -14,6 +15,10 @@ pub struct Editor {
     browser: String,
     entries: Vec<Entry>,
     filter: String,
+    selected: usize,
+    first: usize,
+    actions: bool,
+    focus: bool,
     draft: Option<Entry>,
     original: Option<Entry>,
     confirm: Option<bool>,
@@ -75,6 +80,7 @@ impl Editor {
     fn load(&mut self, app: &Launcher) {
         *self = Self {
             mode: app.mode.clone(),
+            focus: true,
             demo: app.demo,
             ..Self::default()
         };
@@ -117,7 +123,30 @@ impl Editor {
             }
         }
     }
+    pub fn back(&mut self) -> bool {
+        if self.actions {
+            self.actions = false;
+        } else if self.confirm.take().is_some() {
+            return true;
+        } else if self.picker {
+            self.picker = false;
+            self.hover = false;
+            return true;
+        } else if self.draft.take().is_some() {
+            self.original = None;
+            self.notice.clear();
+        } else if !self.filter.is_empty() {
+            self.filter.clear();
+            self.selected = 0;
+            self.first = 0;
+        } else {
+            return false;
+        }
+        self.focus = true;
+        true
+    }
     fn begin(&mut self, row: Option<Entry>) {
+        self.actions = false;
         self.draft = Some(row.clone().unwrap_or_default());
         self.original = row;
         self.confirm = None;
@@ -193,76 +222,12 @@ impl Editor {
         );
         productivity::cli(&args, config)
     }
-    fn browse(&mut self, ui: &mut egui::Ui, app: &Launcher) {
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(!self.demo, egui::Button::new("New"))
-                .clicked()
-            {
-                self.begin(None);
-            }
-            if ui.button("Refresh").clicked() {
-                self.load(app);
-            }
-            ui.add(
-                egui::TextEdit::singleline(&mut self.filter)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("Filter title, keyword or value"),
-            );
-        });
-        let filter = self.filter.to_lowercase();
-        let mut selected = None;
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            let mut any = false;
-            for (i, row) in self.entries.iter().enumerate() {
-                if !matches_filter(row, &filter) {
-                    continue;
-                }
-                any = true;
-                ui.push_id(i, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.monospace(if row.0.is_empty() { "—" } else { &row.0 });
-                        if ui
-                            .add(egui::Button::new(RichText::new(&row.1).strong()).truncate())
-                            .clicked()
-                        {
-                            selected = Some(row.clone());
-                        }
-                        let brief = row
-                            .2
-                            .chars()
-                            .take(90)
-                            .collect::<String>()
-                            .replace(['\n', '\t', '\r'], " ");
-                        ui.add(egui::Label::new(RichText::new(brief).weak()).truncate());
-                    });
-                });
-            }
-            if !any {
-                if self.mode == "snippets" && self.entries.is_empty() {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(56.);
-                        ui.heading("No snippets yet");
-                        ui.weak("Save text you use often and give it a keyword.");
-                    });
-                } else {
-                    ui.weak("No matching items");
-                }
-            }
-        });
-        if let Some(row) = selected {
-            self.begin(Some(row));
-        }
-    }
-
     fn form(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
         let config = app.home.join("config");
         let link = self.mode == "quicklinks";
         let creating = self.original.is_none();
         if ui.button("Back to list").clicked() {
-            self.draft = None;
-            self.original = None;
-            self.notice.clear();
+            self.back();
             return;
         }
         if self.demo && link && self.picker {
@@ -450,6 +415,10 @@ impl Editor {
         if self.mode != app.mode || self.demo != app.demo || (app.demo && self.card != fixture) {
             self.load(app);
         }
+        if self.draft.is_none() {
+            self.browse(ui, app);
+            return;
+        }
         ui.horizontal(|ui| {
             ui.heading(if self.mode == "quicklinks" {
                 "Quicklinks"
@@ -463,11 +432,7 @@ impl Editor {
         if !self.notice.is_empty() {
             ui.label(&self.notice);
         }
-        if self.draft.is_none() {
-            self.browse(ui, app);
-        } else {
-            egui::ScrollArea::vertical().show(ui, |ui| self.form(ui, app));
-        }
+        egui::ScrollArea::vertical().show(ui, |ui| self.form(ui, app));
     }
 }
 

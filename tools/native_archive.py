@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import platform
 import plistlib
@@ -16,8 +15,10 @@ import tomllib
 import zipfile
 
 if __package__:
+    from .footprint import environment, measure
     from .package import CODE_RESOURCES, PRIVACY, Signing
 else:
+    from footprint import environment, measure
     from package import CODE_RESOURCES, PRIVACY, Signing
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,19 +99,38 @@ def unpack(archive, root, system, version, *, signed=False):
     return root / exe
 
 
-def smoke(binary, home, version):
-    home.mkdir()
-    env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "WINDIR") if k in os.environ}
-    env.update(HOME=str(home), USERPROFILE=str(home), SILEX_HOME=str(home / "profile"),
-               APPDATA=str(home / "roaming"), LOCALAPPDATA=str(home / "local"))
+def smoke(binary, home, version, *, reinstall=False):
+    home.mkdir(exist_ok=reinstall)
+    env = environment(home)
 
     def run(*args):
-        return subprocess.check_output(
-            [binary, *args], env=env, cwd=home, stdin=subprocess.DEVNULL,
-            encoding="utf-8", timeout=30,
-        ).strip()
+        try:
+            return subprocess.check_output(
+                [binary, *args], env=env, cwd=home, stdin=subprocess.DEVNULL,
+                stderr=subprocess.PIPE, encoding="utf-8", timeout=30,
+            ).strip()
+        except (OSError, subprocess.SubprocessError):
+            raise SystemExit("Installed executable failed an isolated CLI check") from None
 
+    def config(*args):
+        result = json.loads(run("ctl", "config", *args))
+        require(result["ok"] is True, "Packaged configuration operation failed")
+        return result["data"]
+
+    def settings(*args):
+        return json.loads(run("settings", *args))
+
+    key = "command:clipboard"
     require(run("--version") == f"silex {version}", "Wrong executable version")
+    if reinstall:
+        require(config("get", "window_gaps")["value"] == 9, "Setting lost on reinstall")
+        require(settings("show")["aliases"].get(key) == "fixture", "Alias lost on reinstall")
+        require(config("reset", "window_gaps")["value"] == 0, "Could not restore a default")
+        settings("unalias", key)
+        require(key not in settings("show")["aliases"], "Could not remove the test alias")
+        require(config("get", "window_gaps")["value"] == 0, "Reset failed after restart")
+        return
+
     reply = json.loads(run("--demo", "ctl", "search", "20% off 150"))
     require(reply["ok"] is True and reply["data"][0]["copy_text"] == "120",
             "Unexpected demo result")
@@ -119,14 +139,40 @@ def smoke(binary, home, version):
     entries = json.loads(run("--demo", "ctl", "commands"))["data"]
     require(len({entry["key"] for entry in entries}) >= 111, "Missing launcher commands")
     require(not any(home.iterdir()), "Demo modified the synthetic home")
-    # Use a disposable live profile only after the demo isolation check.
-    def config(*args):
-        result = json.loads(run("ctl", "config", *args))
-        require(result["ok"] is True, "Packaged configuration operation failed")
-        return result["data"]
+    require(config("get", "window_gaps")["value"] == 0, "Initial profile was not clean")
     require(config("set", "window_gaps", "9")["changed"], "Could not persist a setting")
     require(config("get", "window_gaps")["value"] == 9, "Could not reopen a setting")
-    require(config("reset", "window_gaps")["value"] == 0, "Could not restore a default")
+    require(settings("alias", key, "fixture")["changed"], "Could not create the test alias")
+    require((home / "profile/config/control-settings.json").is_file(),
+            "Configuration escaped the selected profile")
+
+
+def install_cycle(archive, system, version, signer):
+    # Install, remove and reinstall only under this temporary prefix. Keep
+    # the profile outside the prefix and never invoke a package manager.
+    with tempfile.TemporaryDirectory(prefix="silex installation ") as tmp:
+        root = Path(tmp)
+        staging = root / "staging"
+        home = root / "test user"
+        parent = root / {"Linux": "local", "Darwin": "Applications",
+                         "Windows": "Local Programs"}[system]
+        parent.mkdir()
+        installed = parent / "Silex"
+        for reinstall in (False, True):
+            if signer and system == "Linux":
+                signer.verify(archive)
+            unpack(archive, staging, system, version, signed=signer is not None)
+            staging.rename(installed)
+            binary = installed / EXECUTABLES[system]
+            if signer and system != "Linux":
+                signer.verify(installed / "Silex.app" if system == "Darwin" else binary)
+            if not reinstall:
+                report = measure(binary, 3)
+            smoke(binary, home, version, reinstall=reinstall)
+            shutil.rmtree(installed)
+            require(not any(parent.iterdir()), "Temporary installation removal failed")
+            require((home / "profile").is_dir(), "Installation removal lost the profile")
+    return report
 
 
 def main():
@@ -152,16 +198,11 @@ def main():
             allowed.add(dist / (stem + (".dmg" if system == "Darwin" else ".deb")))
         require(artifacts <= allowed, "Unexpected artifact in the signed directory")
         for artifact in artifacts:
-            if system == "Linux" or artifact.suffix == ".dmg":
+            if artifact != archive:
                 signer.verify(artifact)
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        payload = root / "payload"
-        binary = unpack(archive, payload, system, version, signed=args.signed)
-        if signer and system != "Linux":
-            signer.verify(payload / "Silex.app" if system == "Darwin" else binary)
-        smoke(binary, root / "home", version)
-    print(f"Verified {len(artifacts)} checksums and launched {archive.name}")
+    report = install_cycle(archive, system, version, signer)
+    print(json.dumps(report, sort_keys=True))
+    print(f"Verified {len(artifacts)} checksums, installed, reinstalled and removed {archive.name}")
 
 
 if __name__ == "__main__":

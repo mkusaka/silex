@@ -102,7 +102,14 @@ pub(super) fn parse(line: &str) -> Option<Clip> {
         if w == 0 || h == 0 {
             return None;
         }
-        clip.text = read(v[5], LIMIT)?;
+        clip.text = if v[5].starts_with(super::PNG_PREFIX) {
+            if v[5].len() > super::PNG_FIELD {
+                return None;
+            }
+            v[5].to_owned()
+        } else {
+            read(v[5], LIMIT)?
+        };
         if clip.text.is_empty() {
             return None;
         }

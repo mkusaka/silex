@@ -1,4 +1,5 @@
 //! Explicit clipboard history actions. The UI never monitors the OS clipboard.
+pub(crate) mod media;
 use eframe::egui::{self, Color32};
 use silex::{
     Launcher,
@@ -8,6 +9,7 @@ use silex::{
 
 #[derive(Default)]
 pub struct Deck {
+    media: media::Media,
     search_view: crate::desktop::session::SearchView,
     demo: Option<bool>,
     history: History,
@@ -560,6 +562,22 @@ impl Deck {
         } else if self.links.poll() {
             self.filter();
         }
+        if self.media.import {
+            if self.media.import(ui, app) {
+                self.load(app);
+            }
+            return;
+        }
+        if let Some(i) = self.media.index {
+            if let Some(item) = self.history.items.get(i) {
+                if self.media.inspect(ui, app, i, item) {
+                    self.load(app);
+                }
+            } else {
+                self.media = Default::default();
+            }
+            return;
+        }
         if self.awaiting_paste {
             self.capture(ui, app);
             return;
@@ -581,6 +599,11 @@ impl Deck {
                 if !app.demo {
                     if ui.button("Refresh").clicked() {
                         self.load(app);
+                    }
+                    if app.options.get("clipboard.enabled") != Some(&serde_json::Value::Bool(false))
+                        && ui.button("Save PNG…").clicked()
+                    {
+                        self.media.import = true;
                     }
                     if ui.button("Save next paste").clicked() {
                         self.awaiting_paste = true;
@@ -786,6 +809,7 @@ impl Deck {
             let text = clip.kind != Kind::Image;
             let pinned = clip.pinned;
             let queued = self.queue.contains(&i);
+            let formatted = !clip.html.is_empty() || !clip.rtf.is_empty();
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 if app.demo {
@@ -796,6 +820,13 @@ impl Deck {
                     {
                         self.preview = true;
                     }
+                }
+                if (!text || formatted)
+                    && ui
+                        .button(if text { "Formats…" } else { "Image / OCR…" })
+                        .clicked()
+                {
+                    self.media.open(ui.ctx(), i, &self.history.items[i]);
                 }
                 if ui
                     .add_enabled(!app.demo && text, egui::Button::new("Copy"))

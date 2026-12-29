@@ -1,0 +1,370 @@
+//! Explicit clipboard media operations. Imported path references stay inert.
+use super::{Clip, Kind, Launcher, clipboard, egui};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use silex::services::Cancel;
+use std::{
+    io::Cursor,
+    path::Path,
+    sync::{
+        atomic::Ordering,
+        mpsc::{self, Receiver, TryRecvError},
+    },
+};
+
+const INVALID: &str = "Choose a static PNG up to 4 MiB and 8 megapixels.";
+type Result<T> = std::result::Result<T, String>;
+type Size = [usize; 2];
+
+fn decode(bytes: &[u8]) -> Result<(Size, Vec<u8>)> {
+    if bytes.len() > clipboard::PNG_BYTES {
+        return Err(INVALID.into());
+    }
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
+    let mut reader = decoder.read_info().map_err(|_| INVALID)?;
+    let info = reader.info();
+    if info.animation_control.is_some()
+        || u64::from(info.width) * u64::from(info.height) > 8_000_000
+        || info.width.max(info.height) > 8192
+    {
+        return Err(INVALID.into());
+    }
+    let size = [info.width as usize, info.height as usize];
+    let mut raw = vec![
+        0;
+        reader
+            .output_buffer_size()
+            .filter(|n| *n <= 32_000_000)
+            .ok_or(INVALID)?
+    ];
+    let frame = reader.next_frame(&mut raw).map_err(|_| INVALID)?;
+    if frame.bit_depth != png::BitDepth::Eight {
+        return Err(INVALID.into());
+    }
+    let mut pixels = Vec::with_capacity(size[0] * size[1] * 4);
+    for p in raw[..frame.buffer_size()].chunks_exact(frame.color_type.samples()) {
+        match p {
+            [gray] => pixels.extend_from_slice(&[*gray, *gray, *gray, 255]),
+            [gray, a] => pixels.extend_from_slice(&[*gray, *gray, *gray, *a]),
+            [r, g, b] => pixels.extend_from_slice(&[*r, *g, *b, 255]),
+            [r, g, b, a] => pixels.extend_from_slice(&[*r, *g, *b, *a]),
+            _ => return Err(INVALID.into()),
+        }
+    }
+    if pixels.len() != size[0] * size[1] * 4 {
+        return Err(INVALID.into());
+    }
+    reader.finish().map_err(|_| INVALID)?;
+    Ok((size, pixels))
+}
+
+// Keep pixels only. Drop text chunks, EXIF, color profiles and trailing bytes.
+fn encode([w, h]: Size, rgba: &[u8]) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, w as u32, h as u32);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .and_then(|mut writer| writer.write_image_data(rgba))
+        .map_err(|_| INVALID)?;
+    if bytes.len() > clipboard::PNG_BYTES {
+        return Err(INVALID.into());
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn image_clip(bytes: &[u8]) -> Result<Clip> {
+    let (size, rgba) = decode(bytes)?;
+    let png = encode(size, &rgba)?;
+    Ok(Clip {
+        kind: Kind::Image,
+        width: size[0] as u32,
+        height: size[1] as u32,
+        bytes: png.len() as u64,
+        text: format!("{}{}", clipboard::PNG_PREFIX, STANDARD.encode(png)),
+        ..Default::default()
+    })
+}
+pub(crate) fn native_image(encoded: &str) -> Result<Clip> {
+    if encoded.len() > clipboard::PNG_BYTES.div_ceil(3) * 4 {
+        return Err(INVALID.into());
+    }
+    image_clip(&STANDARD.decode(encoded).map_err(|_| INVALID)?)
+}
+
+struct Image {
+    texture: egui::TextureHandle,
+    pixels: egui::ColorImage,
+    png: Vec<u8>,
+}
+impl Image {
+    fn load(ctx: &egui::Context, clip: &Clip) -> Result<Self> {
+        let bytes = STANDARD
+            .decode(clip.png().ok_or("External image paths are not opened.")?)
+            .map_err(|_| INVALID)?;
+        let (size, rgba) = decode(&bytes)?;
+        if size != [clip.width as usize, clip.height as usize] {
+            return Err(INVALID.into());
+        }
+        let pixels = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
+        if size.into_iter().max().unwrap_or_default() > ctx.input(|i| i.max_texture_side) {
+            return Err("Image exceeds the display limit.".into());
+        }
+        Ok(Self {
+            texture: ctx.load_texture("clip-preview", pixels.clone(), Default::default()),
+            pixels,
+            png: encode(size, &rgba)?,
+        })
+    }
+}
+#[derive(Default)]
+pub(super) struct Media {
+    pub import: bool,
+    path: String,
+    pub index: Option<usize>,
+    image: Option<Image>,
+    pub notice: String,
+    lang: String,
+    result: Option<String>,
+    cancel: Cancel,
+    pending: Option<Receiver<Result<String>>>,
+    copy: Option<Receiver<Result<serde_json::Value>>>,
+    paste: bool,
+}
+impl Drop for Media {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+impl Media {
+    pub fn open(&mut self, ctx: &egui::Context, i: usize, clip: &Clip) {
+        *self = Self::default();
+        self.index = Some(i);
+        self.lang = "eng".into();
+        if clip.kind == Kind::Image {
+            match Image::load(ctx, clip) {
+                Ok(image) => self.image = Some(image),
+                Err(e) => self.notice = e,
+            }
+        }
+    }
+    pub fn import(&mut self, ui: &mut egui::Ui, app: &Launcher) -> bool {
+        ui.heading("Save local PNG");
+        ui.label("Use a nonsensitive image. Pixel data is saved in local, unencrypted clipboard history.");
+        ui.add(
+            egui::TextEdit::singleline(&mut self.path)
+                .hint_text("Absolute path to a PNG")
+                .char_limit(4096),
+        );
+        if ui.button("Cancel").clicked() {
+            *self = Self::default();
+            return false;
+        }
+        if !app.demo && ui.button("Save image").clicked() {
+            match crate::vision::file_bytes(Path::new(&self.path))
+                .and_then(|bytes| image_clip(&bytes))
+                .and_then(|c| {
+                    clipboard::add_content(&app.home.join("share"), c, "Local PNG".into(), false)
+                }) {
+                Ok(()) => return true,
+                Err(e) => self.notice = e,
+            }
+        }
+        ui.weak(&self.notice);
+        false
+    }
+    pub fn inspect(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &Launcher,
+        index: usize,
+        clip: &Clip,
+    ) -> bool {
+        if ui.button("Close preview").clicked() {
+            *self = Self::default();
+            return false;
+        }
+        if let Some(rx) = &self.pending {
+            match rx.try_recv() {
+                Err(TryRecvError::Empty) => {}
+                result => {
+                    self.pending = None;
+                    match result {
+                        Ok(Ok(text)) => self.result = Some(text),
+                        Ok(Err(e)) => self.notice = e,
+                        Err(_) => self.notice = "OCR unavailable.".into(),
+                    }
+                }
+            }
+        }
+        if let Some(rx) = &self.copy {
+            match rx.try_recv() {
+                Err(TryRecvError::Empty) => {}
+                result => {
+                    self.copy = None;
+                    self.notice = match result {
+                        Ok(Ok(v)) if v["ok"] == true => {
+                            if self.paste
+                                && !app.demo
+                                && let Some(seq) = v["sequence"].as_u64()
+                            {
+                                crate::clipboard_os::queue_paste(ui.ctx(), &clip.text, Some(seq));
+                                "Focus the destination within three seconds."
+                            } else {
+                                "Copied formatted text."
+                            }
+                        }
+                        _ => "Could not copy formatting.",
+                    }
+                    .into();
+                    self.paste = false;
+                }
+            }
+        }
+        if !self.notice.is_empty() {
+            ui.weak(&self.notice);
+        }
+        let root = app.home.join("share");
+        let mut reload = false;
+        egui::ScrollArea::vertical().show(ui,|ui|{
+            if let Some(image)=&self.image{
+                let size=image.texture.size_vec2();
+                let scale=(ui.available_width()/size.x).min(150./size.y).min(1.);
+                ui.image((image.texture.id(),size*scale));
+                if !app.demo && ui.button("Copy image").clicked(){
+                    ui.ctx().copy_image(image.pixels.clone());
+                }
+                if self.pending.is_some(){ui.label("Reading text locally…");}
+                else if !app.demo{
+                    ui.horizontal(|ui|{
+                        ui.add(egui::TextEdit::singleline(&mut self.lang).desired_width(85.).char_limit(64));
+                        if ui.button("Read text locally").clicked(){
+                            let bytes=image.png.clone();
+                            let lang=self.lang.clone();
+                            let cancel=self.cancel.clone();
+                            let (tx,rx)=mpsc::channel();
+                            self.pending=Some(rx);
+                            self.result=None;
+                            self.notice.clear();
+                            let ctx=ui.ctx().clone();
+                            std::thread::spawn(move ||{
+                                let _=tx.send(crate::vision::recognize(bytes,&lang,&cancel));
+                                ctx.request_repaint();
+                            });
+                        }
+                    });
+                }
+            }
+            if let Some(text)=self.result.as_ref().or(clip.ocr.as_ref()){
+                if !app.demo && ui.button("Copy recognized text").clicked(){ui.ctx().copy_text(text.clone());}
+                if self.result.is_some() && !app.demo && ui.button("Save OCR to history").clicked(){
+                    match clipboard::save_ocr(&root,index,clip,text.clone()){
+                        Ok(())=>reload=true,
+                        Err(e)=>self.notice=e
+                    }
+                }
+                ui.label(text.chars().take(8192).collect::<String>());
+            }
+            if clip.kind!=Kind::Image {
+                ui.label("Only copy markup from trusted sources. Opening it in another application can load remote content.");
+                for (label,raw) in [("RTF",&clip.rtf),("HTML",&clip.html)]{
+                    if !raw.is_empty(){
+                        ui.collapsing(format!("{label} · {} bytes",raw.len()),|ui|{
+                            if !app.demo && ui.button("Copy source as text").clicked(){ui.ctx().copy_text(raw.clone());}
+                            ui.monospace(raw.chars().take(8192).collect::<String>());
+                        });
+                    }
+                }
+                if !app.demo && crate::clipboard_os::SUPPORTED && self.copy.is_none() {
+                    let copy=ui.button("Copy with formatting").clicked();
+                    let paste=ui.button("Paste formatted in 3s").clicked();
+                    if copy || paste {
+                        self.paste=paste;
+                        self.copy=Some(crate::clipboard_os::copy_rich(ui.ctx(),clip));
+                    }
+                }
+            }
+        });
+        reload
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn png_roundtrip_stale_ocr_and_inert_legacy_paths() {
+        let root = std::env::temp_dir().join(format!("silex-media-{}", getrandom::u64().unwrap()));
+        let rgba = [255, 0, 0, 255, 0, 0, 0, 127];
+        let bytes = encode([2, 1], &rgba).unwrap();
+        let clip = native_image(&STANDARD.encode(&bytes)).unwrap();
+        assert_eq!(clip, image_clip(&bytes).unwrap());
+        assert_eq!(
+            decode(&STANDARD.decode(clip.png().unwrap()).unwrap()).unwrap(),
+            ([2, 1], rgba.to_vec())
+        );
+        assert!(image_clip(b"not png").is_err());
+        assert!(native_image("!").is_err());
+        assert!(image_clip(&bytes[..bytes.len() / 2]).is_err());
+        assert!(clipboard::add_content(&root, clip.clone(), "Editor".into(), true).is_err());
+        assert!(!root.exists());
+        clipboard::add_content(&root, clip.clone(), "Editor".into(), false).unwrap();
+        let before = clipboard::snapshot(&root).unwrap().items.remove(0);
+        assert_eq!(before.png(), clip.png());
+        let listing = clipboard::cli(&["list".into()], &root).unwrap();
+        assert!(listing.contains("PNG 2x1") && !listing.contains("PNG1:"));
+        assert!(clipboard::save_ocr(&root, 0, &before, " ".into()).is_err());
+        assert!(
+            clipboard::save_ocr(&root, 0, &before, "-----BEGIN TEST PRIVATE KEY-----".into())
+                .is_err()
+        );
+        assert!(clipboard::snapshot(&root).unwrap().items[0].ocr.is_none());
+        clipboard::save_ocr(&root, 0, &before, "Synthetic note".into()).unwrap();
+        assert!(clipboard::save_ocr(&root, 0, &before, "stale".into()).is_err());
+        clipboard::add_content(&root, clip, "Editor".into(), false).unwrap();
+        let history = clipboard::snapshot(&root).unwrap();
+        assert_eq!(history.items.len(), 1);
+        assert_eq!(history.search("type:image synthetic", 0, 0), [0]);
+        assert!(history.search("iVBOR", 0, 0).is_empty());
+        let legacy = Clip {
+            kind: Kind::Image,
+            text: "some-image.png".into(),
+            ..Default::default()
+        };
+        assert!(Image::load(&egui::Context::default(), &legacy).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn closing_preview_revokes_pending_ocr() {
+        let media = Media::default();
+        let cancel = media.cancel.clone();
+        drop(media);
+        assert!(cancel.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    #[ignore = "Requires FFmpeg with drawtext and Tesseract English data"]
+    fn synthetic_clipboard_ocr() {
+        let flag = Cancel::default();
+        let data=silex::services::checked(std::process::Command::new("ffmpeg").args([
+            "-v","error","-f","lavfi","-i",
+            "color=c=white:s=900x150,drawtext=text=HELLO WORLD:fontcolor=black:fontsize=80:x=40:y=20",
+            "-threads","1","-frames:v","1","-f","image2pipe","-vcodec","png","pipe:1",
+        ]),None,clipboard::PNG_BYTES,&flag,15).unwrap();
+        let clip = image_clip(&data).unwrap();
+        let ctx = egui::Context::default();
+        let mut media = Media::default();
+        let _ = ctx.run(Default::default(), |c| media.open(c, 0, &clip));
+        assert!(media.pending.is_none());
+        let png = media.image.as_ref().unwrap().png.clone();
+        assert_eq!(
+            crate::vision::recognize(png, "eng", &flag).unwrap(),
+            "HELLO WORLD"
+        );
+    }
+}

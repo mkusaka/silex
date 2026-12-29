@@ -33,6 +33,7 @@ struct Pack {
     clipboard: Option<String>,
     notify: bool,
     requests_store: bool,
+    root_grant: Option<Storage>,
     storage: Option<Storage>,
 }
 
@@ -146,6 +147,7 @@ impl Pack {
             )
             .then(String::new),
             notify,
+            root_grant: None,
             requests_store: caps.and_then(|c| c.get("store")).and_then(Value::as_bool)
                 == Some(true),
             storage: None,
@@ -1399,6 +1401,7 @@ pub struct Session {
     slug: String,
     used: u64,
     stopped: bool,
+    root_grant: Option<Storage>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -1482,6 +1485,7 @@ impl Session {
                 slug: p.slug.clone(),
                 used,
                 stopped: false,
+                root_grant: p.root_grant.clone(),
             }),
             Err(e) => {
                 mem.data_mut(&mut store).fill(0);
@@ -1496,6 +1500,15 @@ impl Session {
         let used = self.used;
         let mut update_fuel = 0;
         let event = match event {
+            Some(ev @ Event::Http(id, _, _)) => {
+                store
+                    .data_mut()
+                    .queue
+                    .pending
+                    .remove(&id)
+                    .ok_or_else(|| Error::new("unknown HTTP request"))?;
+                Some(ev.payload()?)
+            }
             Some(Event::Wake) => {
                 let now = store.data().started.elapsed().as_millis() as u64;
                 store.data_mut().schedule.due(now)
@@ -1560,6 +1573,9 @@ impl Session {
         for _ in 0..pairs(&mut d)? {
             match d.str().map_err(|_| invalid())? {
                 "t" => view = Some(d.str().map_err(|_| invalid())?),
+                "sd" => metadata["split"] = json!(d.bool().map_err(|_| invalid())?),
+                "fb" => metadata["fallback"] = json!(d.bool().map_err(|_| invalid())?),
+                "pb" => metadata["pin_bottom"] = json!(d.bool().map_err(|_| invalid())?),
                 "co" => metadata["columns"] = json!(d.u8().map_err(|_| invalid())?.clamp(1, 8)),
                 "ld" => metadata["loading"] = json!(d.bool().map_err(|_| invalid())?),
                 "mt" => metadata["attributes"] = json!(form_fields(&mut d, true)?),
@@ -1623,7 +1639,13 @@ impl Session {
         self.store.data().logs.iter().map(String::as_str)
     }
     pub fn send(&mut self, event: Event<'_>) -> Result<Json, String> {
-        if self.stopped {
+        if self.stopped
+            || self
+                .root_grant
+                .as_ref()
+                .is_some_and(|grant| !grant.allowed())
+        {
+            self.stopped = true;
             return Err("Plugin stopped.".into());
         }
         self.store.data_mut().effects.clear();
@@ -1666,20 +1688,69 @@ impl Session {
             p.storage = Some(Storage::new(home, slug, &raw, &binary));
         }
         let input = p.input(name, arg)?;
-        Ok(Prepared { module, p, input })
+        let root = p
+            .commands
+            .iter()
+            .find(|(n, mode)| n == name && matches!(mode.as_str(), "widget" | "inline"))
+            .map(|(_, mode)| {
+                let mut grant = Storage::new(home, slug, &raw, &binary);
+                grant.root = home.join("data").join(format!("root-{mode}-{slug}+{name}"));
+                grant
+            });
+        let refresh = if root.is_some() {
+            std::str::from_utf8(&raw)
+                .ok()
+                .and_then(|s| toml::from_str::<toml::Value>(s).ok())
+                .and_then(|v| {
+                    v.get("widgets")?
+                        .as_array()?
+                        .iter()
+                        .find(|w| w.get("name").and_then(toml::Value::as_str) == Some(name))?
+                        .get("refresh_s")?
+                        .as_integer()
+                })
+                .unwrap_or(60)
+                .clamp(60, 86400) as u64
+        } else {
+            60
+        };
+        Ok(Prepared {
+            module,
+            p,
+            input,
+            root,
+            refresh,
+        })
     }
 }
 pub struct Prepared {
+    refresh: u64,
+    root: Option<Storage>,
     module: Module,
     p: Pack,
     input: Vec<u8>,
 }
 impl Prepared {
+    pub fn root_grant(&self) -> Option<Storage> {
+        self.root.clone()
+    }
+    pub fn isolated_root(mut self) -> Result<Self, String> {
+        let grant = self
+            .root
+            .take()
+            .filter(Storage::allowed)
+            .ok_or("Root integration has not been approved for this build.")?;
+        self.p.root_grant = Some(grant);
+        self.p.review = false;
+        self.p.storage = None;
+        self.p.clipboard = None;
+        Ok(self)
+    }
     pub fn storage(&self) -> Option<Storage> {
         self.p.storage.clone()
     }
     pub fn review_requests(mut self) -> Self {
-        self.p.review = true;
+        self.p.review = self.p.root_grant.is_none();
         self
     }
     pub fn with_clipboard(mut self, text: String) -> Result<Self, String> {
@@ -1692,7 +1763,10 @@ impl Prepared {
     pub fn launch(self) -> Result<(Session, Json), String> {
         let mut state =
             Session::start(&self.module, &self.p, self.input).map_err(|e| e.to_string())?;
-        let view = state.step(None).map_err(|e| e.to_string())?;
+        let mut view = state.step(None).map_err(|e| e.to_string())?;
+        if view["view"] == "widget" {
+            view["metadata"]["refresh_s"] = json!(self.refresh);
+        }
         Ok((state, view))
     }
 }
@@ -1754,6 +1828,43 @@ fn directories(home: &Path) -> Vec<std::path::PathBuf> {
         list.sort();
         result.extend(list);
     }
+    result
+}
+/// Scan permission markers only. Revalidate the exact module before execution.
+pub fn root_catalog(home: &Path) -> Vec<(String, u64)> {
+    let root = home.join("data");
+    if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return vec![];
+    }
+    let Ok(entries) = fs::read_dir(root) else {
+        return vec![];
+    };
+    let mut result = Vec::new();
+    for entry in entries.take(4096).flatten() {
+        let Ok(file) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some(key) = file.strip_suffix(".grant") else {
+            continue;
+        };
+        let widget = key.starts_with("root-widget-");
+        let Some((slug, name)) = key
+            .strip_prefix("root-inline-")
+            .or_else(|| key.strip_prefix("root-widget-"))
+            .and_then(|v| v.split_once('+'))
+            .filter(|(s, n)| id(s) && id(n))
+        else {
+            continue;
+        };
+        if !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        result.push((format!("ext:{slug}/{name}"), if widget { 60 } else { 0 }));
+        if result.len() >= 256 {
+            break;
+        }
+    }
+    result.sort();
     result
 }
 pub fn installed(home: &Path) -> Vec<(String, String, String)> {
@@ -2208,6 +2319,24 @@ mode="no-view"
         grant.set(false).unwrap();
         let (_, offline) = Session::open(&home, "ext:uuid/generate").unwrap();
         assert_eq!(offline["items"][0]["accessory"], "0 copied");
+        let source = Session::prepare(&home, "ext:uuid/inline").unwrap();
+        let permission = source.root_grant().unwrap();
+        assert!(source.isolated_root().is_err());
+        permission.set(true).unwrap();
+        assert_eq!(root_catalog(&home), vec![("ext:uuid/inline".into(), 0)]);
+        let (mut provider, _) = Session::prepare(&home, "ext:uuid/inline")
+            .unwrap()
+            .isolated_root()
+            .unwrap()
+            .launch()
+            .unwrap();
+        let suggestions = provider.send(Event::Query("uuid")).unwrap();
+        let value = suggestions["items"][0]["title"].as_str().unwrap();
+        let copied = provider.send(Event::Action("copy", value)).unwrap();
+        assert_eq!(copied["previews"][0]["text"], value);
+        permission.set(false).unwrap();
+        assert!(provider.send(Event::Query("uuid")).is_err());
+        assert!(root_catalog(&home).is_empty());
         let (mut quick, _) = Session::open(&home, "ext:uuid/inline").unwrap();
         assert_eq!(
             quick.send(Event::Query("uuid")).unwrap()["items"]
@@ -2218,6 +2347,19 @@ mode="no-view"
         );
         assert_eq!(quick.send(Event::Query("no")).unwrap()["items"], json!([]));
         install(&home, &Path::new(&root).join("hackernews")).unwrap();
+        let card = Session::prepare(&home, "ext:hackernews/top-story").unwrap();
+        let allow_card = card.root_grant().unwrap();
+        allow_card.set(true).unwrap();
+        let (_, widget) = card
+            .review_requests()
+            .isolated_root()
+            .unwrap()
+            .launch()
+            .unwrap();
+        assert_eq!(widget["metadata"]["refresh_s"], 300);
+        assert_eq!(widget["metadata"]["command"], "top");
+        assert!(widget["metadata"]["requests"].is_null());
+        allow_card.set(false).unwrap();
         let (mut hn, start) = Session::prepare(&home, "ext:hackernews/top")
             .unwrap()
             .review_requests()
@@ -2230,6 +2372,29 @@ mode="no-view"
         let sample = br#"{"hits":[{"objectID":"42","title":"Synthetic story"}]}"#;
         let results = hn.send(Event::Http(1, Some((200, sample)), true)).unwrap();
         assert_eq!(results["items"][0]["title"], "Synthetic story");
+        assert_eq!(results["metadata"]["split"], true);
+        assert!(results["metadata"]["requests"].is_null());
+        let action = hn.send(Event::Action("comments", "42")).unwrap();
+        assert_eq!(
+            action["previews"][0]["text"],
+            "https://news.ycombinator.com/item?id=42"
+        );
+        assert_eq!(action["previews"][1]["kind"], "close");
+        let pending = hn.send(Event::Query("first")).unwrap();
+        assert_eq!(pending["metadata"]["requests"][0]["id"], 2);
+        let replaced = hn.send(Event::Query("second")).unwrap();
+        let requests = replaced["metadata"]["requests"].as_array().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0]["id"], 3);
+        let target = requests[0]["url"].as_str().unwrap();
+        let stop = crate::services::Cancel::default();
+        assert!(hn.review_get(2, target, false, &stop).is_err());
+        let denied = hn.review_get(3, target, false, &stop).unwrap();
+        assert!(
+            denied["metadata"]["error"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+        );
         fs::remove_dir_all(home).unwrap();
         let paste = invoke("uuid", "paste", "");
         assert_eq!(paste["previews"][0]["kind"], "paste");

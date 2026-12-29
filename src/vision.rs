@@ -23,7 +23,7 @@ fn supported(path: &Path) -> bool {
         .and_then(|s| s.to_str())
         .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpeg" | "jpg"))
 }
-fn file_bytes(path: &Path) -> Res<Vec<u8>> {
+pub(crate) fn file_bytes(path: &Path) -> Res<Vec<u8>> {
     if !path.is_absolute()
         || !supported(path)
         || !path
@@ -79,7 +79,7 @@ fn language(value: &str) -> bool {
             !tag.is_empty() && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         })
 }
-fn recognize(data: Vec<u8>, lang: &str, flag: &Cancel) -> Res<String> {
+pub(crate) fn recognize(data: Vec<u8>, lang: &str, flag: &Cancel) -> Res<String> {
     if !language(lang) {
         return Err("Enter a Tesseract language such as eng or jpn+eng.".into());
     }

@@ -162,7 +162,6 @@ impl Session {
         {
             return Err("This request is no longer active.".into());
         }
-        self.store.data_mut().queue.pending.remove(&id);
         let reply = if approve { get(url, stop) } else { None };
         self.send(Event::Http(
             id,

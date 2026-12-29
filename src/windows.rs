@@ -67,12 +67,13 @@ impl Rect {
             h,
         }
     }
-    fn center(self, w: i64, h: i64) -> Self {
+    fn center(self, w: f64, h: f64) -> Self {
+        // Round absolute coordinates only after applying the fractional size.
         Self {
-            x: self.x + (self.w - w + 1).div_euclid(2),
-            y: self.y + (self.h - h + 1).div_euclid(2),
-            w,
-            h,
+            x: (self.x as f64 + (self.w as f64 - w) / 2.).round() as i64,
+            y: (self.y as f64 + (self.h as f64 - h) / 2.).round() as i64,
+            w: w.round() as i64,
+            h: h.round() as i64,
         }
     }
 }
@@ -83,6 +84,15 @@ fn span(origin: i64, width: i64, n: i64, start: i64, end: i64, gap: i64) -> (i64
     (x, boundary(end) - gap - x)
 }
 fn plan(cmd: &str, v: Rect, w: Rect, gap: i64) -> Result<Rect, String> {
+    plan_units(cmd, v, w, gap, 96)
+}
+
+fn units(points: i64, dpi: i64) -> i64 {
+    (points * dpi + 48) / 96
+}
+
+fn plan_units(cmd: &str, v: Rect, w: Rect, gap: i64, dpi: i64) -> Result<Rect, String> {
+    let step = units(40, dpi);
     let g = if v.w.min(v.h) - 2 * gap < 120 { 0 } else { gap };
     let grid = |nx, x0, x1, ny, y0, y1| {
         let (x, w) = span(v.x, v.w, nx, x0, x1, g);
@@ -115,26 +125,26 @@ fn plan(cmd: &str, v: Rect, w: Rect, gap: i64) -> Result<Rect, String> {
             h: full.h,
             ..w
         },
-        "center" => full.center(w.w, w.h),
-        "reasonable-size" => full.center(
-            ((full.w * 65 + 50) / 100).min(1120),
-            ((full.h * 72 + 50) / 100).min(860),
+        "center" => v.center(w.w as f64, w.h as f64),
+        "reasonable-size" => v.center(
+            (v.w as f64 * 0.65).min(units(1120, dpi) as f64),
+            (v.h as f64 * 0.72).min(units(860, dpi) as f64),
         ),
-        "almost-maximize" => full.center((full.w * 9 + 5) / 10, (full.h * 9 + 5) / 10),
+        "almost-maximize" => v.center(v.w as f64 * 0.9, v.h as f64 * 0.9),
         "make-larger" | "make-smaller" => {
-            let delta = if cmd == "make-larger" { 40 } else { -40 };
-            w.center(
-                (w.w + delta).clamp(full.w / 4, full.w),
-                (w.h + delta).clamp(full.h / 4, full.h),
-            )
+            let delta = if cmd == "make-larger" { step } else { -step };
+            let resize = |size: i64, total: i64| {
+                ((size + delta) as f64).clamp(total as f64 * 0.25, total as f64)
+            };
+            w.center(resize(w.w, v.w), resize(w.h, v.h))
         }
-        "move-left" => Rect { x: w.x - 40, ..w },
-        "move-right" => Rect { x: w.x + 40, ..w },
-        "move-up" => Rect { y: w.y - 40, ..w },
-        "move-down" => Rect { y: w.y + 40, ..w },
+        "move-left" => Rect { x: w.x - step, ..w },
+        "move-right" => Rect { x: w.x + step, ..w },
+        "move-up" => Rect { y: w.y - step, ..w },
+        "move-down" => Rect { y: w.y + step, ..w },
         _ => return Err("unknown positioning command".into()),
     };
-    Ok(frame.clamp(full))
+    Ok(frame.clamp(v))
 }
 fn run(tool: &str, args: &[&str]) -> Result<String, String> {
     let response = Command::new(tool)
@@ -474,12 +484,16 @@ using System;
 using System.Runtime.InteropServices;
 public static class ActiveWindow {
  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int x,y,right,bottom; }
+ [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+ [DllImport("user32.dll")] public static extern IntPtr MonitorFromRect(ref Rect rect,uint flags);
+ [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr monitor,int kind,out uint dx,out uint dy);
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint processId);
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int w,int h,uint flags);
 }
 '@
+if ([ActiveWindow]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero) {throw 'DPI context unavailable'}
 $h=[ActiveWindow]::GetForegroundWindow()
 if ($h -eq [IntPtr]::Zero) {throw 'no active window'}
 $r=New-Object ActiveWindow+Rect
@@ -501,29 +515,46 @@ $ownerId=[uint32]0
         };
         let raw = shell(
             r#"$data=@($ownerId,$h.ToInt64(),$r.x,$r.y,($r.right-$r.x),($r.bottom-$r.y))
+$dpi=@()
 foreach ($screen in [System.Windows.Forms.Screen]::AllScreens){
     $a=$screen.WorkingArea
+    $m=New-Object ActiveWindow+Rect
+    $m.x=$a.X; $m.y=$a.Y; $m.right=$a.Right; $m.bottom=$a.Bottom
+    $monitor=[ActiveWindow]::MonitorFromRect([ref]$m,2)
+    $dx=[uint32]0; $dy=[uint32]0
+    if ([ActiveWindow]::GetDpiForMonitor($monitor,0,[ref]$dx,[ref]$dy) -ne 0) {throw 'Monitor DPI unavailable'}
+    $dpi+=$dx
     $data+=@($a.X,$a.Y,$a.Width,$a.Height)
 }
-Write-Output ($data -join ' ')"#,
+Write-Output ($data -join ' ')
+Write-Output ($dpi -join ' ')"#,
         )?;
-        let (pid, id, w, screens) = extra::snapshot(&raw)?;
-        extra::change(&format!("windows:{pid}:{id}"), cmd, &screens, w, gap, |r| {
-            let verify = format!(
-                "if ($h.ToInt64() -ne {id} -or $ownerId -ne {pid}) {{throw 'focus changed'}};"
-            );
-            if cmd == "toggle-fullscreen" {
-                shell(&format!(
-                    "{verify} [System.Windows.Forms.SendKeys]::SendWait('{{F11}}')"
-                ))?;
-            } else {
-                shell(&format!(
-                    "{verify} if (-not [ActiveWindow]::SetWindowPos($h,[IntPtr]::Zero,{},{},{},{},20)) {{throw 'position refused'}}",
-                    r.x, r.y, r.w, r.h
-                ))?;
-            }
-            Ok(())
-        })
+        let (frames, scales) = raw.split_once('\n').ok_or("Missing monitor DPI")?;
+        let (pid, id, w, screens) = extra::snapshot(frames)?;
+        let dpi = extra::parse_dpi(scales, screens.len())?;
+        extra::change_windows(
+            &format!("windows:{pid}:{id}"),
+            cmd,
+            (&screens, &dpi),
+            w,
+            gap,
+            |r| {
+                let verify = format!(
+                    "if ($h.ToInt64() -ne {id} -or $ownerId -ne {pid}) {{throw 'focus changed'}};"
+                );
+                if cmd == "toggle-fullscreen" {
+                    shell(&format!(
+                        "{verify} [System.Windows.Forms.SendKeys]::SendWait('{{F11}}')"
+                    ))?;
+                } else {
+                    shell(&format!(
+                        "{verify} if (-not [ActiveWindow]::SetWindowPos($h,[IntPtr]::Zero,{},{},{},{},20)) {{throw 'position refused'}}",
+                        r.x, r.y, r.w, r.h
+                    ))?;
+                }
+                Ok(())
+            },
+        )
     }
 }
 

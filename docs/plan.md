@@ -32,14 +32,14 @@ without the corresponding user flow does not close a phase.
 | P22 | Property tests | Generated ranking, history and migration cases. Extend to stateful shrinking. |
 | P23 | Fuzzing | Parser seeds and manual fuzz workflow in place. Extended campaigns pending. |
 | P24 | Mutation tests | Eight fixed clipboard mutations detected with extra anchor tests. Broader campaign outstanding. |
-| P25 | Formal checks | Three bit-vector ranking properties checked in Z3, plus bounded history retention checks. Other invariants remain unproved. |
+| P25 | Formal checks | Five ranking properties, integer grid partitions and bounded history retention checked in Z3. Other invariants remain unproved. |
 | P26 | Privacy review | Verify OS protection, logs, grants and update trust. |
 | P27 | Comparative profiling | Compare cold start, idle resources and tail latency on the same hardware. |
 | P28 | Optimize search | Synthetic median latency improved. Tail targets missed. See performance.md. |
 | P29 | Optimize rendering | Measure invalidation, frame pacing and GPU upload volume. |
 | P30 | Optimize runtime | Measure cancellation, allocation, worker wakeups and I/O. |
-| P31 | Optimize footprint | Track release size and resident memory across systems. |
-| P32 | Package | Linux tar and Debian payloads and native ZIP structures exercised in the release matrix. Native installation remains. |
+| P31 | Optimize footprint | Size and fresh CLI peak RSS captured during package smoke. Idle UI memory remains. |
+| P32 | Package | Linux tar and Debian payloads and native ZIP structures exercised in the release matrix. Relocated Linux installation, reinstall and profile reset exercised. Native OS installers remain. |
 | P33 | Updates | Pinned OpenSSH signatures, staged rollback and interruption recovery implemented. OS installation and publisher signing remain. |
 | P34 | Documentation | Per-feature guides and verification instructions available. Test procedures with clean installations. |
 | P35 | Release | Require passed compatibility gates, real-device checks and signed artifacts. |
@@ -60,3 +60,14 @@ On the Linux development host, the release binary matched the upstream asset
 SHA-256. The initial GPU probe failed. Mesa software Vulkan resolved adapter
 selection, but the environment rejects Unix socket creation. Use offline
 control for differential cases and run socket lifecycle testing on CI.
+
+### Geometry model
+
+The geometry check models the integer span function on each axis, with
+one to three cells and a gap of up to 64 points. It requires at least one
+available point per cell after subtracting margins and gutters. On the
+supported coordinates and sizes all intermediate values are well within
+signed 64-bit range. Division uses nonnegative numerators. The model checks
+outer edges, balanced cell sizes and every contiguous grouping. It excludes
+undersized frames, application minimum sizes, display scaling and native
+window-manager behavior.

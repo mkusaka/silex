@@ -68,4 +68,6 @@ Open **Run Speedtest** and choose **Run speed test**. The test uses internet ban
 
 The panel displays download and upload throughput in Mbps and idle latency in milliseconds. Progress readings are provisional. A successful exit must include at least one final measurement. Missing values remain blank. Use the platform shortcut for R to rerun or C to copy final metrics. The launcher excludes addresses, endpoint names, ISP fields, jitter and loaded latency from the summary. Cancellation ends the child process. Leaving the panel also cancels the test. A two-minute deadline and 1 MiB output cap apply.
 
+The Speed Test demo displays the reference fixture with synthetic network and server labels. Its shortcut hints do not initiate a test or change the clipboard. In the live panel, the three readings use the same download, upload and latency icons.
+
 Tests parse synthetic Apple progress and final records, legacy terminal updates, and Python and Ookla summaries. They never launch a speed test.

@@ -81,3 +81,48 @@ but a discarded result cannot attach to another row. Generic Open Graph
 requests, authenticated lookups and remote media downloads remain unavailable.
 Tests use synthetic payloads for each provider and exercise denial rules,
 LP1 bounds, Markdown escaping and stale-result handling without network access.
+
+### Formatted text and images
+
+Recording still starts with text alone. On macOS and Windows enable
+**Include RTF and HTML** or **Include PNG images** before starting the
+single-app recording session. Stopping resets both permissions. The
+service checks the owner, privacy markers and clipboard sequence before
+delivering an item. macOS reads a published PNG flavor, while Windows
+converts a published bitmap to PNG. Some applications offer only other
+image formats. HTML and RTF are retained alongside plain text when each
+format is nonblank and within 256 KiB. Unsupported encodings can be lost.
+
+The normal Copy and Paste buttons use plain text. Use **Formats…** to
+inspect markup as inert text and copy its source. On macOS and Windows
+**Copy with formatting** and **Paste formatted in 3s** restore the available
+native formats alongside the plain text. A delayed formatted paste also
+checks the clipboard sequence reported by the write. The combined Paste
+Deck remains plain text. Rich formats can include hidden information and
+references to resources that other applications may fetch. Use trusted
+sources. Silex does not load those references.
+
+All desktop platforms can save an explicitly chosen local PNG with
+**Save PNG…**. The action accepts a regular file at an absolute path.
+Images must be static, at most 4 MiB before and after conversion, at most
+8 megapixels and at most 8,192 pixels per side. Decoding and re-encoding
+discard ancillary metadata. The stored image reference uses a Silex
+extension, `PNG1:` followed by base64 PNG data. This keeps pixels and
+associated OCR in the same atomic file under the same retention policy.
+Other readers may treat the reference as an unknown path. Silex never
+opens image paths embedded in imported records. Search ignores the
+encoded payload and the CLI lists dimensions instead of image bytes.
+
+Select **Image / OCR…** to preview a saved image and copy its pixels.
+For local OCR, install Tesseract and the required language data. Set the
+language, for example `eng` or `jpn+eng`, and choose **Read text locally**.
+Copy the result or choose **Save OCR to history** to make it searchable.
+The save checks policy and the exact snapshot again. Closing the preview
+cancels pending recognition. No image or OCR text is sent to a provider.
+The image itself can contain private data that text filters cannot detect.
+
+The local test suite exercised opt-in format gates with synthetic events,
+PNG and OCR round trips, stale-row rejection, cancellation and policy
+checks. The FFmpeg and Tesseract integration test recognized a generated
+two-word image after a PNG round trip. Native format interoperability on
+macOS and Windows still needs verification with actual applications.

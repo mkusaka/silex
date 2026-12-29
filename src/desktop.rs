@@ -118,6 +118,7 @@ struct Panel {
     shell: crate::shell_prefs::ShellPrefs,
     monitor: crate::clipboard_os::Monitor,
     plugin: crate::plugin_panel::PluginPanel,
+    root_plugins: crate::plugin_panel::RootPlugins,
     services: crate::services_panel::ServicesPanel,
     lesson: usize,
     calc_history: crate::calc_history::CalcHistory,
@@ -164,6 +165,7 @@ impl Panel {
             shell: Default::default(),
             monitor: Default::default(),
             plugin: Default::default(),
+            root_plugins: Default::default(),
             services: Default::default(),
             lesson,
             calc_history: Default::default(),
@@ -406,6 +408,9 @@ impl Panel {
         }
         crate::hotkeys::guard_ime(ctx);
         self.monitor.tick(ctx, &self.app);
+        if self.app.mode != "root" {
+            self.root_plugins = Default::default();
+        }
         if self.app.mode != "plugin" {
             self.plugin = Default::default();
             self.app.options.remove("_speed_demo");
@@ -776,6 +781,18 @@ impl Panel {
                     });
                 }
                 ui.add_space(2.);
+                if self.app.mode == "root"
+                    && self.root_plugins.show(
+                        ui,
+                        &mut self.app,
+                        &mut self.plugin,
+                        &mut self.query,
+                        self.rows.len(),
+                    )
+                {
+                    self.refresh();
+                    return;
+                }
                 if self.rows.is_empty() {
                     ui.centered_and_justified(|ui| ui.weak("No results"));
                     return;

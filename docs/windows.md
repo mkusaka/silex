@@ -10,14 +10,18 @@ silex windows plan left-half 0 25 1440 805 180 110 960 640 --gap 12
 
 The first rectangle describes the usable display area. The second describes the window. Each uses a top-left origin, followed by width and height. The example requests x 12, y 37, width 702 and height 781. The optional gap ranges from 0 through 64. An excessive inset on a small screen collapses to zero. Plan and list never invoke a window manager.
 
-The planner implements halves, thirds, two-thirds, quarters, maximize variants, centering, reasonable size, enlargement, shrinking and four directions of movement. Shared rounded boundaries keep adjacent grid regions aligned on odd display sizes. Results are constrained to the usable rectangle. Commands also accept upstream identifiers such as `window_left_half`.
+The planner implements halves, thirds, two-thirds, quarters, maximize variants, centering, reasonable size, enlargement, shrinking and four directions of movement. Shared rounded boundaries keep adjacent grid regions aligned on odd display sizes. Gaps inset tiled regions and the maximized axes. Centering, nudging, resizing,
+Almost Maximize and Reasonable Size use the full visible area. Fractional
+dimensions are kept until the absolute origin and requested dimensions are
+rounded separately. This also handles displays left of the primary display.
+Results are constrained to the usable rectangle. Commands also accept upstream identifiers such as `window_left_half`.
 
 ## Native integration
 
 | System | Adapter |
 | --- | --- |
 | macOS | JavaScript for Automation through osascript, AppKit screen geometry and System Events. Requires Accessibility permission. |
-| Windows | PowerShell, Windows Forms monitor geometry and User32 calls to position the foreground window. |
+| Windows | PowerShell, Windows Forms work areas, per-monitor DPI and User32 calls to position the foreground window. |
 | X11 | xdotool and wmctrl. Uses the active desktop work area and removes maximized state before positioning. |
 | sway | swaymsg workspace geometry and focused container. Enables floating mode for that container. |
 | Hyprland | hyprctl active window and monitor scale, rotation and reserved margins. Enables floating mode. |
@@ -38,8 +42,19 @@ identifier, with a title hash fallback. Changing titles or identical titles
 can affect matching when a window has no usable accessibility identifier.
 
 Repeating the same half layout on the same window cycles between one half,
-two thirds and one third. Moving or resizing the window more than eight
-geometry units away from its expected frame restarts the cycle.
+two thirds and one third. For 250 ms after a request, a subsequent operation
+on that window uses the expected frame so stale compositor snapshots cannot
+lose a resize or movement. Starting at 250 ms, the observed frame controls
+the next operation. A difference of more than eight points in any coordinate
+or dimension then restarts the cycle. Switching windows, changing the command,
+restoring a frame or toggling fullscreen also resets the cycle.
+
+On Windows, the native adapter requests a per-monitor-aware thread and gets
+the effective DPI for each work area. It converts point-valued gaps, the
+40-point movement and resize steps, the eight-point cycle tolerance and the
+Reasonable Size caps to pixels at that display's DPI. A cross-display move
+uses separate source and destination insets. The two-rectangle CLI preview
+uses 96 DPI. macOS and Linux use their reported logical units directly.
 
 Next Display and Previous Display preserve relative position and size across
 different work areas. The source display is selected by greatest overlap,
@@ -63,7 +78,8 @@ Select a layout by title in the launcher, then switch to the intended
 foreground window within three seconds. The launcher displays the deadline.
 Escape, Cancel, a focused launcher at the deadline, or a delay of more than
 one second past the deadline cancels the action. Demo mode only shows a
-notice. The desktop uses the same adapter as the CLI with a zero gap.
+notice. The desktop reads the typed `window_gaps` setting, which defaults to zero.
+The CLI accepts an explicit `--gap` independently.
 
 The operating system resolves the foreground window at execution time.
 Another application taking focus can change the target. Use the CLI with

@@ -1,5 +1,7 @@
 //! One worker per active command. Closing the panel disconnects both channels.
+mod inline;
 mod pack;
+pub use inline::RootPlugins;
 mod speed;
 use eframe::egui::{self, Color32};
 use serde_json::Value;
@@ -49,7 +51,7 @@ impl Drop for Worker {
 }
 struct Worker {
     stop: silex::services::Cancel,
-    grant: Receiver<plugin::Storage>,
+    grant: Receiver<(bool, plugin::Storage)>,
     input: SyncSender<Message>,
     output: Receiver<Result<Value, String>>,
 }
@@ -58,6 +60,7 @@ struct Worker {
 pub struct PluginPanel {
     pack: Option<pack::PackPanel>,
     worker: Option<Worker>,
+    root_permission: Option<(plugin::Storage, bool)>,
     permission: Option<(plugin::Storage, bool)>,
     busy: bool,
     wake: Option<std::time::Instant>,
@@ -100,14 +103,20 @@ fn actions(
 ) -> Option<(String, Message)> {
     let mut result = None;
     ui.horizontal_wrapped(|ui| {
-        for (i, a) in owner["actions"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
+        let mut primary = true;
+        for a in owner["actions"].as_array().into_iter().flatten() {
             let title = field(a, "title");
-            if ui.button(title).clicked() || (i == 0 && enter) {
+            let shortcut = field(a, "shortcut");
+            let label = if shortcut.is_empty() {
+                title.to_owned()
+            } else {
+                format!("{title}  ·  {shortcut}")
+            };
+            let run = primary && a["destructive"] != true;
+            if run {
+                primary = false;
+            }
+            if ui.button(label).clicked() || (run && enter) {
                 let confirm = field(a, "confirm");
                 let text = if !confirm.is_empty() {
                     confirm.into()
@@ -156,7 +165,11 @@ fn draw_form(ui: &mut egui::Ui, fields: &mut [Value], label: &str) -> Option<Mes
                     } else {
                         egui::TextEdit::singleline(&mut text)
                     };
-                    ui.add(edit.char_limit(4096).hint_text(field(row, "placeholder")));
+                    let response =
+                        ui.add(edit.char_limit(4096).hint_text(field(row, "placeholder")));
+                    if response.gained_focus() {
+                        response.scroll_to_me(None);
+                    }
                     row["value"] = Value::String(text);
                 }
                 _ => {
@@ -193,9 +206,16 @@ impl PluginPanel {
         self.open_arg(app, id, String::new());
     }
     fn open_arg(&mut self, app: &Launcher, id: &str, arg: String) {
-        self.start(app, id, arg, None)
+        self.start(app, id, arg, None, false)
     }
-    fn start(&mut self, app: &Launcher, id: &str, arg: String, clipboard: Option<String>) {
+    fn start(
+        &mut self,
+        app: &Launcher,
+        id: &str,
+        arg: String,
+        clipboard: Option<String>,
+        root: bool,
+    ) {
         *self = Self::default();
         self.arg = arg.clone();
         if app.demo {
@@ -204,14 +224,14 @@ impl PluginPanel {
         }
         let home = app.home.clone();
         self.key = id.to_owned();
-        if let Some(command) = silex::extensions::command(&app.home.join("config"), id) {
+        if !root && let Some(command) = silex::extensions::command(&app.home.join("config"), id) {
             self.pack = Some(pack::PackPanel::new(command));
             return;
         }
         let key = self.key.clone();
         let (input, rx) = mpsc::sync_channel::<Message>(1);
         let (tx, output) = mpsc::sync_channel(1);
-        let (permissions, grant) = mpsc::sync_channel(1);
+        let (permissions, grant) = mpsc::sync_channel(2);
         let stop = silex::services::Cancel::default();
         self.worker = Some(Worker {
             stop: stop.clone(),
@@ -223,9 +243,15 @@ impl PluginPanel {
         std::thread::spawn(move || {
             let (mut session, initial) = match Session::prepare_with_argument(&home, &key, &arg)
                 .and_then(|launch| {
+                    if root {
+                        return launch.isolated_root()?.launch();
+                    }
+                    if let Some(permission) = launch.root_grant() {
+                        let _ = permissions.send((true, permission));
+                    }
                     let launch = launch.review_requests();
                     if let Some(storage) = launch.storage() {
-                        let _ = permissions.send(storage);
+                        let _ = permissions.send((false, storage));
                     }
                     if let Some(text) = clipboard {
                         launch.with_clipboard(text)?.launch()
@@ -266,9 +292,13 @@ impl PluginPanel {
             return;
         };
         let response = worker.output.try_recv();
-        if let Ok(storage) = worker.grant.try_recv() {
+        while let Ok((root, storage)) = worker.grant.try_recv() {
             let enabled = storage.allowed();
-            self.permission = Some((storage, enabled));
+            if root {
+                self.root_permission = Some((storage, enabled));
+            } else {
+                self.permission = Some((storage, enabled));
+            }
         }
         match response {
             Ok(Ok(view)) => {
@@ -354,6 +384,30 @@ impl PluginPanel {
         ui.weak("Review each request before sending data or changing your clipboard.");
         self.poll(ui);
         if !self.busy
+            && let Some((permission, enabled)) = &mut self.root_permission
+        {
+            let widget = self.view["view"] == "widget";
+            ui.weak(if widget {
+                "Allow this build to display its offline widget in Root."
+            } else {
+                "Allow this build to receive Root search text locally. Only allow trusted plugins."
+            });
+            if ui
+                .button(if *enabled {
+                    "Disable in Root"
+                } else {
+                    "Enable in Root"
+                })
+                .clicked()
+            {
+                if permission.set(!*enabled).is_ok() {
+                    *enabled = !*enabled;
+                } else {
+                    self.error = "Could not change Root permission.".into();
+                }
+            }
+        }
+        if !self.busy
             && let Some((storage, enabled)) = &self.permission
         {
             ui.label("Local storage · This build may read and change up to 4 MiB of this plugin’s saved data when allowed.");
@@ -385,7 +439,9 @@ impl PluginPanel {
         }
         if let Some((text, _)) = &self.confirmation {
             ui.label(text);
-            if ui.button("Confirm action").clicked() {
+            if ui.button("Confirm action").clicked()
+                || ui.input(|i| i.key_pressed(egui::Key::Enter))
+            {
                 if let Some((_, msg)) = self.confirmation.take() {
                     self.submit(ui, msg)
                 }
@@ -402,7 +458,7 @@ impl PluginPanel {
             }).body_returned.unwrap_or(false);
             if share {
                 let text = std::mem::take(&mut self.clipboard);
-                self.start(app, &self.key.clone(), self.arg.clone(), Some(text));
+                self.start(app, &self.key.clone(), self.arg.clone(), Some(text), false);
                 return;
             }
         }
@@ -461,117 +517,153 @@ impl PluginPanel {
         }
         let mut close = false;
         let mut action = None;
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for request in meta["requests"].as_array().into_iter().flatten() {
-                let Some(id) = request["id"].as_u64() else {
-                    continue;
-                };
-                let url = field(request, "url");
-                ui.group(|ui| {
-                    ui.strong("Send this GET request and share the response with the plugin?");
-                    ui.monospace(url);
-                    ui.horizontal(|ui| {
-                        if ui.button("Send once").clicked() {
-                            next = Some(Message::Request(id, url.into(), true));
+        egui::ScrollArea::vertical()
+            .stick_to_bottom(meta["pin_bottom"] == true)
+            .show(ui, |ui| {
+                for request in meta["requests"].as_array().into_iter().flatten() {
+                    let Some(id) = request["id"].as_u64() else {
+                        continue;
+                    };
+                    let url = field(request, "url");
+                    ui.group(|ui| {
+                        ui.strong("Send this GET request and share the response with the plugin?");
+                        ui.monospace(url);
+                        ui.horizontal(|ui| {
+                            if ui.button("Send once").clicked() {
+                                next = Some(Message::Request(id, url.into(), true));
+                            }
+                            if ui.button("Deny").clicked() {
+                                next = Some(Message::Request(id, url.into(), false));
+                            }
+                        });
+                    });
+                }
+                for p in self.view["previews"].as_array().into_iter().flatten() {
+                    ui.group(|ui| {
+                        let kind = field(p, "kind");
+                        ui.strong(format!("Preview · {kind}"));
+                        let text = field(p, "text");
+                        ui.label(text);
+                        if kind == "open"
+                            && ui.button("Open URL in browser").clicked()
+                            && silex::platform::open(text).is_err()
+                        {
+                            self.error = "Cannot open the link.".into();
                         }
-                        if ui.button("Deny").clicked() {
-                            next = Some(Message::Request(id, url.into(), false));
+                        if kind == "close" && ui.button("Close session now").clicked() {
+                            close = true;
+                        }
+                        if matches!(kind, "copy" | "paste") && ui.button("Copy text").clicked() {
+                            ui.ctx().copy_text(text.into())
                         }
                     });
-                });
-            }
-            for p in self.view["previews"].as_array().into_iter().flatten() {
-                ui.group(|ui| {
-                    let kind = field(p, "kind");
-                    ui.strong(format!("Preview · {kind}"));
-                    let text = field(p, "text");
-                    ui.label(text);
-                    if kind == "open"
-                        && ui.button("Open URL in browser").clicked()
-                        && silex::platform::open(text).is_err()
-                    {
-                        self.error = "Cannot open the link.".into();
-                    }
-                    if kind == "close" && ui.button("Close session now").clicked() {
-                        close = true;
-                    }
-                    if matches!(kind, "copy" | "paste") && ui.button("Copy text").clicked() {
-                        ui.ctx().copy_text(text.into())
-                    }
-                });
-            }
-            for key in ["title", "value", "detail", "error"] {
-                if let Some(v) = meta[key].as_str().filter(|s| !s.is_empty()) {
-                    ui.label(v);
                 }
-            }
-            if meta["loading"] == true {
-                ui.spinner();
-            }
-            for pair in meta["attributes"].as_array().into_iter().flatten() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(field(pair, "label"));
-                    ui.label(field(pair, "value"));
-                });
-            }
-            let rows: Vec<_> = self.view["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|row| !host || matches(row, &self.query))
-                .collect();
-            if !rows.iter().any(|row| field(row, "id") == self.selected) {
-                self.selected = rows
-                    .first()
-                    .map(|row| field(row, "id"))
-                    .unwrap_or_default()
-                    .into();
-            }
-            action = actions(ui, meta, "", false);
-            if rows.is_empty() && meta["loading"] != true {
-                for key in ["empty_title", "empty_message"] {
-                    if let Some(text) = meta[key].as_str() {
-                        ui.label(text);
+                for key in ["title", "value", "detail", "error"] {
+                    if let Some(v) = meta[key].as_str().filter(|s| !s.is_empty()) {
+                        ui.label(v);
                     }
                 }
-            }
-            let grid = self.view["view"] == "grid";
-            let columns = if grid {
-                meta["columns"].as_u64().unwrap_or(5) as usize
-            } else {
-                1
-            };
-            let mut last_section = "";
-            for chunk in rows.chunks(columns) {
-                let section = field(chunk[0], "section");
-                if !section.is_empty() && section != last_section {
-                    ui.strong(section);
+                if meta["loading"] == true {
+                    ui.spinner();
                 }
-                last_section = section;
-                ui.columns(columns, |uis| {
-                    for (row, ui) in chunk.iter().zip(uis) {
-                        let id = field(row, "id");
-                        let label = ["title", "subtitle", "accessory"]
-                            .map(|key| field(row, key))
-                            .join(if grid { "\n" } else { "  " });
-                        if ui
-                            .selectable_label(self.selected == id, label.trim())
-                            .clicked()
-                            && !id.is_empty()
-                        {
-                            self.selected = id.into();
-                            next = Some(Message::Select(id.into()))
+                for pair in meta["attributes"].as_array().into_iter().flatten() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong(field(pair, "label"));
+                        ui.label(field(pair, "value"));
+                    });
+                }
+                let rows: Vec<_> = self.view["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|row| !host || matches(row, &self.query))
+                    .collect();
+                if !rows.iter().any(|row| field(row, "id") == self.selected) {
+                    self.selected = rows
+                        .first()
+                        .map(|row| field(row, "id"))
+                        .unwrap_or_default()
+                        .into();
+                }
+                action = actions(ui, meta, "", false);
+                if rows.is_empty() && meta["loading"] != true {
+                    for key in ["empty_title", "empty_message"] {
+                        if let Some(text) = meta[key].as_str() {
+                            ui.label(text);
                         }
                     }
-                });
-                if let Some(row) = chunk.iter().find(|row| field(row, "id") == self.selected) {
-                    if let Some(detail) = row["detail"].as_str() {
-                        ui.label(detail);
-                    }
-                    action = actions(ui, row, &self.selected, enter).or(action.take());
                 }
-            }
-        });
+                if meta["split"] == true && ui.available_width() > 480. {
+                    ui.columns(2, |columns| {
+                        let mut section = "";
+                        for row in &rows {
+                            let name = field(row, "section");
+                            if section != name && !name.is_empty() {
+                                columns[0].strong(name);
+                            }
+                            section = name;
+                            let id = field(row, "id");
+                            let label = ["title", "subtitle", "accessory"]
+                                .map(|k| field(row, k))
+                                .join("\n");
+                            if columns[0]
+                                .selectable_label(self.selected == id, label.trim())
+                                .clicked()
+                            {
+                                self.selected = id.into();
+                                next = Some(Message::Select(id.into()));
+                            }
+                        }
+                        if let Some(row) = rows.iter().find(|row| field(row, "id") == self.selected)
+                        {
+                            let detail = &mut columns[1];
+                            detail.add(
+                                egui::Label::new(field(row, "detail"))
+                                    .wrap()
+                                    .selectable(true),
+                            );
+                            action = actions(detail, row, &self.selected, enter).or(action.take());
+                        }
+                    });
+                    return;
+                }
+                let grid = self.view["view"] == "grid";
+                let columns = if grid {
+                    meta["columns"].as_u64().unwrap_or(5) as usize
+                } else {
+                    1
+                };
+                let mut last_section = "";
+                for chunk in rows.chunks(columns) {
+                    let section = field(chunk[0], "section");
+                    if !section.is_empty() && section != last_section {
+                        ui.strong(section);
+                    }
+                    last_section = section;
+                    ui.columns(columns, |uis| {
+                        for (row, ui) in chunk.iter().zip(uis) {
+                            let id = field(row, "id");
+                            let label = ["title", "subtitle", "accessory"]
+                                .map(|key| field(row, key))
+                                .join(if grid { "\n" } else { "  " });
+                            if ui
+                                .selectable_label(self.selected == id, label.trim())
+                                .clicked()
+                                && !id.is_empty()
+                            {
+                                self.selected = id.into();
+                                next = Some(Message::Select(id.into()))
+                            }
+                        }
+                    });
+                    if let Some(row) = chunk.iter().find(|row| field(row, "id") == self.selected) {
+                        if let Some(detail) = row["detail"].as_str() {
+                            ui.label(detail);
+                        }
+                        action = actions(ui, row, &self.selected, enter).or(action.take());
+                    }
+                }
+            });
         if close {
             *self = Self::default();
             return;

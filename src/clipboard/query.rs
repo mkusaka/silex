@@ -80,7 +80,11 @@ impl Query {
         if self.terms.is_empty() {
             return true;
         }
-        let mut hay = c.text.to_lowercase();
+        let mut hay = if c.png().is_some() {
+            String::new()
+        } else {
+            c.text.to_lowercase()
+        };
         if let Some(ocr) = &c.ocr {
             hay.push(' ');
             hay.push_str(&ocr.to_lowercase());

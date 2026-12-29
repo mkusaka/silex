@@ -13,6 +13,11 @@ use std::{
 };
 
 const LIMIT: usize = 262144;
+// Inline PNGs live in the same atomic snapshot and share the same retention
+// policy as OCR. Legacy image paths stay inert.
+pub const PNG_PREFIX: &str = "PNG1:";
+pub const PNG_BYTES: usize = 4 * 1024 * 1024;
+const PNG_FIELD: usize = PNG_BYTES.div_ceil(3) * 4 + PNG_PREFIX.len();
 const ROWS: usize = 20000;
 const MAX_FILE: u64 = 128 * 1024 * 1024;
 
@@ -77,7 +82,7 @@ pub struct Clip {
     pub pinned: bool,
     pub at: i64,
     pub kind: Kind,
-    /// For an image this is a reference only. History never opens this path.
+    /// Inline PNG or inert legacy reference. History never opens a path.
     pub text: String,
     pub width: u32,
     pub height: u32,
@@ -97,6 +102,13 @@ impl Clip {
             text,
             at,
             ..Self::default()
+        }
+    }
+    pub fn png(&self) -> Option<&str> {
+        if self.kind == Kind::Image {
+            self.text.strip_prefix(PNG_PREFIX)
+        } else {
+            None
         }
     }
     fn cost(&self) -> u64 {
@@ -147,7 +159,12 @@ impl History {
     }
     pub fn record(&mut self, mut clip: Clip, policy: &Policy, concealed: bool) -> bool {
         if concealed
-            || clip.text.len() > LIMIT
+            || clip.text.len()
+                > if clip.png().is_some() {
+                    PNG_FIELD
+                } else {
+                    LIMIT
+                }
             || clip.text.trim_ascii().is_empty()
             || clip.at.unsigned_abs() >= 1_000_000_000_000_000_000
             || codec::escaped(&clip.app).len() > 256
@@ -169,10 +186,10 @@ impl History {
             clip.height = 0;
             clip.bytes = 0;
             clip.ocr = None;
-            if clip.html.len() > LIMIT {
+            if clip.html.len() > LIMIT || clip.html.trim().is_empty() {
                 clip.html.clear();
             }
-            if clip.rtf.len() > LIMIT {
+            if clip.rtf.len() > LIMIT || clip.rtf.trim().is_empty() {
                 clip.rtf.clear();
             }
         }
@@ -355,12 +372,12 @@ pub fn cli(args: &[String], root: &Path) -> Result<String, String> {
     } else {
         None
     };
-    operation(args, root, None, input)
+    operation(args, root, None, input.map(|text| Clip::text(text, 0)))
 }
 
 /// A single user-initiated text paste, with no inferred source app.
 pub fn add_text(root: &Path, text: String) -> Result<(), String> {
-    operation(&["add".to_owned()], root, None, Some(text)).map(|_| ())
+    operation(&["add".to_owned()], root, None, Some(Clip::text(text, 0))).map(|_| ())
 }
 
 /// A read-only UI snapshot. Writers replace the source file atomically.
@@ -383,6 +400,11 @@ pub fn edit_selected(root: &Path, i: usize, expected: &Clip, delete: bool) -> Re
 
 /// A native copy with source metadata. Reject concealed or unattributed data.
 pub fn add_copy(root: &Path, text: String, source: String, concealed: bool) -> Result<(), String> {
+    add_content(root, Clip::text(text, 0), source, concealed)
+}
+
+/// All explicit native captures pass through the same source and policy guards.
+pub fn add_content(root: &Path, clip: Clip, source: String, concealed: bool) -> Result<(), String> {
     if concealed
         || source.trim().is_empty()
         || source.len() > 256
@@ -390,7 +412,19 @@ pub fn add_copy(root: &Path, text: String, source: String, concealed: bool) -> R
     {
         return Err("clipboard input rejected".into());
     }
-    operation(&["add".to_owned(), source], root, None, Some(text)).map(|_| ())
+    operation(&["add".to_owned(), source], root, None, Some(clip)).map(|_| ())
+}
+
+/// Attach OCR only to the exact image the user reviewed. Re-evaluate policy
+/// under the same lock as the write. Do not change pin state or ordering.
+pub fn save_ocr(root: &Path, i: usize, expected: &Clip, text: String) -> Result<(), String> {
+    operation(
+        &["ocr".into(), i.to_string()],
+        root,
+        Some(expected),
+        Some(Clip::text(text, 0)),
+    )
+    .map(|_| ())
 }
 
 // A child may still hold an inherited file description before exec.
@@ -405,7 +439,7 @@ fn operation(
     args: &[String],
     root: &Path,
     expected: Option<&Clip>,
-    input: Option<String>,
+    input: Option<Clip>,
 ) -> Result<String, String> {
     let mut dirs = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -439,7 +473,7 @@ fn operation(
             let ids=h.search(&rest.join(" "),now,0);
             return Ok(ids.into_iter().map(|i|{
                 let c=&h.items[i];
-                format!("{}\t{}\t{}\t{}",i,if c.pinned{"*"}else{"-"},c.kind.name(),codec::escaped(&c.text))
+                format!("{}\t{}\t{}\t{}",i,if c.pinned{"*"}else{"-"},c.kind.name(),if c.png().is_some(){format!("PNG {}x{}",c.width,c.height)}else{codec::escaped(&c.text)})
             }).collect::<Vec<_>>().join("\n"));
         }
         "deck" if !rest.is_empty()=>{
@@ -448,11 +482,21 @@ fn operation(
             return h.together(&ids,md);
         }
         "add" if rest.len()<=1=>{
-            let text=input.ok_or("missing clipboard input")?;
-            let mut clip=Clip::text(text,now);
+            let mut clip=input.ok_or("missing clipboard input")?;
+            clip.at=now;
+            clip.pinned=false;
             clip.app=rest.first().cloned().unwrap_or_default();
 
             if !h.record(clip,&policy,false){return Err("clipboard input rejected".into());}
+        }
+        "ocr" if rest.len()==1 && expected.is_some()=>{
+            let i=index(&rest[0],h.items.len())?;
+            let clip=&mut h.items[i];
+            if expected!=Some(&*clip)||clip.png().is_none(){return Err("Image changed. Refresh before saving.".into());}
+            let text=input.ok_or("missing OCR text")?.text;
+            if text.trim().is_empty() || text.len()>LIMIT{return Err("Invalid OCR text.".into());}
+            clip.ocr=Some(text);
+            if !policy.permits(clip){return Err("OCR rejected by clipboard policy.".into());}
         }
         "pin"|"delete" if rest.len()==1=>{
             let i=index(&rest[0],h.items.len())?;

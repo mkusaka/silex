@@ -46,13 +46,23 @@ SHA-256 sidecar. Missing or orphaned sidecars, checksum mismatches, links,
 subdirectories and unexpected file types stop the check before launch.
 
 The script selects the archive matching the host OS, machine and version.
-It extracts only the expected payload into a temporary directory, checks
-the macOS bundle metadata where applicable, and runs `--version` and a demo
-calculator search with a synthetic home. It checks the demo settings and command
-inventories, requires an untouched demo home, then uses a disposable live profile
-to set, reopen and reset a window gap. A successful run reports the number
-of verified checksums and the archive name. No package installation or disk
-image mount occurs. Unsigned deb and DMG files receive only a checksum check. The Linux smoke test below separately examines the Debian payload.
+It unpacks the expected files, checks the macOS metadata when applicable,
+and moves the payload to a user-local installation directory under a fresh
+temporary prefix. The installation and test home both exercise paths with
+spaces. Signed runs verify each new payload before executing it.
+
+The first installation runs the [footprint probe](performance.md), checks
+the version, demo calculator, settings and command inventory, and requires
+an untouched demo home. It then saves a window gap and an alias in a new
+disposable live profile. The script removes the installation, keeps the
+profile, installs a second copy of the archive and checks both preferences
+across restarts. It restores the defaults, removes the second installation
+and verifies the profile survives before discarding the entire test tree.
+
+This exercises an extracted installation on the host OS. No system
+directories, package databases or real profiles are changed. No disk image
+is mounted. Unsigned deb and DMG files receive only a checksum check here.
+The Linux smoke test below separately examines the Debian payload.
 
 ## Opt-in local signing
 

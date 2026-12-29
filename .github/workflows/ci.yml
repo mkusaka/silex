@@ -30,6 +30,7 @@ jobs:
         run: |
           cargo +stable test --locked --lib services::clip::tests::synthetic_clip -- --ignored
           cargo +stable test --locked --bin silex vision::tests::synthetic_ocr -- --ignored
+          cargo +stable test --locked --bin silex deck::media::tests::synthetic_clipboard_ocr -- --ignored
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           cargo +stable run --locked -- --demo screenshot "$RUNNER_TEMP/silex.png" "72 F to C"
           test -s "$RUNNER_TEMP/silex.png"
@@ -64,6 +65,7 @@ jobs:
         run: |
           python3 -m pip install z3-solver==5.5.0.0
           python3 proofs/rank.py
+          python3 proofs/geometry.py
           python3 proofs/retention.py
           python3 tools/mutation.py
           python3 tools/suites.py --check

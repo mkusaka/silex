@@ -20,6 +20,7 @@ const MAX: usize = 262144;
 struct Pending {
     text: String,
     due: Instant,
+    sequence: Option<u64>,
 }
 fn pending_id() -> egui::Id {
     egui::Id::new("silex-pending-paste")
@@ -38,22 +39,28 @@ pub fn paste_back(ctx: &egui::Context, app: &Launcher, text: &str) -> Result<(),
         return Err("Paste unavailable for this selection".into());
     }
     ctx.copy_text(text.into());
+    queue_paste(ctx, text, None);
+    Ok(())
+}
+pub(crate) fn queue_paste(ctx: &egui::Context, text: &str, sequence: Option<u64>) {
     ctx.data_mut(|d| {
         d.insert_temp(
             pending_id(),
             Pending {
                 text: text.into(),
                 due: Instant::now() + DELAY,
+                sequence,
             },
         )
     });
     ctx.request_repaint();
-    Ok(())
 }
 
 #[derive(Default)]
 pub struct Monitor {
     source: String,
+    rich: bool,
+    images: bool,
     enabled: bool,
     sequence: Option<u64>,
     next: Option<Instant>,
@@ -65,6 +72,8 @@ pub struct Monitor {
 impl Monitor {
     fn stop(&mut self) {
         self.enabled = false;
+        self.images = false;
+        self.rich = false;
         self.sequence = None;
         self.next = None;
         self.read = None;
@@ -85,11 +94,29 @@ impl Monitor {
         {
             return Ok(());
         }
-        if let Some(text) = row["text"]
+        if self.images
+            && let Some(png) = row["png"].as_str()
+        {
+            let image = crate::deck::media::native_image(png)?;
+            clipboard::add_content(root, image, source.into(), false)?;
+            self.status = "Saved a PNG. Refresh history to view it.".into();
+        } else if let Some(text) = row["text"]
             .as_str()
             .filter(|s| !s.is_empty() && s.len() <= MAX)
         {
-            self.status = match clipboard::add_copy(root, text.into(), source.into(), false) {
+            let mut clip = clipboard::Clip::text(text.into(), 0);
+            if self.rich {
+                let field = |key: &str| {
+                    row[key]
+                        .as_str()
+                        .filter(|s| s.len() <= MAX && !s.contains('\0'))
+                        .unwrap_or_default()
+                        .to_owned()
+                };
+                clip.rtf = field("rtf");
+                clip.html = field("html");
+            }
+            self.status = match clipboard::add_content(root, clip, source.into(), false) {
                 Ok(()) => "Saved a copy. Refresh history to view it.".into(),
                 Err(e) => e,
             };
@@ -121,7 +148,10 @@ impl Monitor {
             } else if paste_allowed(now, pending.due, ctx.input(|i| i.focused))
                 && self.paste.is_none()
             {
-                self.paste = Some(start(ctx, json!({"paste":pending.text})));
+                self.paste = Some(start(
+                    ctx,
+                    json!({"paste":pending.text,"expected":pending.sequence}),
+                ));
                 self.status = "Checking paste destination…".into()
             } else {
                 self.status = "Paste canceled. Use the system paste shortcut.".into()
@@ -148,7 +178,7 @@ impl Monitor {
             if *next <= now {
                 self.read = Some(start(
                     ctx,
-                    json!({"source":self.source.trim(),"sequence":self.sequence}),
+                    json!({"source":self.source.trim(),"sequence":self.sequence,"rich":self.rich,"images":self.images}),
                 ));
                 *next = now + Duration::from_secs(2);
             } else {
@@ -157,7 +187,10 @@ impl Monitor {
         }
     }
     pub fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
-        if app.demo || !SUPPORTED {
+        if app.demo
+            || !SUPPORTED
+            || app.options.get("clipboard.enabled") == Some(&Value::Bool(false))
+        {
             return;
         }
         if let Some(due) = ui
@@ -178,7 +211,7 @@ impl Monitor {
         }
         if self.enabled {
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!("Recording text from {}", self.source.trim()));
+                ui.label(format!("Recording copies from {}", self.source.trim()));
                 if ui.button("Stop recording").clicked() {
                     self.stop();
                     self.status.clear()
@@ -189,6 +222,8 @@ impl Monitor {
                 ui.label("Saves text in local plaintext history while this view stays open. Privacy markers are imperfect. Avoid sensitive copies.");
                 let hint=if cfg!(target_os="macos"){"Foreground bundle ID, e.g. com.apple.TextEdit"}else{"Clipboard owner process, e.g. notepad"};
                 ui.add(egui::TextEdit::singleline(&mut self.source).hint_text(hint).char_limit(256));
+                ui.checkbox(&mut self.rich,"Include RTF and HTML (may contain hidden data)");
+                ui.checkbox(&mut self.images,"Include PNG images (pixels are stored without OCR)");
                 if ui.add_enabled(!self.source.trim().is_empty(),egui::Button::new("Start recording")).clicked(){
                     self.enabled=true;
                     self.status="Preparing…".into();
@@ -213,6 +248,12 @@ fn poll(slot: &mut Option<Receiver<Result<Value, String>>>) -> Option<Result<Val
     };
     *slot = None;
     Some(result)
+}
+pub fn copy_rich(ctx: &egui::Context, clip: &clipboard::Clip) -> Receiver<Result<Value, String>> {
+    start(
+        ctx,
+        json!({"formatted":true,"text":clip.text,"rtf":clip.rtf,"html":clip.html}),
+    )
 }
 fn start(ctx: &egui::Context, payload: Value) -> Receiver<Result<Value, String>> {
     let (tx, rx) = mpsc::channel();
@@ -255,7 +296,7 @@ fn native(payload: Value) -> Result<Value, String> {
     let read = thread::spawn(move || {
         let mut buffer = Vec::new();
         stdout
-            .take((6 * MAX + 4096) as u64)
+            .take((24 * MAX + 4096) as u64)
             .read_to_end(&mut buffer)
             .map(|_| buffer)
     });
@@ -290,8 +331,18 @@ ObjC.import('AppKit');
 function run() {
     const arg=JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding($.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile,$.NSUTF8StringEncoding)));
     const board=$.NSPasteboard.generalPasteboard;
+    if (arg.formatted) {
+        const item=$.NSPasteboardItem.alloc.init;
+        if (!item.setStringForType(arg.text,$.NSPasteboardTypeString)) return JSON.stringify({ok:false});
+        for (const [type,value] of [['public.rtf',arg.rtf],['public.html',arg.html]]) {
+            if (value && !item.setDataForType($(value).dataUsingEncoding($.NSUTF8StringEncoding),type)) return JSON.stringify({ok:false});
+        }
+        board.clearContents;
+        return JSON.stringify({ok:!!board.writeObjects([item]),sequence:Number(board.changeCount)});
+    }
     const sequence=Number(board.changeCount);
     const skip=JSON.stringify({sequence});
+    if (arg.paste && arg.expected!=null && arg.expected!==sequence) return skip;
     if (!arg.paste && (arg.sequence===null || arg.sequence===sequence)) return skip;
     const types=ObjC.deepUnwrap(board.types);
     if (!types || types.some(t=>/concealed|transient|autogenerated|restored|password|keepass|typeit4me|private|sensitive/i.test(t))) return skip;
@@ -301,9 +352,21 @@ function run() {
     if (!source || /password|keepass|bitwarden|dashlane|roboform|protonpass|nordpass/i.test(source)) return skip;
     if (!arg.paste && source.toLowerCase()!==arg.source.toLowerCase()) return skip;
     if (types.includes('org.nspasteboard.source') && ObjC.unwrap(board.stringForType('org.nspasteboard.source'))!==source) return skip;
+    if (arg.images && types.includes('public.png')) {
+        const data=board.dataForType('public.png');
+        if (!data || data.length>4194304 || board.changeCount!==sequence || front().processIdentifier!==pid) return skip;
+        return JSON.stringify({sequence,source,png:ObjC.unwrap(data.base64EncodedStringWithOptions(0)),concealed:false});
+    }
+    function flavor(type) {
+        if (!arg.rich || !types.includes(type)) return '';
+        const value=board.dataForType(type);
+        if (!value || value.length>262144) return '';
+        return ObjC.unwrap($.NSString.alloc.initWithDataEncoding(value,$.NSUTF8StringEncoding)) || '';
+    }
+    const rtf=flavor('public.rtf'),html=flavor('public.html');
     const text=ObjC.unwrap(board.stringForType($.NSPasteboardTypeString));
     if (!text || text.length>262144 || board.changeCount!==sequence || front().processIdentifier!==pid) return skip;
-    if (!arg.paste) return JSON.stringify({sequence,source,text,concealed:false});
+    if (!arg.paste) return JSON.stringify({sequence,source,text,rtf,html,concealed:false});
     if (arg.paste!==text) return skip;
     const process=Application('System Events').applicationProcesses.whose({unixId:pid})[0];
     const focus=process.attributes.byName('AXFocusedUIElement').value();
@@ -357,9 +420,18 @@ public class Paste {
 }
 '@
 function Read-Copy {
+ if ($q.formatted) {
+   $out=[Windows.Forms.DataObject]::new()
+   $out.SetData('UnicodeText',$false,[string]$q.text)
+   if ($q.rtf) { $out.SetData('Rich Text Format',$false,[string]$q.rtf) }
+   if ($q.html) { $out.SetData('HTML Format',$false,[string]$q.html) }
+   [Windows.Forms.Clipboard]::SetDataObject($out,$true)
+   return @{ok=$true;sequence=[Paste]::GetClipboardSequenceNumber()}
+ }
  $seq=[Paste]::GetClipboardSequenceNumber()
  if (!$seq) { throw 'Clipboard unavailable' }
  $skip=@{sequence=$seq}
+ if ($q.paste -and $null -ne $q.expected -and $q.expected -ne $seq) {return $skip}
  if (!$q.paste) {
    if ($null -eq $q.sequence -or $q.sequence -eq $seq) { return $skip }
    $owner=0
@@ -370,11 +442,28 @@ function Read-Copy {
  }
  $data=[Windows.Forms.Clipboard]::GetDataObject()
  if (!$data -or ($data.GetFormats($false) -match 'ExcludeClipboardContentFromMonitorProcessing|CanIncludeInClipboardHistory|CanUploadToCloudClipboard|Clipboard Viewer Ignore|concealed|transient|password|private|sensitive')) { return $skip }
+ if ($q.images -and $data.GetDataPresent('Bitmap',$false)) {
+   Add-Type -AssemblyName System.Drawing
+   $image=[Windows.Forms.Clipboard]::GetImage()
+   if (!$image) {return $skip}
+   $stream=[IO.MemoryStream]::new()
+   try {
+     if (([long]$image.Width * $image.Height) -gt 8000000) {return $skip}
+     $image.Save($stream,[Drawing.Imaging.ImageFormat]::Png)
+     if ($stream.Length -gt 4194304 -or $seq -ne [Paste]::GetClipboardSequenceNumber()) {return $skip}
+     return @{sequence=$seq;source=$source;png=[Convert]::ToBase64String($stream.ToArray());concealed=$false}
+   } finally { $image.Dispose();$stream.Dispose() }
+ }
  if (!$data.GetDataPresent('UnicodeText',$false)) {return $skip}
+ $rtf=''; $html=''
+ if ($q.rich -and $data.GetDataPresent('Rich Text Format',$false)) { $rtf=$data.GetData('Rich Text Format',$false) }
+ if ($q.rich -and $data.GetDataPresent('HTML Format',$false)) { $html=$data.GetData('HTML Format',$false) }
+ if ($rtf -isnot [string] -or $rtf.Length -gt 262144) { $rtf='' }
+ if ($html -isnot [string] -or $html.Length -gt 262144) { $html='' }
  $text=$data.GetData('UnicodeText',$false)
  if (!$text -or $text.Length -gt 262144 -or $seq -ne [Paste]::GetClipboardSequenceNumber()) {return $skip}
  if ($q.paste) { return @{ok=($text.Equals($q.paste) -and [Paste]::Apply($seq))} }
- return @{sequence=$seq;source=$source;text=$text;concealed=$false}
+ return @{sequence=$seq;source=$source;text=$text;rtf=$rtf;html=$html;concealed=$false}
 }
 Read-Copy | ConvertTo-Json -Compress
 "#;
@@ -436,5 +525,51 @@ mod tests {
         assert!(!paste_allowed(now, now, true));
         assert!(!paste_allowed(now, now + DELAY, false));
         assert!(!paste_allowed(now + DELAY, now, false));
+    }
+
+    #[test]
+    fn native_formats_are_separate_opt_ins() {
+        let root =
+            std::env::temp_dir().join(format!("silex-formats-{}", getrandom::u64().unwrap()));
+        let mut m = Monitor {
+            enabled: true,
+            source: "Editor".into(),
+            sequence: Some(5),
+            ..Default::default()
+        };
+        let row = |seq: u64| json!({"sequence":seq,"source":"Editor","text":"note","html":"<b>note</b>","rtf":"{\\rtf1 note}","concealed":false});
+        m.apply(&root, row(6)).unwrap();
+        let plain = clipboard::snapshot(&root).unwrap().items.remove(0);
+        assert!(plain.html.is_empty() && plain.rtf.is_empty());
+        m.rich = true;
+        m.apply(&root, row(7)).unwrap();
+        let rich = clipboard::snapshot(&root).unwrap().items.remove(0);
+        assert_eq!(rich.html, "<b>note</b>");
+        assert_eq!(rich.rtf, "{\\rtf1 note}");
+        let mut private = row(8);
+        private["html"] = "-----BEGIN TEST PRIVATE KEY-----".into();
+        m.apply(&root, private).unwrap();
+        assert_eq!(clipboard::snapshot(&root).unwrap().items[0], rich);
+        m.apply(
+            &root,
+            json!({"sequence":9,"source":"Editor","png":"invalid","concealed":false}),
+        )
+        .unwrap();
+        m.images = true;
+        m.apply(
+            &root,
+            json!({"sequence":10,"source":"Editor","png":"invalid","concealed":true}),
+        )
+        .unwrap();
+        assert!(
+            m.apply(
+                &root,
+                json!({"sequence":11,"source":"Editor","png":"invalid","concealed":false})
+            )
+            .is_err()
+        );
+        m.stop();
+        assert!(!m.images && !m.rich);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

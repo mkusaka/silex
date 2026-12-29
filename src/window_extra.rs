@@ -1,14 +1,32 @@
 //! Process-local layout history and geometry shared by the native adapters.
-use super::{Rect, plan, span};
-use std::sync::Mutex;
+use super::{Rect, plan, plan_units, span, units};
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 const WINDOWS: usize = 64;
 const DEPTH: usize = 16;
 
+const SETTLE: Duration = Duration::from_millis(250);
+struct Applied {
+    id: String,
+    action: String,
+    expected: Rect,
+    stage: usize,
+    at: Instant,
+}
+struct Layout<'a> {
+    screens: &'a [Rect],
+    dpi: &'a [i64],
+    gap: i64,
+    now: Instant,
+}
+
 #[derive(Default)]
 struct State {
     stack: Vec<(String, Vec<Rect>)>,
-    last: Option<(String, String, Rect, usize)>,
+    last: Option<Applied>,
 }
 static STATE: Mutex<State> = Mutex::new(State {
     stack: Vec::new(),
@@ -37,16 +55,17 @@ fn nearest(screens: &[Rect], w: Rect) -> Result<usize, String> {
         .ok_or_else(|| "No displays found".into())
 }
 
-fn transfer(src: Rect, dst: Rect, w: Rect, gap: i64) -> Result<Rect, String> {
-    let src = plan("maximize", src, w, gap)?;
-    let dst = plan("maximize", dst, w, gap)?;
-    let scale =
-        |value: i64, a: i64, b: i64| ((value as f64 * b as f64) / (a as f64)).round() as i64;
+fn transfer(src: Rect, dst: Rect, w: Rect, source_gap: i64, dest_gap: i64) -> Result<Rect, String> {
+    let src = plan("maximize", src, w, source_gap)?;
+    let dst = plan("maximize", dst, w, dest_gap)?;
+    let scale = |origin: i64, value: i64, a: i64, b: i64| {
+        (origin as f64 + (value as f64 * b as f64) / (a as f64)).round() as i64
+    };
     Ok(Rect {
-        x: dst.x + scale(w.x - src.x, src.w, dst.w),
-        y: dst.y + scale(w.y - src.y, src.h, dst.h),
-        w: scale(w.w, src.w, dst.w),
-        h: scale(w.h, src.h, dst.h),
+        x: scale(dst.x, w.x - src.x, src.w, dst.w),
+        y: scale(dst.y, w.y - src.y, src.h, dst.h),
+        w: scale(0, w.w, src.w, dst.w),
+        h: scale(0, w.h, src.h, dst.h),
     }
     .clamp(dst))
 }
@@ -70,6 +89,7 @@ impl State {
         }
         self.stack.push((id.to_owned(), history));
     }
+    #[cfg(any(not(windows), test))]
     fn change(
         &mut self,
         id: &str,
@@ -79,8 +99,51 @@ impl State {
         gap: i64,
         send: impl FnOnce(Rect) -> Result<(), String>,
     ) -> Result<Rect, String> {
+        self.apply(
+            id,
+            cmd,
+            w,
+            Layout {
+                screens,
+                dpi: &[],
+                gap,
+                now: Instant::now(),
+            },
+            send,
+        )
+    }
+
+    fn apply(
+        &mut self,
+        id: &str,
+        cmd: &str,
+        observed: Rect,
+        layout: Layout<'_>,
+        send: impl FnOnce(Rect) -> Result<(), String>,
+    ) -> Result<Rect, String> {
+        let Layout {
+            screens,
+            dpi,
+            gap: points,
+            now,
+        } = layout;
+        let w = self
+            .last
+            .as_ref()
+            .filter(|last| last.id == id && now.saturating_duration_since(last.at) < SETTLE)
+            .map_or(observed, |last| last.expected);
         let current = nearest(screens, w)?;
         let v = screens[current];
+        let resolution = |i: usize| dpi.get(i).copied().unwrap_or(96);
+        let dpi = resolution(current);
+        let gap = units(points, dpi);
+        let record = |expected, stage| Applied {
+            id: id.into(),
+            action: cmd.into(),
+            expected,
+            stage,
+            at: now,
+        };
         if cmd == "restore" {
             let slot = self
                 .stack
@@ -95,7 +158,7 @@ impl State {
             if history.is_empty() {
                 self.stack.remove(slot);
             }
-            self.last = None;
+            self.last = Some(record(target, 0));
             return Ok(target);
         }
         if cmd == "toggle-fullscreen" {
@@ -105,12 +168,12 @@ impl State {
         }
         let mut stage = 0;
         if cmd.ends_with("-half")
-            && let Some((key, action, expected, previous)) = &self.last
-            && key == id
-            && action == cmd
-            && close(w, *expected, 8)
+            && let Some(last) = &self.last
+            && last.id == id
+            && last.action == cmd
+            && close(w, last.expected, units(8, dpi))
         {
-            stage = (previous + 1) % 3;
+            stage = (last.stage + 1) % 3;
         }
         let target = match cmd {
             "next-display" | "previous-display" => {
@@ -123,7 +186,7 @@ impl State {
                 } else {
                     (current + n - 1) % n
                 };
-                transfer(v, screens[i], w, gap)?
+                transfer(v, screens[i], w, gap, units(points, resolution(i)))?
             }
             "top-half" | "bottom-half" | "left-half" | "right-half" if stage > 0 => {
                 let mut result = plan("maximize", v, w, gap)?;
@@ -138,17 +201,58 @@ impl State {
                 }
                 result.clamp(v)
             }
-            _ => plan(cmd, v, w, gap)?,
+            _ => plan_units(cmd, v, w, gap, dpi)?,
         };
         send(target)?;
         if !close(target, w, 1) {
             self.push(id, w)
         }
-        self.last = Some((id.to_string(), cmd.to_string(), target, stage));
+        self.last = Some(record(target, stage));
         Ok(target)
     }
 }
 
+#[cfg(any(windows, test))]
+pub(super) fn parse_dpi(raw: &str, count: usize) -> Result<Vec<i64>, String> {
+    let values = raw
+        .split_whitespace()
+        .map(str::parse::<i64>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "Invalid monitor DPI")?;
+    if values.len() != count || values.iter().any(|d| !(48..=960).contains(d)) {
+        return Err("Invalid monitor DPI".into());
+    }
+    Ok(values)
+}
+
+#[cfg(windows)]
+pub(super) fn change_windows(
+    id: &str,
+    cmd: &str,
+    displays: (&[Rect], &[i64]),
+    w: Rect,
+    gap: i64,
+    send: impl FnOnce(Rect) -> Result<(), String>,
+) -> Result<Rect, String> {
+    let (screens, dpi) = displays;
+    STATE
+        .lock()
+        .map_err(|_| "Window history unavailable")?
+        .apply(
+            id,
+            cmd,
+            w,
+            Layout {
+                screens,
+                dpi,
+                gap,
+                now: Instant::now(),
+            },
+            send,
+        )
+}
+
+#[cfg(not(windows))]
 pub(super) fn change(
     id: &str,
     cmd: &str,
@@ -285,6 +389,142 @@ mod tests {
             assert_eq!(output, plan(cmd, SCREEN, r, 0).unwrap());
         }
     }
+    #[test]
+    fn unsettled_frames_compose_and_restore_undoes_each_accepted_change() {
+        let start = Instant::now();
+        let mut h = State::default();
+        let mut call = |cmd, time, observed, accepted| {
+            h.apply(
+                "first",
+                cmd,
+                observed,
+                Layout {
+                    screens: &[SCREEN],
+                    dpi: &[],
+                    gap: 0,
+                    now: start + Duration::from_millis(time),
+                },
+                |_| {
+                    if accepted {
+                        Ok(())
+                    } else {
+                        Err("declined".into())
+                    }
+                },
+            )
+        };
+        let half = call("left-half", 0, WINDOW, true).unwrap();
+        assert!(call("left-half", 100, WINDOW, false).is_err());
+        let two = call("left-half", 249, WINDOW, true).unwrap();
+        assert_eq!(two.w, 800);
+        let nudge = call("move-right", 300, WINDOW, true).unwrap();
+        assert_eq!(nudge, Rect { x: 40, ..two });
+        assert_eq!(call("restore", 320, WINDOW, true).unwrap(), two);
+        assert_eq!(call("restore", 340, WINDOW, true).unwrap(), half);
+        assert_eq!(call("move-down", 360, WINDOW, true).unwrap(), half);
+        assert_eq!(call("restore", 380, WINDOW, true).unwrap(), WINDOW);
+        assert!(call("restore", 400, WINDOW, true).is_err());
+    }
+
+    #[test]
+    fn settle_boundary_window_identity_and_pixel_tolerance() {
+        let start = Instant::now();
+        for (time, delta, id, expected) in [
+            (249, 100, "same", 800),
+            (250, 100, "same", 600),
+            (251, 12, "same", 800),
+            (251, 13, "same", 600),
+            (100, 0, "other", 600),
+        ] {
+            let layout = |ms| Layout {
+                screens: &[SCREEN],
+                dpi: &[144],
+                gap: 0,
+                now: start + Duration::from_millis(ms),
+            };
+            let mut state = State::default();
+            let half = state
+                .apply("same", "left-half", WINDOW, layout(0), |_| Ok(()))
+                .unwrap();
+            let current = Rect { x: delta, ..half };
+            let next = state
+                .apply(id, "left-half", current, layout(time), |_| Ok(()))
+                .unwrap();
+            assert_eq!(next.w, expected);
+        }
+    }
+
+    #[test]
+    fn mixed_dpi_insets_and_steps() {
+        let dpi = parse_dpi("96 144\r\n", 2).unwrap();
+        for invalid in ["96", "96 0", "120 1000", "96 ???"] {
+            assert!(parse_dpi(invalid, 2).is_err());
+        }
+        let mut state = State::default();
+        let layout = || Layout {
+            screens: &[SCREEN, OTHER],
+            dpi: &dpi,
+            gap: 12,
+            now: Instant::now(),
+        };
+        let src = plan("maximize", SCREEN, WINDOW, 12).unwrap();
+        let target = state
+            .apply("a", "next-display", src, layout(), |_| Ok(()))
+            .unwrap();
+        assert_eq!(target, plan("maximize", OTHER, WINDOW, 18).unwrap());
+        assert_eq!(
+            state
+                .apply("a", "previous-display", src, layout(), |_| Ok(()))
+                .unwrap(),
+            src
+        );
+        assert_eq!(
+            plan_units("move-right", SCREEN, WINDOW, 12, 144).unwrap().x,
+            180
+        );
+        let large = Rect {
+            w: 3600,
+            h: 2400,
+            ..SCREEN
+        };
+        let reasonable = plan_units("reasonable-size", large, WINDOW, 12, 144).unwrap();
+        assert_eq!((reasonable.w, reasonable.h), (1680, 1290));
+    }
+
+    #[test]
+    fn rounding_keeps_fractional_sizes_until_the_final_origin() {
+        let odd = Rect {
+            x: -1000,
+            y: -900,
+            w: 1001,
+            h: 803,
+        };
+        let center = plan("center", odd, WINDOW, 32).unwrap();
+        assert_eq!((center.x, center.y), (-800, -679));
+        let almost = plan("almost-maximize", odd, WINDOW, 32).unwrap();
+        assert_eq!(
+            almost,
+            Rect {
+                x: -950,
+                y: -860,
+                w: 901,
+                h: 723
+            }
+        );
+        assert_eq!(
+            plan("move-left", SCREEN, Rect { x: 1, ..WINDOW }, 24)
+                .unwrap()
+                .x,
+            0
+        );
+        let tiny = Rect {
+            w: 100,
+            h: 100,
+            ..WINDOW
+        };
+        assert_eq!(plan("make-smaller", odd, tiny, 0).unwrap().h, 201);
+    }
+
     #[test]
     fn eviction_dedup_and_failed_moves() {
         let mut h = State::default();

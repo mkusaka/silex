@@ -5,6 +5,15 @@ use super::{Color32, Message, Value, egui, field};
 pub(super) struct Editor {
     widgets: Vec<(String, egui::Id)>,
     selected: String,
+    edits: std::collections::BTreeMap<String, Edit>,
+    queued_submit: Option<Vec<Value>>,
+    pub(super) updating: bool,
+}
+
+struct Edit {
+    kind: String,
+    value: Value,
+    dirty: bool,
 }
 
 fn cycle(row: &mut Value, backwards: bool) {
@@ -97,15 +106,90 @@ impl Editor {
         (moved.then_some(index), submit)
     }
 
-    pub(super) fn draw(
+    // One entry per current non-secret field, bounded by the decoder's 64 fields.
+    fn restore(&mut self, fields: &mut [Value]) {
+        self.edits.retain(|id, edit| {
+            fields
+                .iter()
+                .any(|row| field(row, "id") == id && field(row, "type") == edit.kind)
+        });
+        for row in fields {
+            let kind = field(row, "type");
+            if !matches!(kind, "text" | "area" | "check" | "drop") {
+                continue;
+            }
+            let edit = self
+                .edits
+                .entry(field(row, "id").to_owned())
+                .or_insert_with(|| {
+                    let value = if kind == "drop"
+                        && field(row, "value").is_empty()
+                        && row["options"][0]["value"].is_string()
+                    {
+                        row["options"][0]["value"].clone()
+                    } else {
+                        row["value"].clone()
+                    };
+                    Edit {
+                        kind: kind.into(),
+                        value,
+                        dirty: false,
+                    }
+                });
+            if row["value"] != edit.value {
+                row["value"] = edit.value.clone();
+            }
+        }
+    }
+
+    fn dispatch(&mut self, fields: &[Value], submit: bool, blocked: bool) -> Option<Message> {
+        self.queued_submit = self
+            .queued_submit
+            .take()
+            .filter(|rows| rows.as_slice() == fields);
+        if submit && !fields.iter().any(|row| row["type"] == "secret") {
+            self.queued_submit = Some(fields.to_vec());
+        }
+        if blocked {
+            return None;
+        }
+        self.updating = false;
+        for row in fields {
+            if let Some(edit) = self.edits.get_mut(field(row, "id"))
+                && std::mem::take(&mut edit.dirty)
+            {
+                self.updating = true;
+                return Some(Message::Field(row.clone()));
+            }
+        }
+        self.queued_submit.take().map(Message::Submit)
+    }
+
+    pub(super) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        meta: &mut Value,
+        busy: bool,
+    ) -> Option<Message> {
+        let label = field(meta, "submit").to_owned();
+        let rows = meta["fields"].as_array_mut()?;
+        egui::ScrollArea::vertical()
+            .id_salt("form")
+            .max_height(ui.available_height() * 0.65)
+            .show(ui, |ui| self.draw(ui, rows, &label, busy))
+            .inner
+    }
+
+    fn draw(
         &mut self,
         ui: &mut egui::Ui,
         fields: &mut [Value],
         label: &str,
+        busy: bool,
     ) -> Option<Message> {
+        self.restore(fields);
         let (focus, submit) = self.keys(ui, fields);
         self.widgets.clear();
-        let mut next = None;
         let mut denied = false;
         for (index, row) in fields.iter_mut().enumerate() {
             ui.push_id(field(row, "id").to_owned(), |ui| {
@@ -163,20 +247,24 @@ impl Editor {
                 if !field(row, "error").is_empty() {
                     ui.colored_label(Color32::LIGHT_RED, field(row, "error"));
                 }
-                if ui.small_button("Apply field").clicked() {
-                    next = Some(Message::Field(row.clone()))
+                if let Some(edit) = self.edits.get_mut(field(row, "id"))
+                    && edit.value != row["value"]
+                {
+                    edit.value = row["value"].clone();
+                    edit.dirty = true;
                 }
             });
         }
-        if !denied
+        let submit = !denied
             && (ui
                 .button(if label.is_empty() { "Submit" } else { label })
                 .clicked()
-                || submit)
-        {
-            next = Some(Message::Submit(fields.to_vec()))
-        }
-        next
+                || submit);
+        let composing = ui.data(|d| {
+            d.get_temp::<bool>(egui::Id::new("silex-ime-preedit"))
+                .unwrap_or(false)
+        });
+        self.dispatch(fields, submit && !composing, busy || composing)
     }
 }
 
@@ -208,7 +296,7 @@ mod tests {
         let mut result = None;
         let _ = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                result = editor.draw(ui, fields, "");
+                result = editor.draw(ui, fields, "", false);
             });
         });
         result
@@ -267,5 +355,47 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn busy_field_changes_coalesce_and_precede_submission() {
+        let mut editor = Editor::default();
+        let mut fields = vec![
+            json!({"type":"text","id":"a","value":""}),
+            json!({"type":"drop","id":"b","value":"",
+            "options":[{"label":"One","value":"x"}]}),
+        ];
+        editor.restore(&mut fields);
+        assert_eq!(fields[1]["value"], "x");
+        for text in ["a", "ab", "abc"] {
+            let edit = editor.edits.get_mut("a").unwrap();
+            edit.value = text.into();
+            edit.dirty = true;
+            editor.restore(&mut fields);
+            assert!(editor.dispatch(&fields, false, true).is_none());
+        }
+        assert!(
+            matches!(editor.dispatch(&fields,true,false),Some(Message::Field(row)) if row["value"]=="abc")
+        );
+        fields[0]["value"] = "guest default".into();
+        editor.restore(&mut fields);
+        assert!(
+            matches!(editor.dispatch(&fields,false,false),Some(Message::Submit(rows)) if rows[0]["value"]=="abc")
+        );
+        assert!(editor.dispatch(&fields, false, false).is_none());
+    }
+
+    #[test]
+    fn queued_submit_and_edits_never_cross_into_secret_fields() {
+        let mut editor = Editor::default();
+        let mut fields = vec![json!({"type":"text","id":"a","value":"sample"})];
+        editor.restore(&mut fields);
+        editor.edits.get_mut("a").unwrap().dirty = true;
+        assert!(editor.dispatch(&fields, true, true).is_none());
+        fields[0] = json!({"type":"secret","id":"a","value":null});
+        editor.restore(&mut fields);
+        assert!(editor.edits.is_empty());
+        assert!(fields[0]["value"].is_null());
+        assert!(editor.dispatch(&fields, false, false).is_none());
     }
 }

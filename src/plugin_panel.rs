@@ -347,7 +347,11 @@ impl PluginPanel {
         if let Some(worker) = &self.worker
             && !self.busy
         {
+            let back = matches!(&msg, Message::Back);
             if worker.input.try_send(msg).is_ok() {
+                if back {
+                    self.form = Default::default();
+                }
                 self.busy = true;
                 ctx.request_repaint()
             } else {
@@ -542,7 +546,9 @@ impl PluginPanel {
         if self.busy {
             ui.spinner();
             if self.view["metadata"]["streaming"] != true {
-                if guest_query {
+                if self.form.updating && self.view["view"] == "form" {
+                    let _ = self.form.show(ui, &mut self.view["metadata"], true);
+                } else if guest_query {
                     let _ = self.query_pending.editor(
                         ui,
                         search_id,
@@ -624,18 +630,11 @@ impl PluginPanel {
                 return;
             }
         }
-        if self.view["view"] == "form" {
-            let label = field(&self.view["metadata"], "submit").to_owned();
-            if let Some(rows) = self.view["metadata"]["fields"].as_array_mut()
-                && let Some(msg) = egui::ScrollArea::vertical()
-                    .id_salt("form")
-                    .max_height(ui.available_height() * 0.65)
-                    .show(ui, |ui| self.form.draw(ui, rows, &label))
-                    .inner
-            {
-                self.submit(ui.ctx(), msg);
-                return;
-            }
+        if self.view["view"] == "form"
+            && let Some(msg) = self.form.show(ui, &mut self.view["metadata"], self.busy)
+        {
+            self.submit(ui.ctx(), msg);
+            return;
         }
         let meta = &self.view["metadata"];
         if self.view["view"] == "widget" && !field(meta, "command").is_empty() {

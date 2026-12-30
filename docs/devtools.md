@@ -27,7 +27,7 @@ prefixes style ASCII while retaining other Unicode scalars. Pretty JSON
 uses a single-line label and copies the indented value. URL decoding keeps
 malformed escapes literal. IPv4 ranges separate thousands in host counts.
 
-The Linux differential suite compares ordered result arrays for 616
+The Linux differential suite compares ordered result arrays for 622
 isolated queries against v0.1.3. Fixtures include invalid arithmetic,
 malformed escapes, styles, dictionary fallback, Unicode and command keywords.
 Generated answers are checked for the expected shape and matching copy
@@ -53,3 +53,13 @@ copies the JSON payload. Web fallback actions are suppressed even for
 incomplete inputs starting with `eyJ` and containing a dot. Use synthetic
 examples only in automation, since query strings and copy values can
 appear in command arguments, control output and clipboard history.
+
+ISO timestamps accept a space or T separator, optional seconds, up to
+nine fractional digits after seconds, and a UTC or numeric offset.
+Missing offsets use UTC. Sub-millisecond digits are truncated. Inspect
+a date or timestamp to copy local time, UTC, relative time, epoch seconds
+or milliseconds. Negative epochs use floor division for whole seconds.
+
+Inspect a color to copy HEX, RGB, HSL and OKLCH. A contrast pair also
+reports the pair ratio. Contrast against the dark and light backgrounds
+always starts with the original foreground, including its alpha.

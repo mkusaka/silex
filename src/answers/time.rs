@@ -1,6 +1,9 @@
 //! Deterministic civil date and time queries. Days are counted from the Unix epoch.
 #[path = "calendar.rs"]
 mod calendar;
+#[path = "instant.rs"]
+mod instant;
+pub(super) use instant::fields as inspect;
 const DAY: i64 = 86400;
 const HOUR: i64 = 3600;
 const MONTHS: [&str; 12] = [
@@ -455,11 +458,11 @@ fn timestamp(q: &str, now: i64, local: i64) -> Option<super::Row> {
     {
         return None;
     }
-    let t = if digits.len() == 13 {
-        n.div_euclid(1000)
-    } else {
-        n
-    } + local;
+    let millis = if digits.len() == 13 { n } else { n * 1000 };
+    timestamp_answer(millis, now, local)
+}
+fn timestamp_answer(millis: i64, now: i64, local: i64) -> Option<super::Row> {
+    let t = millis.div_euclid(1000) + local;
     let d = t.div_euclid(DAY);
     let year = civil(d).0;
     if !(1..=9999).contains(&year) {
@@ -473,11 +476,7 @@ fn timestamp(q: &str, now: i64, local: i64) -> Option<super::Row> {
         t.rem_euclid(60)
     );
     let utc = utc_title(t - local);
-    let ms = if digits.len() == 13 {
-        n.rem_euclid(1000)
-    } else {
-        0
-    };
+    let ms = millis.rem_euclid(1000);
     let extra = if ms == 0 {
         String::new()
     } else {
@@ -761,6 +760,14 @@ fn dates(q: &str, now: i64) -> Option<super::Row> {
 pub(super) fn row(q: &str) -> Option<super::Row> {
     let local = chrono::Local::now();
     let now = local.timestamp();
+    if let Some(ms) = instant::parse(q) {
+        let at = chrono::DateTime::from_timestamp_millis(ms)?;
+        return timestamp_answer(
+            ms,
+            now,
+            i64::from(at.with_timezone(&chrono::Local).offset().local_minus_utc()),
+        );
+    }
     let mut off = local.offset().local_minus_utc() as i64;
     if let Some(digits) = q
         .split_ascii_whitespace()

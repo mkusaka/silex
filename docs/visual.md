@@ -371,3 +371,12 @@ the rest of the frame. The two counts must sum to the full-frame total.
 In one run, 12,043 pixels changed inside the 72,117-pixel label regions and
 67,094 changed in the other 1,307,883 pixels. These fixed rectangles are
 diagnostic only and do not affect success criteria.
+
+### Replaying the desktop after the WGSL preview
+
+With no shader directory selected, the Linux comparison at tolerance 8
+rendered all 33 pairs without errors. All 33 still differed. The lowest
+changed fraction was 2.31% for discount. The largest were dictionary
+(7.23%), clipboard (7.14%), tabs (6.99%), widgets (6.61%) and AI (6.36%).
+Root measured 4.82%. The separate shader smoke test checks the stripe
+bounds and rejects malformed WGSL. It does not measure Metal compatibility.

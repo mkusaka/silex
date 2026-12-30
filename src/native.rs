@@ -5,6 +5,8 @@ pub mod application;
 pub mod devices;
 #[path = "native/linux_settings.rs"]
 mod linux_settings;
+#[cfg(any(target_os = "macos", test))]
+pub mod open_dialog;
 pub mod open_with;
 #[path = "native/uninstall.rs"]
 pub mod uninstall;

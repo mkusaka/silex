@@ -15,6 +15,9 @@ pub fn fields(query: &str) -> Fields {
     if q.is_empty() || q.len() > 4096 {
         return out;
     }
+    if let Some(items) = crate::answers::inspect(q) {
+        return items;
+    }
     if let Some(summary) = super::explain(q) {
         out.push(("Summary".into(), summary));
         out.extend(
@@ -154,4 +157,12 @@ mod tests {
         assert_eq!(data.len(), 2);
         assert_eq!(data[1].1, "FF");
     }
+}
+
+#[test]
+fn contrast_preserves_uncomposited_channels() {
+    let items = fields("#FF000080 on #FFF");
+    assert_eq!(items[0].1, "#FF000080");
+    assert_eq!(items[4].1, items[6].1);
+    assert_ne!(items[5].1, items[6].1);
 }

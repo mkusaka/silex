@@ -8,6 +8,9 @@ mod convert;
 #[path = "answers/time.rs"]
 mod time;
 pub(crate) use calc::number;
+pub(crate) fn inspect(q: &str) -> Option<Vec<(String, String)>> {
+    color::inspect(q).or_else(|| time::inspect(q))
+}
 pub(crate) use convert::{fiat, money, physical, row_for};
 type Row = (&'static str, String, String, String);
 

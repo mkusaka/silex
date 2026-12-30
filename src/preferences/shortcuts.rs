@@ -13,6 +13,34 @@ pub(super) struct ItemShortcuts {
     recording: bool,
 }
 
+// Missing application IDs can contain absolute paths. Keep those out of labels and filters.
+fn unavailable(key: &str) -> String {
+    let name = key
+        .strip_prefix("app:")
+        .and_then(|path| path.rsplit(['/', '\\']).next())
+        .map(|file| file.strip_suffix(".app").unwrap_or(file))
+        .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
+        .unwrap_or("Item");
+    format!("Unavailable · {name}")
+}
+
+fn matches_filter(label: &str, alias: &str, key: &str, terms: &[&str]) -> bool {
+    if terms.is_empty() {
+        return true;
+    }
+    let kind = if key.starts_with("app:") {
+        "app"
+    } else {
+        "command"
+    };
+    let haystack = format!(
+        "{} {} {kind} hotkey shortcut keybind",
+        label.to_lowercase(),
+        alias.to_lowercase()
+    );
+    terms.iter().all(|term| haystack.contains(term))
+}
+
 fn chord(key: egui::Key, m: egui::Modifiers) -> String {
     let mut parts = Vec::new();
     if m.ctrl {
@@ -198,12 +226,14 @@ impl ItemShortcuts {
                 .desired_width(f32::INFINITY),
         );
         let needle = self.filter.trim().to_lowercase();
+        let terms = needle.split_whitespace().collect::<Vec<_>>();
         let mut rows = Vec::new();
         for (key, binding) in &self.saved {
-            let name = bindings::target(app, key)
-                .map_or_else(|| format!("Unavailable · {key}"), |r| r.title.clone());
+            let name =
+                bindings::target(app, key).map_or_else(|| unavailable(key), |r| r.title.clone());
             rows.push((key.clone(), format!("{name}     {binding}")));
         }
+        rows.sort_by_cached_key(|(_, label)| label.to_lowercase());
         for row in app.preference_rows().iter().filter(|r| {
             bindings::eligible(r)
                 && !app.profile.hidden().contains(&r.key)
@@ -211,7 +241,12 @@ impl ItemShortcuts {
         }) {
             rows.push((row.key.clone(), row.title.clone()));
         }
-        rows.retain(|(_, label)| needle.is_empty() || label.to_lowercase().contains(&needle));
+        if !terms.is_empty() {
+            rows.retain(|(key, label)| {
+                let alias = app.profile.aliases().get(key).map_or("", String::as_str);
+                matches_filter(label, alias, key, &terms)
+            });
+        }
         if !rows.iter().any(|(key, _)| key == &self.selected) {
             self.select(rows.first().map_or("", |(key, _)| key.as_str()));
         }
@@ -312,5 +347,35 @@ impl ItemShortcuts {
             });
             ui.label(&self.message);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unavailable_rows_never_search_the_directory_or_internal_id() {
+        for key in [
+            "app:private-marker/Orbit.app",
+            r"app:private-marker\Orbit.app",
+        ] {
+            let label = unavailable(key);
+            assert_eq!(label, "Unavailable · Orbit");
+            assert!(matches_filter(
+                &label,
+                "Browser",
+                key,
+                &["orbit", "browser", "app"]
+            ));
+            assert!(!matches_filter(&label, "Browser", key, &["private-marker"]));
+        }
+        assert_eq!(unavailable("bt:private-marker"), "Unavailable · Item");
+        assert!(matches_filter(
+            "Clipboard Ctrl+Alt+V",
+            "Paste",
+            "command:clipboard",
+            &["paste", "alt", "ctrl"]
+        ));
     }
 }

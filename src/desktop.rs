@@ -156,6 +156,8 @@ struct Panel {
     processes: crate::processes::Processes,
     layout: Option<layout::Pending>,
     layout_job: Option<layout::Job>,
+    #[cfg(all(target_os = "macos", feature = "hotkeys"))]
+    dialog: actions::Dialog,
     open_with: Option<actions::Picker>,
     shader: shader::Watch,
     inspector: crate::inspector::Inspector,
@@ -213,6 +215,8 @@ impl Panel {
             processes: Default::default(),
             layout: None,
             layout_job: None,
+            #[cfg(all(target_os = "macos", feature = "hotkeys"))]
+            dialog: Default::default(),
             open_with: None,
             shader: Default::default(),
             inspector: Default::default(),
@@ -231,6 +235,10 @@ impl Panel {
     fn refresh(&mut self) {
         self.root_plugins.reset_selection();
         self.motion.retain_pins(self.app.profile.pins());
+        #[cfg(all(target_os = "macos", feature = "hotkeys"))]
+        {
+            self.dialog = Default::default();
+        }
         self.open_with = None;
         self.inspection = None;
         self.selected = 0;
@@ -596,6 +604,8 @@ impl Panel {
         if self.layout_tick(ctx, esc) {
             return;
         }
+        #[cfg(all(target_os = "macos", feature = "hotkeys"))]
+        self.poll_dialog(ctx, esc);
         if self.open_with_tick(ctx, up, down, enter, esc) {
             return;
         }

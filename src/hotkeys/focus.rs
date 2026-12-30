@@ -38,6 +38,17 @@ mod platform {
     use objc2::rc::Retained;
     use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace};
     pub struct Target(Retained<NSRunningApplication>);
+    impl Target {
+        pub(crate) fn dialog_owner(&self) -> Option<(u32, String)> {
+            if self.0.isTerminated() {
+                return None;
+            }
+            Some((
+                self.0.processIdentifier().try_into().ok()?,
+                self.0.bundleIdentifier()?.to_string(),
+            ))
+        }
+    }
 
     pub fn capture() -> Option<Target> {
         let previous = NSWorkspace::sharedWorkspace().frontmostApplication()?;

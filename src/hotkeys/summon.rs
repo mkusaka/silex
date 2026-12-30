@@ -45,6 +45,8 @@ struct Session {
     retry: Option<Instant>,
     previous: Option<focus::Target>,
     generation: u64,
+    #[cfg(target_os = "macos")]
+    summoned: bool,
     pending: Option<(String, String)>,
 }
 impl Session {
@@ -59,12 +61,18 @@ impl Session {
             retry: None,
             previous: None,
             generation: 0,
+            #[cfg(target_os = "macos")]
+            summoned: false,
             pending: None,
         }
     }
     fn record(&mut self, show: bool, summoned: bool, now: Instant) {
         self.generation = self.generation.wrapping_add(1);
         self.visible = show;
+        #[cfg(target_os = "macos")]
+        {
+            self.summoned = show && summoned;
+        }
         self.hide_sent = false;
         self.pending = None;
         self.retry = show.then_some(now + RETRY);
@@ -94,6 +102,10 @@ impl Session {
     ) -> FocusChange {
         let was_focused = self.focused;
         self.focused = focused;
+        #[cfg(target_os = "macos")]
+        if was_focused && !focused {
+            self.summoned = false;
+        }
         if focused {
             self.retry = None;
             return FocusChange::Keep;
@@ -426,6 +438,20 @@ impl Shortcut {
             return None;
         }
         bindings::dispatch(app, &id)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn dialog_origin(&self) -> Option<silex::native::open_dialog::Origin> {
+        let s = self.state.lock().ok()?;
+        if !s.visible || !s.focused || !s.summoned {
+            return None;
+        }
+        let (pid, bundle) = s.previous.as_ref()?.dialog_owner()?;
+        Some(silex::native::open_dialog::Origin {
+            pid,
+            bundle,
+            generation: s.generation,
+        })
     }
 
     pub fn observe(&self, ctx: &Context, mode: &str, allow_blur: bool) -> bool {

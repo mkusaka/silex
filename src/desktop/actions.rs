@@ -1,4 +1,8 @@
 //! Result actions are an overlay. Filtering must never reflow the selected row.
+#[cfg(all(target_os = "macos", feature = "hotkeys"))]
+mod dialog;
+#[cfg(all(target_os = "macos", feature = "hotkeys"))]
+pub(super) use dialog::Dialog;
 mod picker;
 use super::{Action, Color32, Panel, egui};
 pub(super) use picker::Picker;
@@ -10,6 +14,8 @@ enum Choice {
     FollowPrice,
     EditPrice,
     RefreshPrice,
+    #[cfg(all(target_os = "macos", feature = "hotkeys"))]
+    OpenDialog,
     OpenIn,
     Folder,
     Pin,
@@ -122,6 +128,20 @@ impl Panel {
             pinned,
             &self.actions_query,
         );
+        #[cfg(all(target_os = "macos", feature = "hotkeys"))]
+        if self.actions
+            && row.kind == "file"
+            && let Action::Open(path) = &row.action
+            && self.dialog.ready(path)
+            && "copy for open dialog file picker attach upload choose go to folder copy path"
+                .contains(&self.actions_query.trim().to_lowercase())
+        {
+            let at = rows
+                .iter()
+                .take_while(|line| matches!(line.3, Choice::Activate | Choice::OpenIn))
+                .count();
+            rows.insert(at, ("≡", "Copy for Open Dialog", "", Choice::OpenDialog));
+        }
         let price = self.price_focused();
         if price {
             rows = vec![
@@ -303,6 +323,12 @@ impl Panel {
             Some(Choice::Pin) => return (false, Some(true)),
             Some(Choice::Unpin) => return (false, Some(false)),
             Some(Choice::Lifecycle(op)) if !self.app.demo => self.review_app_action(op),
+            #[cfg(all(target_os = "macos", feature = "hotkeys"))]
+            Some(Choice::OpenDialog) => {
+                if let Action::Open(path) = &row.action {
+                    self.dialog.confirm(ctx, path)
+                }
+            }
             Some(Choice::OpenIn) => {
                 if let Action::Open(path) = &row.action {
                     self.open_with = Some(Picker::new(ctx, path.clone(), self.app.demo));

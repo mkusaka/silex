@@ -78,13 +78,12 @@ impl ServicesPanel {
         true
     }
 
-    fn related(&self) -> Option<&str> {
+    pub(super) fn related(&self) -> Option<&str> {
         let e = self.dictionary.as_ref()?;
-        if self.tab != 1
-            || !services::dictionary_query(&self.query)
-                .1
-                .eq_ignore_ascii_case(&e.word)
-        {
+        let term = services::dictionary_query(&self.query).1;
+        let matches = term.eq_ignore_ascii_case(&e.word)
+            || self.demo && samples::canonical(term) == Some(e.word.as_str());
+        if self.tab != 1 || !matches {
             return None;
         }
         e.synonyms
@@ -117,6 +116,35 @@ impl ServicesPanel {
         if !app.demo {
             self.local_lookup(app);
         }
+    }
+
+    pub(in crate::services_panel) fn recent_suggestions(&self) -> impl Iterator<Item = &Entry> {
+        let prefix = services::dictionary_query(&self.query).1.to_lowercase();
+        self.recent
+            .iter()
+            .filter(move |entry| {
+                let name = entry.word.to_lowercase();
+                prefix.len() >= 2 && name.len() > prefix.len() && name.starts_with(&prefix)
+            })
+            .take(5)
+    }
+
+    pub(in crate::services_panel) fn cached_edit(&mut self) {
+        let (tab, term) = services::dictionary_query(&self.query);
+        if term != self.query.trim() {
+            self.tab = tab;
+        }
+        let key = term.to_lowercase();
+        self.dictionary = self
+            .recent
+            .iter()
+            .find(|e| e.word.to_lowercase() == key)
+            .cloned();
+        self.navigation.index = 0;
+        self.navigation.reveal = false;
+        self.navigation.scroll = 0.;
+        self.notice.clear();
+        self.editing = true;
     }
 
     pub(in crate::services_panel) fn local_lookup(&mut self, app: &Launcher) {
@@ -175,6 +203,16 @@ impl ServicesPanel {
         if let Some(text) = value {
             ui.ctx().copy_text(text);
             self.notice = "Copied".into();
+        }
+    }
+
+    fn section_copy(&self) -> Option<Action> {
+        let entry = self.dictionary.as_ref()?;
+        match self.tab {
+            0 if !entry.definitions.is_empty() => Some(Action::CopyDefinition),
+            1 if self.related().is_some() => Some(Action::CopyTerm),
+            2 if !entry.etymology.is_empty() => Some(Action::CopyOrigin),
+            _ => None,
         }
     }
 
@@ -254,6 +292,19 @@ impl ServicesPanel {
             }
             return;
         }
+        if app.demo && self.dictionary.is_none() {
+            let len = samples::SUGGESTIONS.len();
+            if plain(Key::ArrowDown) {
+                self.navigation.index = (self.navigation.index + 1) % len;
+            } else if plain(Key::ArrowUp) {
+                self.navigation.index = (self.navigation.index + len - 1) % len;
+            } else if plain(Key::Enter)
+                && let Some(word) = samples::SUGGESTIONS.get(self.navigation.index)
+            {
+                self.follow_word(app, (*word).into());
+            }
+            return;
+        }
         if key(Modifiers::SHIFT, Key::Tab) {
             self.tab = (self.tab + 2) % 3;
         } else if plain(Key::Tab) {
@@ -270,7 +321,8 @@ impl ServicesPanel {
         if key(cmd, Key::O) {
             self.action(ui, app, Open);
         }
-        if self.related().is_some()
+        if !self.editing
+            && self.related().is_some()
             && let Some(e) = &self.dictionary
         {
             let n = e.synonyms.len() + e.antonyms.len();
@@ -293,7 +345,7 @@ impl ServicesPanel {
             self.navigation.scroll = 250.;
         }
         if !self.editing
-            && self.dictionary.is_some()
+            && let Some(action) = self.section_copy()
             && ui.input_mut(|i| {
                 let copy = i.consume_key(cmd, Key::C);
                 let n = i.events.len();
@@ -301,19 +353,16 @@ impl ServicesPanel {
                 copy || i.events.len() != n
             })
         {
-            self.action(
-                ui,
-                app,
-                if self.related().is_some() {
-                    CopyTerm
-                } else {
-                    CopyDefinition
-                },
-            );
+            self.action(ui, app, action);
         }
         if plain(Key::Enter) {
-            if self.related().is_some() {
+            if !self.editing && self.related().is_some() {
                 self.action(ui, app, Follow);
+            } else if self.editing
+                && !app.demo
+                && let Some(entry) = self.dictionary.clone()
+            {
+                self.remember(entry);
             } else {
                 self.local_lookup(app);
             }
@@ -390,9 +439,32 @@ mod tests {
         assert_eq!(panel.tab, 2);
         draw(&mut panel, Key::Y, Modifiers::SHIFT | Modifiers::COMMAND);
         draw(&mut panel, Key::O, Modifiers::COMMAND);
+        panel.query = "zzqxx".into();
+        panel.editing = true;
+        draw(&mut panel, Key::F1, Modifiers::NONE);
+        assert!(panel.dictionary.is_none());
+        draw(&mut panel, Key::ArrowDown, Modifiers::NONE);
+        draw(&mut panel, Key::Enter, Modifiers::NONE);
+        assert_eq!(panel.query, "serendipity");
+        assert_eq!(panel.dictionary.as_ref().unwrap().etymology[0], "1754");
         assert!(!panel.dictionary_back());
     }
 
+    #[test]
+    fn section_copy_never_falls_back_to_an_unrelated_definition() {
+        let mut panel = ServicesPanel {
+            query: "pansy".into(),
+            dictionary: Some(samples::entry("pansy")),
+            ..Default::default()
+        };
+        assert!(panel.section_copy() == Some(Action::CopyDefinition));
+        panel.tab = 1;
+        assert!(panel.section_copy().is_none());
+        panel.tab = 2;
+        assert!(panel.section_copy() == Some(Action::CopyOrigin));
+        panel.dictionary.as_mut().unwrap().etymology.clear();
+        assert!(panel.section_copy().is_none());
+    }
     #[test]
     fn copy_uses_headword_and_skips_example_without_touching_the_os() {
         let app = Launcher::new(Default::default(), false);
@@ -408,6 +480,45 @@ mod tests {
         assert!(
             matches!(out.platform_output.commands.as_slice(),[egui::OutputCommand::CopyText(s)] if s=="ephemeral: lasting for a very short time")
         );
+    }
+
+    #[test]
+    fn editing_is_cache_only_and_recent_prefixes_are_strict_newest_first() {
+        let mut panel = ServicesPanel::default();
+        for i in 0..18 {
+            let mut item = sample();
+            item.word = format!("Word{i}");
+            panel.remember(item);
+        }
+        let mut item = sample();
+        item.word = "WORD12".into();
+        panel.remember(item);
+        assert_eq!(panel.recent.len(), 16);
+        assert_eq!(panel.recent.last().unwrap().word, "Word2");
+        panel.query = "syn Wo".into();
+        panel.notice = "old error".into();
+        panel.navigation.index = 4;
+        panel.cached_edit();
+        assert!(panel.editing && panel.task.is_none() && panel.dictionary.is_none());
+        assert!(panel.notice.is_empty());
+        assert_eq!((panel.tab, panel.navigation.index), (1, 0));
+        assert_eq!(
+            panel
+                .recent_suggestions()
+                .map(|e| e.word.as_str())
+                .collect::<Vec<_>>(),
+            ["WORD12", "Word17", "Word16", "Word15", "Word14"]
+        );
+        panel.query = " W ".into();
+        assert_eq!(panel.recent_suggestions().count(), 0);
+        panel.query = "etym word12 ".into();
+        panel.cached_edit();
+        assert_eq!(panel.tab, 2);
+        assert_eq!(panel.dictionary.as_ref().unwrap().word, "WORD12");
+        assert_eq!(panel.recent_suggestions().count(), 0);
+        panel.query.clear();
+        panel.cached_edit();
+        assert!(panel.task.is_none() && panel.dictionary.is_none());
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Offline sample based on Switchblade v0.1.3 dictionary_demo.blood.
 mod navigation;
+mod samples;
 use super::*;
 use egui::{Align2, FontId, Rect, Sense, Stroke, vec2};
 pub(super) use navigation::Navigation;
@@ -20,6 +21,10 @@ pub(super) fn sample() -> Entry {
         etymology:["Late 16th century","Greek · ephēmeros · lasting only a day","epi- · upon, for","hēmera · day"].map(String::from).into(),
         ..Default::default()
     }
+}
+
+pub(super) fn demo_entry(raw: &str) -> Option<Entry> {
+    samples::canonical(services::dictionary_query(raw).1).map(samples::entry)
 }
 
 impl ServicesPanel {
@@ -85,65 +90,116 @@ impl ServicesPanel {
             let _ = app.set_mode("root");
             return;
         }
-        let Some(entry) = self.dictionary.as_ref() else {
-            return;
-        };
         if !self.editing {
+            let selection =
+                painter.layout_no_wrap(self.query.clone(), FontId::proportional(19. * scale), fg);
+            let right = (53. + selection.size().x / scale).min(722.);
             painter.rect_filled(
-                Rect::from_min_max(point(49., 15.), point(145., 41.)),
+                Rect::from_min_max(point(49., 15.), point(right, 41.)),
                 5,
                 Color32::from_rgb(18, 40, 99),
             );
             label(51., 28., 19., &self.query, fg);
         }
-        let term = self.query.trim().to_lowercase();
-        if !entry.word.starts_with(&term) {
-            let hits = entry
-                .synonyms
-                .iter()
-                .map(|w| ("Synonym", w))
-                .chain(entry.antonyms.iter().map(|w| ("Antonym", w)))
-                .filter(|(_, w)| w.contains(&term))
-                .collect::<Vec<_>>();
-            label(19., 78., 20., "Offline dictionary sample", fg);
-            if hits.is_empty() {
-                label(
-                    19.,
-                    116.,
-                    15.,
-                    "No local match. Try ephemeral, brief or permanent.",
-                    dim,
-                );
+        let (tab, term) = services::dictionary_query(&self.query);
+        let canonical = samples::canonical(term);
+        if self.dictionary.as_ref().map(|entry| entry.word.as_str()) != canonical {
+            self.dictionary = canonical.map(samples::entry);
+            self.navigation.index = 0;
+            if term != self.query.trim() {
+                self.tab = tab;
             }
-            for (index, (relation, word)) in hits.iter().take(9).enumerate() {
-                label(
-                    19.,
-                    116. + index as f32 * 32.,
-                    15.,
-                    &format!("{word}   ·   {relation} of {}", entry.word),
-                    fg,
+        }
+        let Some(entry) = &self.dictionary else {
+            label(19., 169., 19., "No definition found", fg);
+            label(
+                19.,
+                201.,
+                14.,
+                "Check the spelling or try a suggestion below.",
+                dim,
+            );
+            let bounds = Rect::from_min_max(point(19., 230.), point(731., 410.));
+            for (index, (word, pill)) in samples::suggestions(painter, bounds, scale)
+                .into_iter()
+                .enumerate()
+            {
+                let hit = ui.interact(
+                    pill,
+                    ui.id().with(("dictionary-suggestion", word)),
+                    Sense::click(),
                 );
+                let active = self.navigation.index == index || hit.hovered();
+                painter.rect_filled(
+                    pill,
+                    13. * scale,
+                    Color32::from_gray(if active { 61 } else { 40 }),
+                );
+                painter.text(
+                    pill.center(),
+                    Align2::CENTER_CENTER,
+                    word,
+                    FontId::proportional(14. * scale),
+                    if active { fg } else { accent },
+                );
+                if hit.clicked() && self.navigation.menu.is_none() {
+                    self.follow_word(app, word.into());
+                    return;
+                }
+            }
+            let mut footer = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(Rect::from_min_max(point(376., 423.), point(734., 453.)))
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            );
+            use crate::desktop::results::shortcut;
+            let cmd = if cfg!(target_os = "macos") {
+                "Cmd"
+            } else {
+                "Ctrl"
+            };
+            if shortcut(&mut footer, "Actions", &[cmd, "K"]).clicked() {
+                self.navigation.menu = Some(0);
+            }
+            if shortcut(&mut footer, "Look Up", &["Enter"]).clicked()
+                && let Some(word) = samples::SUGGESTIONS.get(self.navigation.index)
+            {
+                self.follow_word(app, (*word).into());
             }
             return;
-        }
+        };
+        let kind = match entry.word.as_str() {
+            "ephemeral" => "adjective · noun",
+            "perspicacious" => "adjective",
+            _ => "noun",
+        };
+        let width = |t: &str, size: f32| {
+            painter
+                .layout_no_wrap(t.into(), FontId::proportional(size * scale), fg)
+                .size()
+                .x
+                / scale
+        };
         label(19., 78., 27., &entry.word, Color32::from_gray(246));
-        label(162., 81., 13.5, &entry.syllables, dim);
+        let syllable_x = (width(&entry.word, 27.) + 31.).max(162.);
+        label(syllable_x, 81., 13.5, &entry.syllables, dim);
         label(
-            249.,
+            (syllable_x + width(&entry.syllables, 13.5) + 10.).max(249.),
             81.,
             13.5,
             &format!("/{}/", entry.pronunciation),
             accent,
         );
-        styled(
-            640.,
-            81.,
-            &[("adjective · noun", 13., Color32::from_gray(181), true)],
-        );
+        styled(640., 81., &[(kind, 13., Color32::from_gray(181), true)]);
+        let thesaurus = if entry.synonyms.is_empty() {
+            "Thesaurus".into()
+        } else {
+            format!("Thesaurus  {}", entry.synonyms.len())
+        };
         painter.line_segment([point(19., 125.), point(731., 125.)], line);
         for (i, (x, w, title)) in [
             (19., 66., "Definitions"),
-            (107., 86., "Thesaurus  12"),
+            (107., 86., thesaurus.as_str()),
             (214., 84., "Etymology"),
         ]
         .into_iter()
@@ -158,6 +214,9 @@ impl ServicesPanel {
             }
         }
         match self.tab {
+            1 if entry.synonyms.is_empty() && entry.antonyms.is_empty() => {
+                label(19., 154., 14., "No thesaurus entry for this word", dim);
+            }
             1 => {
                 label(19., 154., 14., "Synonyms", accent);
                 label(19., 315., 14., "Antonyms", accent);
@@ -190,9 +249,15 @@ impl ServicesPanel {
                 }
             }
             _ => {
-                styled(19., 150., &[("adjective", 14., accent, true)]);
-                styled(19., 284., &[("noun", 14., accent, true)]);
-                painter.line_segment([point(19., 262.), point(731., 262.)], line);
+                styled(
+                    19.,
+                    150.,
+                    &[(kind.split(" · ").next().unwrap_or(kind), 14., accent, true)],
+                );
+                if entry.word == "ephemeral" {
+                    styled(19., 284., &[("noun", 14., accent, true)]);
+                    painter.line_segment([point(19., 262.), point(731., 262.)], line);
+                }
                 for (i, definition) in entry.definitions.iter().enumerate() {
                     let y = [174., 224., 308.][i];
                     let x = if i == 1 { 57. } else { 43. };
@@ -216,7 +281,9 @@ impl ServicesPanel {
                     }
                     styled(x, y + 21., &[(&format!("“{example}”"), 13.8, dim, true)]);
                 }
-                label(19., 365., 12., "DERIVATIVES", dim);
+                if !entry.derivatives.is_empty() {
+                    label(19., 365., 12., "DERIVATIVES", dim);
+                }
                 let mut parts = Vec::new();
                 for derivative in &entry.derivatives {
                     if !parts.is_empty() {
@@ -272,13 +339,20 @@ impl ServicesPanel {
             self.navigation.index = 0;
         }
         footer.visuals_mut().override_text_color = Some(fg);
-        let copy = if self.tab == 1 {
-            "Copy Term"
-        } else {
-            "Copy Def"
+        let copy = match self.tab {
+            1 if self.related().is_some() => "Copy",
+            2 if !entry.etymology.is_empty() => "Copy Origin",
+            0 if !entry.definitions.is_empty() => "Copy Def",
+            _ => return,
         };
         shortcut(&mut footer, copy, &[ctrl, "C"])
             .on_hover_text("Offline demo · Clipboard unchanged");
+        if self.tab == 1
+            && shortcut(&mut footer, "Look Up", &["Enter"]).clicked()
+            && let Some(term) = self.related().map(str::to_owned)
+        {
+            self.follow_word(app, term);
+        }
     }
 }
 
@@ -304,4 +378,53 @@ fn offline_search_replaces_selected_word_without_a_provider() {
     }
     assert_eq!(panel.query, "brief");
     assert!(panel.editing);
+}
+
+#[test]
+fn miss_pills_consume_pointer_clicks_and_drop_copy_hints() {
+    let mut app = Launcher::new(Default::default(), true);
+    let mut panel = ServicesPanel {
+        query: "zzqxx".into(),
+        editing: true,
+        demo: true,
+        ..Default::default()
+    };
+    let ctx = egui::Context::default();
+    let pos = egui::pos2(48., 244.);
+    for pressed in [None, Some(true), Some(false)] {
+        let mut input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(750., 460.))),
+            ..Default::default()
+        };
+        if let Some(pressed) = pressed {
+            input.events = vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ];
+        }
+        let result = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| panel.dictionary_demo(ui, &mut app));
+        });
+        if pressed.is_none() {
+            let labels: Vec<_> = result
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text()),
+                    _ => None,
+                })
+                .collect();
+            assert!(labels.contains(&"Look Up"));
+            assert!(labels.contains(&"Actions"));
+            assert!(!labels.contains(&"Copy Def"));
+        }
+        assert!(result.platform_output.commands.is_empty());
+    }
+    assert_eq!(panel.query, "ephemeral");
+    assert!(panel.task.is_none());
 }

@@ -311,3 +311,24 @@ pub(super) fn row(q: &str) -> Option<super::Row> {
     };
     Some(("color", copy.clone(), subtitle, copy))
 }
+
+pub(super) fn inspect(query: &str) -> Option<Vec<(String, String)>> {
+    let q = query.to_ascii_lowercase();
+    let pair = q.split_once(" on ").or_else(|| q.split_once(" vs "));
+    let fg = pair.map_or(q.as_str(), |(s, _)| s);
+    let (_, hex, notation, _) = row(fg)?;
+    let mut fields = vec![("HEX".into(), hex.clone())];
+    fields.extend(
+        ["RGB", "HSL", "OKLCH"]
+            .into_iter()
+            .zip(notation.split("  ·  "))
+            .map(|(k, v)| (k.into(), v.into())),
+    );
+    if pair.is_some() {
+        fields.push(("Pair Ratio".into(), color(&q)?));
+    }
+    for (label, bg) in [("vs Dark", "#0F1216"), ("vs Light", "#FFFFFF")] {
+        fields.push((label.into(), color(&format!("{hex} on {bg}"))?));
+    }
+    Some(fields)
+}

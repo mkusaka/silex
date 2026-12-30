@@ -183,9 +183,10 @@ impl ServicesPanel {
     fn remember(&mut self, entry: Entry) {
         self.navigation.index = 0;
         self.editing = false;
-        self.recent.retain(|e| e.word != entry.word);
+        let key = entry.word.to_lowercase();
+        self.recent.retain(|e| e.word.to_lowercase() != key);
         self.recent.insert(0, entry.clone());
-        self.recent.truncate(10);
+        self.recent.truncate(16);
         self.dictionary = Some(entry);
     }
     fn select(&mut self, id: Option<usize>) {
@@ -522,7 +523,7 @@ impl ServicesPanel {
         self.enter(app, ctx);
         self.query = word.into();
         self.dictionary = if app.demo {
-            Some(dictionary::sample())
+            dictionary::demo_entry(word)
         } else {
             None
         };
@@ -540,7 +541,7 @@ impl ServicesPanel {
                     .char_limit(96),
             );
             if edit.changed() {
-                self.editing = true;
+                self.cached_edit();
             }
             if ui.button("Local lookup").clicked() {
                 self.local_lookup(app);
@@ -570,17 +571,21 @@ impl ServicesPanel {
                 ui.checkbox(flag, name);
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            for item in &self.recent {
-                if ui.small_button(&item.word).clicked() {
-                    self.query = item.word.clone();
-                    self.dictionary = Some(item.clone());
-                    self.navigation.index = 0;
-                    self.editing = false;
-                    self.notice.clear();
+        if self.dictionary.is_none() && self.notice.is_empty() && !self.query.trim().is_empty() {
+            ui.weak("Press Enter to look up this word locally.");
+            let mut picked = None;
+            ui.horizontal_wrapped(|ui| {
+                for entry in self.recent_suggestions() {
+                    if ui.small_button(&entry.word).clicked() {
+                        picked = Some(entry.clone());
+                    }
                 }
+            });
+            if let Some(entry) = picked {
+                self.query = entry.word.clone();
+                self.remember(entry);
             }
-        });
+        }
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             for (i, label) in ["Definitions", "Thesaurus", "Etymology"].iter().enumerate() {

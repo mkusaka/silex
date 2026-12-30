@@ -41,3 +41,33 @@ list and calls only the selection logic. Run
 `node src/native/open_with/mock.cjs` for the synthetic NSWorkspace test.
 It verifies stale-handler rejection and a single recorded open call.
 These fixtures do not exercise real associations or installed apps.
+
+## Copy for Open Dialog on macOS
+
+With global hotkeys enabled, summon Silex from an application displaying
+a standard Open panel. Select a file and open its actions menu. For a
+recognized panel, **Copy for Open Dialog** appears after Open In. Choose
+it to request a clipboard copy. Return to the original app with Escape,
+press Shift+Command+G, then paste with Command+V. Check the path before
+submitting it. Silex never types into, submits or activates the dialog.
+
+A file action menu starts the read-only Accessibility probe only for a
+focused, explicitly summoned session. Hiding the launcher, changing the
+selected path, a new summon or loss of focus discards a pending result.
+The probe runs in a bounded helper. The second probe after selection must
+match the summon generation, process, bundle identifier, window number,
+panel type and frame. Files must still exist at an absolute path of at
+most 4,096 bytes, without ASCII controls or parent components.
+
+The probe can require macOS Accessibility and Automation permissions.
+Secure input, known password managers, save dialogs, nested sheets,
+ambiguous owners, missing identity data and failed probes suppress the
+action. A replacement sheet with identical identifiers and geometry
+cannot reliably be distinguished. This is why the action only copies a
+path and leaves Go to Folder entry to the user. The generic Copy Path
+action is independent of this probe. Clipboard managers may retain paths.
+
+Run `node src/native/open_dialog/mock.cjs` to verify window, attached
+sheet, save, permission and secure-input cases with synthetic providers.
+Rust tests inject the clipboard sink and compare changed identities.
+Real macOS panel recognition still requires interactive validation.

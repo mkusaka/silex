@@ -97,7 +97,31 @@ choice never escalates to Command+Space or Ctrl+Space. A one-off
 Spotlight appears active. In the absence of a saved choice Welcome
 shows the actual registered chord on macOS and Windows.
 
-Combine Ctrl, Alt, Shift or Super with one letter, digit, Space, Tab, Enter, Escape or F1 through F24. The editor validates syntax. The desktop requires the hotkeys feature and an available OS binding. Platform shortcut registration can still fail if the chord is reserved or in use.
+Use **Hotkeys → Shortcut → Record** to capture a summon key, or
+**Hotkeys → Item shortcuts → Record** for an item. Press Escape to
+cancel recording without leaving the page. Recording changes a draft.
+Choose **Save shortcut** or **Assign shortcut** to persist it, then
+restart to request registration. The hotkeys feature and a free OS
+binding are required.
+
+The item shortcut filter matches all entered terms across the displayed title,
+shortcut, item type and saved alias. Unavailable applications show their
+filename without parent directories. Other missing targets hide the internal
+identifier.
+
+The recorder and `ctl config set summon_hotkey` accept a primary modifier
+with a letter, digit, US punctuation, Space, Return, Backspace, Delete,
+an arrow, Home, End, Page Up or Page Down. F1 through F20 can be used
+alone or with Shift. A modified shortcut may also include Shift.
+Reserved single-Command combinations are refused. The standalone text
+field and `settings hotkey` retain older syntax such as modified Tab,
+Escape and F21 through F24.
+
+Saved portable modifiers use `ctrl+opt+cmd+shift` order. `hyper` expands
+to Control, Option and Command, independently of Shift. Windows maps
+physical Ctrl to portable Command and Win to portable Control. The
+[profile migration guide](profile-migration.md) explains how imported
+hardware codes are resolved without registering them.
 
 ## Per-item global shortcuts
 

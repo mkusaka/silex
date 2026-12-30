@@ -180,10 +180,9 @@ impl Processes {
                 .get(cursor.min(left.len().saturating_sub(1)))
                 .map(|&i| self.rows[i].pid);
             self.notice = Some(format!("Demo · removed PID {pid}"));
-            return;
         }
         #[cfg(target_os = "linux")]
-        {
+        if !demo {
             let Some(pinned) = review.pinned else {
                 return;
             };

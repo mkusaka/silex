@@ -178,7 +178,10 @@ impl Stage {
     }
 
     fn put(&mut self, id: &str, data: &[u8]) -> Result<(), String> {
+        #[cfg(unix)]
         let mut builder = fs::DirBuilder::new();
+        #[cfg(not(unix))]
+        let builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;

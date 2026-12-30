@@ -20,6 +20,21 @@ impl DemoSnapshots {
         panel
     }
 
+    /// A URL supplies only a filter. It never enters the device-command resolver.
+    pub(super) fn browse(
+        &self,
+        key: &'static str,
+        filter: String,
+        ctx: &egui::Context,
+        demo: bool,
+    ) -> Devices {
+        let mut panel = Devices::empty(key, demo);
+        panel.filter = filter;
+        panel.start(ctx, Task::Browse);
+        self.restore(&mut panel);
+        panel
+    }
+
     pub(super) fn restore(&self, panel: &mut Devices) {
         if panel.demo
             && let Some(data) = self.0.get(panel.key)
@@ -59,6 +74,7 @@ pub(super) struct Devices {
 
 type DeviceResult = Result<Option<Snapshot>, String>;
 enum Task {
+    Browse,
     Refresh,
     Switch(Device),
     Both(Device, Device),
@@ -70,6 +86,9 @@ enum Task {
 impl Task {
     fn run(self, key: &str) -> DeviceResult {
         match self {
+            // Same permission boundary as passive root discovery. In particular
+            // this cannot request Bluetooth authorization on macOS.
+            Self::Browse => return devices::load_for_search(key).map(Some),
             Self::Refresh => {}
             Self::Switch(device) => {
                 device.switch()?;
@@ -304,7 +323,12 @@ impl Devices {
     }
 
     pub(super) fn open(key: &'static str, ctx: &egui::Context, demo: bool) -> Self {
-        let mut panel = Self {
+        let mut panel = Self::empty(key, demo);
+        panel.start(ctx, Task::Refresh);
+        panel
+    }
+    fn empty(key: &'static str, demo: bool) -> Self {
+        Self {
             demo,
             key,
             data: Snapshot::default(),
@@ -322,9 +346,7 @@ impl Devices {
             dirty: false,
             reveal: false,
             pin: None,
-        };
-        panel.start(ctx, Task::Refresh);
-        panel
+        }
     }
     pub(super) fn request_command(&mut self, ctx: &egui::Context, key: String) {
         if self.tasks.is_some() {
@@ -350,6 +372,7 @@ impl Devices {
     fn simulate(&mut self, task: Task) {
         let data = &mut self.data;
         match task {
+            Task::Browse => *data = Snapshot::demo(self.key),
             Task::Refresh if data.devices.is_empty() => *data = Snapshot::demo(self.key),
             Task::Refresh => {
                 self.message = if self.key == "audio" {
@@ -848,6 +871,42 @@ impl Devices {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn link_filter_never_resolves_a_device_command_or_reuses_a_review() {
+        let ctx = egui::Context::default();
+        let mut cache = DemoSnapshots::default();
+        for (key, name) in [("audio", "airpods"), ("bluetooth", "sony")] {
+            let mut list = cache.browse(key, name.into(), &ctx, true);
+            let row = list.current().unwrap();
+            assert!(!row.active && row.label.to_lowercase().contains(name));
+            assert!(list.tasks.is_none() && list.switching.is_none() && list.pending.is_none());
+            let command = list
+                .data
+                .commands()
+                .into_iter()
+                .find(|cmd| cmd.device.same_endpoint(&row))
+                .unwrap();
+            let original = list.data.volume;
+            list.requested = Some(command.key.clone());
+            list.pending = Some(row);
+            list.actions = true;
+            cache.remember(&list);
+            let fresh = cache.browse(key, command.key.clone(), &ctx, true);
+            assert_eq!(fresh.filter, command.key);
+            assert!(fresh.requested.is_none() && fresh.pending.is_none() && !fresh.actions);
+            assert!(fresh.tasks.is_none() && fresh.switching.is_none());
+            assert_eq!(fresh.data.volume, original);
+            assert!(
+                !fresh
+                    .data
+                    .resolve_command(&command.key)
+                    .unwrap()
+                    .device
+                    .active
+            );
+        }
+    }
+
     #[test]
     fn simulated_controls_change_only_fixture_state_and_never_spawn() {
         let ctx = egui::Context::default();

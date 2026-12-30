@@ -71,6 +71,8 @@ pub fn navigation(input: &str) -> Result<Navigation, String> {
         "root" | "main" | "home" => "root",
         "clipboard" | "clip" => "clipboard",
         "gif" | "gifs" => "gif",
+        "audio" | "sound" | "volume" => "audio",
+        "bluetooth" | "bt" => "bluetooth",
         "processes" | "proc" | "procs" | "kill" => "processes",
         "dictionary" | "dict" | "define" | "thesaurus" | "etymology" | "etym" => "dictionary",
         "timers" | "timer" | "countdown" => "timers",
@@ -212,6 +214,8 @@ fn mode_aliases_inherit_the_destination_parameter_policy() {
         ("root", "home main"),
         ("clipboard", "clip"),
         ("gif", "gifs"),
+        ("audio", "sound volume"),
+        ("bluetooth", "bt"),
         ("processes", "proc procs kill"),
         ("dictionary", "dict define thesaurus etymology etym"),
         ("timers", "timer countdown"),
@@ -254,16 +258,11 @@ fn mode_aliases_inherit_the_destination_parameter_policy() {
 }
 
 #[test]
-fn device_action_and_plugin_aliases_are_never_navigation_targets() {
+fn camera_action_and_plugin_aliases_are_never_navigation_targets() {
     for name in [
-        "audio",
-        "sound",
-        "volume",
         "camera",
         "cam",
         "mirror",
-        "bluetooth",
-        "bt",
         "speedtest",
         "plugin",
         "plugins",
@@ -279,6 +278,10 @@ fn device_action_and_plugin_aliases_are_never_navigation_targets() {
     }
     for route in [
         "command/kill",
+        "command/audio_mute",
+        "mode/bt?connect=true",
+        "mode/volume?q=100&mute=1",
+        "mode/bt/connect",
         "command/emoji",
         "mode/kill/42",
         "mode/home//",

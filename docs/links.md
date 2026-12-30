@@ -32,6 +32,8 @@ rules as its destination. This follows the v0.1.3 mode parser in
 | root | main, home | q |
 | clipboard | clip | q, direct desktop only |
 | gif | gifs | q |
+| audio | sound, volume | q |
+| bluetooth | bt | q |
 | emoji, weather | | q |
 | processes | proc, procs, kill | q |
 | dictionary | dict, define, thesaurus, etymology, etym | q |
@@ -73,8 +75,12 @@ cancels pending login review and shortcut capture.
   selects the process list and cannot signal a process. Dictionary
   aliases select the dictionary view. The URL does not force a subtab.
   View availability and filter behavior depend on the local adapter.
-- Command URLs, plugin entry points, camera, audio, Bluetooth, speed
-  tests and uninstall routes are blocked. Clipboard links are also
+- Audio and Bluetooth links open a filtered device list over the root
+  view. Even a device command key is literal filter text. Opening a link
+  cannot pair or connect devices, switch endpoints or change volume.
+  The initial inventory uses [passive discovery](native.md#device-actions-and-audio-favorites).
+- Command URLs, plugin entry points, camera, speed tests and
+  uninstall routes are blocked. Clipboard links are also
   blocked through control requests. The reference discovery catalog
   describes upstream policy and grants no Silex execution permissions.
 - Debian and RPM install a desktop entry for `silex://`. The AppImage

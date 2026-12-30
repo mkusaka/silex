@@ -87,6 +87,11 @@ impl NativeUi {
     }
 }
 impl NativeUi {
+    pub(super) fn clear_device_navigation(&mut self) {
+        // A new link must not inherit pending commands, reviews, or a worker's reply.
+        self.devices = None;
+    }
+
     pub(super) fn close_device_actions(&mut self) -> bool {
         self.devices
             .as_mut()
@@ -126,6 +131,24 @@ impl Panel {
             None
         }
     }
+    pub(super) fn open_device_navigation(
+        &mut self,
+        key: &'static str,
+        filter: String,
+        ctx: &egui::Context,
+    ) {
+        if !matches!(key, "audio" | "bluetooth") || self.native.guarded() {
+            return;
+        }
+        self.native.devices = Some(self.native.demo_snapshots.browse(
+            key,
+            filter,
+            ctx,
+            self.app.demo,
+        ));
+        ctx.request_repaint();
+    }
+
     pub(super) fn start_native(&mut self, key: &'static str, ctx: &egui::Context, confirmed: bool) {
         if key == "camera" {
             self.native.camera = Some(camera::Camera::new(
@@ -448,6 +471,26 @@ fn summon_uses_visible_panel_and_keeps_device_reviews_guarded() {
     panel.native.pending = Some("empty-trash");
     assert!(panel.native.guards_blur());
     assert_eq!(panel.summon_mode(), "root");
+}
+
+#[test]
+fn link_opens_only_the_requested_device_list_and_back_clears_the_filter_first() {
+    let ctx = egui::Context::default();
+    let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+    for key in ["audio", "bluetooth"] {
+        panel.open_device_navigation(key, "AirPods".into(), &ctx);
+        assert_eq!(panel.native.overlay(), Some(key));
+        let _ = ctx.run(Default::default(), |ctx| {
+            assert!(panel.poll_native(ctx, true));
+            assert_eq!(panel.native.overlay(), Some(key));
+            assert!(panel.poll_native(ctx, true));
+        });
+        assert_eq!(panel.native.overlay(), None);
+    }
+    panel.open_device_navigation("bluetooth", String::new(), &ctx);
+    panel.native.clear_device_navigation();
+    panel.open_device_navigation("camera", String::new(), &ctx);
+    assert!(!panel.native.busy());
 }
 
 #[test]

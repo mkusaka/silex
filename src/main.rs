@@ -441,10 +441,18 @@ fn run() -> Result<(), String> {
         && link.contains("://")
     {
         let target = silex::links::navigation(link)?;
-        app.set_mode(&target.mode)?;
+        if matches!(target.mode.as_str(), "audio" | "bluetooth") {
+            app.set_mode("root")?;
+            app.options
+                .insert("_device_navigation".into(), target.mode.into());
+        } else {
+            app.set_mode(&target.mode)?;
+        }
         if let Some(tab) = target.settings_tab {
             app.options.insert("_settings_tab".into(), tab.into());
         }
+        app.options
+            .insert("_incoming_navigation".into(), true.into());
         return desktop::show(app, target.query);
     }
     match args.first().map(String::as_str) {

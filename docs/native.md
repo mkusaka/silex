@@ -280,6 +280,12 @@ The Linux helper tests use simulated program starts. egui input tests exercise t
 
 ## Device actions and audio favorites
 
+[Device links](links.md) use passive root discovery and open with an
+optional text filter. On macOS, Bluetooth rows may be unavailable until
+access is granted. The initial lookup cannot request permission.
+Use the panel’s explicit refresh action to reload interactively.
+Opening a new link discards any previous device confirmation and filter.
+
 Open **Actions** with Ctrl+K or Command+K. Type to filter actions, move
 with Up or Down and press Enter. Escape returns to the same device query
 and selection. Left and Right edit the action filter without changing volume.

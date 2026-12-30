@@ -143,7 +143,16 @@ pub(crate) fn open_url(app: &mut Launcher, args: &[String]) -> Result<(Value, St
     {
         return Err("settings tab unavailable on this platform".into());
     }
-    app.set_mode(&target.mode)?;
+    if matches!(target.mode.as_str(), "audio" | "bluetooth") {
+        app.set_mode("root")?;
+        app.options
+            .insert("_device_navigation".into(), target.mode.clone().into());
+    } else {
+        app.set_mode(&target.mode)?;
+        app.options.remove("_device_navigation");
+    }
+    // Never revive a startup overlay through the link path.
+    app.options.remove("_overlay");
     if let Some(tab) = target.settings_tab {
         app.options.insert("_settings_tab".into(), tab.into());
     } else {

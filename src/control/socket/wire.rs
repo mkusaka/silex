@@ -294,6 +294,37 @@ mod tests {
     }
 
     #[test]
+    fn device_links_open_filtered_lists_only_and_forget_stale_overlays() {
+        let mut session = crate::automation::Session {
+            socket_policy: Some(false),
+            ..Default::default()
+        };
+        let mut app = crate::Launcher::new(Default::default(), true);
+        app.options.insert("_overlay".into(), "camera".into());
+        for (alias, mode, filter) in [
+            ("bt", "bluetooth", "bt:connect:abcdef"),
+            ("volume", "audio", "mute"),
+        ] {
+            let line = json!({"op":"open_url","url":format!("silex://mode/{alias}?q={filter}")})
+                .to_string();
+            let args = decode(&line).unwrap();
+            let (receipt, query) = session.execute_with_navigation(&mut app, &args).unwrap();
+            assert_eq!(app.mode, "root");
+            assert_eq!(
+                receipt,
+                json!({"outcome":"opened","mode":mode,"visible":true})
+            );
+            assert_eq!(query.as_deref(), Some(filter));
+            assert!(!app.options.contains_key("_overlay"));
+            assert_eq!(app.options["_device_navigation"], mode);
+        }
+        session
+            .execute(&mut app, &["open_url".into(), "silex://mode/emoji".into()])
+            .unwrap();
+        assert!(!app.options.contains_key("_device_navigation"));
+    }
+
+    #[test]
     fn reject_non_protocol_input() {
         for value in [
             json!("show"),

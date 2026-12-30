@@ -127,10 +127,11 @@ fn run(
                 }
                 p.bridge = Some(bridge::Bridge::start(&cc.egui_ctx, transport, visible));
             }
-            if query.is_empty() {
-                p.refresh();
-            } else {
+            if p.app.options.remove("_incoming_navigation").is_some() {
                 p.apply_navigation_query(query);
+            } else {
+                p.query = query;
+                p.refresh();
             }
             if let Some(session) = session {
                 p.start_session(session);
@@ -161,6 +162,7 @@ struct Panel {
     script: Option<script_ui::ScriptUi>,
     bridge: Option<bridge::Bridge>,
     navigation_pending: bool,
+    navigation_device: Option<(&'static str, String)>,
     native: native_ui::NativeUi,
     browser: crate::browser_panel::BrowserPanel,
     inspection: Option<Vec<(String, String)>>,
@@ -257,6 +259,7 @@ impl Panel {
             script: None,
             bridge: None,
             navigation_pending: false,
+            navigation_device: None,
             native: Default::default(),
             browser: Default::default(),
             inspection: None,
@@ -297,8 +300,23 @@ impl Panel {
     }
     /// Populate the active editor without synthesizing keyboard or submit events.
     fn apply_navigation_query(&mut self, query: String) {
+        self.native.clear_device_navigation();
         self.navigation_pending = true;
+        self.navigation_device = None;
         self.query.clear();
+        self.app.options.remove("_overlay");
+        if let Some(device) = self.app.options.remove("_device_navigation") {
+            let name = match device.as_str() {
+                Some("audio") => Some("audio"),
+                Some("bluetooth") => Some("bluetooth"),
+                _ => None,
+            };
+            if let Some(name) = name {
+                self.navigation_device = Some((name, query));
+                self.refresh();
+                return;
+            }
+        }
         match self.app.mode.as_str() {
             "ai" | "dictionary" => self.services.navigation_query(&self.app, query),
             "translate" => self.translator.navigation_query(&self.app, query),
@@ -738,6 +756,11 @@ impl Panel {
         {
             self.native
                 .preview_uninstall(card.as_str().unwrap_or_default());
+        }
+        if let Some((device, filter)) = self.navigation_device.take()
+            && self.app.mode == "root"
+        {
+            self.open_device_navigation(device, filter, ctx);
         }
         if let Some(mode) = self.app.options.remove("_overlay") {
             match mode.as_str() {

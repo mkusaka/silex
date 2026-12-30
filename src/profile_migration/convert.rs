@@ -39,6 +39,15 @@ pub(super) fn unescape(raw: &str) -> String {
 // Only launcher views with a direct target are portable. Do not turn a
 // source command into a different operation merely because its title matches.
 pub(super) fn target(id: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(keyword) = id.strip_prefix("ql:").filter(|word| !word.is_empty()) {
+        return format!("quicklink:{keyword}").into();
+    }
+    if let Some(keyword) = id
+        .strip_prefix("snip:")
+        .filter(|word| !word.is_empty() && !word.starts_with('#'))
+    {
+        return format!("snippet:{keyword}").into();
+    }
     let Some(slug) = id.strip_prefix("cmd:") else {
         return id.into();
     };
@@ -79,7 +88,7 @@ pub(super) fn usage(raw: &str) -> String {
             _ => "",
         };
         if let Some((id, suffix)) = start.split_once('\t')
-            && id.starts_with("cmd:")
+            && (id.starts_with("cmd:") || id.starts_with("snip:"))
         {
             out.push_str(&line[..line.len() - start.len()]);
             out.push_str(&target(id));
@@ -107,6 +116,50 @@ impl Settings {
             .ok_or("Invalid setting index")?;
         self.set(key, json!(choice))
     }
+    fn list(&mut self, tag: &str, value: &str) -> Result<()> {
+        let (key, item, limit, bytes) = match tag {
+            "I" => (
+                "clipboard.ignored_apps",
+                value.trim().to_lowercase(),
+                64,
+                128,
+            ),
+            "J" => {
+                let item = value.replace(['\t', '\r', '\n'], "").trim().to_owned();
+                let body = item
+                    .strip_prefix("(?i)")
+                    .or_else(|| item.strip_prefix("i:"))
+                    .unwrap_or(&item);
+                let body = body.strip_prefix('^').unwrap_or(body);
+                if body
+                    .strip_suffix('$')
+                    .unwrap_or(body)
+                    .trim_ascii()
+                    .is_empty()
+                {
+                    self.inert += 1;
+                    return Ok(());
+                }
+                ("clipboard.ignored_patterns", item, 64, 128)
+            }
+            "XE" => ("extensions.disabled", value.to_owned(), 1024, 1024),
+            _ => ("search.fallbacks", value.trim().to_owned(), 1024, 1024),
+        };
+        let list = self
+            .values
+            .entry(key)
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .ok_or("Bad preference list")?;
+        if item.is_empty() || list.iter().any(|old| old == &item) {
+            return Ok(());
+        }
+        if list.len() >= limit || item.len() > bytes || item.chars().any(char::is_control) {
+            return Err("Invalid preference list".into());
+        }
+        list.push(json!(item));
+        Ok(())
+    }
     pub fn glass(&mut self, raw: &str) -> Result<()> {
         let mut recognized = false;
         for line in raw.lines().filter(|s| !s.is_empty() && !s.starts_with('#')) {
@@ -114,19 +167,22 @@ impl Settings {
             match key {
                 "preset" => {
                     recognized = true;
-                    match value {
-                        "1" => self.set("glass.preset", json!("dusk"))?,
-                        "2" => self.set("glass.preset", json!("obsidian"))?,
-                        "3" => self.set("glass.preset", json!("carbon"))?,
-                        "10" => self.set("glass.preset", json!("mist"))?,
-                        "11" => self.set("glass.preset", json!("solid"))?,
-                        "0" | "4" | "5" | "6" | "7" | "8" | "9" => self.inert += 1,
-                        _ => return Err("Invalid glass preset".into()),
-                    }
+                    let preset = match value {
+                        "0" => "custom",
+                        "12" | "13" | "14" | "15" => "dusk",
+                        _ => crate::settings::glass::preset(value).ok_or("Invalid glass preset")?,
+                    };
+                    self.values.insert("glass.preset".into(), json!(preset));
                 }
                 "backdrop" => {
                     recognized = true;
-                    self.set("glass.backdrop", json!(value))?;
+                    let normalized = value.trim().to_ascii_lowercase();
+                    let backdrop = match normalized.as_str() {
+                        "blur" => "acrylic",
+                        "off" => "none",
+                        other => other,
+                    };
+                    self.set("glass.backdrop", json!(backdrop))?;
                 }
                 _ => self.inert += 1,
             }
@@ -221,29 +277,7 @@ impl Settings {
                     };
                     self.set("app_icon", json!(style))?;
                 }
-                "I" | "J" | "XE" | "FB" => {
-                    let key = match tag {
-                        "I" => "clipboard.ignored_apps",
-                        "J" => "clipboard.ignored_patterns",
-                        "XE" => "extensions.disabled",
-                        _ => "search.fallbacks",
-                    };
-                    let list = self
-                        .values
-                        .entry(key)
-                        .or_insert_with(|| json!([]))
-                        .as_array_mut()
-                        .ok_or("Bad preference list")?;
-                    if !value.is_empty() {
-                        if list.len() >= 1024
-                            || value.len() > 1024
-                            || value.chars().any(char::is_control)
-                        {
-                            return Err("Invalid preference list".into());
-                        }
-                        list.push(json!(value));
-                    }
-                }
+                "I" | "J" | "XE" | "FB" => self.list(tag, value)?,
                 "H" | "K" => {
                     if let Some(shortcuts) = hotkeys.as_deref_mut() {
                         shortcuts.parse(tag, raw)?;
@@ -251,11 +285,29 @@ impl Settings {
                         self.inert += 1;
                     }
                 }
-                "WG" => self.set("window_gaps", json!(value))?,
-                "Z" => self.set("ui_scale", json!(value))?,
+                "WG" => self.set(
+                    "window_gaps",
+                    json!(
+                        value
+                            .parse::<u64>()
+                            .map_err(|_| "Invalid window gaps")?
+                            .min(64)
+                    ),
+                )?,
+                "Z" => self.set("ui_scale", json!(value.trim().to_ascii_lowercase()))?,
                 "DC" => self.set("default_currency", json!(value))?,
-                "AM" => self.set("opencode.ai_model", json!(value))?,
-                "O" => self.set("opencode.url", json!(value))?,
+                "AM" => {
+                    let model = value.trim();
+                    crate::services::Provider::opencode(String::new(), model.to_owned())
+                        .map_err(|_| "Invalid OpenCode model")?;
+                    self.set("opencode.ai_model", json!(model))?;
+                }
+                "O" => {
+                    let endpoint = value.trim().trim_end_matches('/');
+                    crate::services::Provider::opencode(endpoint.to_owned(), String::new())
+                        .map_err(|_| "Invalid OpenCode URL")?;
+                    self.set("opencode.url", json!(endpoint))?;
+                }
                 "F" => self.set(
                     "default_panel",
                     json!(if boolean(value)? {
@@ -309,4 +361,28 @@ impl Settings {
         }
         Ok(out)
     }
+}
+
+#[test]
+fn ranking_targets_are_converted_independently_of_fallback_and_query_text() {
+    let mut preferences = Settings::default();
+    let raw = preferences
+        .overrides(
+            concat!(
+                "# switchblade-overrides v2\nP\tql:g\t0\nA\tgreet\tsnip:;hello\n",
+                "X\tql:gh\nFB\tql:g\nP\tsnip:#1234\t1\n"
+            ),
+            None,
+        )
+        .unwrap();
+    let profile = crate::search::Profile::from_tsv("", &raw);
+    assert_eq!(profile.pins(), ["quicklink:g", "snip:#1234"]);
+    assert_eq!(profile.aliases()["snippet:;hello"], "greet");
+    assert!(profile.hidden().contains("quicklink:gh"));
+    assert_eq!(preferences.values["search.fallbacks"], json!(["ql:g"]));
+    // Usage already canonicalizes quicklinks as ql: at read time.
+    assert_eq!(
+        usage("U\tql:g\t10\nA\tsnip:text\tsnip:;hello\t20\n"),
+        "U\tql:g\t10\nA\tsnip:text\tsnippet:;hello\t20\n"
+    );
 }

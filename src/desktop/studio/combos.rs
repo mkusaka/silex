@@ -1,4 +1,5 @@
 //! Search and compose complete emoji clusters. No simulated paste or OS reads.
+mod actions;
 mod bitmap;
 mod picker;
 use super::{Launcher, Panel, egui};
@@ -13,6 +14,8 @@ pub(super) struct Grid {
     pinned: usize,
     cache: bitmap::Cache,
     menu: bool,
+    menu_index: usize,
+    drafting: bool,
     scroll: f32,
     ready: bool,
     editing: bool,
@@ -64,13 +67,14 @@ impl Grid {
     }
     fn append(&mut self, glyphs: &str) {
         if let Some(value) = combos::run(&format!("{}{glyphs}", self.draft)) {
+            self.drafting = true;
             self.draft = value;
             self.message.clear();
         } else {
             self.message = "Choose up to six emoji".into();
         }
     }
-    fn back(&mut self) -> bool {
+    fn back(&mut self, query: &mut String, selected: &mut usize) -> bool {
         if self.menu {
             self.menu = false;
             return true;
@@ -78,7 +82,17 @@ impl Grid {
         if self.editing {
             self.editing = false;
             self.confirm = false;
-        } else if !self.draft.is_empty() {
+            if !self.drafting {
+                self.draft.clear();
+            }
+        } else if self.drafting {
+            self.drafting = false;
+            if !query.is_empty() {
+                query.clear();
+                *selected = 0;
+                self.scroll = 0.;
+            }
+            self.message.clear();
             self.draft.clear();
         } else {
             return false;
@@ -98,6 +112,7 @@ impl Grid {
         }
         next.save(&app.home, app.demo)?;
         self.store = next;
+        self.drafting = false;
         self.editing = false;
         self.draft.clear();
         self.name.clear();
@@ -113,11 +128,17 @@ impl Grid {
         .into();
         Ok(())
     }
-    fn form(&mut self, ui: &mut egui::Ui, app: &Launcher, query: &mut String) {
+    fn form(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &Launcher,
+        query: &mut String,
+        selected: &mut usize,
+    ) {
         let existing = self.store.name(&self.draft).is_some();
         ui.horizontal(|ui| {
             if ui.button("Back").clicked() {
-                self.back();
+                self.back(query, selected);
             }
             ui.heading(if existing {
                 "Edit Emoji Combo"
@@ -196,7 +217,7 @@ impl Panel {
         }
     }
     pub(crate) fn emoji_back(&mut self) -> bool {
-        if self.studio.emoji.back() {
+        if self.studio.emoji.back(&mut self.query, &mut self.selected) {
             return true;
         }
         if !self.app.demo {
@@ -228,7 +249,7 @@ fn combo_cards_and_draft_edits_are_isolated() {
                 grid.append("🌍");
                 grid.append("👨‍🚀");
                 assert_eq!(grid.draft, "🌍👨‍🚀");
-                assert!(grid.back());
+                assert!(grid.back(&mut panel.query, &mut panel.selected));
                 assert!(grid.draft.is_empty());
             }
         }
@@ -278,10 +299,92 @@ fn command_p_ignores_combos_and_drafts_and_unpins_from_actions() {
     panel.studio.emoji.append("🚀");
     frame(&mut panel, Some(Key::P));
     assert_eq!(panel.studio.emoji.pinned, 1);
-    panel.studio.emoji.draft.clear();
+    assert!(panel.emoji_back());
     frame(&mut panel, Some(Key::K));
     assert!(panel.studio.emoji.menu);
     frame(&mut panel, Some(Key::P));
     assert!(!panel.studio.emoji.menu);
     assert_eq!(panel.studio.emoji.pinned, 0);
+}
+
+#[test]
+fn keyboard_draft_slots_and_menu_preserve_complete_clusters() {
+    use egui::{Event, Modifiers, PointerButton, pos2};
+    let mut app = Launcher::new(Default::default(), true);
+    app.mode = "emoji".into();
+    let mut panel = Panel::new(app);
+    let ctx = egui::Context::default();
+    let frame = |panel: &mut Panel, modifiers: Modifiers, events: Vec<Event>| {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_max(pos2(0., 0.), pos2(750., 460.))),
+            modifiers,
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| panel.emoji_ui(ctx));
+    };
+    let press = |panel: &mut Panel, mods, key| {
+        frame(
+            panel,
+            mods,
+            vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: mods,
+            }],
+        )
+    };
+    let idle = |panel: &mut Panel| frame(panel, Modifiers::NONE, vec![]);
+    panel.query = "🔥".into();
+    idle(&mut panel);
+    press(&mut panel, Modifiers::ALT, Key::Enter);
+    assert!(panel.query.is_empty());
+    assert_eq!(panel.studio.emoji.draft, "🔥");
+    panel.query = "🇯🇵👩🏽‍🚀".into();
+    idle(&mut panel);
+    assert!(panel.studio.emoji.hits.is_empty());
+    press(&mut panel, Modifiers::NONE, Key::Enter);
+    assert_eq!(panel.studio.emoji.draft, "🔥🇯🇵👩🏽‍🚀");
+    idle(&mut panel);
+    let pos = pos2(77., 75.);
+    for pressed in [true, false] {
+        frame(
+            &mut panel,
+            Modifiers::NONE,
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    assert_eq!(panel.studio.emoji.draft, "🔥👩🏽‍🚀");
+    press(&mut panel, Modifiers::COMMAND, Key::Enter);
+    assert!(panel.studio.emoji.editing);
+    assert!(panel.emoji_back());
+    press(&mut panel, Modifiers::NONE, Key::Backspace);
+    assert_eq!(panel.studio.emoji.draft, "🔥");
+    press(&mut panel, Modifiers::COMMAND, Key::Backspace);
+    assert!(panel.studio.emoji.drafting);
+    assert!(panel.studio.emoji.draft.is_empty());
+    panel.query = "fire".into();
+    idle(&mut panel);
+    press(&mut panel, Modifiers::COMMAND, Key::K);
+    press(&mut panel, Modifiers::NONE, Key::ArrowDown);
+    press(&mut panel, Modifiers::NONE, Key::Enter);
+    assert!(!panel.studio.emoji.drafting);
+    assert!(panel.query.is_empty());
+    panel.query = "🇯🇵👩🏽‍🚀".into();
+    idle(&mut panel);
+    press(&mut panel, Modifiers::NONE, Key::Enter);
+    assert!(panel.studio.emoji.editing);
+    assert_eq!(panel.studio.emoji.draft, panel.query);
+    assert!(panel.emoji_back());
+    assert!(panel.studio.emoji.draft.is_empty());
 }

@@ -46,16 +46,7 @@ fn list(config: &Path, mode: &str, demo: bool) -> Result<Vec<Entry>, String> {
             ]);
             rows
         } else {
-            [
-                (";date","Today's Date","{date}"),
-                (";standup","Standup Update","Standup · {day}, {date}\n\nYesterday:\n- \n\nToday:\n- \n\nBlockers:\n- None"),
-                (";sig","Email Sign-off","Thanks so much,\n\nBest regards"),
-                (";bug","Bug Report","**Steps to reproduce**\n1. \n\n**Expected**\n\n**Actual**\n{clipboard}\n\nReported {date} at {time}"),
-                (";meet","Meeting Notes","# Meeting Notes · {day} {date} · {time}\n\nAttendees:\n\nNotes:\n- \n\nAction items:\n- [ ] "),
-                (";due","Follow-up Note",r#"Follow up · {date format="EEE, MMM d" offset=+1w} at {time format="h:mm a"}
-- {cursor}
-- Context: {clipboard}"#),
-            ].into_iter().map(|(k,n,v)|(k.into(),n.into(),v.into())).collect()
+            productivity::starter_snippets()
         });
     }
     let data = productivity::cli(&[mode.to_owned(), "list".into()], config)?;

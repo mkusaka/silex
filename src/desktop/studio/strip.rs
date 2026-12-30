@@ -2,8 +2,9 @@
 mod picker;
 use super::{Color32, Duration, Launcher, Panel, egui};
 use egui::{Align2, FontId, Key, Rect, Sense, Stroke, vec2};
-use silex::media::{NowPlaying, NowPlayingCache, Playback};
+use silex::media::{Artwork, NowPlaying, NowPlayingCache, Playback};
 use silex::widgets::{Config, cached_price, symbol};
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 struct Card {
@@ -14,6 +15,7 @@ struct Card {
     timer: Option<u64>,
     time: String,
     progress: Option<f32>,
+    artwork: Option<Arc<Artwork>>,
 }
 fn name(kind: &str) -> &'static str {
     match kind {
@@ -38,6 +40,7 @@ pub(super) struct Strip {
     paused: bool,
     playback_paused: bool,
     media: Option<NowPlayingCache>,
+    cover: Option<(Arc<Artwork>, egui::TextureHandle)>,
     turns: usize,
     weather: Option<(String, String)>,
 }
@@ -105,6 +108,7 @@ impl Strip {
             timer: None,
             time: String::new(),
             progress: None,
+            artwork: None,
         };
         match k {
             "schedule" => {
@@ -189,12 +193,18 @@ impl Strip {
                 if let Some(track) = track
                     && track.playback != Playback::Stopped
                 {
+                    card.artwork = track.artwork.clone();
                     card.time = track.time_label(now);
                     let progress = track.progress(now);
                     card.progress = (0.0..=1.0).contains(&progress).then_some(progress);
+                    let tab = track.is_browser_tab();
                     card.title = track.title;
                     card.detail = track.artist;
-                    if track.playback == Playback::Paused {
+                    if tab {
+                        if card.detail.is_empty() {
+                            card.detail = track.app;
+                        }
+                    } else if track.playback == Playback::Paused {
                         card.button = "Play";
                         if !card.detail.is_empty() {
                             card.detail.push_str(" · ");
@@ -203,6 +213,8 @@ impl Strip {
                     } else {
                         card.button = "Pause";
                     }
+                } else {
+                    card.title.clear();
                 }
             }
             _ => {
@@ -281,8 +293,9 @@ impl Strip {
             .take(3)
             .filter(|s| s.0 != "now_playing" || app.demo || self.media.is_some())
             .map(|s| self.resolve(app, s.0))
-            .filter(|c| c.kind != "now_playing" || !c.button.is_empty())
+            .filter(|c| c.kind != "now_playing" || !c.title.is_empty())
             .collect();
+        self.sync_cover(ctx);
         // A player appearing or disappearing must not redirect Enter to a different card.
         self.selected = match selected_kind {
             Some(kind) => self.current.iter().position(|c| c.kind == kind),
@@ -292,6 +305,28 @@ impl Strip {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
     }
+    fn sync_cover(&mut self, ctx: &egui::Context) {
+        let Some(art) = self.current.iter().find_map(|card| card.artwork.as_ref()) else {
+            self.cover = None;
+            return;
+        };
+        if self
+            .cover
+            .as_ref()
+            .is_some_and(|(loaded, _)| Arc::ptr_eq(loaded, art))
+        {
+            return;
+        }
+        let [w, h] = [art.width, art.height];
+        if !(1..=128).contains(&w) || !(1..=128).contains(&h) || art.rgba.len() != w * h * 4 {
+            self.cover = None;
+            return;
+        }
+        let image = egui::ColorImage::from_rgba_unmultiplied([w, h], &art.rgba);
+        let texture = ctx.load_texture("now-playing", image, egui::TextureOptions::LINEAR);
+        self.cover = Some((art.clone(), texture));
+    }
+
     fn show(&self, ui: &mut egui::Ui, preview: bool) -> Option<(Card, bool)> {
         let n = self.current.len();
         if n == 0 {
@@ -334,7 +369,23 @@ impl Strip {
                 "opencode" => Color32::from_rgb(152, 216, 193),
                 _ => Color32::from_rgb(120, 171, 232),
             };
-            picker::glyph(&p, card.kind, left + vec2(20., 0.), 1., tint);
+            let center = left + vec2(20., 0.);
+            if card.kind == "now_playing"
+                && let Some((_, texture)) = &self.cover
+            {
+                let size = texture.size_vec2();
+                let uv = Rect::from_center_size(
+                    egui::pos2(0.5, 0.5),
+                    vec2(1., 1.) * size.x.min(size.y) / size,
+                );
+                let area = Rect::from_center_size(center, vec2(26., 26.));
+                p.add(
+                    egui::epaint::RectShape::filled(area, 4., Color32::WHITE)
+                        .with_texture(texture.id(), uv),
+                );
+            } else {
+                picker::glyph(&p, card.kind, center, 1., tint);
+            }
             let stacked = !card.detail.is_empty() && body.width() < 305.;
             let start = left + vec2(38., 0.);
             let title = p.text(
@@ -482,6 +533,7 @@ impl Panel {
                 return;
             }
             "timer" => "timers",
+            "now_playing" if card.button.is_empty() => return,
             "now_playing" => {
                 if self.app.demo {
                     strip.playback_paused = !strip.playback_paused;
@@ -734,18 +786,52 @@ mod tests {
         assert!(!strip.reads_media(&app));
         strip.config = Config::slugs("now_playing,clipboard");
         assert!(strip.reads_media(&app));
-        strip.media = Some(NowPlayingCache::from_snapshot(NowPlaying::demo(
-            silex::media::now_s(),
-        )));
+        let mut track = NowPlaying::demo(silex::media::now_s());
+        track.artwork = Some(Arc::new(Artwork {
+            width: 2,
+            height: 1,
+            rgba: vec![255; 8],
+        }));
+        strip.media = Some(NowPlayingCache::from_snapshot(track));
+        strip.sync(&app, &ctx, None);
+        let id = strip.cover.as_ref().unwrap().1.id();
+        strip.until = 0.;
         strip.sync(&app, &ctx, None);
         assert_eq!(strip.current[0].title, "Midnight City");
+        assert_eq!(strip.cover.as_ref().unwrap().1.id(), id);
+        let frame = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let _ = strip.show(ui, false);
+            });
+        });
+        let meshes = ctx.tessellate(frame.shapes, frame.pixels_per_point);
+        assert!(meshes.iter().any(
+            |m| matches!(&m.primitive,egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id==id)
+        ));
         strip.selected = Some(1);
         strip.config = Config::slugs("clipboard");
         strip.until = 0.;
         strip.sync(&app, &ctx, None);
         assert!(strip.media.is_none());
+        assert!(strip.cover.is_none());
         assert_eq!(strip.selected, Some(0));
         assert_eq!(strip.current[0].kind, "clipboard");
+    }
+
+    #[test]
+    fn browser_snapshot_never_offers_transport_controls() {
+        let app = Launcher::new(Default::default(), false);
+        let mut track = NowPlaying::demo(silex::media::now_s());
+        track.bundle = "com.apple.Safari".into();
+        let mut strip = Strip {
+            config: Config::slugs("now_playing"),
+            enabled: true,
+            media: Some(NowPlayingCache::from_snapshot(track)),
+            ..Default::default()
+        };
+        strip.sync(&app, &egui::Context::default(), None);
+        assert_eq!(strip.current.len(), 1);
+        assert!(strip.current[0].button.is_empty());
     }
 
     #[test]

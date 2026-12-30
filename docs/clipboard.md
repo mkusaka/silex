@@ -15,9 +15,9 @@ Ten focused tests passed using the local Ohm compiler and mold. They cover an up
 
 ## Desktop controls
 
-Choose Clipboard, filter rows and select a clip to pin, unpin, copy or delete. A second activation confirms deletion. The write lock compares the stored entry against the displayed one before an edit, so a stale index cannot delete a different row. Refresh loads a fresh snapshot and clears the queue.
+Choose Clipboard, filter rows and select a clip to pin, unpin, copy or delete. A second activation confirms deletion. The write lock compares the stored entry against the displayed one before an edit, so a stale index cannot delete a different row. Refresh loads a fresh snapshot and reconciles queued cards.
 
-Use Add to deck on text clips, then switch to Paste Deck to preview, rotate or clear the queue. Lines and Markdown modes use the same formatter as the CLI. Copy combined text copies the complete result. A preview only displays the first 8,192 Unicode scalar values. Images show dimensions and any cached OCR text. They cannot enter a text deck. Demo mode uses nine synthetic clips and disables clipboard writes.
+Use Add to deck on text clips or inline PNG images, then switch to Paste Deck to preview, rotate or clear the queue. Lines and Markdown modes use the same formatter as the CLI. Copy combined text copies the complete result. A preview only displays the first 8,192 Unicode scalar values. Images show dimensions and any cached OCR text. Use Paste Together only with text cards. Demo mode uses nine synthetic clips and disables clipboard writes.
 
 The All, Pinned, Links, Code and Images filters combine with the query. Select a row or move with the up and down arrows. The preview supports simple code highlighting, six-digit color swatches, link titles and plain text. The underlying URL stays visible for links. No lookup starts on selection. Hover a row to check its source app. The details area shows the clip type, size and age.
 
@@ -37,13 +37,81 @@ to leave the current action, review or filter before returning to the launcher.
 | Command-Shift-M / Command-O | Copies a Markdown link or opens a web URL |
 | Alt-Return / Shift-Return | Toggles deck membership or requests the next queued paste |
 
-Native paste requests use the same delayed paste path as the buttons.
-An unavailable paste leaves the queue intact. Demo mode simulates the
-dequeue without changing the system clipboard.
+### Paste Deck
+
+Command-D opens the deck from Clipboard and returns to the list from
+either deck screen. Command-K opens the current set of actions. With an
+empty deck, Return queues up to five matching clips in visible
+order, including pinned entries first. Opening Paste Deck directly from
+Root uses the most recent entries instead. Demo mode starts an unfiltered
+deck with four synthetic cards.
+
+| Keys or gesture | Effect |
+| --- | --- |
+| Return, Right or drag right past 68 points | Request paste of the top card |
+| Left, Backspace, Delete or drag left past 68 points | Drop the top card from the queue only |
+| Alt-Return, Space or Down | Move the top card to the bottom |
+| Click a row | Rotate the queue to put that card first |
+| Command-click or Command-1 through Command-9 | Request paste of that card without rotating |
+| Command-Backspace or Command-Delete | Clear the queue without deleting history |
+| Command-Return with multiple cards | Preview Paste Together in queue order |
+
+In Paste Together, Tab switches formats. Left selects lines and Right
+selects Markdown. Return requests paste of the complete result. Escape
+returns to the deck. Copying combined text always leaves the queue intact.
+
+Native paste uses the same delayed request as the buttons. The queue
+waits for the native adapter to report success before removing the
+requested card or clearing a combined selection. Cancellation and failed
+requests preserve order for retry. A successful request does not verify
+the destination application's final contents. Demo mode simulates
+success without changing the system clipboard.
+
+#### Queue lifetime
+
+Switchblade v0.1.3 assigns fresh clip IDs while reading clipboard history.
+Its TSV stores the clips and leaves the queue in the running process.
+Silex likewise keeps the order across view changes and refreshes. Closing
+Clipboard releases its snapshot, decoded pixels, search text and tasks.
+Only session-keyed fingerprints of queued entries remain in memory.
+On return, Silex matches the original content and image flag against the
+new history snapshot. Reordering, pinning and recopying a clip preserve
+its position. Missing entries drop out without redirecting a paste.
+Changing profiles, disabling Clipboard and restarting discard the queue.
+No queue file is created.
+
+#### Image cards
+
+Inline PNG cards can be queued alongside text. The top card shows the
+decoded image. **Copy image** keeps the queue intact. On macOS and Windows,
+requesting paste writes a validated, re-encoded PNG or bitmap and starts
+the three-second countdown once the native clipboard reports a sequence
+number. Changed sequences, a missing image format, canceled requests and
+invalid images retain the card. An unsupported host offers manual copying.
+A successful native request cannot guarantee that a destination accepts
+images. Paste Together blocks the entire operation until image cards are
+removed or pasted individually. Silex never follows a path in imported
+history. Legacy file references remain unavailable for paste.
+
+### Text transformations
+
+Open Actions on a text clip to trim each line or change ASCII letter
+case. Multiline text also offers a single-line version. Valid JSON
+objects and arrays up to 32,768 bytes offer two-space formatting.
+Formatting preserves strings, escape sequences, numbers, key order and
+duplicate keys. Link clips offer **Clean URL** when an HTTP or HTTPS
+query contains a recognized tracking key. The cleaner decodes keys
+once for comparison and preserves other parameters and the fragment.
+Cleaning does not establish that a link is safe or free of identifiers.
+
+Actions use the three-second paste request on supported hosts and offer
+an explicitly labeled copy command elsewhere. The history entry and
+queued copies keep their original text. No transform makes a network
+request. Demo actions leave the OS clipboard untouched.
 
 ### Save one paste
 
-Activate **Save next paste**, then use the system paste shortcut while Silex has focus. The first text paste on the prompt goes through the same size, marker, deduplication and retention checks as `clipboard add`. A successful save refreshes the snapshot and clears the deck. Cancel, loss of window focus, leaving Clipboard or a rejected paste ends the request. Ordinary pastes in search only change the filter. Demo mode disables capture.
+Activate **Save next paste**, then use the system paste shortcut while Silex has focus. The first text paste on the prompt goes through the same size, marker, deduplication and retention checks as `clipboard add`. A successful save refreshes the snapshot and reconciles the deck. Cancel, loss of window focus, leaving Clipboard or a rejected paste ends the request. Ordinary pastes in search only change the filter. Demo mode disables capture.
 
 Save next paste receives plain text without a source app or concealment flag. App exclusion rules cannot identify its origin. History is a local plaintext file, so avoid pasting sensitive material. This action uses no synthetic keystrokes and does not poll. Tests inject synthetic egui events and verify the persisted snapshot in a temporary profile. They do not exercise a native clipboard service.
 
@@ -119,8 +187,7 @@ The normal Copy and Paste buttons use plain text. Use **Formats…** to
 inspect markup as inert text and copy its source. On macOS and Windows
 **Copy with formatting** and **Paste formatted in 3s** restore the available
 native formats alongside the plain text. A delayed formatted paste also
-checks the clipboard sequence reported by the write. The combined Paste
-Deck remains plain text. Rich formats can include hidden information and
+checks the clipboard sequence reported by the write. Paste Together remains plain text. Rich formats can include hidden information and
 references to resources that other applications may fetch. Use trusted
 sources. Silex does not load those references.
 

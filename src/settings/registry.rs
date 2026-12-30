@@ -21,6 +21,15 @@ fn decode(raw: &str) -> Result<Values, String> {
     }
     let mut values: Values = serde_json::from_str(raw).map_err(|_| "invalid setting file")?;
     for (key, v) in &mut values {
+        // The source can persist custom glass while its public config
+        // command only exposes built-in presets.
+        if key == "glass.preset"
+            && v.as_str().is_some_and(|s| {
+                s == "custom" || s.starts_with("custom") && super::glass::preset(s) == Some(s)
+            })
+        {
+            continue;
+        }
         *v = validate(key, v.clone())?;
     }
     Ok(values)
@@ -160,11 +169,13 @@ pub fn command(config: &Path, demo: bool, op: &str, args: &[String]) -> Result<V
     edit(&path(config), |raw| {
         let mut m = decode(raw)?;
         if op == "reset" && args == ["--all"] {
-            let changed: Vec<_> = specs()
+            let mut changed: Vec<_> = specs()
                 .iter()
                 .filter_map(|s| s["key"].as_str())
                 .filter(|k| *k != "launch_at_login" && m.contains_key(*k))
                 .collect();
+            // Upstream appends the two glass fields after the override store.
+            changed.sort_by_key(|key| key.starts_with("glass."));
             report = json!({"reset":"all","changed":!changed.is_empty(),"changed_keys":changed,"preserved":["pins","aliases","hotkeys","hidden","launch_at_login","opencode.password_set"]});
             m.retain(|k, _| k == "launch_at_login");
         } else {

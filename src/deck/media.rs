@@ -61,7 +61,7 @@ fn decode(bytes: &[u8]) -> Result<(Size, Vec<u8>)> {
 }
 
 // Keep pixels only. Drop text chunks, EXIF, color profiles and trailing bytes.
-fn encode([w, h]: Size, rgba: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn encode([w, h]: Size, rgba: &[u8]) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, w as u32, h as u32);
     encoder.set_color(png::ColorType::Rgba);
@@ -95,13 +95,13 @@ pub(crate) fn native_image(encoded: &str) -> Result<Clip> {
     image_clip(&STANDARD.decode(encoded).map_err(|_| INVALID)?)
 }
 
-struct Image {
-    texture: egui::TextureHandle,
-    pixels: egui::ColorImage,
-    png: Vec<u8>,
+pub(super) struct Image {
+    pub(super) texture: egui::TextureHandle,
+    pub(super) pixels: egui::ColorImage,
+    pub(super) png: Vec<u8>,
 }
 impl Image {
-    fn load(ctx: &egui::Context, clip: &Clip) -> Result<Self> {
+    pub(super) fn load(ctx: &egui::Context, clip: &Clip) -> Result<Self> {
         let bytes = STANDARD
             .decode(clip.png().ok_or("External image paths are not opened.")?)
             .map_err(|_| INVALID)?;

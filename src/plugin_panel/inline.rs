@@ -105,14 +105,7 @@ impl RootPlugins {
             if counts[i] >= [8, 3][i] {
                 continue;
             }
-            let path = key.trim_start_matches("ext:");
-            let slug = path.split('/').next().unwrap_or_default();
-            if app
-                .options
-                .get("extensions.disabled")
-                .and_then(Value::as_array)
-                .is_some_and(|items| items.iter().any(|v| v == slug || v == path))
-            {
+            if app.extension_disabled(&key) {
                 continue;
             }
             counts[i] += 1;

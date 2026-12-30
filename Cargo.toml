@@ -9,6 +9,7 @@ publish = false
 serde_json = {version="1",features=["preserve_order","float_roundtrip"]}
 base64 = "0.22.1"
 quircs = { version="0.10.3", optional=true }
+rxing = { version = "0.9.4", default-features = false, features = ["decoders","oned","datamatrix","aztec","pdf417","encoding_rs"], optional = true }
 miniz_oxide = "0.8.9"
 crc32fast = "1"
 sha2 = "0.10.9"
@@ -40,7 +41,7 @@ winsafe = { version="0.0.29", features=["user"], optional=true }
 [features]
 default = ["desktop","hotkeys","capture"]
 capture = ["desktop","dep:png","dep:pollster"]
-desktop = ["dep:ttf-parser","dep:quircs","dep:eframe", "dep:wgpu","dep:objc2","dep:objc2-app-kit","dep:objc2-foundation","dep:dispatch2","dep:png"]
+desktop = ["dep:ttf-parser","dep:quircs","dep:rxing","dep:eframe", "dep:wgpu","dep:objc2","dep:objc2-app-kit","dep:objc2-foundation","dep:dispatch2","dep:png"]
 hotkeys = ["desktop","dep:global-hotkey","dep:winsafe","dep:x11rb"]
 
 [profile.release]

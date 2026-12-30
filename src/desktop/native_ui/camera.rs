@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use stream::{Device, Frame, Preview};
+use stream::{Device, Preview};
 
 const W: usize = 960;
 const H: usize = 540;
@@ -115,19 +115,18 @@ impl Camera {
             } else {
                 scan::fixture()
             };
-            panel.update(
-                ctx,
-                Frame {
-                    hit: scan::detect(&rgba),
-                    rgba,
-                },
-            );
+            panel.sample(ctx, rgba);
         }
         panel
     }
 
-    fn update(&mut self, ctx: &egui::Context, frame: Frame) {
-        let image = egui::ColorImage::from_rgba_unmultiplied([W, H], &frame.rgba);
+    fn sample(&mut self, ctx: &egui::Context, rgba: Vec<u8>) {
+        self.hit = scan::detect(&rgba).map(|hit| (hit, Instant::now()));
+        self.update(ctx, &rgba);
+    }
+
+    fn update(&mut self, ctx: &egui::Context, rgba: &[u8]) {
+        let image = egui::ColorImage::from_rgba_unmultiplied([W, H], rgba);
         if let Some(texture) = &mut self.texture {
             texture.set(image.clone(), egui::TextureOptions::LINEAR)
         } else {
@@ -138,9 +137,6 @@ impl Camera {
             ));
         }
         self.frame = Some(image);
-        if let Some(hit) = frame.hit {
-            self.hit = Some((hit, Instant::now()));
-        }
     }
     fn stop(&mut self) {
         self.preview = None;
@@ -207,17 +203,22 @@ impl Camera {
                 self.message = e;
                 return;
             }
+            if let Ok(hit) = preview.hits.try_recv() {
+                self.hit = Some(hit);
+            }
             if let Ok(frame) = preview.frames.try_recv() {
-                self.update(ctx, frame);
+                self.update(ctx, &frame);
             }
         }
         if !self.demo
-            && self
-                .hit
-                .as_ref()
-                .is_some_and(|(_, at)| at.elapsed() >= Duration::from_millis(1500))
+            && let Some((_, at)) = &self.hit
         {
-            self.hit = None;
+            let remaining = Duration::from_millis(1500).saturating_sub(at.elapsed());
+            if remaining.is_zero() {
+                self.hit = None;
+            } else {
+                ctx.request_repaint_after(remaining);
+            }
         }
     }
 
@@ -316,17 +317,29 @@ impl Camera {
         if let Some((hit, _)) = &self.hit {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(hit.kind);
-                ui.label(
-                    egui::RichText::new(hit.payload.chars().take(70).collect::<String>())
-                        .monospace(),
-                );
+                ui.label(egui::RichText::new(hit.preview(70)).monospace());
                 if !self.demo {
                     let url = hit.url();
-                    if ui.button("Copy code").clicked() || copy || (enter && url.is_none()) {
+                    if ui
+                        .button(if url.is_none() {
+                            "Copy code ↵"
+                        } else if cfg!(target_os = "macos") {
+                            "Copy code ⌘C"
+                        } else {
+                            "Copy code Ctrl+C"
+                        })
+                        .clicked()
+                        || copy
+                        || (enter && url.is_none())
+                    {
                         ctx.copy_text(hit.payload.clone());
                         self.message = "Code copied".into();
                     } else if let Some(url) = url
-                        && (ui.button("Open URL").on_hover_text(url.as_str()).clicked() || enter)
+                        && (ui
+                            .button("Open URL ↵")
+                            .on_hover_text(url.as_str())
+                            .clicked()
+                            || enter)
                     {
                         self.message = match silex::platform::open(url.as_str()) {
                             Ok(()) => "Opened scanned URL".into(),
@@ -391,13 +404,7 @@ impl Camera {
                                             } else {
                                                 scan::fixture()
                                             };
-                                            self.update(
-                                                ctx,
-                                                Frame {
-                                                    hit: scan::detect(&rgba),
-                                                    rgba,
-                                                },
-                                            );
+                                            self.sample(ctx, rgba);
                                         }
                                     }
                                 },
@@ -411,6 +418,24 @@ impl Camera {
                         close = true
                     }
                     ui.heading("Camera");
+                    if self.demo {
+                        ui.menu_button("Sample code", |ui| {
+                            if ui.button("QR").clicked() {
+                                self.sample(ctx, scan::qr_fixture());
+                                ui.close();
+                            }
+                            if ui.button("EAN-13").clicked() {
+                                self.sample(ctx, scan::fixture());
+                                ui.close();
+                            }
+                            for &(kind, _, modules) in scan::samples::SAMPLES {
+                                if ui.button(kind).clicked() {
+                                    self.sample(ctx, scan::samples::render(kind, modules));
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
                     if self.preview.is_some() && ui.button("Stop preview").clicked() {
                         self.stop();
                     }
@@ -487,6 +512,21 @@ mod tests {
             assert!(!home.exists());
             assert!(camera.show(&ctx, &home, true));
         }
+    }
+    #[test]
+    fn expired_scan_is_removed_even_without_a_new_frame() {
+        let ctx = egui::Context::default();
+        let mut camera = Camera::new(&ctx, false, None);
+        camera.hit = Some((
+            scan::Hit {
+                kind: "QR",
+                payload: "https://example.org".into(),
+                bounds: [0.; 4],
+            },
+            Instant::now() - Duration::from_millis(1500),
+        ));
+        camera.poll(&ctx);
+        assert!(camera.hit.is_none());
     }
     #[test]
     fn save_uses_original_frame_and_distinct_png_names() {

@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 
 // Not every OS reports a peripheral class. Infer a search hint from the
 // display name only. These hints never determine a connection target.
-fn keywords(name: &str) -> &'static str {
+pub(super) fn keywords(name: &str) -> &'static str {
     const GROUPS: &[(&[&str], &str)] = &[
         (
             &["headphone", "headset", "wh-1000", "airpods max"],

@@ -1,3 +1,4 @@
+mod config;
 use crate::Launcher;
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
@@ -41,8 +42,7 @@ pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
             } else {
                 (&cmd[7..], args.as_slice())
             };
-            let report =
-                crate::settings::registry::command(&app.home.join("config"), app.demo, op, fields)?;
+            let report = config::command(&app.home.join("config"), app.demo, op, fields)?;
             if report["changed"] == true {
                 let mode = app.mode.clone();
                 *app = Launcher::new(app.home.clone(), app.demo);
@@ -95,35 +95,16 @@ pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
                     .ok_or("unknown key".into())
             }
         }
-        "quicklinks.add" | "snippets.add" | "quicklinks.remove" | "snippets.remove" => {
-            if app.demo {
-                return Err("profile writes disabled in demo".into());
+        "quicklinks.add" | "quicklinks.remove" | "quicklinks.list" | "snippets.add"
+        | "snippets.remove" | "snippets.list" => {
+            let response =
+                crate::productivity::control(&app.home.join("config"), app.demo, cmd, rest)?;
+            if !cmd.ends_with(".list") {
+                let mode = app.mode.clone();
+                *app = Launcher::new(app.home.clone(), false);
+                app.set_mode(&mode)?;
             }
-            let (collection, verb) = cmd.split_once('.').ok_or("invalid operation")?;
-            let mut fields = vec![
-                collection.into(),
-                if verb == "add" { "set" } else { "remove" }.into(),
-            ];
-            fields.extend_from_slice(rest);
-            crate::productivity::cli(&fields, &app.home.join("config"))?;
-            let mode = app.mode.clone();
-            *app = Launcher::new(app.home.clone(), false);
-            app.set_mode(&mode)?;
-            Ok(json!({"updated":true}))
-        }
-        "quicklinks.list" | "snippets.list" => {
-            let kind = if cmd.starts_with("quick") {
-                "quicklink"
-            } else {
-                "snippet"
-            };
-            Ok(Value::Array(
-                app.preference_rows()
-                    .iter()
-                    .filter(|r| r.kind == kind)
-                    .map(crate::Row::wire)
-                    .collect(),
-            ))
+            Ok(response)
         }
         "search" => {
             let (words, limit) = if let [words @ .., flag, n] = rest
@@ -264,22 +245,21 @@ pub fn rpc(
                         let Some(body) = a[field].as_str() else {
                             return error(-32602, "Expected text");
                         };
-                        let title = match a.get("name") {
-                            Some(Value::String(s)) => s,
-                            None if link => keyword,
-                            _ => return error(-32602, "Expected name"),
-                        };
                         allowed.extend(["name", field]);
-                        values.extend([title.into(), body.into()]);
-                        if link
-                            && ["symbol", "app", "orig_keyword"]
-                                .iter()
-                                .any(|k| fields.contains_key(*k))
-                        {
-                            for k in ["symbol", "app", "orig_keyword"] {
-                                allowed.push(k);
-                                values.push(a[k].as_str().unwrap_or_default().into());
+                        if link {
+                            values.push(body.into());
+                            for key in ["name", "symbol", "app", "orig_keyword"] {
+                                allowed.push(key);
+                                if let Some(value) = a[key].as_str() {
+                                    values.push(format!("--{}", key.replace('_', "-")));
+                                    values.push(value.into());
+                                }
                             }
+                        } else {
+                            let Some(title) = a["name"].as_str() else {
+                                return error(-32602, "Expected name");
+                            };
+                            values.extend([title.into(), body.into()]);
                         }
                     }
                     if fields.keys().any(|k| !allowed.contains(&k.as_str())) {

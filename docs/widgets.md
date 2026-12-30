@@ -39,8 +39,11 @@ time and duration where available. Paused playback is labeled. The
 card disappears if no active track is reported. Clicking Play or Pause
 requests that action and invalidates the snapshot.
 
-Silex keeps media metadata in memory. It never reads player artwork
-paths. The demo uses a synthetic clock and playback state. Disabled
+Silex keeps media metadata and cover images in memory. The strip displays
+a cropped thumbnail from the [media adapter](media.md) when available,
+or a music note otherwise. Disabling the slot drops the texture on
+the next sync. Browser tab fallback entries have no Play or Pause
+controls, so selecting one cannot control an unrelated player. The demo uses a synthetic clock and playback state. Disabled
 and out-of-range slots do not start a metadata read. Tests use a frozen
 snapshot and verify that a disappearing player cannot redirect Enter
 to an unrelated card.

@@ -9,18 +9,18 @@ without the corresponding user flow does not close a phase.
 |---|---|---|
 | P0 | Map reference surface and OS gates | Extracted 111 commands, 24 MCP operations and 188 source test files. All 111 actions activated and drawn in an isolated demo, including disabled side effects. Native outcomes require separate tests. |
 | P1 | Build and test on three systems | CI matrix configured. Verify all three jobs per revision. |
-| P2 | Replay the reference and compare outputs | 114 full CLI result lists (141 rows), five synthetic app queries, all 24 MCP input schemas and eleven configuration steps matched. 33 directly rendered scenes exhibit differences. See visual.md. |
+| P2 | Replay the reference and compare outputs | 114 full CLI result lists (141 rows), five synthetic app queries, all 24 MCP input schemas and 39 configuration steps matched. The collection harness also compares 15 CLI and 12 MCP operations. 33 directly rendered scenes exhibit differences. See visual.md. |
 | P3 | Deterministic state and replaceable services | Shared launcher state and isolated demo. Finish service abstraction. |
 | P4 | Native shell and GPU proof on each OS | The desktop and demo PNG use wgpu. Offscreen regression checks use Linux Mesa. Native focus and IME checks remain. |
 | P5 | Search ordering matches fixed catalogs | All 104 generated queries on 260 isolated Linux desktop entries matched the reference order after correcting scan-order ties. Other platforms remain. |
 | P6 | Quick answers including error behavior | Arithmetic, color, units, emoji, dates and time have fixtures. Expand live error coverage. |
 | P7 | Reproduce UI primitives and motion | Offscreen 1500 by 920 renders revealed missing glyphs. The lens and return icon now use geometry. All [49 card fixtures](fixture-matrix.md) are distinct. [Seven motion scenarios](motion.md) run with timing differences. |
 | P8 | Summon, select, act, restore focus | Global shortcut and keyboard actions implemented. An isolated X11 round trip passed in Linux CI. Verify focus restoration and IME handling on native desktops. |
-| P9 | Settings and reversible migrations | Preferences UI, usage, shortcut, pins and overrides covered by synthetic UI tests. Allowlisted profile migration with optional histories, rollback and finalize exercised on disposable fixtures. Check remaining formats. |
-| P10 | Clipboard and Paste Deck | Text history, retention and Paste Deck implemented. Opt-in text monitoring and delayed paste implemented on macOS and Windows. Opt-in rich text, PNG handling and OCR tested with synthetic inputs. Native verification remains. |
+| P9 | Settings and reversible migrations | Preferences UI, usage, shortcut, pins and overrides covered by synthetic UI tests. Allowlisted profile migration with optional histories, rollback and finalize exercised on disposable fixtures. All 731 setting values across 17 synthetic profiles matched the reference. Check remaining formats. |
+| P10 | Clipboard and Paste Deck | Text history, retention, transforms and Paste Deck implemented. Session queues survive view changes and support synthetic image cards. Opt-in text monitoring and delayed paste implemented on macOS and Windows. Opt-in rich text, PNG handling and OCR tested with synthetic inputs. Native verification remains. |
 | P11 | Productivity and imports | Editors, templates, timers, emoji, agenda, contacts, arithmetic history and import review available. Native agenda and contact imports require explicit requests. Live account checks remain. |
 | P12 | Window and desktop control | 29 desktop window commands and six media actions wired to platform adapters. Browser tabs, menus and focus transfer implemented. Real sessions outstanding. |
-| P13 | System utilities | Process list, monitor and storage available. Device selectors and a reviewed macOS uninstall flow are wired. Hardware tests remain. |
+| P13 | System utilities | Process list, monitor and storage available. Device selectors and a reviewed macOS uninstall flow are wired. Camera decoding covers nine synthetic barcode formats. Hardware tests remain. |
 | P14 | Online features | Weather, rates and explicit translation covered by offline tests. AI, GIF and dictionary panels support cancellation. Verify live providers separately. |
 | P15 | Command packs | Bundled packs, local and app manifests, reviewed actions and registry. Verify third-party integrations. |
 | P16 | WASM host | Four unchanged guests exercised across seven triggers. Network and OS capabilities are denied in preview. |

@@ -55,6 +55,8 @@ impl Studio {
                 "obsidian" => ([8, 8, 9], 235),
                 "carbon" => ([30, 31, 32], 248),
                 "solid" => ([0, 0, 0], 255),
+                "custom" if !app.demo => Fill::active(&app.home)
+                    .map_or(([15, 15, 16], 255), |fill| (fill.tint, fill.alpha.max(128))),
                 custom if custom.starts_with("custom") && !app.demo => {
                     settings.slot = custom[6..].parse().unwrap_or(1);
                     Fill::load(&app.home, settings.slot)

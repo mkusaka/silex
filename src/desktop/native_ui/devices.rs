@@ -1,5 +1,6 @@
 mod audio;
 mod bluetooth;
+mod icons;
 use super::{Receiver, egui, mpsc};
 use silex::native::devices::{self, Device, Kind, Snapshot};
 
@@ -694,17 +695,7 @@ impl Devices {
                                 12.,
                                 ink.gamma_multiply(if d.active { 0.18 } else { 0.10 }),
                             );
-                            glyph(
-                                p,
-                                c,
-                                d.kind,
-                                false,
-                                if d.active || selected {
-                                    ink
-                                } else {
-                                    ui.visuals().weak_text_color()
-                                },
-                            );
+                            icons::paint(p, c, d, ink);
                             let mut bounds = rect;
                             let switching =
                                 self.switching.as_ref().is_some_and(|v| v.same_endpoint(d));

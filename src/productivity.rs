@@ -1,5 +1,8 @@
 //! Profile-backed snippets and quicklinks. Template values are inserted once.
+mod collections;
 use chrono::{Datelike, Duration, Local, Months, NaiveDateTime};
+pub(crate) use collections::control;
+pub use collections::starter_snippets;
 use serde_json::json;
 use std::{collections::BTreeMap, fs, path::Path};
 type Entry = (String, String, String);
@@ -551,6 +554,18 @@ fn customize_link(
     result.push_str(if text.ends_with("\r\n") { "\r\n" } else { "\n" });
     Ok(result)
 }
+fn lock(config: &Path) -> Result<fs::File, String> {
+    crate::private_dir(config).map_err(|_| "Cannot prepare collection")?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(config.join("productivity.lock"))
+        .map_err(|_| "Cannot open collection lock")?;
+    file.lock().map_err(|_| "Cannot lock collection")?;
+    Ok(file)
+}
 pub fn cli(args: &[String], config: &Path) -> Result<String, String> {
     let (kind, rest) = args.split_first().ok_or("missing collection")?;
     let is_link = match kind.as_str() {
@@ -560,20 +575,7 @@ pub fn cli(args: &[String], config: &Path) -> Result<String, String> {
     };
     let path = config.join(format!("{kind}.tsv"));
     let write = matches!(rest.first().map(String::as_str), Some("set" | "remove"));
-    let _lock = if write {
-        crate::private_dir(config).map_err(|e| e.to_string())?;
-        let f = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(config.join("productivity.lock"))
-            .map_err(|e| e.to_string())?;
-        f.lock().map_err(|e| e.to_string())?;
-        Some(f)
-    } else {
-        None
-    };
+    let _lock = write.then(|| lock(config)).transpose()?;
     let raw = match fs::read_to_string(&path) {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),

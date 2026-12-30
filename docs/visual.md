@@ -335,3 +335,19 @@ establish interaction parity.
 All 33 pairs rendered successfully. Every pair still contained differing
 pixels. Linux CI runs the full comparison in report mode. Render errors
 fail the job, while visual differences remain visible in the JSON report.
+
+### Linux typeface experiments
+
+At the same scale, scene and per-channel tolerance of eight, preferring
+installed Inter increased the root changed fraction from 5.34% to 6.26%
+and the dictionary fraction from 7.60% to 8.46%. A narrower trial used
+Noto Serif Bold for the dictionary heading and Italic for examples only.
+Tile error fell from 2.18 to 2.09 but changed pixels increased from 104,838
+to 106,727 and RGB mean absolute error increased from 7.35 to 7.41.
+Keep the bundled UI font with system fallback for missing glyphs.
+Revisit the text metrics alongside baseline and line spacing changes.
+
+Separate redraws reduced schedule differences from 10.85% to 5.14%,
+audio from 9.04% to 5.81%, Bluetooth from 7.49% to 6.21% and widgets
+from 7.99% to 6.69%. These are per-scene comparisons. They do not
+establish native device behavior or pixel equivalence.

@@ -1,0 +1,55 @@
+{
+  "launch_at_login": false,
+  "menu_bar_icon": true,
+  "dock_icon": true,
+  "meeting_notifications": true,
+  "default_currency": "JPY",
+  "window_gaps": 17,
+  "screen_share_private": true,
+  "auto_updates": false,
+  "appearance": "light",
+  "accent": "teal",
+  "ui_scale": "xlarge",
+  "default_panel": "compact",
+  "app_icon": "velvet",
+  "app_icon_thread": true,
+  "glass.preset": "mist",
+  "glass.backdrop": "mica",
+  "search.files": false,
+  "search.clipboard": false,
+  "search.hide_row_types": false,
+  "search.inline_autocomplete": false,
+  "search.fallbacks": [
+    "cmd:chat",
+    "ql:gh"
+  ],
+  "summon_hotkey": "opt+shift+k",
+  "cmd_tab_switcher": true,
+  "hyperkey.enabled": true,
+  "hyperkey.key": "ropt",
+  "hyperkey.shift": true,
+  "hyperkey.quick_press": "summon",
+  "snippets.auto_expand": true,
+  "clipboard.enabled": false,
+  "clipboard.enter_action": "copy",
+  "clipboard.link_previews": false,
+  "clipboard.retention": "forever",
+  "clipboard.max_items": "5000",
+  "clipboard.max_bytes": "2gb",
+  "clipboard.ignore_secrets": false,
+  "clipboard.ignored_apps": [
+    "editor"
+  ],
+  "clipboard.ignored_patterns": [
+    "(?i)^sample*$"
+  ],
+  "extensions.disabled": [
+    "ext:notes/add",
+    "ext:weather"
+  ],
+  "opencode.url": "https://provider.example.invalid/v1",
+  "opencode.ai_model": "sample/fast#small",
+  "opencode.password_set": false,
+  "labs.expand_motion": "spring",
+  "labs.gif_mode": true
+}

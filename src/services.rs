@@ -268,6 +268,20 @@ impl Provider {
         }
         Ok(url.as_str().trim_end_matches('/').to_owned())
     }
+    /// Check a configured endpoint and model without reading a profile or contacting a provider.
+    pub(crate) fn opencode(mut endpoint: String, model: String) -> Res<Self> {
+        if endpoint.is_empty() {
+            endpoint = "http://127.0.0.1:4096".into();
+        }
+        let provider = Self {
+            opencode: true,
+            endpoint,
+            model,
+        };
+        provider.normalized()?;
+        opencode::check_model(&provider.model)?;
+        Ok(provider)
+    }
     pub fn load(home: &Path) -> Res<Self> {
         let options = crate::settings::registry::overrides(&home.join("config"))?;
         Self::configured(home, &options)
@@ -281,20 +295,10 @@ impl Provider {
                 .trim()
                 .to_owned()
         };
-        let mut endpoint = value("opencode.url");
+        let endpoint = value("opencode.url");
         let model = value("opencode.ai_model");
         if !endpoint.is_empty() || !model.is_empty() {
-            if endpoint.is_empty() {
-                endpoint = "http://127.0.0.1:4096".into()
-            }
-            let provider = Self {
-                opencode: true,
-                endpoint,
-                model,
-            };
-            provider.normalized()?;
-            opencode::check_model(&provider.model)?;
-            return Ok(provider);
+            return Self::opencode(endpoint, model);
         }
         let raw = read(&home.join("config/ai.json"), 8192)?;
         if raw.is_empty() {

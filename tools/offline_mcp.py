@@ -139,7 +139,11 @@ def exchange(binary, stage, demo, calls, desktop=False):
         else:
             values[label] = payload["data"]
             if op in COLLECTION_WRITES:
-                require(values[label] == {"updated": True}, f"Missing update for {op}")
+                if op.endswith("_remove"):
+                    require(values[label] == {"removed": args["keyword"]}, f"Missing removal for {op}")
+                else:
+                    require(all(values[label][k] == v for k, v in args.items()),
+                            f"Incorrect saved record for {op}")
     return values
 
 
@@ -153,22 +157,27 @@ def check_common(data, demo):
             "Calculator result mismatch")
     require(data["mode"] == {"mode": "snippets"} and data["inspect"]["mode"] == "snippets",
             "Session mode did not persist")
-    require(data["inspect"]["rows"] == data["snippets"], "Stale snippet view")
+    matches = [row for row in data["inspect"]["rows"] if row["subtitle"] == SNIPPET["keyword"]]
+    require(len(matches) == int(not demo), "Stale snippet view")
+    if not demo:
+        require(matches[0]["copy_text"] == SNIPPET["content"], "Stale snippet content")
 
 
 def check_collections(data, present):
-    for label, sample, kind, field, source in [
-        ("snippets", SNIPPET, "snippet", "copy_text", "content"),
-        ("links", LINK, "quicklink", "url", "url"),
+    for label, sample, fields in [
+        ("snippets", SNIPPET, {"symbol", "keyword", "name", "content"}),
+        ("links", LINK, {"keyword", "name", "url", "symbol", "app", "takes_query", "builtin"}),
     ]:
         rows = data[label]
-        require(isinstance(rows, list) and all(row["kind"] == kind for row in rows),
+        require(isinstance(rows, list) and all(set(row) == fields for row in rows),
                 f"Invalid {label} collection")
-        found = [row for row in rows if row["subtitle"] == sample["keyword"]]
-        require(len(found) == int(present), f"Unexpected {kind} count")
+        found = [row for row in rows if row["keyword"] == sample["keyword"]]
+        require(len(found) == int(present), f"Unexpected {label} count")
         if present:
-            require(found[0]["title"] == sample["name"] and found[0][field] == sample[source],
-                    f"Incorrect {kind} contents")
+            require(all(found[0][k] == v for k, v in sample.items()),
+                    f"Incorrect {label} contents")
+    require(any(row["content"] == "{date}" for row in data["snippets"]),
+            "Starter template should remain unexpanded")
 
 
 def check_import(report, applied):
@@ -178,10 +187,10 @@ def check_import(report, applied):
 
 
 def check_imported(rows, present):
-    found = [row for row in rows if row["subtitle"] == IMPORTED["keyword"]]
+    found = [row for row in rows if row["keyword"] == IMPORTED["keyword"]]
     require(len(found) == int(present), "Unexpected imported snippet count")
     if present:
-        require(found[0]["copy_text"] == IMPORTED["content"], "Imported content mismatch")
+        require(found[0]["content"] == IMPORTED["content"], "Imported content mismatch")
 
 
 def check_hotkey(report, previous, value):

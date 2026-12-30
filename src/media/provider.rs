@@ -4,10 +4,10 @@ use std::process::Command;
 
 const FORMAT: &str = concat!(
     "{{status}}\x1f{{playerName}}\x1f{{playerBusName}}\x1f{{xesam:title}}\x1f",
-    "{{xesam:artist}}\x1f{{xesam:album}}\x1f{{position}}\x1f{{mpris:length}}"
+    "{{xesam:artist}}\x1f{{xesam:album}}\x1f{{position}}\x1f{{mpris:length}}\x1f{{mpris:artUrl}}"
 );
 
-fn clean(s: &str) -> String {
+pub(super) fn clean(s: &str) -> String {
     s.trim()
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -18,15 +18,17 @@ pub(super) fn linux(raw: &str, now: i64) -> Option<NowPlaying> {
     raw.lines()
         .filter_map(|line| {
             let fields: Vec<_> = line.split('\x1f').collect();
-            let [state, app, bus, title, artist, album, pos, dur] = fields.as_slice() else {
+            let [state, app, bus, title, artist, album, pos, dur, art @ ..] = fields.as_slice()
+            else {
                 return None;
             };
-            if app.is_empty() {
+            if app.is_empty() || art.len() > 1 {
                 return None;
             }
             Some(NowPlaying {
                 playback: Playback::parse(state),
                 app: clean(app),
+                art_path: art.first().copied().unwrap_or_default().into(),
                 bundle: if bus.is_empty() {
                     format!("org.mpris.MediaPlayer2.{app}")
                 } else {
@@ -49,12 +51,14 @@ pub(super) fn linux(raw: &str, now: i64) -> Option<NowPlaying> {
         })
 }
 
-fn json(raw: &str, now: i64) -> Option<NowPlaying> {
+pub(super) fn json(raw: &str, now: i64) -> Option<NowPlaying> {
     let row: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
     let field = |key: &str| clean(row[key].as_str().unwrap_or_default());
     Some(NowPlaying {
         playback: Playback::parse(&field("state")),
         app: field("app"),
+        #[cfg(feature = "desktop")]
+        artwork: row["artwork"].as_str().and_then(super::artwork::embedded),
         bundle: field("bundle"),
         title: field("title"),
         artist: field("artist"),
@@ -96,13 +100,25 @@ pub(super) const WINDOWS_SESSION: &str = include_str!("session.ps1");
 
 pub fn snapshot() -> Result<NowPlaying, String> {
     let os = std::env::consts::OS;
-    let cmd = snapshot_command(os).ok_or("Unsupported player provider")?;
-    let raw = crate::native::execute_bounded::<65536>(cmd, None, true, 5)?;
-    let now = now_s();
     if os == "linux" {
-        linux(&raw, now)
+        super::mpris::select(
+            &mut |cmd, read, timeout| {
+                crate::native::execute_bounded::<65536>(cmd, None, read, timeout)
+            },
+            4,
+        )
+        .map(|(mut track, _)| {
+            #[cfg(feature = "desktop")]
+            if track.is_active() {
+                track.artwork = super::artwork::local(&track.art_path);
+            }
+            track.art_path = String::new();
+            track
+        })
     } else {
-        json(&raw, now)
+        let cmd = snapshot_command(os).ok_or("Unsupported player provider")?;
+        let raw = crate::native::execute_bounded::<65536>(cmd, None, true, 5)?;
+        json(&raw, now_s())
     }
     .ok_or_else(|| "No media session".into())
 }

@@ -89,3 +89,54 @@ fn migrate_and_restore_across_cli_launches() {
     assert!(!dest.join("cache/crypto.json").exists());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn every_registry_value_matches_the_v013_profile_fixture() {
+    let root = std::env::temp_dir().join(format!(
+        "silex-profile-fixture-{}",
+        getrandom::u64().unwrap()
+    ));
+    let source = root.join("export");
+    let dest = root.join("destination");
+    fs::create_dir_all(source.join("config")).unwrap();
+    fs::write(
+        source.join("config/overrides.tsv"),
+        include_str!("fixtures/profile/config/overrides.tsv"),
+    )
+    .unwrap();
+    fs::write(
+        source.join("config/glass.tsv"),
+        include_str!("fixtures/profile/config/glass.tsv"),
+    )
+    .unwrap();
+    let invoke = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_silex"))
+            .env("SILEX_HOME", &dest)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let applied = invoke(&[
+        "migrate-profile",
+        source.to_str().unwrap(),
+        "--apply",
+        "--hotkeys",
+    ]);
+    assert_eq!(applied["settings"], 41);
+    assert_eq!(applied["preserved_only"], 3);
+    assert_eq!(applied["hotkeys"]["items"], 1);
+    let report = invoke(&["ctl", "config", "list", "--json"]);
+    let settings = report["data"].as_array().unwrap();
+    let expected: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/profile/expected.json")).unwrap();
+    assert_eq!(settings.len(), 43);
+    for row in settings {
+        let key = row["key"].as_str().unwrap();
+        assert_eq!(row["value"], expected[key], "{key}");
+    }
+    invoke(&["migrate-profile", "--rollback"]);
+    assert!(!dest.join("config/control-settings.json").exists());
+    fs::remove_dir_all(root).unwrap();
+}

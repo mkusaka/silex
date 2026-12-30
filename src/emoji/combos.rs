@@ -17,7 +17,7 @@ fn base(c: char) -> bool {
 fn regional(c: char) -> bool {
     (0x1f1e6..=0x1f1ff).contains(&(c as u32))
 }
-fn clusters(input: &str) -> Option<Vec<&str>> {
+pub fn clusters(input: &str) -> Option<Vec<&str>> {
     if input.len() > 1024 {
         return None;
     }
@@ -267,4 +267,10 @@ mod tests {
         assert!(s.save(&home, false).is_err());
         fs::remove_dir_all(home).unwrap();
     }
+}
+
+#[test]
+fn draft_slots_preserve_joined_and_modified_sequences() {
+    assert_eq!(clusters("🇯🇵 👩🏽‍🚀👍🏿 #️⃣"), Some(vec!["🇯🇵", "👩🏽‍🚀", "👍🏿", "#️⃣"]));
+    assert_eq!(clusters("👍👍👍👍👍👍🇯🇵"), None);
 }

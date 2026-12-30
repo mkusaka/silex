@@ -60,6 +60,12 @@ impl Fill {
     }
     pub fn load(home: &Path, slot: u8) -> Option<Self> {
         let path = Self::path(home, slot)?;
+        Self::read(&path)
+    }
+    pub fn active(home: &Path) -> Option<Self> {
+        Self::read(&home.join("config/glass.tsv"))
+    }
+    fn read(path: &Path) -> Option<Self> {
         let meta = path.symlink_metadata().ok()?;
         if !meta.is_file() || meta.len() > 16384 {
             return None;

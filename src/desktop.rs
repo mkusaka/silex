@@ -681,7 +681,7 @@ impl Panel {
             self.translator = Default::default();
         }
         if self.app.mode != "clipboard" {
-            self.deck = Default::default();
+            self.deck.leave(&self.app);
         }
         if matches!(
             self.app.mode.as_str(),

@@ -11,7 +11,9 @@ pub(super) enum Action {
     Question,
     Snippet,
     Toggle,
+    Transform(super::transforms::Transform),
     Review,
+    Together(bool),
     Next,
     Delete,
     Markdown,
@@ -26,10 +28,24 @@ impl Deck {
         };
         let item = &self.history.items[index];
         let mut items = Vec::new();
-        if item.kind != Kind::Image {
+        if item.kind != Kind::Image || item.png().is_some() {
             items.extend([
-                (Paste, "Paste"),
-                (Copy, "Copy"),
+                (
+                    Paste,
+                    if item.kind == Kind::Image {
+                        "Paste image in 3s"
+                    } else {
+                        "Paste"
+                    },
+                ),
+                (
+                    Copy,
+                    if item.kind == Kind::Image {
+                        "Copy image"
+                    } else {
+                        "Copy"
+                    },
+                ),
                 (
                     Toggle,
                     if self.queue.contains(&index) {
@@ -39,9 +55,12 @@ impl Deck {
                     },
                 ),
             ]);
+        }
+        if item.kind != Kind::Image {
             if item.kind == Kind::Link {
                 items.extend([(Markdown, "Copy Markdown Link"), (Open, "Open Link")]);
             }
+            super::transforms::append_actions(item, &mut items);
             items.push((Snippet, "Save as snippet…"));
             if item.text.len() <= 16384 {
                 items.push((Question, "Ask AI…"));
@@ -61,6 +80,12 @@ impl Deck {
         items.push((Review, "Paste Deck"));
         if !self.queue.is_empty() {
             items.push((Next, "Paste next"));
+            if self.queue.len() > 1 {
+                items.extend([
+                    (Together(false), "Paste Together…"),
+                    (Together(true), "Paste as Markdown List…"),
+                ]);
+            }
         }
         items.push((Delete, "Delete…"));
         items
@@ -74,12 +99,14 @@ impl Deck {
         if key(cmd, Key::K) {
             self.actions = !self.actions;
             self.cursor = 0;
+            self.scroll_actions = true;
             return None;
         }
         let down = key(plain, Key::ArrowDown);
         let up = key(plain, Key::ArrowUp);
         if self.actions {
             let commands = self.commands();
+            self.scroll_actions |= down || up;
             self.cursor = (self.cursor + usize::from(down))
                 .saturating_sub(usize::from(up))
                 .min(commands.len().saturating_sub(1));
@@ -127,6 +154,8 @@ impl Deck {
             }
         }
         for (m, k, a) in [
+            (cmd, Key::D, Review),
+            (cmd, Key::Enter, Together(false)),
             (cmd, Key::P, Pin),
             (cmd, Key::Y, Inspect),
             (cmd, Key::J, Question),
@@ -200,7 +229,7 @@ impl Deck {
                 }
                 return;
             }
-            if clip.kind != Kind::Image
+            if (clip.kind != Kind::Image || clip.png().is_some())
                 && ui
                     .add(
                         egui::Button::new(if queued {
@@ -228,6 +257,7 @@ impl Deck {
                 if shortcut(ui, "Actions", &[modifier, "K"]).clicked() {
                     self.actions = !self.actions;
                     self.cursor = 0;
+                    self.scroll_actions = true;
                 }
                 if clip.kind != Kind::Image {
                     if shortcut(ui, "Paste", if enter_copy { &[] } else { &["Enter"] }).clicked() {
@@ -255,12 +285,21 @@ impl Deck {
                 .movable(false)
                 .show(ui.ctx(), |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.set_width(190.);
-                        for (n, (a, label)) in self.commands().into_iter().enumerate() {
-                            if ui.selectable_label(n == self.cursor, label).clicked() {
-                                act = Some(a);
-                            }
-                        }
+                        ui.set_width(245.);
+                        let scroll = std::mem::take(&mut self.scroll_actions);
+                        egui::ScrollArea::vertical()
+                            .max_height((ui.ctx().content_rect().height() - 76.).clamp(96., 320.))
+                            .show(ui, |ui| {
+                                for (n, (a, label)) in self.commands().into_iter().enumerate() {
+                                    let row = ui.selectable_label(n == self.cursor, label);
+                                    if scroll && n == self.cursor {
+                                        row.scroll_to_me(None);
+                                    }
+                                    if row.clicked() {
+                                        act = Some(a);
+                                    }
+                                }
+                            });
                     });
                 });
             if was_open && area.response.clicked_elsewhere() {
@@ -273,15 +312,31 @@ impl Deck {
     pub(super) fn run(&mut self, ctx: &egui::Context, app: &Launcher, action: Action) {
         use Action::*;
         self.actions = false;
+        match action {
+            Review => {
+                self.open_stack(false);
+                return;
+            }
+            Next => {
+                self.paste_at(ctx, app, 0);
+                return;
+            }
+            Together(markdown) => {
+                if self.queue.len() > 1 {
+                    self.open_stack(false);
+                    self.open_together(markdown);
+                }
+                return;
+            }
+            _ => {}
+        }
         let Some(i) = self.selected else { return };
         let clip = &self.history.items[i];
         let text = clip.kind != Kind::Image;
         self.notice.clear();
         match action {
-            Review => {
-                self.preview = true;
-            }
-            Toggle if text => self.toggle(i),
+            Toggle => self.toggle(i),
+            Paste | Copy if !text => self.send_image(ctx, app, i, None, action == Paste),
             Pin => self.edit(app, i, false),
             Delete if self.confirm == Some(i) => self.edit(app, i, true),
             Delete => self.confirm = Some(i),
@@ -292,23 +347,22 @@ impl Deck {
             Question if text && clip.text.len() <= 16384 => {
                 self.draft = Some(Draft::Question(clip.text.clone()))
             }
-            Next if !self.queue.is_empty() => {
-                let id = self.queue[0];
-                if !app.demo
-                    && let Err(e) =
-                        crate::clipboard_os::paste_back(ctx, app, &self.history.items[id].text)
-                {
-                    self.notice = e;
+            Transform(transform) if text => {
+                let Some(result) = transform.apply(&clip.text) else {
+                    self.notice = "Nothing to transform".into();
                     return;
-                }
-                self.queue.remove(0);
-                self.prepared = None;
-                self.notice = if app.demo {
-                    "Demo · no clipboard changes"
+                };
+                if app.demo {
+                    self.notice = "Demo · no clipboard changes".into();
+                } else if crate::clipboard_os::SUPPORTED {
+                    self.notice = crate::clipboard_os::paste_back(ctx, app, &result).map_or_else(
+                        |e| e,
+                        |()| "Switch to the target window within 3 seconds".into(),
+                    );
                 } else {
-                    "Switch to the target window within 3 seconds"
+                    ctx.copy_text(result);
+                    self.notice = "Copied transformed text".into();
                 }
-                .into();
             }
             Copy | Paste | Markdown | Open if app.demo => {
                 self.notice = "Demo · no clipboard changes".into()
@@ -389,7 +443,7 @@ mod tests {
         assert!(deck.back());
         deck.run(&ctx, &app, Action::Review);
         draw(&mut deck, vec![]);
-        assert!(deck.preview && deck.prepared.is_some());
+        assert!(deck.preview && deck.prepared.is_none());
         assert!(deck.back());
         assert!(!deck.preview);
         draw(&mut deck, key(Key::Enter, Modifiers::SHIFT));
@@ -403,4 +457,36 @@ mod tests {
         assert_eq!(deck.history.items.len(), 9);
         assert!(!deck.back());
     }
+}
+
+#[test]
+fn transform_actions_are_contextual_and_demo_never_writes_or_mutates() {
+    use super::transforms::Transform::*;
+    let app = Launcher::new(Default::default(), true);
+    let mut deck = Deck::default();
+    deck.load(&app);
+    deck.selected = Some(0);
+    let has = |d: &Deck, kind| {
+        d.commands()
+            .iter()
+            .any(|(a, _)| *a == Action::Transform(kind))
+    };
+    assert!(has(&deck, SingleLine));
+    assert!(!has(&deck, PrettyJson));
+    deck.history.items[0].text = r#"{"k":1}"#.into();
+    assert!(has(&deck, PrettyJson));
+    assert!(!has(&deck, SingleLine));
+    deck.history.items[0].kind = Kind::Link;
+    deck.history.items[0].text = "https://example.org/?utm_source=news".into();
+    assert!(has(&deck, CleanLink));
+    let ctx = egui::Context::default();
+    let output = ctx.run(Default::default(), |ctx| {
+        deck.run(ctx, &app, Action::Transform(CleanLink))
+    });
+    assert!(output.platform_output.commands.is_empty());
+    assert!(deck.notice.contains("Demo"));
+    assert!(deck.history.items[0].text.contains("utm_source"));
+    deck.history.items[0].kind = Kind::Image;
+    assert!(!has(&deck, CleanLink));
+    assert!(!has(&deck, Trim));
 }

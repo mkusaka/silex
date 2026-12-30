@@ -66,21 +66,59 @@ Incompatible entries fail the migration before publication. Omit
 `--history` to copy preferences without reading these files.
 
 The translator maps [override tags](https://github.com/anomalyco/switchblade/blob/v0.1.3/src/search/overrides_io.blood)
-into `config/control-settings.json`. This includes appearance, icon finish and Thread, clipboard policy, search options, labs,
-OpenCode model and URL, Hyperkey and disabled extension IDs. Registry
-validation runs before publishing files. Unsupported keycodes, other-platform
-flags, custom glass coefficients and unrecognized override rows can remain
-in the source-format files without changing desktop behavior. The report
-counts such rows under `preserved_only`. Credentials, plugin state, scripts,
-image caches, log files, sockets, startup registration and update state are
-outside the migration. Only use data you trust. Existing snippet text, URLs
-and history can contain private information.
+into `config/control-settings.json`. It covers 41 of the 43 registry
+keys when shortcut migration is enabled. The two exceptions are login
+registration and OpenCode password presence. Neither comes from the
+profile. Credentials, plugin state, scripts, image caches, logs, sockets
+and update state are outside the migration. Only use data you trust.
+Existing snippet text, URLs and history can contain private information.
+
+### Preference compatibility
+
+| Source rows | Behavior |
+| --- | --- |
+| D, B, MN, S, CT, U, HK | Retain the flags and Hyperkey fields. Migration does not change login, permissions, updates, notifications or keyboard remapping. Native effects depend on platform support. |
+| C, AP, N, Y, Z, WG | Translate color, appearance, icon finish, Thread and scale. Clamp window gaps to 64 points. |
+| Q, QW | Import QW on Windows and Q elsewhere. Preserve the other platform's row. |
+| V, CS, FS, IS, DC, LP, R, M, MB, E | Translate clipboard and search policy, currency and numeric limits. Built-in sensitive-source filtering remains active. |
+| I, J | Trim and deduplicate exclusions. Lowercase app names. Strip tab and newline escapes from patterns. Reject oversized lists instead of silently dropping exclusions. |
+| F, L, T, G, GM, FB | Translate panel mode, motion, type labels, autocomplete, GIF mode and ordered unique fallbacks. An explicit empty FB disables fallbacks. |
+| XE | Retain disabled extension IDs. Either a whole pack or one exact command can be disabled. |
+| O, AM | Validate endpoints and models offline using the same rules as the client. Remote plain HTTP and credential-bearing URLs fail before publication. |
+| W, CO | Preserve first-run and contacts markers in the TSV. An existing profile suppresses the first-run tour. CO does not grant contacts access. |
+
+Glass ID 0 uses the active fill. IDs 4–9 select custom slots 1–6.
+IDs 12–15 are retired and resolve to Dusk. The public preset list still
+contains only the five built-ins. The desktop reads RGB and opacity with
+a minimum alpha of 128/255. Extra compositor coefficients stay in the
+TSV. Unsupported shortcuts, markers, other-platform flags and unknown
+rows contribute to `preserved_only`.
+
+The [synthetic fixture](../tests/fixtures/profile) records the output
+of the Linux v0.1.3 configuration CLI. The integration test compares
+every registry value after restarting the candidate. To repeat the
+comparison against both executables, including every saved glass ID,
+run the following with disposable homes created by the script.
+
+```sh
+python3 tools/profile_differential.py "$REFERENCE" "$SILEX"
+```
+
+The first comparison found four differences. Repeated fallbacks and
+patterns survived, ignored app names retained their case and duplicate
+entries, and an OpenCode URL retained its trailing slash. Normalizing
+those values during import produced 731 matches across 17 profiles and
+43 settings per profile. These checks cover stored preferences. They
+do not exercise desktop registration or native effects.
 
 ### Launcher targets and shortcuts
 
 Migration translates known Switchblade command IDs in pins, aliases,
 hidden rows and usage records. For example, `cmd:calc_history` becomes
-`command:history`. Query text and unknown IDs remain unchanged.
+`command:history`. Quicklink and keyword-based snippet IDs map to
+their catalog rows. Usage and fallback records keep the `ql:` prefix.
+Query text, unknown IDs and keywordless snippet fingerprints remain
+unchanged. Keywordless snippets lack a matching catalog key.
 
 The default import keeps H and K rows in the source-format file without
 assigning global shortcuts. To import assignments, run both steps with

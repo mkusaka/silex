@@ -29,8 +29,16 @@ impl Playback {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Artwork {
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+}
+
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct NowPlaying {
+    pub artwork: Option<Arc<Artwork>>,
     pub playback: Playback,
     pub app: String,
     pub bundle: String,
@@ -80,6 +88,7 @@ impl NowPlaying {
                     synced_s: now_s,
                     fetched_s: now_s,
                     art_path: (*art).into(),
+                    artwork: None,
                 };
             }
         }
@@ -87,6 +96,12 @@ impl NowPlaying {
     }
     pub fn is_active(&self) -> bool {
         self.playback != Playback::Stopped && !self.title.is_empty()
+    }
+    pub fn is_browser_tab(&self) -> bool {
+        matches!(
+            self.bundle.as_str(),
+            "com.apple.Safari" | "com.brave.Browser" | "com.google.Chrome"
+        )
     }
     pub fn is_playing_live(&self) -> bool {
         self.playback == Playback::Playing && self.dur_ms > 0

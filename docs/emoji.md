@@ -30,15 +30,25 @@ and files larger than one MiB. Demo edits stay in memory.
 
 ## Named combos
 
-Use Shift+Enter, Shift+click or **Add to combo** to append the selected
-symbol. **Undo** removes one complete cluster. **Name combo** saves a
-run of one to six emoji. You can also type or paste a run directly in
-the search field, then use **Save combo**. A saved run offers **Edit
-combo** for renaming and confirmed removal. Enter or a direct click
-copies the selected result in a live session. Open Actions with Ctrl+K or Command+K for additional commands. On supported
+Choose **Make a Combo…** to start an empty draft and keep the current
+search. Alt+Enter or Alt+click starts a draft with the selected tile.
+Shift+Enter and Shift+click work too. While drafting, Enter or a click
+adds the selected tile and clears the search. With no matches, Enter
+adds a valid typed emoji run. A draft holds six emoji and accepts
+a multi-emoji tile only when every cluster fits.
+
+Click a draft slot to remove that emoji. With the search empty,
+Backspace removes the last emoji and Ctrl+Backspace clears all six
+slots. Both leave the draft open. Ctrl+Enter opens the name form.
+Escape returns from that form to the draft. Escape in the draft
+cancels it and clears the search. Use Command in place of Ctrl on macOS.
+
+Outside a draft, type a run directly in search and use **Save combo**
+or press Enter when no tile matches. A saved run offers rename and
+confirmed removal in Actions. Open Actions with Ctrl+K, move with
+Up and Down, and press Enter to choose. On supported
 macOS and Windows hosts, **Paste in 3s** explicitly schedules a paste using
-the existing focus and consent checks. Enter and ordinary clicks continue
-to copy. Demo mode keeps edits local to the current grid and never copies
+the existing focus and consent checks. Outside a draft, Enter and ordinary clicks copy the selected tile. Demo mode keeps edits local to the current grid and never copies
 anything to the OS clipboard.
 
 The starter set contains Always Has Been, This Is Fine, Ship It and Mind

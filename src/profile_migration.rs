@@ -495,7 +495,7 @@ mod tests {
                 }),
             ),
             ("clipboard.enabled", json!(false)),
-            ("clipboard.ignored_apps", json!(["Editor"])),
+            ("clipboard.ignored_apps", json!(["editor"])),
             ("hyperkey.quick_press", json!("escape")),
             ("glass.preset", json!("mist")),
             ("default_currency", json!("JPY")),
@@ -844,6 +844,78 @@ mod tests {
         assert!(cli(&dst, &args).unwrap_err().contains("Shortcut conflict"));
         assert!(!dst.join(JOURNAL).exists() && !dst.join(TYPED).exists());
         assert_eq!(fs::read_to_string(dst.join(hotkeys::ITEMS)).unwrap(), items);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn every_saved_glass_id_round_trips_without_expanding_the_public_enum() {
+        let (dir, source, dst) = fixture();
+        for (id, name) in [
+            "custom", "dusk", "obsidian", "carbon", "custom1", "custom2", "custom3", "custom4",
+            "custom5", "custom6", "mist", "solid", "dusk", "dusk", "dusk", "dusk",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let raw = format!(
+                "preset\t{id}\nbackdrop\tblur\nfill_r\t1\nfill_g\t2\nfill_b\t3\nfill_alpha\t0.7\n"
+            );
+            fs::write(source.join("config/glass.tsv"), &raw).unwrap();
+            if (4..=9).contains(&id) {
+                fs::write(
+                    source.join(format!("config/glass-custom-{}.tsv", id - 3)),
+                    &raw,
+                )
+                .unwrap();
+            }
+            cli(
+                &dst,
+                &[source.to_string_lossy().into_owned(), "--apply".into()],
+            )
+            .unwrap();
+            let values = crate::settings::registry::overrides(&dst.join("config")).unwrap();
+            assert_eq!(values["glass.preset"], name);
+            assert_eq!(values["glass.backdrop"], "acrylic");
+            let active = crate::settings::glass::Fill::active(&dst).unwrap();
+            assert_eq!(active.tint, [1, 2, 3]);
+            if (4..=9).contains(&id) {
+                assert_eq!(
+                    crate::settings::glass::Fill::load(&dst, id as u8 - 3),
+                    Some(active)
+                );
+            }
+            cli(&dst, &["--rollback".into()]).unwrap();
+        }
+        assert!(crate::settings::registry::validate("glass.preset", json!("custom1")).is_err());
+        fs::write(dst.join(TYPED), r#"{"glass.preset":"custom7"}"#).unwrap();
+        assert!(crate::settings::registry::overrides(&dst.join("config")).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn incompatible_ai_settings_and_invalid_filters_fail_before_publication() {
+        let (dir, source, dst) = fixture();
+        for invalid in [
+            "O\thttp://provider.invalid",
+            "O\thttps://example.invalid/?parameter=1",
+            "AM\tmissing-slash",
+            "AM\tmodel/variant#",
+            &format!("I\t{}", "a".repeat(129)),
+        ] {
+            fs::write(
+                source.join("config/overrides.tsv"),
+                format!("# switchblade-overrides v2\n{invalid}\n"),
+            )
+            .unwrap();
+            assert!(
+                cli(
+                    &dst,
+                    &[source.to_string_lossy().into_owned(), "--apply".into()]
+                )
+                .is_err()
+            );
+            assert!(!dst.exists());
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -48,6 +48,7 @@ fn run() -> Result<(), String> {
     #[cfg(feature = "desktop")]
     let bare_launch = args.is_empty() && !cfg!(test) && env::var_os("SILEX_NO_HOTKEY").is_none();
     let mut socket = None;
+    let mut ctl = false;
     let mut demo = false;
     while !args.is_empty() {
         if start.parse(&mut args)? {
@@ -58,6 +59,7 @@ fn run() -> Result<(), String> {
             "--dev" | "--demo" | "--synthetic-catalog" => demo = true,
             "--socket" if args.len() >= 2 => socket = Some(PathBuf::from(args.remove(1))),
             "ctl" => {
+                ctl = true;
                 args.remove(0);
                 continue;
             }
@@ -96,6 +98,14 @@ fn run() -> Result<(), String> {
             _ => break,
         }
         args.remove(0);
+    }
+    if ctl
+        && let [collection, verb, ..] = args.as_slice()
+        && matches!(collection.as_str(), "quicklinks" | "snippets")
+        && matches!(verb.as_str(), "list" | "add" | "remove")
+    {
+        let operation = format!("{collection}.{verb}");
+        args.splice(..2, [operation]);
     }
     if let Some(path) = start.render.take() {
         args.splice(..0, ["screenshot".into(), path]);

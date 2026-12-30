@@ -18,11 +18,41 @@ const MAX: usize = 262144;
 
 #[derive(Clone)]
 struct Pending {
+    png: Option<PngStage>,
+    receipt: Option<mpsc::Sender<()>>,
     origin: String,
     text: String,
     due: Instant,
     sequence: Option<u64>,
 }
+#[derive(Clone)]
+enum PngStage {
+    Writing(std::sync::Arc<std::sync::Mutex<Receiver<Result<Value, String>>>>),
+    Ready,
+}
+
+pub(crate) fn paste_png(
+    ctx: &egui::Context,
+    app: &Launcher,
+    png: &[u8],
+) -> Result<Receiver<()>, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    if !SUPPORTED
+        || app.demo
+        || app.mode != "clipboard"
+        || app.options.get("clipboard.enabled") == Some(&Value::Bool(false))
+        || png.len() > clipboard::PNG_BYTES
+        || !png.starts_with(b"\x89PNG\r\n\x1a\n")
+    {
+        return Err("Image paste unavailable".into());
+    }
+    let write = start(ctx, json!({"pngCopy":STANDARD.encode(png)}));
+    let (sent, reply) = mpsc::channel();
+    ctx.data_mut(|d| d.insert_temp(pending_id(), Pending::writing_png(write, sent)));
+    ctx.request_repaint();
+    Ok(reply)
+}
+
 fn pending_id() -> egui::Id {
     egui::Id::new("silex-pending-paste")
 }
@@ -30,6 +60,27 @@ fn pending_id() -> egui::Id {
 /// Explicitly copy a selection, then allow time to focus an editable field.
 /// Defer the native action until focus has actually left the launcher.
 pub fn paste_back(ctx: &egui::Context, app: &Launcher, text: &str) -> Result<(), String> {
+    request_text(ctx, app, text, None)
+}
+
+/// The receiver disconnects on cancellation, replacement or a rejected request.
+/// Only the native adapter's successful reply can consume a queued card.
+pub(crate) fn paste_queued(
+    ctx: &egui::Context,
+    app: &Launcher,
+    text: &str,
+) -> Result<Receiver<()>, String> {
+    let (sender, receiver) = mpsc::channel();
+    request_text(ctx, app, text, Some(sender))?;
+    Ok(receiver)
+}
+
+fn request_text(
+    ctx: &egui::Context,
+    app: &Launcher,
+    text: &str,
+    receipt: Option<mpsc::Sender<()>>,
+) -> Result<(), String> {
     if !SUPPORTED
         || app.demo
         || !matches!(
@@ -44,7 +95,7 @@ pub fn paste_back(ctx: &egui::Context, app: &Launcher, text: &str) -> Result<(),
         return Err("Paste unavailable for this selection".into());
     }
     ctx.copy_text(text.into());
-    schedule(ctx, text, None, &app.mode);
+    schedule_with_receipt(ctx, text, None, &app.mode, receipt);
     Ok(())
 }
 /// Explicit file transfer only. Reading a clipboard history item never
@@ -111,7 +162,45 @@ pub(crate) fn cancel_gif(ctx: &egui::Context) -> bool {
     })
 }
 impl Pending {
+    fn writing_png(write: Receiver<Result<Value, String>>, sent: mpsc::Sender<()>) -> Self {
+        Self {
+            png: Some(PngStage::Writing(std::sync::Arc::new(
+                std::sync::Mutex::new(write),
+            ))),
+            receipt: Some(sent),
+            origin: "clipboard".into(),
+            text: String::new(),
+            sequence: None,
+            due: Instant::now() + DELAY,
+        }
+    }
+
+    fn poll_png(&mut self, now: Instant) -> Result<(), ()> {
+        let Some(PngStage::Writing(rx)) = &self.png else {
+            return Ok(());
+        };
+        let result = rx.lock().map_err(|_| ())?.try_recv();
+        match result {
+            Err(TryRecvError::Empty) => Ok(()),
+            Ok(Ok(v)) if v["ok"] == true => {
+                let seq = v["sequence"].as_u64().filter(|s| *s > 0).ok_or(())?;
+                self.sequence = Some(seq);
+                self.png = Some(PngStage::Ready);
+                self.due = now + DELAY;
+                Ok(())
+            }
+            _ => Err(()),
+        }
+    }
+
     fn payload(&self) -> Option<Value> {
+        if let Some(stage) = &self.png {
+            if !matches!(stage, PngStage::Ready) || self.origin != "clipboard" {
+                return None;
+            }
+            let seq = self.sequence.filter(|s| *s > 0)?;
+            return Some(json!({"pngPaste":true,"paste":true,"expected":seq}));
+        }
         if self.origin == "gif" {
             let sequence = self.sequence.filter(|n| *n > 0)?;
             let file = gif_path(Path::new(&self.text)).ok()?;
@@ -126,10 +215,21 @@ pub(crate) fn queue_paste(ctx: &egui::Context, text: &str, sequence: Option<u64>
 }
 
 fn schedule(ctx: &egui::Context, text: &str, sequence: Option<u64>, origin: &str) {
+    schedule_with_receipt(ctx, text, sequence, origin, None);
+}
+fn schedule_with_receipt(
+    ctx: &egui::Context,
+    text: &str,
+    sequence: Option<u64>,
+    origin: &str,
+    receipt: Option<mpsc::Sender<()>>,
+) {
     ctx.data_mut(|d| {
         d.insert_temp(
             pending_id(),
             Pending {
+                png: None,
+                receipt,
                 origin: origin.into(),
                 text: text.into(),
                 due: Instant::now() + DELAY,
@@ -150,6 +250,7 @@ pub struct Monitor {
     next: Option<Instant>,
     read: Option<Receiver<Result<Value, String>>>,
     paste: Option<Receiver<Result<Value, String>>>,
+    receipt: Option<mpsc::Sender<()>>,
     status: String,
 }
 
@@ -226,7 +327,7 @@ impl Monitor {
             self.source.clear();
         }
         let now = Instant::now();
-        if let Some(pending) = ctx.data_mut(|d| {
+        if let Some(mut pending) = ctx.data_mut(|d| {
             let pending = d.get_temp::<Pending>(pending_id());
             d.remove::<Pending>(pending_id());
             pending
@@ -234,6 +335,11 @@ impl Monitor {
             self.stop();
             if pending.origin != app.mode || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.status = "Paste canceled".into();
+            } else if pending.poll_png(now).is_err() {
+                self.status = "Could not copy the image".into();
+            } else if matches!(pending.png, Some(PngStage::Writing(_))) {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                ctx.data_mut(|d| d.insert_temp(pending_id(), pending));
             } else if now < pending.due {
                 ctx.request_repaint_after((pending.due - now).min(Duration::from_millis(100)));
                 ctx.data_mut(|d| d.insert_temp(pending_id(), pending));
@@ -241,6 +347,7 @@ impl Monitor {
                 && self.paste.is_none()
                 && let Some(payload) = pending.payload()
             {
+                self.receipt = pending.receipt;
                 self.paste = Some(start(ctx, payload));
                 self.status = "Checking paste destination…".into()
             } else {
@@ -248,10 +355,7 @@ impl Monitor {
             }
         }
         if let Some(result) = poll(&mut self.paste) {
-            self.status = match result {
-                Ok(v) if v["ok"] == true => "Paste requested".into(),
-                _ => "Paste unavailable. Check focus and clipboard, then paste manually.".into(),
-            }
+            self.finish_paste(result);
         }
         if !self.enabled {
             return;
@@ -276,6 +380,18 @@ impl Monitor {
             }
         }
     }
+    fn finish_paste(&mut self, result: Result<Value, String>) {
+        let receipt = self.receipt.take();
+        self.status = match result {
+            Ok(v) if v["ok"] == true => {
+                if let Some(sender) = receipt {
+                    let _ = sender.send(());
+                }
+                "Paste requested".into()
+            }
+            _ => "Paste unavailable. Check focus and clipboard, then paste manually.".into(),
+        };
+    }
     pub fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
         if app.demo
             || !SUPPORTED
@@ -283,15 +399,19 @@ impl Monitor {
         {
             return;
         }
-        if let Some(due) = ui
-            .ctx()
-            .data_mut(|d| d.get_temp::<Pending>(pending_id()).map(|p| p.due))
-        {
+        if let Some((due, writing)) = ui.ctx().data_mut(|d| {
+            d.get_temp::<Pending>(pending_id())
+                .map(|p| (p.due, matches!(p.png, Some(PngStage::Writing(_)))))
+        }) {
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!(
-                    "Focus the destination now. Paste in {:.1}s",
-                    due.saturating_duration_since(Instant::now()).as_secs_f32()
-                ));
+                if writing {
+                    ui.label("Copying image…");
+                } else {
+                    ui.label(format!(
+                        "Focus the destination now. Paste in {:.1}s",
+                        due.saturating_duration_since(Instant::now()).as_secs_f32()
+                    ));
+                }
                 if ui.button("Cancel paste").clicked() {
                     ui.ctx().data_mut(|d| d.remove::<Pending>(pending_id()));
                     self.status = "Paste canceled".into()
@@ -421,6 +541,14 @@ ObjC.import('AppKit');
 function run() {
     const arg=JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding($.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile,$.NSUTF8StringEncoding)));
     const board=$.NSPasteboard.generalPasteboard;
+    if (arg.pngCopy) {
+        const bytes=$.NSData.alloc.initWithBase64EncodedStringOptions(arg.pngCopy,0);
+        if (!bytes || bytes.length>4194304) return JSON.stringify({ok:false});
+        const item=$.NSPasteboardItem.alloc.init;
+        if (!item.setDataForType(bytes,'public.png')) return JSON.stringify({ok:false});
+        board.clearContents;
+        return JSON.stringify({ok:!!board.writeObjects([item]),sequence:Number(board.changeCount)});
+    }
     if (arg.gifCopy) {
         const url=$.NSURL.fileURLWithPath(arg.gifCopy);
         board.clearContents;
@@ -452,7 +580,9 @@ function run() {
         if (!data || data.length>4194304 || board.changeCount!==sequence || front().processIdentifier!==pid) return skip;
         return JSON.stringify({sequence,source,png:ObjC.unwrap(data.base64EncodedStringWithOptions(0)),concealed:false});
     }
-    if (arg.gif) {
+    if (arg.pngPaste) {
+        if (!arg.expected || !types.includes('public.png') || board.pasteboardItems.count!==1) return skip;
+    } else if (arg.gif) {
         if (!arg.expected || !types.includes('public.file-url') || board.pasteboardItems.count!==1) return skip;
         const file=$.NSURL.URLWithString(board.stringForType('public.file-url'));
         if (!file || !file.isFileURL || ObjC.unwrap(file.path)!==arg.paste) return skip;
@@ -521,6 +651,19 @@ public class Paste {
 }
 '@
 function Read-Copy {
+ if ($q.pngCopy) {
+   Add-Type -AssemblyName System.Drawing
+   $bytes=[Convert]::FromBase64String($q.pngCopy)
+   if ($bytes.Length -gt 4194304) {return @{ok=$false}}
+   $stream=[IO.MemoryStream]::new($bytes)
+   try {
+     $bitmap=[Drawing.Bitmap]::new($stream)
+     try {
+       [Windows.Forms.Clipboard]::SetImage($bitmap)
+       return @{ok=$true;sequence=[Paste]::GetClipboardSequenceNumber()}
+     } finally { $bitmap.Dispose() }
+   } finally { $stream.Dispose() }
+ }
  if ($q.gifCopy) {
    $files=[Collections.Specialized.StringCollection]::new()
    [void]$files.Add([string]$q.gifCopy)
@@ -549,6 +692,10 @@ function Read-Copy {
  }
  $data=[Windows.Forms.Clipboard]::GetDataObject()
  if (!$data -or ($data.GetFormats($false) -match 'ExcludeClipboardContentFromMonitorProcessing|CanIncludeInClipboardHistory|CanUploadToCloudClipboard|Clipboard Viewer Ignore|concealed|transient|password|private|sensitive')) { return $skip }
+ if ($q.pngPaste) {
+   if (!$q.expected -or ![Windows.Forms.Clipboard]::ContainsImage()) {return $skip}
+   return @{ok=[Paste]::Apply($seq)}
+ }
  if ($q.gif) {
    if (!$q.expected -or !$data.GetDataPresent('FileDrop',$false)) {return $skip}
    $files=$data.GetData('FileDrop',$false)
@@ -661,6 +808,8 @@ mod tests {
         app.demo = false;
         assert!(queue_gif(&ctx, &app, &file, 0).is_err());
         let mut pending = Pending {
+            png: None,
+            receipt: None,
             origin: "gif".into(),
             text: file.to_string_lossy().into_owned(),
             sequence: Some(47),
@@ -761,5 +910,58 @@ mod tests {
         m.stop();
         assert!(!m.images && !m.rich);
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn queued_receipts_require_positive_reply_and_drop_on_replacement() {
+    let ctx = egui::Context::default();
+    let (sent, received) = mpsc::channel();
+    schedule_with_receipt(&ctx, "one", None, "clipboard", Some(sent));
+    schedule(&ctx, "two", None, "clipboard");
+    assert_eq!(received.try_recv(), Err(TryRecvError::Disconnected));
+    let mut monitor = Monitor::default();
+    for (result, success) in [
+        (Err("failure".into()), false),
+        (Ok(json!({"ok":false})), false),
+        (Ok(json!({"ok":true})), true),
+    ] {
+        let (sent, received) = mpsc::channel();
+        monitor.receipt = Some(sent);
+        monitor.finish_paste(result);
+        assert_eq!(received.try_recv().is_ok(), success);
+        assert_eq!(received.try_recv(), Err(TryRecvError::Disconnected));
+    }
+}
+
+#[test]
+fn png_delay_begins_only_after_a_valid_sequence_and_cancellation_drops_receipt() {
+    for response in [
+        json!({"ok":false}),
+        json!({"ok":true,"sequence":0}),
+        json!({"ok":true,"sequence":41}),
+    ] {
+        let (tx, rx) = mpsc::channel();
+        let (sent, receipt) = mpsc::channel();
+        let mut pending = Pending::writing_png(rx, sent);
+        let now = Instant::now() + DELAY;
+        assert!(pending.poll_png(now).is_ok());
+        assert!(pending.payload().is_none());
+        tx.send(Ok(response.clone())).unwrap();
+        let result = pending.poll_png(now);
+        if response["sequence"] == 41 {
+            assert!(result.is_ok());
+            assert_eq!(pending.due, now + DELAY);
+            assert_eq!(
+                pending.payload().unwrap(),
+                json!({"paste":true,"pngPaste":true,"expected":41})
+            );
+            pending.sequence = None;
+        } else {
+            assert!(result.is_err());
+        }
+        assert!(pending.payload().is_none());
+        drop(pending);
+        assert_eq!(receipt.try_recv(), Err(TryRecvError::Disconnected));
     }
 }

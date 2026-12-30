@@ -178,6 +178,60 @@ def schemas(binary, root):
         raise SystemExit("Expected 24 unique MCP tools")
     return result
 
+def collections(binary, root):
+    root.mkdir(parents=True, exist_ok=True)
+    env = environment(root)
+    cases = [
+        ("snippets", "list"), ("quicklinks", "list"),
+        ("snippets", "add", ";fixture", "Example", "Hello {date}\nSecond line"),
+        ("snippets", "add", ";fixture", "Duplicate", "Rejected"),
+        ("snippets", "list"), ("snippets", "remove", ";fixture"),
+        ("snippets", "list"), ("snippets", "remove", ";fixture"),
+        ("quicklinks", "add", "docs2", "https://example.invalid/?q={query}",
+         "--symbol", "book", "--name", "Example", "--app", "Browser"),
+        ("quicklinks", "list"), ("quicklinks", "add", "docs2", "https://example.invalid/"),
+        ("quicklinks", "remove", "docs2"), ("quicklinks", "remove", "gh"),
+        ("quicklinks", "list"), ("quicklinks", "remove", "docs2"),
+    ]
+    results = []
+    for args in cases:
+        run = subprocess.run([binary, "ctl", *args], env=env, capture_output=True, timeout=15)
+        results.append(json.loads(run.stdout))
+    return results
+
+
+def collection_mcp(binary, root):
+    root.mkdir(parents=True, exist_ok=True)
+    calls = [
+        ("snippets_list", {}), ("quicklinks_list", {}),
+        ("snippets_add", {"name": "Greeting", "content": "Hello World!"}),
+        ("snippets_add", {"name": "Second", "content": "Hello again"}),
+        ("snippets_list", {}), ("snippets_remove", {"keyword": ";hello"}),
+        ("quicklinks_add", {"keyword": "docs2", "url": "https://example.invalid/{query}",
+                            "symbol": "book", "app": "Browser", "name": "Example"}),
+        ("quicklinks_add", {"keyword": "docs2", "orig_keyword": "docs2",
+                            "url": "https://example.invalid/new"}),
+        ("quicklinks_list", {}), ("quicklinks_remove", {"keyword": "docs2"}),
+        ("quicklinks_list", {}), ("snippets_list", {}),
+    ]
+    requests = [dict(jsonrpc="2.0", id=i, method="tools/call",
+                     params=dict(name="switchblade_" + name, arguments=args))
+                for i, (name, args) in enumerate(calls)]
+    stream = "".join(json.dumps(item) + "\n" for item in requests)
+    replies = subprocess.check_output([binary, "mcp"], input=stream, text=True,
+                                      env=environment(root), timeout=15)
+    results = []
+    for index, line in enumerate(replies.splitlines()):
+        response = json.loads(line)
+        if response["id"] != index:
+            raise SystemExit("Unexpected MCP response order")
+        result = response["result"]
+        results.append((result["isError"], json.loads(result["content"][0]["text"])))
+    if len(results) != len(calls):
+        raise SystemExit("Missing MCP collection response")
+    return results
+
+
 def configuration(binary, root):
     root.mkdir(parents=True, exist_ok=True)
     env = environment(root)
@@ -188,10 +242,31 @@ def configuration(binary, root):
         ("set", "search.fallbacks", "ql:gh,ql:g"), ("list", "--json"),
         ("reset", "window_gaps"), ("reset", "--all"), ("list", "--json"),
     ]
+    # Each step runs in a new process with the same disposable profile.
+    # Include errors to check that failed edits leave subsequent reads intact.
+    settings = [
+        ("window_gaps", " 12 "), ("window_gaps", "65"),
+        ("accent", " TeAL "), ("appearance", "DARK"),
+        ("search.files", "TrUe"), ("search.files", "on"), ("search.files", "0"),
+        ("search.fallbacks", "g,ai,ask,gh"), ("search.fallbacks", "g, ,ai"),
+        ("search.fallbacks", "none"), ("search.fallbacks", '["ASK","G","ql:g"]'),
+        ("clipboard.ignored_apps", "Editor,editor,Sample"),
+        ("clipboard.ignored_patterns", '["^start", "end$", "end$"]'),
+        ("clipboard.ignored_patterns", "(?i)^$"),
+        ("extensions.disabled", "ext:weather,ext:weather,ext:notes/add"),
+        ("opencode.url", "https://provider.example.invalid/"),
+        ("opencode.ai_model", " provider/model#test "), ("opencode.ai_model", "bad"),
+        ("default_currency", " jpy "), ("snippets.auto_expand", "true"),
+        ("summon_hotkey", "Shift+Ctrl+K"), ("summon_hotkey", "Ctrl+Shift+Alt+K"),
+        ("clipboard.max_items", "500"), ("glass.backdrop", "mica"),
+        ("glass.preset", "mist"),
+    ]
+    cases.extend(("set", key, value) for key, value in settings)
+    cases.extend([("list", "--json"), ("reset", "--all"), ("list", "--json")])
     results = []
     for args in cases:
-        data = subprocess.check_output([binary, "ctl", "config", *args], env=env, timeout=15)
-        results.append(json.loads(data))
+        run = subprocess.run([binary, "ctl", "config", *args], env=env, capture_output=True, timeout=15)
+        results.append(json.loads(run.stdout))
     return results
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -220,4 +295,13 @@ with tempfile.TemporaryDirectory() as tmp:
             mismatches += 1
     if baseline == candidate:
         print(f"All {len(candidate)} configuration steps and 43 settings matched")
+    for name, check in [("CLI collection", collections), ("MCP collection", collection_mcp)]:
+        baseline, candidate = [check(binary, Path(tmp)/f"{check.__name__}-{i}")
+                               for i, binary in enumerate(sys.argv[1:])]
+        for index, (left, right) in enumerate(zip(baseline, candidate, strict=True)):
+            if left != right:
+                print(f"{name} step {index} differs")
+                mismatches += 1
+        if baseline == candidate:
+            print(f"All {len(candidate)} {name} steps matched")
     sys.exit(bool(mismatches or changed))

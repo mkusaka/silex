@@ -419,15 +419,24 @@ impl Launcher {
         }
     }
 
+    /// A switch can disable a whole pack or just one exact command.
+    pub fn extension_disabled(&self, key: &str) -> bool {
+        let path = key.strip_prefix("ext:").unwrap_or(key);
+        self.options
+            .get("extensions.disabled")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items.iter().filter_map(Value::as_str).any(|key| {
+                    let disabled = key.strip_prefix("ext:").unwrap_or(key);
+                    disabled == path
+                        || path
+                            .split_once('/')
+                            .is_some_and(|(slug, _)| disabled == slug)
+                })
+            })
+    }
     fn add(&mut self, kind: &'static str, title: &str, detail: &str, action: Action, kw: &str) {
-        if matches!(kind, "plugin" | "extension")
-            && let Some(disabled) = self
-                .options
-                .get("extensions.disabled")
-                .and_then(|v| v.as_array())
-            && let Some(slug) = detail.trim_start_matches("ext:").split('/').next()
-            && disabled.iter().any(|v| v == slug)
-        {
+        if matches!(kind, "plugin" | "extension") && self.extension_disabled(detail) {
             return;
         }
         let key = if matches!(kind, "plugin" | "extension") {
@@ -758,4 +767,30 @@ fn bare_start_defers_catalog_until_leaving_welcome() {
     app.set_mode("root").unwrap();
     assert_eq!(app.rows.len(), count);
     std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn disabling_extension_commands_preserves_other_commands_in_the_pack() {
+    let mut app = Launcher::new(PathBuf::new(), true);
+    app.options.insert(
+        "extensions.disabled".into(),
+        json!(["repo/search", "ext:weather", "ext:notes/add"]),
+    );
+    let before = app.rows.len();
+    for detail in [
+        "ext:repo/search",
+        "ext:weather/show",
+        "ext:notes/add",
+        "ext:repo/search-all",
+    ] {
+        app.add(
+            "plugin",
+            "Example",
+            detail,
+            Action::Mode("plugin".into()),
+            "",
+        );
+    }
+    assert_eq!(app.rows.len(), before + 1);
+    assert_eq!(app.rows[before].key, "ext:repo/search-all");
 }

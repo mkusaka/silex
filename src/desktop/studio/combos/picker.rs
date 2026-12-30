@@ -1,4 +1,5 @@
 //! Use a stable eight-column viewport and decode only visible bitmap strikes.
+use super::actions::Action;
 use super::*;
 use egui::{Align2, Color32, FontId, Modifiers, Rect, Sense, Stroke, vec2};
 const COLS: usize = 8;
@@ -19,7 +20,7 @@ fn move_cursor(i: usize, key: Key, count: usize) -> usize {
     .min(last)
 }
 #[derive(Clone, Copy)]
-struct Layout {
+pub(super) struct Layout {
     count: usize,
     pinned: usize,
 }
@@ -64,7 +65,7 @@ impl Layout {
         }
         row
     }
-    fn reveal(self, selected: usize, scroll: f32, height: f32) -> f32 {
+    pub(super) fn reveal(self, selected: usize, scroll: f32, height: f32) -> f32 {
         let (row, _) = self.cell(selected);
         let y = self.y(row);
         let start = if self.pinned > 0 && (row == 0 || row == self.split()) {
@@ -104,7 +105,7 @@ impl Layout {
 }
 
 impl Grid {
-    fn rebuild(&mut self, query: &str) {
+    pub(super) fn rebuild(&mut self, query: &str) {
         self.hits = self.store.search(query, 4096);
         self.pinned = if query.trim().is_empty() {
             self.favorites.promote(&mut self.hits)
@@ -113,13 +114,13 @@ impl Grid {
         };
         self.loaded_query = Some(query.to_owned());
     }
-    fn layout(&self) -> Layout {
+    pub(super) fn layout(&self) -> Layout {
         Layout {
             count: self.hits.len(),
             pinned: self.pinned,
         }
     }
-    fn favorite(
+    pub(super) fn favorite(
         &mut self,
         app: &Launcher,
         query: &str,
@@ -161,7 +162,7 @@ impl Grid {
             self.enter(app, query);
         }
         if self.editing {
-            self.form(ui, app, query);
+            self.form(ui, app, query, selected);
             return false;
         }
         let frame = ui.max_rect().expand(12.);
@@ -204,12 +205,7 @@ impl Grid {
         }
         let key = |mods, k| ui.input_mut(|i| i.consume_key(mods, k));
         let was_menu = self.menu;
-        if key(Modifiers::COMMAND, Key::K) {
-            self.menu = !self.menu;
-        }
-        let mut add = !self.menu && key(Modifiers::SHIFT, Key::Enter);
-        let mut copy = !self.menu && !add && key(Modifiers::NONE, Key::Enter);
-        let mut toggle = key(Modifiers::COMMAND, Key::P);
+        let mut action = self.handle_keys(ui, query);
         let jump = if self.menu {
             None
         } else if key(Modifiers::COMMAND, Key::ArrowUp) {
@@ -223,12 +219,10 @@ impl Grid {
         } else {
             None
         };
-        let mut paste = false;
-        let mut edit = false;
-        let mut make = false;
         let input = ui.put(
             rect(48., 11., 538., 34.),
             egui::TextEdit::singleline(query)
+                .interactive(!self.menu)
                 .char_limit(256)
                 .font(FontId::proportional(19. * scale))
                 .hint_text(RichText::new("Search emoji...").color(dim))
@@ -245,7 +239,9 @@ impl Grid {
                 self.message.clear();
             }
         }
-        if let Some(value) = combos::run(query) {
+        if !self.drafting
+            && let Some(value) = combos::run(query)
+        {
             let offered = rect(609., 15., 118., 27.);
             p.rect_filled(offered, 9., tile);
             text(
@@ -264,36 +260,58 @@ impl Grid {
                 .interact(offered, ui.id().with("offer-combo"), Sense::click())
                 .clicked()
             {
-                self.edit(&value);
+                action = Some(Action::Save);
             }
         }
         if self.loaded_query.as_ref() != Some(query) {
             self.rebuild(query);
             self.scroll = 0.;
         }
-        let top = if self.draft.is_empty() { 56. } else { 102. };
+        let top = if self.drafting { 102. } else { 56. };
         let view = rect(12., top, 726., 410. - top);
-        if !self.draft.is_empty() {
+        if self.drafting {
             p.rect_filled(rect(12., 56., 726., 38.), 8., tile);
-            self.cache
-                .paint(&p, rect(22., 57., 218., 36.), &self.draft, 26. * scale, ink);
-            let ctl = |x, label: &str| {
-                text(x, 75., Align2::CENTER_CENTER, 13., label, ink);
-                ui.interact(
-                    rect(x - 48., 57., 96., 36.),
-                    ui.id().with(("draft", label)),
-                    Sense::click(),
-                )
-                .clicked()
-            };
-            if ctl(453., "Undo") {
-                combos::pop(&mut self.draft);
+            let items = combos::clusters(&self.draft).unwrap_or_default();
+            for i in 0..6 {
+                let slot = rect(22. + i as f32 * 39., 59., 32., 32.);
+                p.rect_filled(slot, 6., dim.gamma_multiply(0.16));
+                if let Some(g) = items.get(i) {
+                    self.cache.paint(&p, slot, g, 23. * scale, ink);
+                    if ui
+                        .interact(slot, ui.id().with(("slot", i)), Sense::click())
+                        .on_hover_text("Remove emoji")
+                        .clicked()
+                    {
+                        action = Some(Action::DropSlot(i));
+                    }
+                }
             }
-            if ctl(549., "Clear") {
-                self.draft.clear();
-            }
-            if ctl(663., "Name combo") && !self.draft.is_empty() {
-                self.edit(&self.draft.clone());
+            text(
+                282.,
+                75.,
+                Align2::CENTER_CENTER,
+                13.,
+                &format!("{} / 6", items.len()),
+                dim,
+            );
+            text(
+                325.,
+                75.,
+                Align2::LEFT_CENTER,
+                13.,
+                "Pick emoji to build a combo",
+                ink,
+            );
+            if !items.is_empty() {
+                let save = rect(609., 15., 118., 27.);
+                p.rect_filled(save, 9., tile);
+                text(668., 28., Align2::CENTER_CENTER, 13., "Save combo", ink);
+                if ui
+                    .interact(save, ui.id().with("save-draft"), Sense::click())
+                    .clicked()
+                {
+                    action = Some(Action::Save);
+                }
             }
         }
         let layout = self.layout();
@@ -314,7 +332,7 @@ impl Grid {
                         *selected,
                         k,
                         layout.visible_row(self.scroll),
-                        if self.draft.is_empty() { 5 } else { 4 },
+                        if self.drafting { 4 } else { 5 },
                     );
                     self.scroll = layout.reveal(*selected, self.scroll, 410. - top);
                 }
@@ -384,10 +402,15 @@ impl Grid {
                 );
             }
             self.cache.paint(&grid, area, glyph, 36. * scale, ink);
-            if hit.clicked() {
+            if hit.clicked() && !self.menu {
                 *selected = i;
-                add = ui.input(|i| i.modifiers.shift);
-                copy = !add;
+                action = Some(
+                    if self.drafting || ui.input(|i| i.modifiers.shift || i.modifiers.alt) {
+                        Action::Add
+                    } else {
+                        Action::Copy
+                    },
+                );
             }
         }
         if let Some((title, glyph)) = self.hits.get(*selected).cloned() {
@@ -395,9 +418,6 @@ impl Grid {
             let w = if saved { 72. } else { 23. };
             self.cache
                 .paint(&p, rect(17., 423., w, 28.), &glyph, 17. * scale, ink);
-            let can_pin = !saved && self.draft.is_empty();
-            toggle &= can_pin;
-            let name = title.clone();
             let title = if !self.message.is_empty() {
                 self.message.clone()
             } else if saved {
@@ -412,92 +432,57 @@ impl Grid {
                 FontId::proportional(12. * scale),
                 dim,
             );
-            let button = |x: f32, w: f32, label: &str, color| {
-                let r = rect(x, 422., w, 32.);
-                let hit = ui.interact(r, ui.id().with(("emoji-footer", label)), Sense::click());
-                if hit.hovered() {
-                    p.rect_filled(r, 6., tile);
-                }
-                text(x + w / 2., 438., Align2::CENTER_CENTER, 12., label, color);
-                hit.clicked()
-            };
+        } else if !self.message.is_empty() {
+            text(17., 438., Align2::LEFT_CENTER, 12., &self.message, dim);
+        }
+        let button = |x: f32, w: f32, label: &str, color| {
+            let r = rect(x, 422., w, 32.);
+            let hit = ui.interact(r, ui.id().with(("emoji-footer", label)), Sense::click());
+            if hit.hovered() {
+                p.rect_filled(r, 6., tile);
+            }
+            text(x + w / 2., 438., Align2::CENTER_CENTER, 12., label, color);
+            hit.clicked()
+        };
+        if self.drafting {
+            if button(346., 64., "Cancel", dim) {
+                action = Some(Action::Cancel)
+            }
+            if query.is_empty() && button(410., 74., "Remove", dim) {
+                action = Some(Action::Undo)
+            }
+            if button(484., 64., "Save…", dim) {
+                action = Some(Action::Save)
+            }
+            if button(548., 75., "Add  Enter", ink) {
+                action = Some(Action::Add)
+            }
+        } else {
             if button(420., 122., "Make a Combo...", dim) {
-                make = true;
+                action = Some(Action::Make)
             }
-            copy |= button(548., 75., "Copy  Enter", ink);
-            if button(
-                627.,
-                105.,
-                if cfg!(target_os = "macos") {
-                    "Actions  Cmd K"
-                } else {
-                    "Actions  Ctrl K"
-                },
-                dim,
-            ) {
-                self.menu = !self.menu;
+            if !self.hits.is_empty() && button(548., 75., "Copy  Enter", ink) {
+                action = Some(Action::Copy)
             }
-            if self.menu && was_menu {
-                let response = egui::Area::new("emoji-actions".into())
-                    .movable(false)
-                    .order(egui::Order::Foreground)
-                    .anchor(Align2::RIGHT_BOTTOM, vec2(-12., -40.))
-                    .show(ui.ctx(), |ui| {
-                        egui::Frame::popup(ui.style()).show(ui, |ui| {
-                            ui.set_width(216.);
-                            copy |= ui.button("Copy").clicked();
-                            if !app.demo
-                                && crate::clipboard_os::SUPPORTED
-                                && app.options.get("clipboard.enabled")
-                                    != Some(&serde_json::Value::Bool(false))
-                            {
-                                paste = ui.button("Paste in 3s").clicked();
-                            }
-                            add |= ui.button("Add to combo    Shift + Enter").clicked();
-                            edit = saved && ui.button("Edit combo").clicked();
-                            if can_pin {
-                                let label = if self.favorites.contains(&glyph) {
-                                    "Unpin Favorite"
-                                } else {
-                                    "Pin Favorite"
-                                };
-                                let shortcut = if cfg!(target_os = "macos") {
-                                    "Cmd P"
-                                } else {
-                                    "Ctrl P"
-                                };
-                                toggle |= ui.button(format!("{label}    {shortcut}")).clicked();
-                            }
-                        });
-                    })
-                    .response;
-                if response.clicked_elsewhere() {
-                    self.menu = false;
-                }
-            }
-            if add || make || edit || paste || copy || toggle {
-                self.menu = false;
-            }
-            if toggle {
-                self.favorite(app, query, selected, &glyph, &name);
-            } else if add || make {
-                self.append(&glyph);
-                if make {
-                    query.clear();
-                }
-            } else if edit {
-                self.edit(&glyph);
-            } else if paste {
-                self.message = crate::clipboard_os::paste_back(ui.ctx(), app, &glyph)
-                    .map_or_else(|e| e, |()| "Switch to the target within 3 seconds".into());
-            } else if copy {
-                if app.demo {
-                    self.message = "Demo · clipboard unchanged".into();
-                } else {
-                    ui.ctx().copy_text(glyph);
-                    self.message = "Copied".into();
-                }
-            }
+        }
+        if button(
+            627.,
+            105.,
+            if cfg!(target_os = "macos") {
+                "Actions  Cmd K"
+            } else {
+                "Actions  Ctrl K"
+            },
+            dim,
+        ) {
+            self.menu = !self.menu;
+            self.menu_index = 0;
+        }
+        if self.menu && was_menu && action != Some(Action::Favorite) {
+            action = self.popup(ui, app, query, *selected);
+        }
+        if let Some(action) = action {
+            self.execute(action, ui, app, query, selected);
         }
         false
     }

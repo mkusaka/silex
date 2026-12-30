@@ -162,13 +162,38 @@ fn input(os: &str, device: &Device) -> Result<Command, String> {
     Ok(c)
 }
 
-pub(super) struct Frame {
-    pub rgba: Vec<u8>,
-    pub hit: Option<scan::Hit>,
+type Sample = (Arc<Vec<u8>>, Instant);
+type Detection = (scan::Hit, Instant);
+fn scanner(
+    ctx: &egui::Context,
+    stop: &Arc<AtomicBool>,
+) -> (mpsc::SyncSender<Sample>, mpsc::Receiver<Detection>) {
+    // Never stall the camera pipe behind a slow decode. A rendezvous
+    // channel skips samples while the scanner still holds the last one.
+    let (samples, images) = mpsc::sync_channel::<Sample>(0);
+    let (decoded, hits) = mpsc::sync_channel(1);
+    let scanner_stop = Arc::clone(stop);
+    let wake = ctx.clone();
+    thread::spawn(move || {
+        while let Ok((rgba, seen)) = images.recv() {
+            if scanner_stop.load(Ordering::Acquire) {
+                break;
+            }
+            if let Some(hit) = scan::detect(&rgba)
+                && !scanner_stop.load(Ordering::Acquire)
+                && decoded.try_send((hit, seen)).is_ok()
+            {
+                wake.request_repaint();
+            }
+        }
+    });
+    (samples, hits)
 }
+
 pub(super) struct Preview {
     stop: Arc<AtomicBool>,
-    pub frames: mpsc::Receiver<Frame>,
+    pub frames: mpsc::Receiver<Arc<Vec<u8>>>,
+    pub hits: mpsc::Receiver<Detection>,
     pub error: mpsc::Receiver<String>,
 }
 impl Drop for Preview {
@@ -195,6 +220,7 @@ impl Preview {
         let last = Arc::clone(&deadline);
         let closed = Arc::clone(&stop);
         let repaint = ctx.clone();
+        let (samples, hits) = scanner(ctx, &stop);
         let reader = thread::spawn(move || {
             let mut next_scan = Instant::now();
             while !closed.load(Ordering::Acquire) {
@@ -206,13 +232,12 @@ impl Preview {
                 if let Ok(mut at) = last.lock() {
                     *at = now + Duration::from_secs(4);
                 }
-                let hit = if now >= next_scan {
+                let rgba = Arc::new(rgba);
+                if now >= next_scan {
                     next_scan = now + Duration::from_millis(350);
-                    scan::detect(&rgba)
-                } else {
-                    None
-                };
-                match sender.try_send(Frame { rgba, hit }) {
+                    let _ = samples.try_send((Arc::clone(&rgba), now));
+                }
+                match sender.try_send(rgba) {
                     Ok(()) => repaint.request_repaint(),
                     Err(mpsc::TrySendError::Full(_)) => {}
                     Err(mpsc::TrySendError::Disconnected(_)) => break,
@@ -239,6 +264,7 @@ impl Preview {
         Ok(Self {
             stop,
             frames,
+            hits,
             error,
         })
     }
@@ -250,6 +276,21 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scanner_keeps_capture_time_and_stops_without_delivering_more_hits() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (samples, hits) = scanner(&egui::Context::default(), &stop);
+        let pixels = Arc::new(scan::qr_fixture());
+        let seen = Instant::now() - Duration::from_millis(500);
+        samples.send((Arc::clone(&pixels), seen)).unwrap();
+        let (hit, at) = hits.recv().unwrap();
+        assert_eq!(hit.payload, "SILEX");
+        assert_eq!(seen, at);
+        stop.store(true, Ordering::Release);
+        let _ = samples.send((pixels, Instant::now()));
+        drop(samples);
+        assert!(hits.recv().is_err());
+    }
     #[test]
     fn enumerate_only_video_without_launching_a_provider() {
         let mac = normalize(

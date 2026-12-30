@@ -1,6 +1,9 @@
 //! Explicit clipboard history actions. The UI never monitors the OS clipboard.
 mod actions;
 pub(crate) mod media;
+mod queue;
+mod session;
+mod transforms;
 use eframe::egui::{self, Color32};
 use silex::{
     Launcher,
@@ -26,11 +29,14 @@ pub struct Deck {
     category: usize,
     visible: Vec<usize>,
     queue: Vec<usize>,
+    stack: queue::Stack,
+    session: session::Session,
     selected: Option<usize>,
     confirm: Option<usize>,
     markdown: bool,
     actions: bool,
     cursor: usize,
+    scroll_actions: bool,
     scroll: bool,
     preview: bool,
     awaiting_paste: bool,
@@ -420,13 +426,11 @@ impl Deck {
     }
     pub fn open_queue(&mut self, app: &Launcher) {
         self.load(app);
-        self.preview = true;
+        self.open_stack(true);
     }
     fn load(&mut self, app: &Launcher) {
-        *self = Self {
-            demo: Some(app.demo),
-            ..Self::default()
-        };
+        self.leave(app);
+        self.demo = Some(app.demo);
         if app.demo {
             self.history = samples(chrono::Utc::now().timestamp());
         } else {
@@ -435,9 +439,13 @@ impl Deck {
                 Err(e) => self.notice = e,
             }
         }
+        self.restore_stack(app);
         self.filter();
     }
     pub fn back(&mut self) -> bool {
+        if self.preview && self.stack.back() {
+            return true;
+        }
         if std::mem::take(&mut self.actions) {
             return true;
         }
@@ -449,7 +457,7 @@ impl Deck {
             self.notice.clear();
         } else if self.preview {
             self.prepared = None;
-            self.preview = false;
+            self.close_stack();
         } else if !self.query.is_empty() {
             self.query.clear();
             self.filter();
@@ -515,68 +523,10 @@ impl Deck {
         self.prepared = None;
         if let Some(pos) = self.queue.iter().position(|&n| n == id) {
             self.queue.remove(pos);
-        } else if self.history.items[id].kind != Kind::Image {
+        } else if self.history.items[id].kind != Kind::Image
+            || self.history.items[id].png().is_some()
+        {
             self.queue.push(id);
-        }
-    }
-    fn deck(&mut self, ui: &mut egui::Ui, app: &Launcher) {
-        let previous = self.markdown;
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.markdown, false, "Lines");
-            ui.selectable_value(&mut self.markdown, true, "Markdown");
-            if ui
-                .add_enabled(self.queue.len() > 1, egui::Button::new("Rotate"))
-                .clicked()
-            {
-                self.queue.rotate_left(1);
-                self.prepared = None;
-            }
-            if ui.button("Clear queue").clicked() {
-                self.queue.clear();
-                self.prepared = None;
-            }
-        });
-        if self.queue.is_empty() {
-            ui.weak("Add text clips from History to compose a paste.");
-            return;
-        }
-        if previous != self.markdown {
-            self.prepared = None;
-        }
-        let prepared = self
-            .prepared
-            .get_or_insert_with(|| self.history.together(&self.queue, self.markdown));
-        match prepared.as_ref() {
-            Ok(text) => {
-                if ui
-                    .add_enabled(!app.demo, egui::Button::new("Copy combined text"))
-                    .clicked()
-                {
-                    ui.ctx().copy_text(text.clone());
-                    self.notice = "Copied combined text".into();
-                }
-                if ui
-                    .add_enabled(
-                        crate::clipboard_os::SUPPORTED && !app.demo,
-                        egui::Button::new("Paste combined text in 3s"),
-                    )
-                    .clicked()
-                {
-                    self.notice = crate::clipboard_os::paste_back(ui.ctx(), app, text).map_or_else(
-                        |e| e,
-                        |_| "Switch to the target window within 3 seconds".into(),
-                    );
-                }
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.monospace(text.chars().take(8192).collect::<String>());
-                    if text.chars().nth(8192).is_some() {
-                        ui.weak("Preview truncated. Copy includes all text.");
-                    }
-                });
-            }
-            Err(e) => {
-                ui.weak(e);
-            }
         }
     }
     fn capture(&mut self, ui: &mut egui::Ui, app: &Launcher) {
@@ -617,6 +567,10 @@ impl Deck {
         if first {
             self.load(app);
         }
+        if self.awaiting_delivery() {
+            ui.weak("Waiting for paste confirmation…");
+            return;
+        }
         if !online_enabled(app) {
             self.links = Cards::default();
         } else if self.links.poll() {
@@ -651,12 +605,16 @@ impl Deck {
         if !app.demo || self.preview {
             ui.horizontal_wrapped(|ui| {
                 ui.weak("Clipboard");
-                ui.selectable_value(&mut self.preview, false, "History");
-                ui.selectable_value(
-                    &mut self.preview,
-                    true,
-                    format!("Paste Deck · {}", self.queue.len()),
-                );
+                if ui.selectable_label(!self.preview, "History").clicked() {
+                    self.close_stack();
+                }
+                if ui
+                    .selectable_label(self.preview, format!("Paste Deck · {}", self.queue.len()))
+                    .clicked()
+                    && !self.preview
+                {
+                    self.open_stack(false);
+                }
                 if !app.demo {
                     if ui.button("Refresh").clicked() {
                         self.load(app);

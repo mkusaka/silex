@@ -1,7 +1,10 @@
 //! Fixed commands for an explicit user action. Constructing the menu performs no I/O.
+#[cfg(feature = "desktop")]
+mod artwork;
+mod mpris;
 mod playing;
 mod provider;
-pub use playing::{NowPlaying, NowPlayingCache, Playback, now_s};
+pub use playing::{Artwork, NowPlaying, NowPlayingCache, Playback, now_s};
 pub use provider::snapshot;
 pub(crate) use provider::snapshot_command;
 use std::process::Command;
@@ -138,26 +141,11 @@ fn dispatch(
 ) -> Result<(), String> {
     let mut command = plan(os, key)?;
     let rank = os == "linux" && command.get_program() == "playerctl";
-    if rank
-        && let Some(query) = snapshot_command(os)
-        && let Ok(raw) = execute(query, true, 2)
-        && let Some(track) = provider::linux(&raw, now_s())
-        && let Some(instance) = track.bundle.strip_prefix("org.mpris.MediaPlayer2.")
-        && !instance.is_empty()
-        && instance.len() <= 255
-        && !instance.starts_with('-')
-        && instance
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-    {
-        let mut target = Command::new("playerctl");
-        target
-            .arg("--player")
-            .arg(instance)
-            .args(command.get_args());
-        command = target;
+    if rank {
+        let target = mpris::select(&mut execute, 2);
+        command = mpris::target(key, command, target);
     }
-    execute(command, false, if rank { 3 } else { 5 })
+    execute(command, false, if rank { 2 } else { 5 })
         .map(|_| ())
         .map_err(|_| "Media command failed. Check player, device and permissions.".into())
 }
@@ -239,18 +227,26 @@ mod dispatch_tests {
     #[test]
     fn ranked_player_receives_one_targeted_action_without_shell_interpolation() {
         let mut calls = 0;
-        dispatch("linux","pause",|cmd,read,timeout|{
-            calls+=1;
-            assert_eq!(cmd.get_program(),"playerctl");
+        dispatch("linux", "pause", |cmd, read, timeout| {
+            calls += 1;
+            assert_eq!(cmd.get_program(), "playerctl");
             if read {
-                assert_eq!(timeout,2);
-                assert_eq!(cmd.get_args().next().unwrap(),"--all-players");
-                return Ok("Paused|A||A||||\nPlaying|B|org.mpris.MediaPlayer2.B.instance123|Name ' ;|||0|0".replace('|',"\x1f"));
+                assert_eq!(timeout, 1);
+                assert_eq!(cmd.get_args().next().unwrap(), "--all-players");
+                let rows = concat!(
+                    "Paused|A||A||||\n",
+                    "Playing|B|org.mpris.MediaPlayer2.B.instance123|Name|||0|0"
+                );
+                return Ok(rows.replace('|', "\x1f"));
             }
-            assert_eq!(timeout,3);
-            assert_eq!(cmd.get_args().collect::<Vec<_>>(),["--player","B.instance123","pause"]);
+            assert_eq!(timeout, 2);
+            assert_eq!(
+                cmd.get_args().collect::<Vec<_>>(),
+                ["--player", "B.instance123", "pause"]
+            );
             Ok(String::new())
-        }).unwrap();
+        })
+        .unwrap();
         assert_eq!(calls, 2);
     }
 

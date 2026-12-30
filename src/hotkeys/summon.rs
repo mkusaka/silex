@@ -27,9 +27,18 @@ fn grace(mode: &str) -> Duration {
     })
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum FocusChange {
+    Keep,
+    Wait(Duration),
+    Retry,
+    Dismiss,
+}
+
 struct Session {
     visible: bool,
     focused: bool,
+    shown: Instant,
     hidden: Option<Instant>,
     hide_sent: bool,
     elapsed: Option<Duration>,
@@ -43,6 +52,7 @@ impl Session {
         Self {
             visible: true,
             focused: false,
+            shown: Instant::now(),
             hidden: None,
             hide_sent: false,
             elapsed: None,
@@ -60,6 +70,7 @@ impl Session {
         self.retry = show.then_some(now + RETRY);
         self.elapsed = None;
         if show {
+            self.shown = now;
             let hidden = self.hidden.take();
             if summoned {
                 self.elapsed = Some(
@@ -74,6 +85,50 @@ impl Session {
             self.previous = None;
         }
     }
+    fn focus_change(
+        &mut self,
+        now: Instant,
+        focused: bool,
+        allow_blur: bool,
+        native: Option<focus::Foreground>,
+    ) -> FocusChange {
+        let was_focused = self.focused;
+        self.focused = focused;
+        if focused {
+            self.retry = None;
+            return FocusChange::Keep;
+        }
+        if let Some(at) = self.retry {
+            if now < at {
+                return FocusChange::Wait(at - now);
+            }
+            self.retry = None;
+            // A delayed event loop must not reclaim a new foreground app.
+            if native.is_none_or(|fg| {
+                fg.retry && now.duration_since(self.shown) < Duration::from_secs(2)
+            }) {
+                return FocusChange::Retry;
+            }
+        }
+        if !allow_blur {
+            return FocusChange::Keep;
+        }
+        if let Some(fg) = native {
+            // Recheck even if egui emits no further blur while the IME or
+            // a native child window is handling input.
+            let end = self.shown + Duration::from_millis(180);
+            if now < end {
+                return FocusChange::Wait(end - now);
+            }
+            if fg.hold {
+                return FocusChange::Wait(RETRY);
+            }
+        } else if !was_focused {
+            return FocusChange::Keep;
+        }
+        FocusChange::Dismiss
+    }
+
     fn reset(&mut self, mode: &str) -> bool {
         let grace = grace(mode);
         self.elapsed
@@ -367,10 +422,8 @@ impl Shortcut {
     pub fn observe(&self, ctx: &Context, mode: &str, allow_blur: bool) -> bool {
         let focused = ctx.input(|i| i.focused);
         let now = Instant::now();
-        let mut retry = false;
-        let mut delay = None;
         let reset;
-        let blur;
+        let change;
         {
             let Ok(mut s) = self.state.lock() else {
                 return false;
@@ -388,31 +441,22 @@ impl Shortcut {
                 return false;
             }
             reset = s.reset(mode);
-            blur = allow_blur
-                && s.focused
-                && !focused
-                && s.retry.is_none()
-                && !matches!(mode, "tour" | "camera" | "storage");
-            s.focused = focused;
-            if focused {
-                s.retry = None
-            } else if let Some(at) = s.retry {
-                if now >= at {
-                    s.retry = None;
-                    retry = true;
-                } else {
-                    delay = Some(at - now);
-                }
+            let allow_blur = allow_blur && !matches!(mode, "tour" | "camera" | "storage");
+            let native = if !focused && (allow_blur || s.retry.is_some()) {
+                focus::foreground(s.previous.as_ref())
+            } else {
+                None
+            };
+            change = s.focus_change(now, focused, allow_blur, native);
+        }
+        match change {
+            FocusChange::Wait(delay) => ctx.request_repaint_after(delay),
+            FocusChange::Retry => {
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+                ctx.request_repaint_after(RETRY);
             }
-        }
-        if let Some(delay) = delay {
-            ctx.request_repaint_after(delay)
-        }
-        if retry {
-            ctx.send_viewport_cmd(ViewportCommand::Focus)
-        }
-        if blur {
-            dismiss(ctx, &self.state, false)
+            FocusChange::Dismiss => dismiss(ctx, &self.state, false),
+            FocusChange::Keep => {}
         }
         reset
     }
@@ -543,5 +587,61 @@ mod tests {
         let now = state.lock().unwrap().generation;
         assert!(claim_hide(&state, now));
         assert!(!claim_hide(&state, now));
+    }
+
+    #[test]
+    fn native_focus_retries_once_and_rechecks_deferred_blur() {
+        let t = Instant::now();
+        let prior = Some(focus::Foreground {
+            retry: true,
+            hold: false,
+        });
+        let other = Some(focus::Foreground {
+            retry: false,
+            hold: false,
+        });
+        let candidate = Some(focus::Foreground {
+            retry: false,
+            hold: true,
+        });
+        let mut s = Session::new();
+        s.record(true, true, t);
+        assert_eq!(
+            s.focus_change(t, false, true, prior),
+            FocusChange::Wait(RETRY)
+        );
+        assert_eq!(
+            s.focus_change(t + RETRY, false, true, prior),
+            FocusChange::Retry
+        );
+        assert_eq!(
+            s.focus_change(t + RETRY, false, true, prior),
+            FocusChange::Wait(Duration::from_millis(100))
+        );
+        let end = t + Duration::from_millis(180);
+        assert_eq!(
+            s.focus_change(end, false, true, candidate),
+            FocusChange::Wait(RETRY)
+        );
+        assert_eq!(s.focus_change(end, true, true, None), FocusChange::Keep);
+        assert_eq!(
+            s.focus_change(end, false, true, other),
+            FocusChange::Dismiss
+        );
+        s.record(true, true, t);
+        assert_eq!(
+            s.focus_change(t + RETRY, false, true, other),
+            FocusChange::Wait(Duration::from_millis(100))
+        );
+        assert_eq!(s.focus_change(end, false, false, other), FocusChange::Keep);
+        assert_eq!(
+            s.focus_change(end, false, true, other),
+            FocusChange::Dismiss
+        );
+        s.record(true, true, t);
+        assert_eq!(
+            s.focus_change(t + Duration::from_secs(2), false, true, prior),
+            FocusChange::Dismiss
+        );
     }
 }

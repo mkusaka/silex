@@ -1,6 +1,7 @@
 //! Offline rehearsal only. A manifest selects inert files inside a disposable profile.
 pub mod manifest;
 pub mod policy;
+mod receipt;
 use std::{
     env,
     fs::{self, File, OpenOptions},
@@ -42,12 +43,12 @@ fn regular(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-fn small(file: &File) -> Result<String> {
+fn small(file: &File, limit: u64) -> Result<String> {
     let mut value = String::new();
-    file.take(256)
+    file.take(limit)
         .read_to_string(&mut value)
         .map_err(|_| "Cannot read profile metadata")?;
-    if value.len() >= 256 {
+    if value.len() >= limit as usize {
         return Err("Oversized profile metadata".into());
     }
     Ok(value)
@@ -110,6 +111,16 @@ fn verify_signature(root: &Path, artifact: &Path, signature: &Path) -> Result<()
 }
 
 fn verify_in(root: &Path, artifact: &Path, signature: &Path, namespace: &str) -> Result<()> {
+    verify_input(root, Some(regular(artifact)?), &[], signature, namespace)
+}
+
+fn verify_input(
+    root: &Path,
+    file: Option<File>,
+    bytes: &[u8],
+    signature: &Path,
+    namespace: &str,
+) -> Result<()> {
     use std::process::{Command, Stdio};
     let size = regular(signature)?
         .metadata()
@@ -118,14 +129,14 @@ fn verify_in(root: &Path, artifact: &Path, signature: &Path, namespace: &str) ->
     if !(1..=16384).contains(&size) {
         return Err("Invalid signature length".into());
     }
-    let input = regular(artifact)?;
+    let input = file.map(Stdio::from).unwrap_or_else(Stdio::piped);
     let verifier = if cfg!(windows) {
         PathBuf::from(env::var_os("SystemRoot").ok_or("Windows system directory unavailable")?)
             .join("System32/OpenSSH/ssh-keygen.exe")
     } else {
         PathBuf::from("/usr/bin/ssh-keygen")
     };
-    let status = Command::new(verifier)
+    let mut child = Command::new(verifier)
         .args(["-Y", "verify", "-q", "-I", PRINCIPAL, "-n", namespace, "-f"])
         .arg(root.join(POLICY))
         .arg("-s")
@@ -133,15 +144,30 @@ fn verify_in(root: &Path, artifact: &Path, signature: &Path, namespace: &str) ->
         .stdin(input)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
+        .spawn()
         .map_err(|_| "System OpenSSH verifier unavailable")?;
-    if !status.success() {
+    // Pipe the exact saved manifest bytes checked by the parser. Always reap
+    // OpenSSH even when it rejects a signature before reading the whole input.
+    let sent = child
+        .stdin
+        .take()
+        .is_none_or(|mut pipe| pipe.write_all(bytes).is_ok());
+    let status = child
+        .wait()
+        .map_err(|_| "Cannot wait for OpenSSH verifier")?;
+    if !sent || !status.success() {
         return Err("Update signature verification failed".into());
     }
     Ok(())
 }
 
-fn publish_signature(root: &Path, candidate: &Path, pin: &str, source: &Path) -> Result<()> {
+fn publish_signature(
+    root: &Path,
+    candidate: &Path,
+    pin: &str,
+    source: &Path,
+    namespace: &str,
+) -> Result<()> {
     let mut detached = Vec::new();
     regular(source)?
         .take(16385)
@@ -157,12 +183,12 @@ fn publish_signature(root: &Path, candidate: &Path, pin: &str, source: &Path) ->
             .and_then(|_| f.sync_all())
             .map_err(|_| "Cannot save detached signature")?;
         drop(f);
-        verify_signature(root, candidate, &tmp)?;
+        verify_in(root, candidate, &tmp, namespace)?;
         let dest = root.join(format!("{pin}.sig"));
         match fs::hard_link(&tmp, &dest) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                verify_signature(root, candidate, &dest)
+                verify_in(root, candidate, &dest, namespace)
             }
             Err(_) => Err("Cannot publish detached signature".into()),
         }
@@ -183,15 +209,16 @@ fn verify_slot(root: &Path, pin: &str, signed: bool) -> Result<()> {
 // A renamed state file is the only commit point. Preserve abandoned scratch
 // files for inspection without promoting them or overwriting existing files.
 fn recover(root: &Path, state: &mut State, signed: bool) -> Result<()> {
-    let failed_candidate = state.staged != "-" && verify_slot(root, &state.staged, signed).is_err();
+    let failed_candidate = state.staged != "-" && state.slot(root, signed, false).is_err();
     if state.backup != "-" {
-        verify_slot(root, &state.backup, signed)?;
+        state.slot(root, signed, true)?;
     } else if failed_candidate {
         return Err("No verified candidate or backup".into());
     }
     archive_scratch(root)?;
     if failed_candidate {
         state.staged = std::mem::replace(&mut state.backup, "-".into());
+        state.current = state.previous.take();
         state.save(root)?;
     }
     Ok(())
@@ -295,7 +322,7 @@ fn lock(root: &Path) -> Result<ProfileLock> {
     let lock = regular(&root.join(MARKER))?;
     lock.try_lock().map_err(|_| "Staging profile busy")?;
     let mut lock = ProfileLock(lock, false);
-    let marker = small(&lock.0)?;
+    let marker = small(&lock.0, 256)?;
     if marker != name {
         let (expected, hash) = marker.split_once(' ').ok_or("Profile marker mismatch")?;
         if expected != name {
@@ -341,12 +368,29 @@ struct State {
     staged: String,
     backup: String,
     stream: Option<(String, String, u64)>,
+    current: Option<String>,
+    previous: Option<String>,
 }
 impl State {
     fn read(root: &Path) -> Result<Self> {
-        let line = small(&regular(&root.join(STATE))?)?;
+        let line = small(&regular(&root.join(STATE))?, 512)?;
         let fields: Vec<_> = line.split(' ').collect();
-        let (staged, backup, stream) = match fields.as_slice() {
+        let (fields, current, previous) = match fields.as_slice() {
+            [a, b, _, _, _, current, previous] => {
+                let receipt = |pin: &str, s: &str| -> Result<Option<String>> {
+                    if s == "-" {
+                        return Ok(None);
+                    }
+                    if pin == "-" {
+                        return Err("Proof without artifact".into());
+                    }
+                    Ok(Some(digest(s)?))
+                };
+                (&fields[..5], receipt(a, current)?, receipt(b, previous)?)
+            }
+            old => (old, None, None),
+        };
+        let (staged, backup, stream) = match fields {
             [a, b] => (*a, *b, None),
             [a, b, channel, target, seq]
                 if matches!(*channel, "dev" | "stable") && manifest::target_name(target) =>
@@ -375,6 +419,8 @@ impl State {
             staged: field(staged)?,
             backup: field(backup)?,
             stream,
+            current,
+            previous,
         })
     }
     fn save(&self, root: &Path) -> Result<()> {
@@ -383,7 +429,12 @@ impl State {
         let result = (|| {
             write!(file, "{} {}", self.staged, self.backup)?;
             if let Some((channel, target, seq)) = &self.stream {
-                write!(file, " {channel} {target} {seq}")?;
+                write!(
+                    file,
+                    " {channel} {target} {seq} {} {}",
+                    self.current.as_deref().unwrap_or("-"),
+                    self.previous.as_deref().unwrap_or("-")
+                )?;
             }
             file.sync_all()
         })();
@@ -399,10 +450,10 @@ impl State {
     }
     fn check(&self, root: &Path, signed: bool) -> Result<()> {
         if self.staged != "-" {
-            verify_slot(root, &self.staged, signed)?;
+            self.slot(root, signed, false)?;
         }
         if self.backup != "-" {
-            verify_slot(root, &self.backup, signed)?;
+            self.slot(root, signed, true)?;
         }
         Ok(())
     }
@@ -412,7 +463,7 @@ impl State {
         source: &Path,
         pin: &str,
         signature: Option<&Path>,
-        expected_size: Option<u64>,
+        release: Option<(u64, String)>,
     ) -> Result<()> {
         let pin = digest(pin)?;
         if self.staged == pin {
@@ -439,14 +490,14 @@ impl State {
             if n == 0 || n > LIMIT {
                 return Err("Expected 1 byte to 512 MiB".into());
             }
-            if expected_size.is_some_and(|size| size != n) {
+            if release.as_ref().is_some_and(|(size, _)| *size != n) {
                 return Err("Release size mismatch".into());
             }
             file.sync_all().map_err(|_| "Cannot sync candidate")?;
             drop(file);
             verify(&tmp, &pin)?;
             if let Some(signature) = signature {
-                publish_signature(root, &tmp, &pin, signature)?;
+                publish_signature(root, &tmp, &pin, signature, NAMESPACE)?;
             }
             let blob = root.join(&pin);
             // Publish without overwriting a pre-existing object.
@@ -457,6 +508,7 @@ impl State {
             }
             sync_directory(root)?;
             self.backup = std::mem::replace(&mut self.staged, pin);
+            self.previous = std::mem::replace(&mut self.current, release.map(|(_, proof)| proof));
             self.save(root)
         })();
         let _ = fs::remove_file(tmp);
@@ -470,7 +522,7 @@ fn release(
     target: &str,
     source: &str,
     signature: &str,
-) -> Result<manifest::Release> {
+) -> Result<(manifest::Release, String)> {
     if !matches!(channel, "stable" | "dev") {
         return Err("Invalid release channel".into());
     }
@@ -489,13 +541,24 @@ fn release(
             .and_then(|_| file.sync_all())
             .map_err(|_| "Cannot save manifest")?;
         drop(file);
-        verify_in(root, &tmp, Path::new(signature), MANIFEST_NS)?;
-        manifest::parse(
+        use sha2::{Digest, Sha256};
+        let hash = format!("{:x}", Sha256::digest(&bytes));
+        let blob = format!("manifest-{hash}");
+        publish_signature(root, &tmp, &blob, Path::new(signature), MANIFEST_NS)?;
+        let release = manifest::parse(
             std::str::from_utf8(&bytes).map_err(|_| "Manifest must be UTF-8")?,
             "silex",
             channel,
             target,
-        )
+        )?;
+        let dest = root.join(blob);
+        match fs::hard_link(&tmp, &dest) {
+            Ok(()) => (),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => verify(&dest, &hash)?,
+            Err(_) => return Err("Cannot store verified release metadata".into()),
+        }
+        sync_directory(root)?;
+        Ok((release, hash))
     })();
     let _ = fs::remove_file(tmp);
     result
@@ -512,17 +575,20 @@ pub fn cli(args: &[String]) -> Result<String> {
     }
     let [cmd, profile, rest @ ..] = args else {
         return Err(
-            "Expected init, init-signed, stage, stage-signed, stage-release, status, recover or rollback".into(),
+            "Expected init, init-signed, stage, stage-signed, stage-release, status, status-json, prepare, recover or rollback".into(),
         );
     };
     let root = Path::new(profile);
     let guard = lock(root)?;
     let signed = guard.1;
     let mut state = State::read(root)?;
+    if state.stream.is_some() && !signed {
+        return Err("Release stream requires signed profile".into());
+    }
     match (cmd.as_str(), rest) {
         ("stage-release", [channel, target, metadata, proof, source, signature]) if signed => {
             use sha2::{Digest, Sha256};
-            let r = release(root, channel, target, metadata, proof)?;
+            let (r, hash) = release(root, channel, target, metadata, proof)?;
             let sequence = match &state.stream {
                 Some((c, t, n)) if c == channel && t == target => *n,
                 None => 0,
@@ -550,7 +616,7 @@ pub fn cli(args: &[String]) -> Result<String> {
                 Path::new(source),
                 &r.sha256,
                 Some(Path::new(signature)),
-                Some(r.size),
+                Some((r.size, hash)),
             )?;
         }
         ("stage-release", _) => {
@@ -572,12 +638,15 @@ pub fn cli(args: &[String]) -> Result<String> {
         ("stage-signed", _) if !signed => {
             return Err("Create a signed profile with init-signed PUBLIC_KEY".into());
         }
+        ("status-json", []) => return state.report(root, signed, false),
+        ("prepare", []) => return state.report(root, signed, true),
         ("status", []) => state.check(root, signed)?,
         ("recover", []) => recover(root, &mut state, signed)?,
 
         ("rollback", []) if state.backup != "-" => {
-            verify_slot(root, &state.backup, signed)?;
+            state.slot(root, signed, true)?;
             state.staged = std::mem::replace(&mut state.backup, "-".into());
+            state.current = state.previous.take();
             state.save(root)?;
         }
         ("rollback", []) => return Err("No verified backup".into()),
@@ -760,7 +829,7 @@ mod tests {
                 metadata.to_str().unwrap().into(),
                 proof.to_str().unwrap().into(),
                 artifact.to_str().unwrap().into(),
-                sig.to_str().unwrap().into(),
+                artifact.with_extension("sig").to_str().unwrap().into(),
             ])
         };
         assert!(stage_release("stable", &sig, &one).is_err());
@@ -778,8 +847,20 @@ mod tests {
         assert!(stage_release("stable", &proof, &two).is_err());
         let first = stage_release("stable", &proof, &one).unwrap();
         assert!(first.ends_with("policy signed"));
+        let report = || {
+            serde_json::from_str::<serde_json::Value>(&profile.run("status-json").unwrap()).unwrap()
+        };
+        let selected = report();
+        assert_eq!(selected["staged"]["release"]["sequence"], 1);
+        assert!(selected["backup"].is_null());
+        assert!(profile.run("prepare").is_err());
         let second = stage(&two, TWO, &two.with_extension("sig")).unwrap();
         assert_eq!(profile.run("status").unwrap(), second);
+        let rotated = report();
+        assert!(rotated["staged"]["release"].is_null());
+        assert_eq!(rotated["backup"], selected["staged"]);
+        assert_eq!(rotated["high_water"], 1);
+        assert!(profile.run("prepare").is_err());
         assert!(
             stage_release("stable", &proof, &one)
                 .unwrap_err()
@@ -788,8 +869,59 @@ mod tests {
         fs::write(profile.path().join(format!("{TWO}.sig")), b"damaged").unwrap();
         assert!(profile.run("status").is_err());
         assert_eq!(profile.run("rollback").unwrap(), first);
+        assert_eq!(report(), selected);
+        // Simulate a second signed release followed by metadata corruption.
+        use sha2::{Digest, Sha256};
+        let archive = fixture.path().join("archive");
+        let bytes = [
+            31u8, 139, 8, 0, 0, 0, 0, 0, 2, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        let hash = format!("{:x}", Sha256::digest(bytes));
+        fs::write(&archive, bytes).unwrap();
+        sign(&archive, NAMESPACE);
+        doc["sequence"] = 2.into();
+        doc["release"]["targets"]["linux-x64"] = serde_json::json!({
+            "url":format!("/release/silex/files/{hash}/ignored-name.tar.gz"),
+            "size":bytes.len(),"sha256":hash
+        });
+        fs::write(&metadata, doc.to_string()).unwrap();
+        fs::remove_file(&proof).unwrap();
+        sign(&metadata, MANIFEST_NS);
+        stage_release("stable", &proof, &archive).unwrap();
+        let prepared: serde_json::Value =
+            serde_json::from_str(&profile.run("prepare").unwrap()).unwrap();
+        let relative = prepared["prepared"].as_str().unwrap();
+        let (dir, file) = relative.split_once('/').unwrap();
+        let id = dir.strip_prefix("prepared-").unwrap();
+        assert_eq!(id.len(), 16);
+        assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(file, "silex.tar.gz");
+        assert_eq!(fs::read(profile.path().join(relative)).unwrap(), bytes);
+        assert!(report()["prepared"].is_null());
+        let hash = State::read(profile.path()).unwrap().current.unwrap();
+        fs::write(profile.path().join(format!("manifest-{hash}")), b"changed").unwrap();
+        assert!(profile.run("status-json").is_err());
+        assert!(profile.run("prepare").is_err());
+        assert_eq!(profile.run("recover").unwrap(), first);
+        assert_eq!(report()["staged"], selected["staged"]);
+        assert_eq!(report()["high_water"], 2);
+        assert!(report()["backup"].is_null());
         fs::write(profile.path().join(POLICY), b"altered").unwrap();
         assert!(profile.run("status").is_err());
+    }
+    #[test]
+    fn old_states_do_not_claim_metadata_and_partial_receipts_fail() {
+        let profile = Temp::new();
+        let state = profile.path().join(STATE);
+        for old in [format!("{ONE} -"), format!("{ONE} - stable linux-x64 3")] {
+            fs::write(&state, old).unwrap();
+            let s = State::read(profile.path()).unwrap();
+            assert!(s.current.is_none() && s.previous.is_none());
+        }
+        for claims in [ONE, "invalid -", "../other -", &format!("- {ONE}")] {
+            fs::write(&state, format!("{ONE} - stable linux-x64 3 {claims}")).unwrap();
+            assert!(State::read(profile.path()).is_err());
+        }
     }
     #[test]
     fn stage_verify_recover() {
@@ -804,6 +936,7 @@ mod tests {
         assert!(!root.path().join("candidate.new").exists());
         let first = root.stage(&file, &ONE.to_uppercase()).unwrap();
         assert_eq!(first, format!("staged {ONE}\nbackup -"));
+        assert!(root.run("prepare").is_err());
         assert!(root.stage(&file, ONE).is_err());
         fs::write(&file, b"fixture two").unwrap();
         let second = root.stage(&file, TWO).unwrap();

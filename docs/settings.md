@@ -146,8 +146,13 @@ The first command removes a single query affinity while preserving overall launc
 Press the global shortcut to show and focus the launcher. Press it again while
 focused to hide it. Escape dismisses the panel after closing any secondary
 view or clearing the current search. The launcher requests focus once more
-after 80 ms if the first attempt fails. Losing focus normally hides the
-panel. An active native confirmation, script or window transfer keeps the
+after 80 ms if the first attempt fails. On macOS and Windows it checks the
+foreground application or window before retrying. Switching to a third
+application cancels that retry, as does a delayed check arriving after
+two seconds. The first 180 ms after a show allow the native focus
+transition to settle. Losing focus normally hides the panel. A foreground
+child window or Windows IME candidate window defers dismissal until a
+later focus check. An active native confirmation, script or window transfer keeps the
 panel available. The keyboard listener only runs in live sessions with a
 registered shortcut.
 
@@ -181,8 +186,11 @@ xvfb-run -a env SILEX_TEST_XVFB=1 cargo test --locked --bin silex x11_focus_roun
 ```
 
 The text editor handles native input method events. While composing,
-candidate navigation and confirmation are kept out of the launcher shortcut
-handler. Tests exercise preedit, commit, cancellation, visibility and resume
+the raw input hook filters navigation, cancellation and confirmation keys
+before egui moves widget focus. The IME preedit and commit events remain
+available to the editor. The first Escape during composition cancels
+the candidate without closing the launcher or defocusing the editor.
+An ordinary Escape works again after composition ends. Tests exercise preedit, commit, cancellation, visibility and resume
 timing with synthetic input. Real keyboard layouts, Japanese input methods
 and OS focus transfers still need interactive checks on each target.
 

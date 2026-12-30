@@ -223,3 +223,36 @@ fn control_model_round_trip_and_rejected_values() {
     );
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn desktop_keeps_only_the_latest_local_session_until_released() {
+    let server = Server::start();
+    let provider = server.provider();
+    let (tx, rx) = mpsc::channel();
+    let (ack, ready) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        let (mut events, sid) = server.opencode();
+        for evt in [
+            json!({"type":"session.text.ended","data":{"sessionID":sid,"text":"finished"}}),
+            json!({"type":"session.idle","data":{"sessionID":sid}}),
+        ] {
+            write!(events, "data: {evt}\n\n").unwrap();
+        }
+        rx.recv_timeout(Duration::from_secs(8)).unwrap();
+        assert!(server.0.accept().is_err());
+        ack.send(()).unwrap();
+        server.reply("DELETE", &format!("/api/session/{sid}"), json!({}));
+    });
+    let (text, session) = provider
+        .ask_desktop(&[], "synthetic", &Cancel::default())
+        .unwrap();
+    assert_eq!(text, "finished");
+    let mut session = session.unwrap();
+    let stop = Cancel::default();
+    stop.store(true, Ordering::Relaxed);
+    assert!(session.open(&stop).is_err());
+    tx.send(()).unwrap();
+    ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    drop(session);
+    worker.join().unwrap();
+}

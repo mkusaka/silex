@@ -19,7 +19,8 @@ const ACCENT: Color32 = Color32::from_rgb(139, 226, 201);
 const AMBER: Color32 = Color32::from_rgb(255, 202, 133);
 enum Reply {
     Notice(String),
-    Chat(String, String),
+    Chat(String, String, Option<services::QuickSession>),
+    Handoff(Option<services::QuickSession>),
     Models(Vec<String>),
     Word(Entry),
     Library(Vec<Gif>),
@@ -48,6 +49,8 @@ pub struct ServicesPanel {
     chat_focus: bool,
     chat_actions: bool,
     chat_cursor: usize,
+    quick_session: Option<services::QuickSession>,
+    confirm_open: bool,
     suspended: Option<Box<ServicesPanel>>,
     dictionary: Option<Entry>,
     providers: [bool; 3],
@@ -99,7 +102,21 @@ impl ServicesPanel {
         match reply {
             Err(e) => self.notice = e,
             Ok(Reply::Notice(message)) => self.notice = message,
-            Ok(Reply::Chat(q, a)) => {
+            Ok(Reply::Handoff(retry)) => {
+                self.quick_session = retry;
+                if self.quick_session.is_some() {
+                    self.notice =
+                        "Could not open OpenCode. Check the installed app or terminal and retry."
+                            .into();
+                } else {
+                    self.history.clear();
+                    self.selection = false;
+                    self.notice = "Requested OpenCode launch. Session retained.".into();
+                }
+                self.chat_focus = false;
+            }
+            Ok(Reply::Chat(q, a, session)) => {
+                self.quick_session = session;
                 self.query.clear();
                 self.history.push((q, a));
                 if self.history.len() > 8 {
@@ -242,7 +259,10 @@ impl ServicesPanel {
         self.suspended.is_some() && app.mode == "ai-model" && app.set_mode("ai").is_ok()
     }
     pub fn chat_back(&mut self) -> bool {
-        if self.chat_actions {
+        if self.confirm_open {
+            self.confirm_open = false;
+            self.chat_focus = false;
+        } else if self.chat_actions {
             self.chat_actions = false;
             self.chat_focus = false;
         } else if self.task.is_some() {
@@ -268,6 +288,7 @@ impl ServicesPanel {
                         || provider.opencode != self.provider.opencode
                     {
                         self.history.clear();
+                        self.quick_session = None;
                         self.notice = "Provider changed. Earlier messages were cleared.".into();
                     }
                     self.provider = provider;

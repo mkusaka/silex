@@ -124,3 +124,31 @@ the seed tests with the fuzz manifest. The inspector case uses 109
 integer digits and 77 fractional digits. The JSON parser now enables
 the float round-trip feature. A time-limited campaign covers only
 the generated inputs.
+
+## Update replay and receipt association
+
+Run `python3 proofs/updates.py` with the same Z3 package as the ranking
+proof. Each case first checks that its premises have a witness. Starting
+from an empty profile, the inductive step considers any valid committed
+state in one channel and target. A signed manifest can advance the maximum
+sequence. A direct stage, rollback, recovery or rejected operation preserves
+it. Consequently an earlier sequence cannot become eligible again after
+any finite combination of these transitions. A required release can bypass
+a rollout limit while the sequence check still applies.
+
+The model treats receipts as opaque identifiers with fixed artifact and
+sequence fields for the chosen stream. Both slots must retain matching
+receipts when present. Direct staging clears the new candidate's receipt.
+As negative controls, changing restoration to keep the discarded candidate's
+receipt or to reset the maximum to the backup sequence each failed the
+inductive step.
+
+Source checks cover selected Rust expressions and call sites. They require
+review when those fragments change. This proves properties of the model.
+It assumes valid input checks, exclusive access, atomic state publication
+and faithful persistence. It excludes arbitrary edits or deletion of a
+profile, alternate streams, signature algorithms, archive contents and
+installation. The Rust test `signed_profile_rechecks_artifact_and_backup`
+exercises actual signed and direct rotations, damaged metadata and recovery.
+On Linux, `python3 tools/update_smoke.py --binary SILEX_BINARY` also exercises
+two signed stages and restoration across processes in a disposable profile.

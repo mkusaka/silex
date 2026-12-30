@@ -1,0 +1,51 @@
+# Windows per-user setup
+
+After building the x64 release on Windows with Inno Setup 6 installed,
+run `python -B tools/windows_setup.py`. The build writes an unsigned
+preview installer and a SHA-256 sidecar into `dist`. The Windows ZIP
+remains available independently. No certificate is provisioned by this
+script.
+
+The default destination is the current user's local application data
+directory under `Programs\Silex`. Setup installs the executable, license,
+README and its own uninstaller. The Start Menu shortcut is optional.
+Silent setup never launches the application. Startup at sign-in, the
+`silex://` URL handler and adding the executable directory to the user
+PATH are separate opt-in tasks.
+
+## Registry ownership
+
+The installer only manages current-user values. It leaves an existing
+sign-in command or protocol registration alone. On removal it checks
+the installation's ownership marker and the current value before
+deleting a registration. Empty protocol keys are removed individually.
+A protocol command replaced by another application is preserved.
+
+The PATH task accepts string and expandable-string values. It keeps
+the original registry type, spelling and unexpanded references. It
+ignores case, outer quotes and a trailing backslash when checking for
+an existing entry. It skips a directory containing a semicolon or a
+percent sign. Setup records the added segment, offset and original
+value type in its ownership key. It never stores the entire user PATH
+there. Reinstalling in place does not append a second entry.
+
+Deselecting an owned task on reinstall also requests its removal. PATH
+cleanup requires the exact inserted segment at the recorded offset and
+a complete entry boundary. If a user changed or reordered that segment,
+cleanup leaves it alone. Manually review the PATH after moving the
+installation or editing its entry. Start a new shell to see changes.
+
+## Hosted checks
+
+The `--smoke` option requires a disposable GitHub-hosted Windows runner.
+It refuses to start with pre-existing Silex registrations or a Start Menu
+shortcut. Setup first runs with optional integrations and shortcuts
+disabled, then twice with the three integrations selected. Checks cover
+the version in Apps and Features, payload hashes, quoted executable
+arguments, URL handler, raw PATH and its registry type, plus a demo
+search in a disposable profile. Uninstall must remove owned files and
+registrations, restore the prior PATH, and keep an unrelated file.
+
+The checks never open a protocol link or start a login session. They do
+not establish application signing, SmartScreen reputation or behavior
+on a managed enterprise desktop.

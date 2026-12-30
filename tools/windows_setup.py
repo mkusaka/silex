@@ -63,37 +63,119 @@ def build():
     return artifact
 
 
+UNINSTALL = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{8B84A4AD-C187-45B4-BB59-9EAC2555F1D7}_is1"
+OWNER = r"Software\mkusaka\Silex\Setup"
+RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
+SCHEME = r"Software\Classes\silex"
+COMMAND = SCHEME + r"\shell\open\command"
+
+
+def registry_value(key, name):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+            return winreg.QueryValueEx(handle, name)
+    except FileNotFoundError:
+        return None
+
+
+def key_exists(key):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key):
+            return True
+    except FileNotFoundError:
+        return False
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
 def smoke(setup):
-    if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("SILEX_SETUP_RUNNER") != "github-hosted":
-        raise SystemExit("Use a disposable GitHub-hosted runner for the setup smoke test")
+    if (platform.system() != "Windows" or os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("SILEX_SETUP_RUNNER") != "github-hosted"):
+        raise SystemExit("Use a disposable GitHub-hosted Windows runner for the setup smoke test")
+    import winreg
+
+    shortcut = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Silex.lnk"
+    check(not shortcut.exists() and not any(map(key_exists, [UNINSTALL, OWNER, SCHEME]))
+          and registry_value(RUN, "Silex") is None,
+          "Refusing to touch pre-existing Silex registrations")
+    version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
+    original = registry_value("Environment", "Path")
+    before, kind = original if original is not None else ("", winreg.REG_EXPAND_SZ)
+    check(kind in (winreg.REG_SZ, winreg.REG_EXPAND_SZ), "Unsupported runner PATH type")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         app = root / "Silex test"
         exe = app / "silex.exe"
         uninstall = app / "uninstall/unins000.exe"
         keep = app / "unmanaged.txt"
-        for attempt in range(2):
-            run([setup, *SILENT, "/NOICONS", "/TASKS=", f"/DIR={app}"])
-            if digest(exe) != digest(EXE) or not uninstall.is_file():
-                raise SystemExit("Unexpected setup payload")
-            validate(run([exe, "--demo", "ctl", "search", "20% off 150"],
-                         cwd=root, env=environment(root)))
-            if not attempt:
-                keep.write_bytes(b"preserve")
-        run([uninstall, *SILENT])
-        for _ in range(100):
-            if not exe.exists() and not uninstall.exists():
-                break
-            time.sleep(0.1)
-        if exe.exists() or uninstall.exists() or keep.read_bytes() != b"preserve":
-            raise SystemExit("Unexpected installer ownership after removal")
-    print("Windows setup, reinstall, cold demo search and removal passed")
+        delimiter = ";" if before and not before.endswith(";") else ""
+        expected_path = (before + delimiter + str(app), kind)
+        expected_run = (f'"{exe}" --background', winreg.REG_SZ)
+        expected_command = (f'"{exe}" "%1"', winreg.REG_SZ)
+        home = root / "profile home"
+        home.mkdir()
+        check(not app.exists(), "Expected a fresh temporary install directory")
+        try:
+            for attempt, tasks in enumerate(["", "addtopath,protocol,autostart",
+                                             "addtopath,protocol,autostart"]):
+                run([setup, *SILENT, "/NOICONS", f"/TASKS={tasks}", f"/DIR={app}"])
+                for installed, source in [(exe, EXE), (app / "README.md", ROOT / "README.md"),
+                                          (app / "LICENSE", ROOT / "LICENSE")]:
+                    check(installed.is_file() and digest(installed) == digest(source),
+                          "Unexpected setup payload")
+                check(uninstall.is_file() and not shortcut.exists(), "Wrong uninstaller or icon state")
+                check(registry_value(UNINSTALL, "DisplayVersion") == (version, winreg.REG_SZ),
+                      "Missing Apps and Features version")
+                check(registry_value("Environment", "Path") == (expected_path if tasks else original),
+                      "Incorrect PATH insertion or duplicate registration")
+                check(registry_value(RUN, "Silex") == (expected_run if tasks else None),
+                      "Incorrect sign-in command")
+                check(registry_value(COMMAND, "") == (expected_command if tasks else None),
+                      "Incorrect protocol command")
+                if tasks:
+                    check(registry_value(SCHEME, "URL Protocol") == ("", winreg.REG_SZ)
+                          and registry_value(SCHEME, "") == ("URL:Silex Protocol", winreg.REG_SZ)
+                          and registry_value(SCHEME + r"\DefaultIcon", "") == (f"{exe},0", winreg.REG_SZ),
+                          "Incomplete protocol registration")
+                else:
+                    check(not key_exists(SCHEME), "Setup registered the protocol without consent")
+                env = environment(home)
+                check(run([exe, "--version"], cwd=home, env=env).strip() == f"silex {version}".encode(),
+                      "Incorrect installed version")
+                validate(run([exe, "--demo", "ctl", "search", "20% off 150"], cwd=home, env=env))
+                if not attempt:
+                    keep.write_bytes(b"preserve")
+                else:
+                    check(keep.read_bytes() == b"preserve", "Reinstall changed an unmanaged file")
+        finally:
+            if uninstall.is_file():
+                run([uninstall, *SILENT])
+                for _ in range(100):
+                    if not exe.exists() and not uninstall.exists():
+                        break
+                    time.sleep(0.1)
+        check(not any(p.exists() for p in [exe, uninstall, app / "LICENSE", app / "README.md"])
+              and keep.read_bytes() == b"preserve", "Unexpected installer ownership after removal")
+        check(registry_value("Environment", "Path") == original,
+              "Uninstall did not restore the original user PATH and type")
+        check(not any(map(key_exists, [UNINSTALL, OWNER, SCHEME]))
+              and registry_value(RUN, "Silex") is None and not shortcut.exists(),
+              "Uninstall left owned registrations")
+    print("Windows setup, opt-in integration, reinstall, demo search and removal passed")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--smoke", action="store_true")
     args = parser.parse_args()
-    installer = build()
-    if args.smoke:
-        smoke(installer)
+    try:
+        installer = build()
+        if args.smoke:
+            smoke(installer)
+    except (OSError, KeyError):
+        raise SystemExit("Unable to inspect Windows setup inputs or ownership") from None

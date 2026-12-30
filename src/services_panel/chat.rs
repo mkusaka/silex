@@ -177,6 +177,48 @@ enum Command {
 }
 
 impl ServicesPanel {
+    fn can_open(&self) -> bool {
+        self.task.is_none()
+            && if self.demo {
+                !self.history.is_empty()
+            } else {
+                self.quick_session.is_some()
+            }
+    }
+
+    fn request_open(&mut self) {
+        self.chat_actions = false;
+        if self.demo {
+            self.notice = "Offline demo · OpenCode was not launched".into();
+        } else if self.can_open() {
+            self.confirm_open = true;
+        }
+    }
+
+    fn confirm_handoff(&mut self, ui: &mut Ui) {
+        if self.demo || !self.can_open() {
+            self.confirm_open = false;
+            return;
+        }
+        ui.heading("Open in OpenCode?");
+        ui.label("Keep this local session on the server and pass its ID to the installed OpenCode app or terminal. Tool permissions remain restricted. This clears completed answers here and keeps your unsent draft.");
+        ui.horizontal(|ui| {
+            if ui.button("Cancel").clicked() {
+                self.chat_back();
+            }
+            if ui.button("Keep session and open").clicked()
+                && let Some(mut session) = self.quick_session.take()
+            {
+                self.confirm_open = false;
+                self.chat_focus = false;
+                self.start(ui.ctx(), move |stop| {
+                    let retry = session.open(stop).is_err().then_some(session);
+                    Ok(Reply::Handoff(retry))
+                });
+            }
+        });
+    }
+
     fn chat_menu(&mut self, ui: &mut Ui, was_open: bool) -> Option<Command> {
         let answer = !self.history.is_empty();
         let commands = [
@@ -187,7 +229,7 @@ impl ServicesPanel {
             ),
             (answer, Command::Copy, "Copy Answer"),
             (true, Command::Switch, "Switch Model"),
-            (answer && self.demo, Command::Open, "Open in OpenCode"),
+            (self.can_open(), Command::Open, "Open in OpenCode"),
             (true, Command::Reset, "New Thread"),
         ];
         let items = commands.iter().filter(|item| item.0).collect::<Vec<_>>();
@@ -233,6 +275,10 @@ impl ServicesPanel {
     }
 
     pub(super) fn chat(&mut self, ui: &mut Ui, app: &mut Launcher) {
+        if self.confirm_open {
+            self.confirm_handoff(ui);
+            return;
+        }
         let was_open = self.chat_actions;
         let mut open = false;
         let mut reset = false;
@@ -247,7 +293,7 @@ impl ServicesPanel {
                 self.chat_cursor = 0;
                 self.chat_focus = false;
             }
-            open = self.demo && !self.history.is_empty() && i.consume_key(cmd, Key::J);
+            open = self.can_open() && i.consume_key(cmd, Key::J);
             reset = i.consume_key(cmd, Key::N);
             switch = i.consume_key(cmd, Key::M);
             copy = i.consume_key(cmd | Modifiers::SHIFT, Key::C);
@@ -265,12 +311,15 @@ impl ServicesPanel {
             }
         }
         if open {
-            self.chat_actions = false;
-            self.notice = "Offline demo · OpenCode was not launched".into();
+            self.request_open();
+            if self.confirm_open {
+                return;
+            }
         }
         if reset {
             self.chat_actions = false;
             self.task = None;
+            self.quick_session = None;
             self.history.clear();
             self.notice.clear();
             self.query.clear();
@@ -412,12 +461,18 @@ impl ServicesPanel {
                             self.chat_cursor = 0;
                             self.chat_actions = !was_open;
                         }
-                        if self.demo && !self.history.is_empty() && ui.available_width() > 400. {
+                        if self.can_open() && ui.available_width() > 400. {
                             if hint(ui, "Open in OpenCode", &[ctrl, "J"]).clicked() {
-                                self.notice = "Offline demo · OpenCode was not launched".into();
+                                self.request_open();
                             }
-                            if hint(ui, "Paste", &[ctrl, "Enter"]).clicked() {
-                                self.notice = "Offline demo · No answer pasted".into();
+                            if self.demo {
+                                if hint(ui, "Paste", &[ctrl, "Enter"]).clicked() {
+                                    self.notice = "Offline demo · No answer pasted".into();
+                                }
+                            } else if let Some((_, a)) = self.history.last()
+                                && ui.button("Copy answer").clicked()
+                            {
+                                ui.ctx().copy_text(a.clone());
                             }
                         } else if let Some((_, a)) = self.history.last()
                             && ui.button("Copy answer").clicked()
@@ -472,7 +527,7 @@ impl ServicesPanel {
         if send && self.demo {
             self.notice = "Offline demo · No prompt sent".into();
         }
-        if send && ready && !paste && !self.chat_actions && !was_open {
+        if send && ready && !paste && !self.chat_actions && !was_open && !self.confirm_open {
             let (p, h, q) = (
                 self.provider.clone(),
                 self.history.clone(),
@@ -480,7 +535,8 @@ impl ServicesPanel {
             );
             self.chat_focus = false;
             self.start(ui.ctx(), move |stop| {
-                p.ask(&h, &q, stop).map(|a| Reply::Chat(q, a))
+                p.ask_desktop(&h, &q, stop)
+                    .map(|(answer, session)| Reply::Chat(q, answer, session))
             });
         }
     }

@@ -214,7 +214,8 @@ pub(super) fn ask(
     history: &[(String, String)],
     prompt: &str,
     stop: &Cancel,
-) -> Res<String> {
+    desktop: bool,
+) -> Res<(String, Option<QuickSession>)> {
     let base = provider.normalized()?;
     if prompt.trim().is_empty() || prompt.len() > 16384 || prompt.contains('\0') {
         return Err("Enter a message up to 16 KiB.".into());
@@ -243,11 +244,10 @@ pub(super) fn ask(
     let session_url = format!("{base}/api/session/{sid}");
     let feed = Feed::connect(&base, stop)?;
     let reply = request(&format!("{base}/api/session"), Some(init), stop, "POST", 8)?;
-    if reply["data"]["id"]
+    let actual = reply["data"]["id"]
         .as_str()
-        .or_else(|| reply["id"].as_str())
-        .is_some_and(|value| value != sid)
-    {
+        .or_else(|| reply["id"].as_str());
+    if actual.is_some_and(|value| value != sid) {
         return Err("Unexpected session identifier.".into());
     }
     let result = request(
@@ -270,6 +270,13 @@ pub(super) fn ask(
             3,
         );
     }
+    if desktop
+        && actual == Some(sid.as_str())
+        && Url::parse(&base).is_ok_and(|url| loopback(&url))
+        && let Ok(answer) = result
+    {
+        return Ok((answer, Some(QuickSession::new(sid, session_url))));
+    }
     let _ = request(&session_url, None, &cleanup, "DELETE", 3);
-    result
+    result.map(|answer| (answer, None))
 }

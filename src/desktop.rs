@@ -1228,6 +1228,9 @@ impl Panel {
     }
 }
 impl eframe::App for Panel {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        crate::hotkeys::guard_raw_ime(ctx, input);
+    }
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         [0.; 4]
     }

@@ -22,7 +22,13 @@ silex ctl ai-model reset
 
 Fetch models reads `/api/model` and includes available chat variants. Send subscribes to `/api/event` before creating an isolated quick session through `/api/session`. The request carries an explicit deny-all rule for tools. It omits machine paths. The session receives the prompt and a bounded transcript of local exchanges. Matching text events are assembled in ordinal order. The final value of each part replaces previously accumulated deltas. Other session IDs, reasoning and tool output are ignored.
 
-Closing an in-flight view stops the local client. Once creation succeeds, the worker requests interruption on failure and attempts to delete only its own newly created session after completion. The server may retain data even if cleanup is requested. No existing session is resumed or altered. The panel presents the completed answer after the stream ends.
+Closing an in-flight view stops the local client. After a failure, the worker requests interruption and deletion of its newly created session. One-shot requests and remote providers request deletion immediately after completion. For a loopback OpenCode server that confirms the generated session ID, the desktop holds the most recent completed session for an optional handoff. Replacing the answer, resetting the thread, leaving the chat or switching providers releases an unclaimed session for asynchronous deletion. The server may retain data even if cleanup is requested. No existing session is resumed or altered. The panel presents the completed answer after the stream ends.
+
+### Open in OpenCode
+
+After a local answer, press Ctrl+J or Cmd+J, or choose **Open in OpenCode** from **Actions**. Confirm **Keep session and open** to let the server retain the session. Escape cancels the confirmation. Silex sends only its generated session ID to the desktop handler via `opencode://session/<id>`. On Linux it checks for a registered handler first and can fall back to `opencode --session <id>` in an installed terminal. The app and server must share the same local session store. A successful launch request does not verify the destination window opened.
+
+Silex leaves the deny-all tool rule in place and keeps unsent text in the editor. It clears the displayed transcript after launch. This differs from Switchblade, which also relaxes permissions and may move the session to a workspace. The loopback fixture verifies that a cancelled launch retains the answer until the handle is released, then observes deletion. A separate fake terminal and CLI exercise argument boundaries without starting an installed provider.
 
 A loopback rehearsal found that curl's include mode buffered the response headers while the server waited for a prompt. Routing headers explicitly to standard output made stream readiness observable before the first event. The regression fixture deliberately delays its first event until the prompt arrives.
 

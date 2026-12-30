@@ -95,3 +95,46 @@ digest stays blocked until a new digest is offered. The Linux signature
 test also checks modified metadata, mismatched channels and sizes,
 replayed releases and failed artifact verification. Local builds do
 not dispatch network checks or replace the running executable.
+
+## Operator rehearsal across restarts
+
+Collect an independently trusted publisher public key, a signed manifest and
+its matching signed desktop archive. Keep them outside the profile. For a
+Linux x64 release, use a private shell and the following local commands.
+Each invocation starts a new process.
+
+```sh
+profile="$(silex update init-signed publisher.pub)"
+silex update stage-release "$profile" stable linux-x64 release.json release.json.sig desktop.tar.gz desktop.tar.gz.sig
+silex update status-json "$profile"
+silex update prepare "$profile"
+```
+
+Review the printed JSON before using any files. The schema is
+`silex.update.v1`. Confirm `policy` is `signed` and inspect `staged.sha256`,
+`staged.size` and the channel, target, sequence, version and format under
+`staged.release`. Confirm this target matches the intended machine.
+`backup` has the same shape. Empty slots are null. A null `release`
+means the slot has no authenticated release metadata. Direct stages and
+older profiles remain readable but need a new signed release before
+preparation. `high_water` records the highest accepted release sequence,
+or null before the first release. Rollback and recovery restore the
+backup's own metadata while preserving this replay boundary.
+
+Each read checks both occupied slots and their saved proofs. A missing
+or invalid referenced proof fails verification. Preparation rechecks the
+copied bytes against the digest and signature and checks the archive
+prefix. It accepts signed Linux tar.gz and Windows or macOS ZIP releases.
+Only `prepare` returns a non-null `prepared` field. Resolve that relative
+path under the private profile. Each invocation uses a fresh directory
+and a fixed filename, either `silex.tar.gz` or `silex.zip`.
+
+Archive prefix checks cannot validate the contents. Inspect members and
+platform signatures in isolation before extracting or executing anything.
+After independent review of the extracted package and installer, preview
+an existing direct installation upgrade from the extracted directory with
+`python3 -B install.py upgrade`. For a new installation use
+`python3 -B install.py install`. Leave off `--apply` for this rehearsal.
+No command here activates a release. Previously prepared copies remain
+independent of later rollbacks. Discard the disposable profile and copies
+when finished.

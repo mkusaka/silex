@@ -32,15 +32,15 @@ without the corresponding user flow does not close a phase.
 | P22 | Property tests | Generated ranking, history and migration cases. [64 stateful traces with shrinking](profile-properties.md) cover 8,256 transitions. |
 | P23 | Fuzzing | Four targets run in CI. Regressions cover escaped metadata and loss of precision in JSON decimals. Repeat campaigns after each correction. |
 | P24 | Mutation tests | Eight clipboard mutations including anchor controls and nine rank mutations detected. Broader campaign outstanding. |
-| P25 | Formal checks | Five ranking and five pin movement properties, integer grid partitions and bounded history retention checked in Z3. Other invariants remain unproved. |
+| P25 | Formal checks | Five ranking and five pin movement properties, integer grid partitions and bounded history retention checked in Z3. Seven update transition checks cover receipt association and monotonic release numbers. Other invariants remain unproved. |
 | P26 | Privacy review | Verify OS protection, logs, grants and update trust. |
 | P27 | Comparative profiling | Compare cold start, idle resources and tail latency on the same hardware. |
 | P28 | Optimize search | Synthetic median latency improved. Tail targets missed. See performance.md. |
 | P29 | Optimize rendering | Texture volume and repaint requests measured. All 29 views presented offscreen. Native frame pacing remains. |
 | P30 | Optimize runtime | Measure cancellation, allocation, worker wakeups and I/O. |
 | P31 | Optimize footprint | Size and fresh CLI peak RSS captured during package smoke. Isolated worker sampling tested. Desktop idle collection runs under Xvfb. |
-| P32 | Package | Linux tar and Debian payloads and native ZIP structures exercised in the release matrix. Relocated Linux installation, reinstall and profile reset exercised. Native OS installers remain. |
-| P33 | Updates | Pinned OpenSSH signatures, staged rollback and interruption recovery implemented. OS installation and publisher signing remain. |
+| P32 | Package | Linux tar and Debian payloads and native ZIP structures exercised in the release matrix. Relocated Linux installation, reinstall and profile reset exercised. CI also exercises a mounted macOS disk image, a Windows Inno Setup installer and a private Debian extraction. Verify on real systems before signing. |
+| P33 | Updates | Pinned OpenSSH signatures, staged rollback and interruption recovery implemented. The isolated CLI rehearsal uses temporary signing keys and checks install, upgrade, rollback and removal. OS installation and publisher signing remain. |
 | P34 | Documentation | Per-feature guides and verification instructions available. Test procedures with clean installations. |
 | P35 | Release | Require passed compatibility gates, real-device checks and signed artifacts. |
 

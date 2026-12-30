@@ -54,7 +54,9 @@ fn filter(events: &mut Vec<Event>, mut active: bool) -> bool {
                 event,
                 Event::Key {
                     pressed: true,
-                    key: Key::Enter | Key::Escape | Key::ArrowUp | Key::ArrowDown | Key::Tab,
+                    key: Key::Enter | Key::Escape | Key::ArrowUp | Key::ArrowDown | Key::Tab
+                        | Key::ArrowLeft | Key::ArrowRight | Key::PageUp | Key::PageDown
+                        | Key::Home | Key::End | Key::Backspace | Key::Delete,
                     ..
                 }
             ) && !matches!(event,Event::Key{pressed:true,key:Key::K,modifiers,..}if modifiers.command)
@@ -63,6 +65,18 @@ fn filter(events: &mut Vec<Event>, mut active: bool) -> bool {
     active
 }
 
+/// egui processes Escape and Tab in its focus manager before App::update.
+/// Keep candidate-window keys out of that earlier pass as well.
+pub fn guard_raw_ime(ctx: &Context, input: &mut eframe::egui::RawInput) {
+    let id = Id::new("silex-ime-preedit");
+    let active = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let next = filter(&mut input.events, active) && input.focused;
+    if active != next {
+        ctx.data_mut(|d| d.insert_temp(id, next));
+    }
+}
+
+/// Direct egui frames (including headless tests) can bypass the raw hook.
 pub fn guard_ime(ctx: &Context) {
     let id = Id::new("silex-ime-preedit");
     let active = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
@@ -146,5 +160,56 @@ mod tests {
             Event::Ime(ImeEvent::Commit("日本".into())),
         ]);
         assert_eq!(text, "日本");
+    }
+
+    #[test]
+    fn raw_escape_cancels_composition_without_losing_field_focus() {
+        use eframe::egui;
+        let ctx = Context::default();
+        let field = Id::new("ime-field");
+        let mut text = String::new();
+        let mut frame = |events, focus| {
+            let mut input = egui::RawInput {
+                events,
+                focused: true,
+                ..Default::default()
+            };
+            guard_raw_ime(&ctx, &mut input);
+            let _ = ctx.run(input, |ctx| {
+                guard_ime(ctx);
+                assert!(!ctx.input(|i| i.key_pressed(Key::Escape)));
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let response = ui.add(egui::TextEdit::singleline(&mut text).id(field));
+                    if focus {
+                        response.request_focus()
+                    }
+                });
+            });
+            assert_eq!(ctx.memory(|m| m.focused()), Some(field));
+        };
+        frame(vec![], true);
+        frame(
+            vec![
+                Event::Ime(ImeEvent::Enabled),
+                Event::Ime(ImeEvent::Preedit("かな".into())),
+            ],
+            false,
+        );
+        frame(
+            vec![
+                press(Key::Escape),
+                Event::Ime(ImeEvent::Preedit(String::new())),
+                Event::Ime(ImeEvent::Disabled),
+            ],
+            false,
+        );
+        frame(vec![Event::Text("x".into())], false);
+        assert_eq!(text, "x");
+        let mut input = egui::RawInput {
+            events: vec![press(Key::Escape)],
+            ..Default::default()
+        };
+        guard_raw_ime(&ctx, &mut input);
+        assert_eq!(input.events.len(), 1);
     }
 }

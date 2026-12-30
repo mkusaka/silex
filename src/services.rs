@@ -1,8 +1,10 @@
 //! Explicit, bounded requests and an offline GIF library. No ambient provider credentials.
 mod clip;
 mod first_frame;
+mod handoff;
 mod opencode;
 pub use clip::{Clip, gif_cli};
+pub use handoff::QuickSession;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -348,7 +350,7 @@ impl Provider {
     }
     pub fn ask(&self, history: &[(String, String)], prompt: &str, stop: &Cancel) -> Res<String> {
         if self.opencode {
-            return opencode::ask(self, history, prompt, stop);
+            return opencode::ask(self, history, prompt, stop, false).map(|r| r.0);
         }
         let payload = self.payload(history, prompt)?;
         answer(&http(
@@ -356,6 +358,19 @@ impl Provider {
             Some(payload),
             stop,
         )?)
+    }
+    /// Desktop callers can explicitly transfer the most recent local answer.
+    pub fn ask_desktop(
+        &self,
+        history: &[(String, String)],
+        prompt: &str,
+        stop: &Cancel,
+    ) -> Res<(String, Option<QuickSession>)> {
+        if self.opencode {
+            opencode::ask(self, history, prompt, stop, true)
+        } else {
+            self.ask(history, prompt, stop).map(|answer| (answer, None))
+        }
     }
     fn payload(&self, history: &[(String, String)], prompt: &str) -> Res<Value> {
         if !model_id(&self.model) {

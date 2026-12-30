@@ -103,6 +103,65 @@ pub(super) fn quicklink(raw: &str) -> Option<String> {
         .then_some(out)
 }
 
+/// Restrict diagnostics to short field expressions. Never echo the URL, an
+/// input default or an arbitrary quoted value.
+pub(super) fn link_warning(url: &str) -> Option<String> {
+    let parsed = url::Url::parse(url).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return None;
+    }
+    let mut rest = url;
+    while let Some((_, tail)) = rest.split_once('{') {
+        let end = closing_brace(tail)?;
+        let tag = &tail[..end];
+        rest = &tail[end + 1..];
+        if tag.eq_ignore_ascii_case("query")
+            || tag.eq_ignore_ascii_case("argument")
+            || strip_encoding(tag)
+                .and_then(|clean| imported_argument(&clean))
+                .is_some()
+        {
+            continue;
+        }
+        if tag.len() > 46
+            || !tag
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_ -|=\"".contains(&c))
+        {
+            return Some("unsupported placeholder".into());
+        }
+        if let Some(named) = tag.strip_prefix("argument name=\"")
+            && let Some((name, opts)) = named.split_once('"')
+        {
+            if name.len() > 16 || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+                return Some("unsupported placeholder".into());
+            }
+            if !name.is_empty()
+                && matches!(
+                    opts.trim(),
+                    "| raw"
+                        | "percentEncoded=false"
+                        | "percent-encoded=false"
+                        | "percentEncoded=\"false\""
+                        | "percent-encoded=\"false\""
+                )
+            {
+                return Some(format!("unsupported placeholder option in {{{tag}}}"));
+            }
+            if !opts.is_empty() {
+                return Some("unsupported placeholder option".into());
+            }
+        } else if tag.contains('"') || tag.contains("default=") {
+            return Some("unsupported placeholder".into());
+        }
+        return Some(format!("unsupported placeholder {{{tag}}}"));
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

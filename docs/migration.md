@@ -62,7 +62,7 @@ a reported persistence failure. This does not guarantee crash atomicity
 across the two files.
 
 Run `python3 tools/import_differential.py REFERENCE SILEX` to compare preview,
-apply, both collection lists and repeated import previews for 21 disposable
+apply, both collection lists and repeated import previews for 29 disposable
 exports. The test reports only the synthetic filename and mismatched step
 numbers. It does not use personal profiles.
 
@@ -91,7 +91,10 @@ For a Quicklink named `docs`, the standalone expansion command
 a query and a named input. Each inserted value is encoded once. The command
 returns the URL without opening it.
 
-The standalone importer normalizes the Query placeholder and derives a missing keyword from up to 24 ASCII letters or digits of the title. Named browser overrides, unsupported placeholders and ambiguous field aliases are skipped. Snippets support formatted dates and times, day, cursor, clipboard, selection and up to three distinct named inputs. The datetime placeholder expands to consecutive date and time placeholders separated by a space. Clipboard expansion requires a supplied value. Unrecognized brace syntax can cause a row to be skipped. Empty snippet keywords remain searchable by name. Keywords containing whitespace or exceeding 32 UTF-16 units are rejected.
+The standalone importer normalizes the Query placeholder and derives a missing keyword from up to 24 ASCII letters or digits of the title. Named browser overrides, unsupported placeholders and ambiguous field aliases are skipped. Snippets support formatted dates and times, day, cursor, clipboard, selection and up to three distinct named inputs. The datetime placeholder expands to consecutive date and time placeholders separated by a space. Clipboard expansion requires a supplied value. Unrecognized brace syntax can cause a row to be skipped. Empty snippet keywords remain searchable by name. Whitespace in keywords is rejected. The standalone importer rejects keywords over 32 UTF-16 units.
+Control import preserves longer keywords up to 128 UTF-8 bytes for manual use.
+Its compatibility warning counts at most 512 eligible auto-expansion triggers.
+This count does not enable system-wide expansion.
 
 For non-archive inputs, limits are 1 MiB total input, 4,096 records (2,000 for tables, Espanso and TextExpander), 64 table columns, 1 MiB of expanded Espanso text and labels, 24 levels of plist nesting, and regular input files. XML supports dictionaries, arrays, strings, integers and booleans. DTD subsets and custom entities are unsupported. Standalone binary plists, encrypted Raycast backups, scripts and automatic undo are outside this importer.
 

@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageDraw
 
 sys.dont_write_bytecode = True
 from visual_compare import flatten, metrics
@@ -79,6 +79,25 @@ def frame(binary, reference, scene, stage):
     return rgb
 
 
+def timer_regions(reference, actual, tolerance):
+    """Partition changed pixels without altering the full-frame comparison."""
+    if reference.size != (1500, 920) or actual.size != reference.size:
+        raise ValueError("Unexpected timer frame dimensions")
+    mask = Image.new("L", reference.size)
+    pen = ImageDraw.Draw(mask)
+    # Hero remaining time and deadline, list deadlines and remaining times.
+    for rect in [(28, 134, 302, 228), (316, 191, 492, 229),
+                 (240, 465, 434, 511), (202, 551, 401, 596),
+                 (1330, 465, 1486, 596)]:
+        pen.rectangle(rect, fill=255)
+    red, green, blue = ImageChops.difference(reference, actual).split()
+    peak = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    def region(area):
+        histogram = peak.histogram(mask=area)
+        return {"pixels": sum(histogram), "changed_pixels": sum(histogram[tolerance + 1:])}
+    return {"time_labels": region(mask), "outside_time_labels": region(ImageChops.invert(mask))}
+
+
 def compare(args, stage):
     rows, errors = {}, {}
     binaries = {"reference": args.reference.resolve(), "silex": args.binary.resolve()}
@@ -108,7 +127,12 @@ def compare(args, stage):
             except OSError:
                 errors.setdefault(scene, {})[side] = "filesystem error"
         if len(images) == 2:
-            rows[scene] = metrics(images["reference"], images["silex"], args.tolerance)
+            row = metrics(images["reference"], images["silex"], args.tolerance)
+            if scene == "timers":
+                row["regions"] = timer_regions(images["reference"], images["silex"], args.tolerance)
+                require(sum(r["changed_pixels"] for r in row["regions"].values()) ==
+                        row["changed_pixels"], "Timer regions must cover the entire frame")
+            rows[scene] = row
     return rows, errors
 
 

@@ -6,18 +6,27 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 type Reply = Result<Value, String>;
 struct Request(Vec<String>, SyncSender<Reply>);
+pub(super) enum Transport {
+    Stdio,
+    #[cfg(any(unix, windows))]
+    Socket(control::socket::Server),
+}
 pub(super) struct Bridge {
     queue: Receiver<Request>,
     session: Session,
     expires: Option<Instant>,
 }
 impl Bridge {
-    pub(super) fn start(ctx: &egui::Context) -> Self {
+    pub(super) fn start(ctx: &egui::Context, transport: Transport, visible: bool) -> Self {
+        let socket_policy = (!matches!(transport, Transport::Stdio)).then_some(false);
         let (tx, queue) = mpsc::sync_channel(1);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = control::stdio(|args| {
-                if args[0] == "show" {
+            let submit = |args: &[String]| -> Reply {
+                let Some(cmd) = args.first() else {
+                    return Err("missing command".into());
+                };
+                if cmd == "show" {
                     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                 }
                 let (reply, rx) = mpsc::sync_channel(1);
@@ -25,14 +34,24 @@ impl Bridge {
                     .map_err(|_| "launcher closed")?;
                 ctx.request_repaint();
                 rx.recv().map_err(|_| "launcher closed")?
-            });
+            };
+            match transport {
+                Transport::Stdio => {
+                    let _ = control::stdio(submit);
+                }
+                #[cfg(any(unix, windows))]
+                Transport::Socket(server) => {
+                    let _ = server.run(submit);
+                }
+            }
             ctx.send_viewport_cmd(ViewportCommand::Close);
             ctx.request_repaint();
         });
         Self {
             queue,
             session: Session {
-                visible: true,
+                visible,
+                socket_policy,
                 ..crate::control_session()
             },
             expires: None,
@@ -66,7 +85,7 @@ impl Bridge {
                 {
                     panel.refresh();
                 }
-                if matches!(args[0].as_str(), "show" | "hide")
+                if matches!(args[0].as_str(), "show" | "hide" | "toggle")
                     || args.last().is_some_and(|v| v == "true")
                         && matches!(args[0].as_str(), "mode" | "run" | "toast")
                 {

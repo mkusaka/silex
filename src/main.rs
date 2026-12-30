@@ -158,6 +158,17 @@ fn run() -> Result<(), String> {
     if allow_private {
         return Err("--allow-private requires --headless-daemon".into());
     }
+    #[cfg(all(feature = "desktop", any(unix, windows)))]
+    if !ctl
+        && args.is_empty()
+        && start.visibility.is_none()
+        && let Some(path) = socket.as_deref()
+    {
+        silex::private_dir(&home).map_err(|e| e.to_string())?;
+        let mut app = Launcher::with_roots(home, demo, &start.roots);
+        start.apply(&mut app)?;
+        return desktop::serve(app, start.query, path);
+    }
     if let Some(path) = socket {
         if args.is_empty()
             && let Some(cmd) = start.visibility

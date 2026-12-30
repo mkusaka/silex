@@ -20,16 +20,21 @@ pub fn show(app: Launcher, query: String) -> Result<(), String> {
     launch(app, query, false)
 }
 pub fn launch(app: Launcher, query: String, mcp: bool) -> Result<(), String> {
-    run(app, query, mcp, None)
+    run(app, query, mcp.then_some(bridge::Transport::Stdio), None)
+}
+#[cfg(any(unix, windows))]
+pub fn serve(app: Launcher, query: String, path: &std::path::Path) -> Result<(), String> {
+    let (_endpoint, server) = silex::control::socket::listen(path).map_err(|e| e.to_string())?;
+    run(app, query, Some(bridge::Transport::Socket(server)), None)
 }
 pub fn dev(mut app: Launcher, session: silex::dev_session::Session) -> Result<(), String> {
     session.initial.enter(&mut app)?;
-    run(app, String::new(), false, Some(session))
+    run(app, String::new(), None, Some(session))
 }
 fn run(
     app: Launcher,
     query: String,
-    mcp: bool,
+    transport: Option<bridge::Transport>,
     session: Option<silex::dev_session::Session>,
 ) -> Result<(), String> {
     let mut opts = eframe::NativeOptions {
@@ -94,8 +99,9 @@ fn run(
             {
                 key.hide_after_launch(&cc.egui_ctx);
             }
-            if mcp {
-                p.bridge = Some(bridge::Bridge::start(&cc.egui_ctx));
+            if let Some(transport) = transport {
+                let visible = !p.app.options.contains_key("_hidden");
+                p.bridge = Some(bridge::Bridge::start(&cc.egui_ctx, transport, visible));
             }
             p.query = query;
             p.refresh();

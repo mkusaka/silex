@@ -170,3 +170,17 @@ The same binary passed the five-session MCP rehearsal, signed update and
 rollback rehearsal, command inventory and all 24 migration fixtures. These
 results exclude tests explicitly marked ignored. The socket test runs in
 Linux CI. The signed update test uses an ephemeral key.
+
+### Hyperkey planning
+
+Run `python3 proofs/hyperkey.py` with the same Z3 installation. The model
+uses arbitrary 64-bit source and destination usages and one of the three
+physical selections. It checks that verified rows survive recovery, legacy
+recovery preserves foreign sources and ordinary destinations, and the
+application filter removes only the selected source before appending its
+replacement. Repeating the transformation preserves the same original
+rows and replaces the previous append. The source check guards the
+translated filter and append expressions. Input parsing, encoding, error
+handling, row order and OS behavior are outside the solver model.
+Seven targeted mutations of the Rust implementation were detected by
+`tools/device_mutation.py`, including reordering and loss of undo data.

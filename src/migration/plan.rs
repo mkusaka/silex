@@ -1,7 +1,8 @@
 //! Plan against raw templates. Expanding dates or clipboard content before
 //! comparison would make the same export produce different results over time.
-use super::super::{entry, escape, field};
+use super::super::{Entry, escape, field, parse_entry};
 use super::{Value, json, productivity};
+use std::collections::HashMap;
 
 pub(super) struct Plan {
     pub snippets: String,
@@ -9,8 +10,10 @@ pub(super) struct Plan {
     pub snippet_count: usize,
     pub link_count: usize,
     stored: [Vec<Value>; 2],
+    keywords: [HashMap<String, usize>; 2],
+    next_suffix: HashMap<String, usize>,
     skipped: usize,
-    unsupported_yaml: usize,
+    unsupported_special: usize,
     warnings: [Vec<String>; 3],
 }
 
@@ -63,17 +66,26 @@ fn append(raw: &mut String, line: &str) {
 
 impl Plan {
     pub fn new(snippets: String, links: String) -> Self {
+        let stored = [
+            productivity::records(&snippets, false),
+            productivity::records(&links, true),
+        ];
+        let keywords = stored.each_ref().map(|rows| {
+            rows.iter()
+                .enumerate()
+                .filter_map(|(i, r)| Some((r["keyword"].as_str()?.to_lowercase(), i)))
+                .collect()
+        });
         Self {
-            stored: [
-                productivity::records(&snippets, false),
-                productivity::records(&links, true),
-            ],
+            stored,
+            keywords,
+            next_suffix: HashMap::new(),
             snippets,
             links,
             snippet_count: 0,
             link_count: 0,
             skipped: 0,
-            unsupported_yaml: 0,
+            unsupported_special: 0,
             warnings: Default::default(),
         }
     }
@@ -90,6 +102,34 @@ impl Plan {
     pub fn add(&mut self, mut item: Value, format: &str) {
         if let Some(nested) = item.get_mut("alfredsnippet") {
             item = nested.take();
+        }
+        if matches!(format, "espanso" | "textexpander")
+            && let Some(reason) = item["migration_skip"].as_str()
+        {
+            if item["migration_special"] == true {
+                self.unsupported_special += 1;
+            }
+            return self.skip(0, item["name"].as_str().unwrap_or_default(), reason);
+        }
+        if matches!(format, "json" | "raycast")
+            && let Some(fields) = item.as_object_mut()
+        {
+            for (primary, fallback) in [("name", "title"), ("text", "content"), ("link", "url")] {
+                if fields.get(primary).is_some_and(|v| !v.is_null()) {
+                    fields.remove(fallback);
+                }
+            }
+            if fields.contains_key("text")
+                || fields.contains_key("content")
+                || fields
+                    .get("keyword")
+                    .and_then(Value::as_str)
+                    .is_some_and(|kw| !kw.trim().is_empty())
+            {
+                fields.remove("alias");
+            } else if fields.contains_key("alias") {
+                fields.remove("keyword");
+            }
         }
         if format == "macos-plist" {
             let key = field(&item, &["shortcut", "replace"]).unwrap_or_default();
@@ -139,7 +179,18 @@ impl Plan {
         let keyword =
             field(&item, &["keyword", "alias", "shortcut", "replace"]).unwrap_or_default();
         let title = if name.is_empty() { keyword } else { name };
-        let link = item.get("url").is_some() || item.get("link").is_some();
+        let link = field(&item, &["url", "link"]).is_some_and(|url| !url.trim().is_empty());
+        if format == "csv" {
+            let text = item["text"].as_str().is_some_and(|t| !t.trim().is_empty());
+            if link == text {
+                let reason = if link {
+                    "Row has both text and URL"
+                } else {
+                    "Missing text or URL"
+                };
+                return self.skip(0, title, reason);
+            }
+        }
         let group = if link { 2 } else { 1 };
         if matches!(format, "json" | "raycast" | "alfred") {
             let text = field(&item, &["text", "content", "snippet"]);
@@ -179,12 +230,18 @@ impl Plan {
             return self.skip(group, title, "keyword starts with -; review before saving");
         }
         if format == "espanso" && item.is_null() {
-            self.unsupported_yaml += 1;
+            self.unsupported_special += 1;
         }
         if name.len() > 256 || item.as_object().is_none_or(|m| m.len() > 64) {
             return self.skip(0, "", "");
         }
-        let Some(mut e) = entry(&item) else {
+        let Some(e) = parse_entry(&item, true) else {
+            if link
+                && let Some(reason) =
+                    field(&item, &["link", "url"]).and_then(super::super::templates::link_warning)
+            {
+                return self.skip(2, title, &reason);
+            }
             if !link
                 && let Some(text) = field(&item, &["text", "content", "snippet", "phrase", "with"])
             {
@@ -192,7 +249,7 @@ impl Plan {
                     && let Some((_, tail)) = text.split_once("{{")
                     && let Some((id, _)) = tail.split_once("}}")
                 {
-                    self.unsupported_yaml += 1;
+                    self.unsupported_special += 1;
                     let message = if id.len() <= 32
                         && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
                     {
@@ -229,18 +286,22 @@ impl Plan {
         if e.value.len() > if e.link { 4096 } else { 65536 } {
             return self.skip(0, title, "Missing or invalid fields");
         }
-        let rows = &mut self.stored[usize::from(e.link)];
+        self.append_entry(e, title, keyword, app);
+    }
+
+    fn append_entry(&mut self, mut e: Entry, title: &str, keyword: &str, app: &str) {
+        let index = usize::from(e.link);
+        let group = index + 1;
+        let rows = &mut self.stored[index];
+        let keywords = &mut self.keywords[index];
         if e.link && keyword.is_empty() {
             let base = suggest(&e.value, &e.title);
             e.key = base.clone();
-            let mut n = 2;
-            while rows.iter().any(|r| {
-                r["keyword"]
-                    .as_str()
-                    .is_some_and(|s| s.eq_ignore_ascii_case(&e.key))
-            }) {
+            // Walk a collision chain once, even for thousands of URLs on one host.
+            let n = self.next_suffix.entry(base.clone()).or_insert(2);
+            while keywords.contains_key(&e.key) {
                 e.key = format!("{base}{n}");
-                n += 1;
+                *n += 1;
             }
         }
         let property = if e.link { "url" } else { "content" };
@@ -249,12 +310,9 @@ impl Plan {
         }) {
             return self.skip(group, title, "Already saved");
         }
-        if !e.key.is_empty()
-            && let Some(old) = rows.iter().find(|row| {
-                row["keyword"]
-                    .as_str()
-                    .is_some_and(|s| s.eq_ignore_ascii_case(&e.key))
-            })
+        let key = e.key.to_lowercase();
+        if !key.is_empty()
+            && let Some(old) = keywords.get(&key).map(|&i| &rows[i])
         {
             let reason = if e.link {
                 "Keyword already in use".into()
@@ -293,23 +351,42 @@ impl Plan {
             );
             self.snippet_count += 1;
         }
+        keywords.insert(key, rows.len());
         rows.push(json!({"keyword":e.key,"name":e.title,(property):e.value,"app":app}));
     }
     pub fn receipt(&self, format: &str, dry: bool) -> Value {
         let mut warnings: Vec<_> = self.warnings.iter().flatten().take(33).cloned().collect();
-        if self.unsupported_yaml > 0 {
-            let noun = if self.unsupported_yaml == 1 {
-                "match"
-            } else {
-                "matches"
-            };
-            warnings.insert(
-                0,
+        let rows = &self.stored[0];
+        let eligible = |row: &&Value| {
+            row["keyword"]
+                .as_str()
+                .is_some_and(|k| (2..=32).contains(&k.encode_utf16().count()))
+                && row["content"].as_str().is_some_and(|body| {
+                    !body.is_empty() && body.len() <= 16_384 && !body.contains("{argument ")
+                })
+        };
+        if rows.len() > 512
+            && rows[rows.len() - self.snippet_count..]
+                .iter()
+                .any(|row| eligible(&row))
+            && rows.iter().filter(eligible).nth(512).is_some()
+        {
+            warnings.insert(self.warnings[0].len().min(warnings.len()),"Only the first 512 eligible keywords can expand automatically. All snippets remain available by name.".to_owned());
+        }
+        if self.unsupported_special > 0 {
+            let count = self.unsupported_special;
+            let summary = if format == "textexpander" {
+                let noun = if count == 1 { "snippet" } else { "snippets" };
                 format!(
-                    "Skipped {} Espanso {noun} using vars, scripts, or unsupported features",
-                    self.unsupported_yaml
-                ),
-            );
+                    "Skipped {count} TextExpander {noun} (script, rich text, or unsupported macro)"
+                )
+            } else {
+                let noun = if count == 1 { "match" } else { "matches" };
+                format!(
+                    "Skipped {count} Espanso {noun} using vars, scripts, or unsupported features"
+                )
+            };
+            warnings.insert(0, summary);
         }
         if warnings.len() > 32 {
             warnings.truncate(32);

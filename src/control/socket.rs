@@ -33,7 +33,9 @@ mod platform {
     }
 }
 
-struct Endpoint {
+/// Keep this guard with the launcher so closing the UI unlinks the endpoint
+/// even while the transport thread is waiting for a client.
+pub struct Endpoint {
     path: PathBuf,
     stamp: (u64, u64),
 }
@@ -77,63 +79,83 @@ pub fn serve_session(
     mut session: crate::automation::Session,
 ) -> io::Result<()> {
     session.socket_policy.get_or_insert(false);
-    let (_endpoint, listener) = Endpoint::bind(path)?;
-    for conn in listener.incoming() {
-        let mut stream = match conn {
-            Ok(stream) => stream,
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::ConnectionAborted
-                        | io::ErrorKind::ConnectionReset
-                        | io::ErrorKind::Interrupted
-                ) =>
+    let (_endpoint, server) = listen(path)?;
+    server.run(|args| session.execute(app, args))
+}
+
+pub struct Server(UnixListener);
+
+pub fn listen(path: &Path) -> io::Result<(Endpoint, Server)> {
+    let (owner, listener) = Endpoint::bind(path)?;
+    Ok((owner, Server(listener)))
+}
+
+impl Server {
+    /// Run a serial connection loop. A quit reply is written before returning.
+    pub fn run(
+        self,
+        mut execute: impl FnMut(&[String]) -> Result<Value, String>,
+    ) -> io::Result<()> {
+        let listener = self.0;
+        for conn in listener.incoming() {
+            let mut stream = match conn {
+                Ok(stream) => stream,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::ConnectionAborted
+                            | io::ErrorKind::ConnectionReset
+                            | io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            let timeout = Some(Duration::from_secs(2));
+            if stream.set_read_timeout(timeout).is_err()
+                || stream.set_write_timeout(timeout).is_err()
             {
                 continue;
             }
-            Err(e) => return Err(e),
-        };
-        let timeout = Some(Duration::from_secs(2));
-        if stream.set_read_timeout(timeout).is_err() || stream.set_write_timeout(timeout).is_err() {
-            continue;
+            let Ok(Some(line)) = read_line(&mut BufReader::new(&stream)) else {
+                continue;
+            };
+            if !line.ends_with('\n') {
+                continue;
+            }
+            let args = wire::decode(&line);
+            let quit = args.as_ref().is_ok_and(|a| a == &["quit"]);
+            let reply = if quit {
+                wrap(Ok(Value::Null))
+            } else {
+                wrap(
+                    args.map_err(|_| "invalid request".to_string())
+                        .and_then(|a| execute(&a)),
+                )
+            };
+            let _ = writeln!(stream, "{reply}");
+            if quit {
+                break;
+            }
         }
-        let Ok(Some(line)) = read_line(&mut BufReader::new(&stream)) else {
-            continue;
-        };
-        if !line.ends_with('\n') {
-            continue;
-        }
-        let args = wire::decode(&line);
-        let quit = args.as_ref().is_ok_and(|a| a == &["quit"]);
-        let reply = if quit {
-            wrap(Ok(Value::Null))
-        } else {
-            wrap(
-                args.map_err(|_| "invalid request".to_string())
-                    .and_then(|a| session.execute(app, &a)),
-            )
-        };
-        let _ = writeln!(stream, "{reply}");
-        if quit {
-            break;
-        }
+        drop(listener);
+        Ok(())
     }
-    drop(listener);
-    Ok(())
 }
-
-pub fn request(path: &Path, args: &[String]) -> io::Result<Value> {
-    let path = platform::path(path, false)?;
-    platform::identity(&path)?;
+fn encode(args: &[String]) -> io::Result<(Vec<u8>, Duration)> {
     // Accept the upstream raw-object CLI form, but never permit embedded
     // newlines to create additional protocol frames.
-    let body = if let [raw] = args
+    let (body, capture) = if let [raw] = args
         && raw.trim_start().starts_with('{')
     {
         let object: Value = serde_json::from_str(raw)?;
-        serde_json::to_vec(&object)?
+        (serde_json::to_vec(&object)?, object["op"] == "screenshot")
     } else {
-        serde_json::to_vec(args)?
+        (
+            serde_json::to_vec(args)?,
+            args.first().is_some_and(|arg| arg == "screenshot"),
+        )
     };
     if body.len() >= 1_048_576 {
         return Err(io::Error::new(
@@ -141,14 +163,16 @@ pub fn request(path: &Path, args: &[String]) -> io::Result<Value> {
             "request too large",
         ));
     }
+    Ok((body, Duration::from_secs(if capture { 30 } else { 4 })))
+}
+
+pub fn request(path: &Path, args: &[String]) -> io::Result<Value> {
+    let path = platform::path(path, false)?;
+    platform::identity(&path)?;
+    let (body, timeout) = encode(args)?;
     let mut stream = UnixStream::connect(&path)?;
-    let timeout = Some(Duration::from_secs(4));
-    stream.set_read_timeout(if args.first().is_some_and(|cmd| cmd == "screenshot") {
-        Some(Duration::from_secs(30))
-    } else {
-        timeout
-    })?;
-    stream.set_write_timeout(timeout)?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(Duration::from_secs(4)))?;
     stream.write_all(&body)?;
     stream.write_all(b"\n")?;
     let line = read_line(&mut BufReader::new(stream))?
@@ -172,4 +196,18 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "keep");
         fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[test]
+fn object_capture_uses_the_same_timeout_and_one_frame() {
+    let (line, timeout) =
+        encode(&["{\n\"op\":\"screenshot\",\"path\":\"file.png\"}".into()]).unwrap();
+    assert!(!line.contains(&b'\n'));
+    assert_eq!(
+        timeout,
+        encode(&["screenshot".into(), "file.png".into()]).unwrap().1
+    );
+    assert_eq!(timeout.as_secs(), 30);
+    assert_eq!(encode(&["status".into()]).unwrap().1.as_secs(), 4);
+    assert!(encode(&["x".repeat(1_048_576)]).is_err());
 }

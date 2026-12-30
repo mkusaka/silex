@@ -7,7 +7,12 @@ actions and writes. **Refresh** discards the existing snapshot before starting
 a new read.
 
 Use the arrow keys to move through matches. Enter or double-click switches
-to the selected tab or window. The window panel also supports minimizing.
+to the selected tab or window. Ctrl+K opens Actions. Up and Down wrap
+through the available actions without changing the selected result.
+Enter chooses an action. Escape returns to the same result. With an
+empty tab filter, Ctrl+C copies the selected URL. Ctrl+S opens the
+Quicklink review form for that address. Use Command instead of Ctrl
+on macOS. The window panel also supports minimizing.
 Closing a tab or window and invoking a menu item require separate
 confirmation. The adapter re-enumerates items before acting. If the item
 changed, reload and select it again. Titles, addresses and tab indices are
@@ -31,7 +36,10 @@ macOS can request Automation and Accessibility permissions. System Events
 selects a visible target using window order when available. Missing
 permissions and hidden or custom controls can yield partial or empty
 lists. Windows only provides URLs for selected tabs with recognized
-address fields showing a full HTTP or HTTPS URL. Browser localization,
+address fields showing a full HTTP or HTTPS URL. The tab close action
+depends separately on an enabled, invokable Close button. A tab can
+support switching even if its URL and Close button are unavailable.
+The adapter checks the button again before closing. Browser localization,
 multiple profiles, hidden tabs and custom menu rendering may limit results.
 The switcher does not install a global app-switching interception hook.
 Native requests time out after 12 seconds and cap output at 1 MiB and 512

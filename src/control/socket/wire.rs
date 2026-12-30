@@ -11,25 +11,27 @@ pub(super) fn decode(line: &str) -> Result<Vec<String>, String> {
         .and_then(|obj| obj.remove("op"))
         .ok_or("missing operation")?;
     let op = op.as_str().ok_or("invalid operation")?;
+    let fields = value.as_object().ok_or("expected object")?;
+    let only = |field: &str| fields.keys().all(|key| key == field);
     let name = match op {
         "state" => "status".into(),
         "tree" => "inspect".into(),
         "mode" => "switch_mode".into(),
         "logs" => "logs_tail".into(),
         "quicklinks.save_tab" => "quicklinks_save_active_tab".into(),
-        "pin" => {
+        "pin" if only("mode") && value.get("mode").is_none_or(Value::is_string) => {
             return Ok(vec![
                 "pin".into(),
                 value["mode"].as_str().unwrap_or("toggle").into(),
             ]);
         }
-        "open_url" | "open-url" | "open" => {
+        "open_url" | "open-url" | "open" if only("url") => {
             return Ok(vec![
                 "open_url".into(),
                 value["url"].as_str().ok_or("missing url")?.into(),
             ]);
         }
-        "commands" => return Ok(vec!["commands".into()]),
+        "commands" if fields.is_empty() => return Ok(vec!["commands".into()]),
         "run" if value.get("command").is_none() => {
             value["command"] = value
                 .as_object_mut()
@@ -88,6 +90,9 @@ mod tests {
     fn reject_non_protocol_input() {
         for value in [
             json!("show"),
+            json!({"op":"pin","mode":true}),
+            json!({"op":"commands","allow_private":true}),
+            json!({"op":"open_url","url":"invalid","extra":true}),
             json!({"op":"--allow-private"}),
             json!({"op":"search","limit":-1,"query":"a"}),
             json!({"op":"quit","extra":true}),
@@ -96,5 +101,37 @@ mod tests {
         ] {
             assert!(decode(&value.to_string()).is_err());
         }
+    }
+
+    #[test]
+    fn reference_session_sequence_without_native_socket() {
+        let mut session = crate::automation::Session {
+            socket_policy: Some(false),
+            ..Default::default()
+        };
+        let mut launcher = crate::Launcher::new(Default::default(), true);
+        let mut execute = |request: Value| {
+            let args = decode(&request.to_string()).unwrap();
+            session.execute(&mut launcher, &args).unwrap()
+        };
+        assert_eq!(execute(json!({"op":"status"}))["running"], true);
+        assert_eq!(execute(json!({"op":"show"}))["visible"], true);
+        assert_eq!(execute(json!({"op":"pin","mode":"on"}))["pinned"], true);
+        assert_eq!(
+            execute(json!({"op":"mode","mode":"emoji","reveal":false}))["mode"],
+            "emoji"
+        );
+        let rows = execute(json!({"op":"search","query":"rocket","limit":12}));
+        assert!(
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["title"].as_str().is_some_and(|s| s.contains("Rocket")))
+        );
+        assert_eq!(execute(json!({"op":"hide"}))["visible"], false);
+        let state = execute(json!({"op":"status"}));
+        assert_eq!(state["pinned"], true);
+        assert_eq!(state["visible"], false);
+        assert_eq!(execute(json!({"op":"quit"}))["running"], false);
     }
 }

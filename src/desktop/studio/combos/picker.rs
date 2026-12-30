@@ -401,11 +401,19 @@ impl Grid {
                     },
                 );
             }
+            if *selected == i {
+                grid.rect_stroke(
+                    area,
+                    8.,
+                    Stroke::new(0.8 * scale, ink.gamma_multiply(0.12)),
+                    egui::StrokeKind::Inside,
+                );
+            }
             self.cache.paint(
                 &grid,
                 area.shrink2(vec2(6., 10.) * scale),
                 glyph,
-                38.5 * scale,
+                39. * scale,
                 ink,
             );
             if hit.clicked() && !self.menu {

@@ -88,6 +88,44 @@ def examples():
         {"shortcut": "def", "phrase": "More", "on": 1.0},
     ]}, []
 
+    yield "unsupported.yaml", ('matches:\n  - trigger: ":skip"\n    replace: "Text"\n'
+                               '    vars:\n      - name: output\n        type: shell\n'
+                               '  - trigger: ":frm"\n    form: "Name"\n'
+                               '  - trigger: ":html"\n    html: "Formatted"\n'
+                               '  - regex: "example"\n    replace: "Done"\n'), []
+    yield "unsupported.textexpander", (
+        '<plist><dict><key>snippetsTE2</key><array>'
+        '<dict><key>label</key><string>Skip</string><key>abbreviation</key><string>;skip</string>'
+        '<key>plainText</key><string>Hello</string><key>snippetType</key><integer>2</integer></dict>'
+        '<dict><key>label</key><string>Input</string><key>plainText</key>'
+        '<string>%filltext:name=Example%</string></dict></array></dict></plist>'
+    ), []
+    yield "missing.csv", ('keyword,name,text,url\n;hi,Hello,Hey,\n;bad,Both,Hi,https://example.invalid\n'
+                          ';short,Short,Yes\n;empty,Empty,,\n'), []
+    yield "aliases.json", [
+        {"name": "Link", "keyword": "test", "alias": "unused", "url": "https://example.invalid/"},
+        {"name": "Message", "keyword": ";m", "text": "Text", "content": "Body"},
+        {"name": "Nickname", "alias": "alt", "text": "Template"},
+    ], []
+    yield "long.json", [
+        {"name": "Long", "keyword": "x" * 34, "text": "Valid"},
+        {"name": "With spaces", "keyword": "a b", "text": "Valid"},
+    ], []
+    yield "triggers.json", [
+        {"name": f"Message {i}", "keyword": f";trigger{i}", "text": f"Entry {i}"}
+        for i in range(513)
+    ], []
+    yield "options.json", [
+        {"name": "Encoding", "url": 'https://example.invalid/?q={argument name="Topic" percent-encoded="false"}'},
+        {"name": "Literal", "url": 'https://example.invalid/?q={argument name="who" | raw}'},
+        {"name": "Missing field", "url": 'https://example.invalid/?q={argument name=""}'},
+        {"name": "Context", "url": "https://example.invalid/{clipboard}"},
+    ], []
+    yield "collisions.json", [
+        {"name": f"Documentation {i}", "url": f"https://example.invalid/doc/{i}"}
+        for i in range(115)
+    ], []
+
 
 def workflow(binary, root, source, flags):
     root.mkdir()

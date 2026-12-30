@@ -219,3 +219,19 @@ Run the daemon at normal user privilege.
 The Windows CI tests use disposable demos. They exercise malformed requests,
 persistent state, MCP forwarding, clean shutdown, restart and preservation
 of existing files.
+
+### Desktop control endpoint
+
+With a desktop build, launch `silex --demo --socket PATH` without a command
+to bind an endpoint to the visible launcher. Use an unused path in a private
+directory. The listener posts requests to the same queue as desktop MCP.
+Only the UI thread changes the launcher. The owner removes the endpoint
+when the UI returns. Supplying a command selects client mode, so
+`silex ctl --socket PATH mode emoji` updates the existing window.
+The desktop endpoint applies the default private-data restrictions.
+The optional private-data flag is specific to the headless daemon.
+
+The reference-client smoke test uses an isolated demo, first headless and
+then under Xvfb. It checks state, visibility, pinning, mode changes, emoji
+search, shutdown and cleanup. The in-memory test covers the same requests
+without requiring permission to bind a local socket.

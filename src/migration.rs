@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 mod alfred;
 #[path = "migration/control.rs"]
 mod control;
+#[path = "migration/diagnostics.rs"]
+mod diagnostics;
 #[path = "migration/templates.rs"]
 mod templates;
 pub(crate) use control::import;
@@ -214,7 +216,7 @@ fn table(raw: &str, sep: char, header_required: bool) -> Res<Value> {
         if rows.len() >= MAX_ROWS {
             return Err("too many table rows".into());
         }
-        if row.len() != cols.len() {
+        if row.len() > cols.len() {
             rows.push(Value::Null);
             continue;
         }
@@ -487,7 +489,7 @@ fn espanso(raw: &str) -> Res<Value> {
                 rows.push(json!({"keyword":key,"name":title,"text":text}));
             }
         } else {
-            rows.push(Value::Null)
+            rows.push(diagnostics::espanso(&lines[start..i]))
         }
     }
     Ok(Value::Array(rows))
@@ -556,7 +558,7 @@ fn decode(raw: &str, path: &Path, format: &str) -> Res<Value> {
                 }
                 return Ok(Value::Array(
                     list.iter()
-                        .map(|v| te_entry(v).unwrap_or(Value::Null))
+                        .map(|v| te_entry(v).unwrap_or_else(|| diagnostics::text_expander(v)))
                         .collect(),
                 ));
             }
@@ -699,6 +701,10 @@ fn field<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a str> {
     Some(found.unwrap_or_default())
 }
 fn entry(v: &Value) -> Option<Entry> {
+    parse_entry(v, false)
+}
+
+fn parse_entry(v: &Value, control: bool) -> Option<Entry> {
     let obj = v.get("alfredsnippet").unwrap_or(v);
     if !matches!(obj.get("on"), None | Some(Value::Bool(true) | Value::Null))
         && !obj.get("on")?.as_f64().is_some_and(|n| n != 0.0)
@@ -727,7 +733,8 @@ fn entry(v: &Value) -> Option<Entry> {
         || key.starts_with(['#', '-'])
         || key.contains(char::is_whitespace)
         || key.chars().any(char::is_control)
-        || key.encode_utf16().count() > 32
+        || key.len() > 128
+        || (!control && key.encode_utf16().count() > 32)
     {
         return None;
     }

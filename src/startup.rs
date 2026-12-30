@@ -391,6 +391,7 @@ impl Start {
         }
         for (key, v) in [
             ("_hidden", self.hidden),
+            ("_reduced_motion", self.reduced),
             ("_resident", self.resident),
             ("_pin_dev", self.pin_dev),
         ] {
@@ -656,4 +657,19 @@ fn dev_pin_is_independent_of_process_residency() {
     assert!(!silex::automation::pin_panel(&mut app, "toggle"));
     assert!(!app.options.contains_key("_pin_dev"));
     assert!(app.options.contains_key("_resident"));
+}
+
+#[test]
+fn reduced_motion_reaches_interactive_sessions_without_persistence() {
+    let mut start = Start::default();
+    let mut args = vec!["--reduced-motion".into()];
+    assert!(start.parse(&mut args).unwrap());
+    let mut app = silex::Launcher::new(Default::default(), true);
+    start.apply(&mut app).unwrap();
+    assert_eq!(
+        app.options.get("_reduced_motion"),
+        Some(&serde_json::Value::Bool(true))
+    );
+    let next = silex::Launcher::new(Default::default(), true);
+    assert!(!next.options.contains_key("_reduced_motion"));
 }

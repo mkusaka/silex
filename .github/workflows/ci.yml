@@ -59,6 +59,7 @@ jobs:
           echo "e231ba6556ce31bb95bbc9950e1eb69e331a29b1ac29410bb63fe161dbe92b6d  $ref" | sha256sum -c -
           chmod +x "$ref"
           python3 -B tools/reference_socket.py "$ref" target/debug/silex
+          xvfb-run -a python3 -B tools/reference_socket.py "$ref" target/debug/silex --desktop
           python3 -m pip install Pillow==11.3.0
           python3 tools/live_visual.py --reference "$ref" --binary target/debug/silex \
             --tolerance 8 --report-only
@@ -86,6 +87,7 @@ jobs:
           python3 proofs/geometry.py
           python3 proofs/retention.py
           python3 proofs/updates.py
+          python3 proofs/hyperkey.py
           python3 tools/mutation.py
           python3 -B tools/device_mutation.py
           python3 tools/suites.py --check

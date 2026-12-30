@@ -497,7 +497,7 @@ impl Deck {
         }
         ui.horizontal(|ui| {
             ui.add_space(11.);
-            ui.spacing_mut().item_spacing.x = 6.;
+            ui.spacing_mut().item_spacing.x = 4.5;
             for (i, title) in ["All", "Pinned", "Links", "Code", "Images"]
                 .into_iter()
                 .enumerate()
@@ -737,20 +737,13 @@ impl Deck {
                                 } else if item.kind == Kind::Image {
                                     (format!("Image   {} × {}", item.width, item.height), "")
                                 } else {
-                                    (
-                                        item.text
-                                            .chars()
-                                            .take(100)
-                                            .collect::<String>()
-                                            .replace(['\n', '\r', '\t'], " "),
-                                        "",
-                                    )
+                                    (preview::row_text(&item.text), "")
                                 };
-                                let mut pos = text_area.left_center();
+                                let mut pos = text_area.left_center() + egui::vec2(0., 0.5);
                                 if !note.is_empty() {
                                     pos.y -= 7.;
                                     painter.text(
-                                        text_area.left_center() + egui::vec2(0., 8.),
+                                        text_area.left_center() + egui::vec2(0., 9.),
                                         egui::Align2::LEFT_CENTER,
                                         note,
                                         egui::FontId::proportional(11.5),
@@ -759,10 +752,12 @@ impl Deck {
                                 }
                                 let mut job = egui::text::LayoutJob::simple_singleline(
                                     summary,
-                                    egui::FontId::proportional(13.7),
+                                    egui::FontId::proportional(14.),
                                     Color32::from_gray(229),
                                 );
-                                job.wrap.max_width = text_area.width().max(1.);
+                                job.wrap.max_width = (text_area.width()
+                                    - if metadata.is_some() { 12. } else { 0. })
+                                .max(1.);
                                 job.wrap.max_rows = 1;
                                 job.wrap.break_anywhere = true;
                                 let title = painter.layout_job(job);

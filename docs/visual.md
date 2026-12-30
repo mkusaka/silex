@@ -356,3 +356,18 @@ The chat transcript at `f25a770d` reduced the changing area from 117,810 to
 87,737 pixels (8.54% to 6.36%). RGB mean absolute error fell from 8.8449
 to 6.6725 and tile error from 3.3624 to 1.8315 after aligning list markers,
 code chips and the composition area.
+
+A 33-scene replay at tolerance 8 measured root at 4.82%, weather at 5.41%
+and actions at 6.17%. A subsequent five-scene replay after the picker and
+preview changes reduced emoji from 8.11% to 4.78%, clipboard from 8.30% to
+7.39% and dictionary from 7.60% to 7.23%. Widgets stayed at 6.69%.
+Timers moved from 5.71% to 5.76%. A direct comparison of the two Rust
+captures localized the changes to the time labels. The reference countdown
+also advances during rendering. Preserve raw frame metrics and review
+changing time values separately from static layout.
+
+The live comparison now reports separate timer counts for time labels and
+the rest of the frame. The two counts must sum to the full-frame total.
+In one run, 12,043 pixels changed inside the 72,117-pixel label regions and
+67,094 changed in the other 1,307,883 pixels. These fixed rectangles are
+diagnostic only and do not affect success criteria.

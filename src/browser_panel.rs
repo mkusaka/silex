@@ -28,6 +28,7 @@ pub struct BrowserPanel {
     loaded: bool,
     focus: bool,
     actions: bool,
+    action_index: usize,
 }
 
 impl BrowserPanel {
@@ -308,6 +309,7 @@ impl BrowserPanel {
             }
             return;
         }
+        let menu_open = self.actions;
         let copy_url = tabs
             && self.search.is_empty()
             && self.confirm.is_none()
@@ -320,11 +322,12 @@ impl BrowserPanel {
         let input = ui.put(
             rect(48., 15., 640., 30.),
             egui::TextEdit::singleline(&mut self.search)
+                .interactive(!self.actions)
                 .frame(false)
                 .font(font(19.5))
                 .hint_text(egui::RichText::new(hint).color(dim)),
         );
-        if self.focus && self.confirm.is_none() {
+        if self.focus && self.confirm.is_none() && !self.actions {
             input.request_focus();
             self.focus = false;
         }
@@ -343,7 +346,7 @@ impl BrowserPanel {
                 dim,
             );
         }
-        let (up, down, enter, actions, refresh, close, mini, copy) = ui.input(|i| {
+        let (up, down, enter, actions, refresh, close, mini, copy, save) = ui.input(|i| {
             let chord = |key| i.modifiers.command && i.key_pressed(key);
             (
                 i.key_pressed(Key::ArrowUp),
@@ -354,9 +357,10 @@ impl BrowserPanel {
                 chord(Key::W),
                 chord(Key::M),
                 copy_url || chord(Key::C),
+                chord(Key::S),
             )
         });
-        if up || down {
+        if (up || down) && !self.actions {
             self.selected = if up {
                 self.selected.saturating_sub(1)
             } else {
@@ -366,6 +370,9 @@ impl BrowserPanel {
             self.actions = false;
         }
         self.selected = self.selected.min(ranked.len().saturating_sub(1));
+        let selected = ranked.get(self.selected).and_then(|i| self.items.get(*i));
+        let can_close = selected.is_some_and(Item::can_close);
+        let has_url = tabs && selected.is_some_and(|item| !item.url.is_empty());
         let primary = if menus { "invoke" } else { "focus" };
         let mut op = None;
         if enter
@@ -445,6 +452,8 @@ impl BrowserPanel {
         if self.confirm.is_none() {
             if action(ui, 621., 113., "Actions", &[chord, "K"]) || actions {
                 self.actions = !self.actions;
+                self.action_index = 0;
+                self.focus = !self.actions;
             }
             if menus {
                 if action(ui, 539., 76., "Press", &["Enter"]) {
@@ -454,14 +463,18 @@ impl BrowserPanel {
                 if action(ui, 297., 76., "Switch", &["Enter"]) {
                     op = Some(primary);
                 }
-                if action(ui, 378., 104., "Close", &[chord, "W"]) || close {
+                if can_close && (action(ui, 378., 104., "Close", &[chord, "W"]) || close) {
                     op = Some("close");
                 }
                 if tabs {
-                    if action(ui, 483., 132., "Copy URL", &[chord, "C"])
-                        || (copy && (self.search.is_empty() || !input.has_focus()))
+                    if has_url
+                        && (action(ui, 483., 132., "Copy URL", &[chord, "C"])
+                            || (copy && (self.search.is_empty() || !input.has_focus())))
                     {
                         op = Some("copy");
+                    }
+                    if has_url && save {
+                        op = Some("save");
                     }
                 } else if action(ui, 483., 132., "Minimize", &[chord, "M"]) || mini {
                     op = Some("minimize");
@@ -680,33 +693,55 @@ impl BrowserPanel {
             },
         );
         if self.actions {
+            let mut choices = Vec::new();
+            if selected.is_some_and(Item::enabled) {
+                choices.push((
+                    primary,
+                    if menus {
+                        "Press…"
+                    } else if tabs {
+                        "Switch to Tab"
+                    } else {
+                        "Switch"
+                    },
+                ));
+            }
+            if can_close {
+                choices.push(("close", if tabs { "Close Tab…" } else { "Close…" }));
+            }
+            if has_url {
+                choices.extend([("copy", "Copy Tab URL"), ("save", "Save as Quicklink")]);
+            }
+            if !tabs && !menus && selected.is_some_and(Item::enabled) {
+                choices.push(("minimize", "Minimize"));
+            }
+            choices.push(("refresh", if tabs { "Refresh Tabs" } else { "Refresh" }));
+            let len = choices.len();
+            self.action_index %= len;
+            if menu_open {
+                if up {
+                    self.action_index = (self.action_index + len - 1) % len;
+                }
+                if down {
+                    self.action_index = (self.action_index + 1) % len;
+                }
+                if enter {
+                    op = Some(choices[self.action_index].0);
+                }
+            }
             let menu = egui::Area::new("browser_actions".into())
                 .anchor(Align2::RIGHT_BOTTOM, vec2(-10., -37.))
                 .order(egui::Order::Foreground)
                 .show(&ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        if ui.button("Refresh").clicked() {
-                            op = Some("refresh");
-                        }
-                        if ui.button(if menus { "Press…" } else { "Switch" }).clicked() {
-                            op = Some(primary);
-                        }
-                        if tabs
-                            && let Some(&index) = ranked.get(self.selected)
-                            && !self.items[index].url.is_empty()
-                        {
-                            if ui.button("Save Quicklink").clicked() {
-                                op = Some("save");
+                        ui.set_width(190.);
+                        for (index, (verb, title)) in choices.into_iter().enumerate() {
+                            if ui
+                                .selectable_label(index == self.action_index, title)
+                                .clicked()
+                            {
+                                op = Some(verb);
                             }
-                            if ui.button("Copy URL").clicked() {
-                                op = Some("copy");
-                            }
-                        }
-                        if !tabs && !menus && ui.button("Minimize").clicked() {
-                            op = Some("minimize");
-                        }
-                        if !menus && ui.button("Close…").clicked() {
-                            op = Some("close");
                         }
                     });
                 });
@@ -715,6 +750,7 @@ impl BrowserPanel {
                     .contains(ctx.pointer_latest_pos().unwrap_or_default())
             {
                 self.actions = false;
+                self.focus = true;
             }
         }
         if let Some(confirm) = self.confirm {
@@ -742,6 +778,7 @@ impl BrowserPanel {
         }
         if let Some(op) = op {
             self.actions = false;
+            self.focus = true;
             if op == "refresh" && self.job.is_none() {
                 self.refresh(&ctx);
             } else if let Some(&index) = ranked.get(self.selected) {
@@ -843,6 +880,45 @@ mod tests {
             assert!(panel.job.is_none());
         }
     }
+    #[test]
+    fn tab_actions_navigate_independently_and_save_requires_a_separate_form() {
+        let ctx = egui::Context::default();
+        let mut app = Launcher::new(Default::default(), true);
+        app.mode = "tabs".into();
+        let mut panel = BrowserPanel::default();
+        frame(&mut panel, &mut app);
+        let mut press = |panel: &mut BrowserPanel, key, modifiers| {
+            let raw = egui::RawInput {
+                modifiers,
+                events: [true, false]
+                    .into_iter()
+                    .map(|pressed| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers,
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            let out = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
+            });
+            assert!(out.platform_output.commands.is_empty() && panel.job.is_none());
+        };
+        press(&mut panel, Key::K, egui::Modifiers::COMMAND);
+        press(&mut panel, Key::ArrowUp, egui::Modifiers::NONE);
+        assert_eq!(panel.action_index, 4);
+        press(&mut panel, Key::ArrowUp, egui::Modifiers::NONE);
+        assert!(panel.actions && panel.selected == 0);
+        press(&mut panel, Key::Enter, egui::Modifiers::NONE);
+        assert!(panel.edit.is_some() && !panel.actions);
+        assert!(panel.back());
+        press(&mut panel, Key::S, egui::Modifiers::COMMAND);
+        assert!(panel.edit.is_some());
+    }
+
     #[test]
     fn invoke_and_close_require_a_second_action() {
         let ctx = egui::Context::default();

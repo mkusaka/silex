@@ -26,6 +26,13 @@ pub struct Item {
 }
 
 impl Item {
+    /// Windows exposes focus and close through different accessibility
+    /// controls. An unavailable URL says nothing about either capability.
+    pub fn can_close(&self) -> bool {
+        matches!(self.mode.as_str(), "tabs" | "windows")
+            && self.enabled()
+            && self.identity["can_close"] != false
+    }
     pub fn minimized(&self) -> bool {
         self.mode == "windows" && self.identity["minimized"] == true
     }
@@ -407,6 +414,9 @@ fn validate_action(row: &Item, synthetic: bool, action: &str) -> Result<(), Stri
     ) {
         return Err("Unknown desktop action".into());
     }
+    if action == "close" && !row.can_close() {
+        return Err("Close is unavailable for this item".into());
+    }
     if !row.enabled() {
         return Err("The selected item is disabled".into());
     }
@@ -622,12 +632,21 @@ foreach($win in $windows){
     $select=$tab.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
     $entry=$row.Clone();$entry.id=$i;$entry.title=$tab.Current.Name;$entry.active=$select.Current.IsSelected
     if($entry.active){$entry.url=$url}
+    $closeButton=$null
+    try {
+      foreach($b in (FindKind $tab $T::Button $S::Descendants)){
+        if($b.Current.IsEnabled -and $b.Current.Name -in 'Close','Close tab','タブを閉じる' -and $b.GetCurrentPropertyValue($A::IsInvokePatternAvailableProperty)){
+          $closeButton=$b
+          break
+        }
+      }
+    } catch { $closeButton=$null }
+    $entry.can_close=($null -ne $closeButton)
     if(Matches $entry){
       if($q.op -eq 'close'){
-        foreach($b in (FindKind $tab $T::Button $S::Descendants)){
-          if($b.Current.Name -in 'Close','Close tab','タブを閉じる'){Press $b;'{"ok":true}';exit}
-        }
-        throw 'Close unavailable'
+        if(!$entry.can_close){throw 'Close unavailable'}
+        Press $closeButton
+        '{"ok":true}';exit
       }
       $select.Select()
       $win.SetFocus()
@@ -784,6 +803,25 @@ mod tests {
             assert!(suggested(raw, title.as_str(), &[]).is_err());
         }
     }
+    #[test]
+    fn tab_close_capability_is_independent_of_address_visibility() {
+        for url in ["", "https://example.org/"] {
+            for allowed in [true, false] {
+                let row = parse(
+                    "tabs",
+                    json!([{"title":"Sample","url":url,"app":"Test","can_close":allowed}]),
+                )
+                .unwrap()
+                .pop()
+                .unwrap();
+                assert_eq!(row.can_close(), allowed);
+                assert_eq!(validate_action(&row, false, "close").is_ok(), allowed);
+                assert!(validate_action(&row, false, "focus").is_ok());
+                assert_eq!(row.url, url);
+            }
+        }
+    }
+
     #[test]
     fn native_row_limits_and_parser() {
         assert!(parse("tabs", json!({})).is_err());

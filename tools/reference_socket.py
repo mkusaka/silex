@@ -8,7 +8,7 @@ import tempfile
 import time
 
 
-def main(reference, binary):
+def main(reference, binary, desktop):
     with tempfile.TemporaryDirectory() as name:
         root = Path(name)
         sock = root / "daemon.sock"
@@ -16,6 +16,14 @@ def main(reference, binary):
                    XDG_DATA_HOME=name, XDG_CONFIG_HOME=name, XDG_RUNTIME_DIR=name,
                    PATH=os.defpath, LANG="C.UTF-8",
                    LD_LIBRARY_PATH=os.environ.get("LD_LIBRARY_PATH", ""))
+
+        flags = ["--demo"]
+        if desktop:
+            env.update({key: os.environ[key] for key in ("DISPLAY", "XAUTHORITY")
+                        if key in os.environ})
+            env.update(SILEX_NO_HOTKEY="1", WGPU_BACKEND="vulkan")
+        else:
+            flags.append("--headless-daemon")
 
         def call(*args):
             result = subprocess.run([reference, "ctl", "--socket", sock, *args],
@@ -27,14 +35,29 @@ def main(reference, binary):
                 raise RuntimeError(f"Request rejected on {args[0]}")
             return message["data"]
 
-        with subprocess.Popen([binary, "--demo", "--headless-daemon", "--socket", sock],
+        with subprocess.Popen([binary, *flags, "--socket", sock],
                               cwd=root, env=env, stdout=subprocess.DEVNULL) as daemon:
             try:
                 for _ in range(200):
                     if sock.exists() or daemon.poll() is not None:
                         break
                     time.sleep(.02)
-                assert sock.exists() and call("status")["running"]
+                assert sock.exists()
+                # Endpoint ownership precedes the initial GPU frame.
+                if desktop:
+                    for _ in range(15):
+                        try:
+                            status = call("status")
+                            break
+                        except RuntimeError:
+                            if daemon.poll() is not None:
+                                raise
+                            time.sleep(.2)
+                    else:
+                        raise RuntimeError("Desktop did not answer")
+                else:
+                    status = call("status")
+                assert status["running"]
                 assert call("show")["visible"]
                 assert call("pin", "on")["pinned"]
                 assert call("mode", "emoji")["mode"] == "emoji"
@@ -46,8 +69,8 @@ def main(reference, binary):
             finally:
                 if daemon.poll() is None:
                     daemon.kill()
-        print("Reference client completed eight requests and the demo daemon removed its socket")
+        print("Reference client passed with endpoint cleanup on", "desktop" if desktop else "daemon")
 
 
 if __name__ == "__main__":
-    main(*(Path(arg).resolve() for arg in sys.argv[1:]))
+    main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3:] == ["--desktop"])

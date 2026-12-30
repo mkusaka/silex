@@ -9,6 +9,42 @@ pub(super) fn swatch(clip: &Clip) -> Option<(Color32, String, String)> {
     let ink = Color32::from_hex(&hex).ok()?;
     Some((ink, hex, details))
 }
+/// The row is a bounded summary only. The underlying clip remains exact.
+pub(super) fn row_text(text: &str) -> String {
+    const MAX: usize = 96;
+    let mut out = String::with_capacity(MAX + 4);
+    let mut space = false;
+    for ch in text.chars() {
+        if ch.is_ascii_whitespace() {
+            space = !out.is_empty();
+            continue;
+        }
+        if space {
+            out.push(' ');
+            space = false;
+        }
+        out.push(ch);
+        if out.len() > MAX {
+            out.truncate(out.floor_char_boundary(MAX - '…'.len_utf8()));
+            out.truncate(out.trim_end().len());
+            out.push('…');
+            break;
+        }
+    }
+    out
+}
+
+fn relative_time(now: i64, copied: i64) -> String {
+    let age = now.saturating_sub(copied);
+    match age {
+        ..5 => "just now".into(),
+        5..60 => format!("{age}s ago"),
+        60..3600 => format!("{}m ago", age / 60),
+        3600..86400 => format!("{}h ago", age / 3600),
+        _ => format!("{}d ago", age / 86400),
+    }
+}
+
 pub(super) fn show(
     ui: &mut egui::Ui,
     clip: &Clip,
@@ -104,11 +140,13 @@ pub(super) fn show(
                     }
                     let snippet = body.chars().take(8192).collect::<String>();
                     if clip.kind == Kind::Code {
-                        ui.add(
-                            egui::Label::new(crate::highlight::clipboard(&snippet))
-                                .wrap()
-                                .selectable(true),
-                        );
+                        let mut job = crate::highlight::clipboard(&snippet);
+                        let mono = egui::FontId::monospace(11.5);
+                        let limit = ui.fonts_mut(|fonts| fonts.glyph_width(&mono, '0')) * 48.;
+                        job.wrap.max_width = ui.available_width().min(limit);
+                        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                        ui.add_space(3.5);
+                        ui.add(egui::Label::new(galley).selectable(true));
                     } else {
                         ui.add(egui::Label::new(&snippet).wrap());
                     }
@@ -133,16 +171,7 @@ pub(super) fn show(
             body.chars().count()
         )
     };
-    let age = chrono::Utc::now().timestamp().saturating_sub(clip.at);
-    let time = if age < 60 {
-        "just now".into()
-    } else if age < 3600 {
-        format!("{}m ago", age / 60)
-    } else if age < 86400 {
-        format!("{}h ago", age / 3600)
-    } else {
-        format!("{}d ago", age / 86400)
-    };
+    let time = relative_time(chrono::Utc::now().timestamp(), clip.at);
     let mut rows = Vec::new();
     if !app.demo && !clip.app.is_empty() {
         rows.push(("From", clip.app.as_str()));
@@ -188,5 +217,38 @@ fn color_preview_supports_alpha_and_functional_notation() {
         let (_, hex, detail) = swatch(&clip).unwrap();
         assert!(hex.starts_with('#'));
         assert!(detail.contains("hsl") && detail.contains("oklch"));
+    }
+}
+
+#[test]
+fn row_summaries_collapse_whitespace_and_truncate_on_a_utf8_boundary() {
+    assert_eq!(
+        row_text(
+            "   fn	 test()
+  { 1 }
+"
+        ),
+        "fn test() { 1 }"
+    );
+    assert_eq!(row_text("日 本　語"), "日 本　語");
+    let full = "語".repeat(32);
+    assert_eq!(row_text(&full), full);
+    assert_eq!(row_text(&(full + "!")), format!("{}…", "語".repeat(31)));
+    let summary = row_text(&format!("{} 🙂🙂", "a".repeat(92)));
+    assert_eq!(summary, format!("{}…", "a".repeat(92)));
+}
+
+#[test]
+fn relative_age_handles_future_timestamps_and_unit_boundaries() {
+    for (elapsed, expected) in [
+        (-3, "just now"),
+        (4, "just now"),
+        (5, "5s ago"),
+        (59, "59s ago"),
+        (60, "1m ago"),
+        (3600, "1h ago"),
+        (86400, "1d ago"),
+    ] {
+        assert_eq!(relative_time(elapsed, 0), expected);
     }
 }

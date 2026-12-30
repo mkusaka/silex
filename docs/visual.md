@@ -439,3 +439,19 @@ uses the short browser labels and measured badge padding from
 `tabs_emit_row`. A tab without a URL centers its title vertically, and
 a tab without a title uses the host. These source-level changes need
 another paired capture to quantify the remaining visual differences.
+
+### Contact panes
+
+The paired report breaks the Contacts frame into list, detail card and
+remaining pixels. These rectangles use the 750 × 460 layout in
+`src/ui/design.blood` and the 344-point card in
+`src/contacts/view_contacts.blood`. At 2× scale the list occupies
+[24, 636) × [128, 816) and the card occupies [692, 1462) × [128, 816).
+The three counts must add up to the full-frame difference. The comparison
+does not mask the avatar, relative birthday or any other content.
+
+The desktop previously split its available width equally. It now reserves
+306 of 719 points for the list, 28 for the gap and 385 for details, scaling
+the widths together. Rows use the reference 36-point stride. Synthetic
+contacts use a drawn person symbol instead of loading native photos.
+The geometry and region tests do not establish a pixel match.

@@ -101,6 +101,24 @@ def frame_bands(reference, actual, tolerance):
     return result
 
 
+def contact_regions(reference, actual, tolerance):
+    """Measure the v0.1.3 list and card separately at two pixels per point."""
+    if reference.size != (1500, 920) or actual.size != reference.size:
+        raise ValueError("Unexpected contact frame dimensions")
+    # ui/design.blood and contacts/view_contacts.blood. The card starts at
+    # 330 + 16, ends 19 points from the right edge and is 344 points tall.
+    red, green, blue = ImageChops.difference(reference, actual).split()
+    peak = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    regions = {}
+    remaining = peak.histogram()
+    for name, box in [("list", (24, 128, 636, 816)), ("card", (692, 128, 1462, 816))]:
+        counts = peak.crop(box).histogram()
+        remaining = [a - b for a, b in zip(remaining, counts)]
+        regions[name] = {"pixels": sum(counts), "changed_pixels": sum(counts[tolerance + 1:])}
+    regions["outside"] = {"pixels": sum(remaining), "changed_pixels": sum(remaining[tolerance + 1:])}
+    return regions
+
+
 def timer_regions(reference, actual, tolerance):
     """Partition changed pixels without altering the full-frame comparison."""
     if reference.size != (1500, 920) or actual.size != reference.size:
@@ -153,6 +171,10 @@ def compare(args, stage):
             row["bands"] = frame_bands(images["reference"], images["silex"], args.tolerance)
             require(sum(b["changed_pixels"] for b in row["bands"].values()) ==
                     row["changed_pixels"], "Bands must cover the entire frame")
+            if scene == "contacts":
+                row["regions"] = contact_regions(images["reference"], images["silex"], args.tolerance)
+                require(sum(r["changed_pixels"] for r in row["regions"].values()) ==
+                        row["changed_pixels"], "Contact regions must cover the entire frame")
             if scene == "timers":
                 row["regions"] = timer_regions(images["reference"], images["silex"], args.tolerance)
                 require(sum(r["changed_pixels"] for r in row["regions"].values()) ==

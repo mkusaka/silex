@@ -74,6 +74,19 @@ fn detail(ui: &mut egui::Ui, row: &Value, demo: bool, notice: &mut String) {
     }
 }
 
+// At the reference width the list occupies x=12..318 and the card
+// x=346..731. Keep the same proportions when the host window narrows.
+fn panes(area: egui::Rect) -> [egui::Rect; 2] {
+    let scale = area.width() / 719.;
+    [
+        egui::Rect::from_min_max(
+            area.min,
+            egui::pos2(area.left() + 306. * scale, area.bottom()),
+        ),
+        egui::Rect::from_min_max(egui::pos2(area.left() + 334. * scale, area.top()), area.max),
+    ]
+}
+
 impl People {
     pub(super) fn contacts_panel(
         &mut self,
@@ -120,11 +133,14 @@ impl People {
         }
         ui.add_space(8.);
         let height = ui.available_height().min(344.);
-        ui.columns(2, |cols| {
+        let (_, area) = ui.allocate_space(egui::vec2(ui.available_width(), height));
+        let [list, card] = panes(area);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
+            ui.spacing_mut().item_spacing.y = 0.;
             egui::ScrollArea::vertical()
                 .id_salt("contacts-list")
                 .max_height(height)
-                .show_rows(&mut cols[0], 36., self.rows.len(), |ui, visible| {
+                .show_rows(ui, 36., self.rows.len(), |ui, visible| {
                     if before != self.selected && !visible.contains(&self.selected) {
                         let stride = 36. + ui.spacing().item_spacing.y;
                         let dy = (self.selected as f32 - visible.start as f32) * stride;
@@ -138,15 +154,57 @@ impl People {
                         let row = &self.rows[i];
                         let title = field(row, "name");
                         let sub = subtitle(row);
-                        let label = if sub.is_empty() {
-                            title.to_owned()
-                        } else {
-                            format!("{title}\n{sub}")
-                        };
-                        let response = ui.add_sized(
-                            [ui.available_width(), 36.],
-                            egui::Button::selectable(i == self.selected, label).truncate(),
+                        let (rect, response) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 36.),
+                            egui::Sense::click(),
                         );
+                        let selected = i == self.selected;
+                        let paint = ui.painter_at(rect);
+                        if selected || response.hovered() {
+                            let color = if selected {
+                                ui.visuals().selection.bg_fill
+                            } else {
+                                ui.visuals().widgets.hovered.bg_fill
+                            };
+                            paint.rect_filled(rect, 8, color);
+                        }
+                        let center = egui::pos2(rect.left() + 19., rect.center().y);
+                        let accent = ui.visuals().hyperlink_color;
+                        paint.circle_filled(center, 11., accent.gamma_multiply(0.22));
+                        paint.circle_filled(center - egui::vec2(0., 3.), 3., accent);
+                        paint.rect_filled(
+                            egui::Rect::from_center_size(
+                                center + egui::vec2(0., 4.),
+                                egui::vec2(12., 6.),
+                            ),
+                            3,
+                            accent,
+                        );
+                        let pos = |dy| egui::pos2(rect.left() + 38., rect.center().y + dy);
+                        paint.text(
+                            pos(if sub.is_empty() { 0. } else { -7. }),
+                            egui::Align2::LEFT_CENTER,
+                            title,
+                            egui::FontId::proportional(13.),
+                            ui.visuals().text_color(),
+                        );
+                        if !sub.is_empty() {
+                            paint.text(
+                                pos(7.),
+                                egui::Align2::LEFT_CENTER,
+                                sub,
+                                egui::FontId::proportional(11.),
+                                ui.visuals().weak_text_color(),
+                            );
+                        }
+                        response.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::WidgetType::SelectableLabel,
+                                true,
+                                selected,
+                                title,
+                            )
+                        });
                         if response.clicked() {
                             self.selected = i;
                         }
@@ -155,9 +213,14 @@ impl People {
                         }
                     }
                 });
-            egui::Frame::group(cols[1].style())
+        });
+        ui.scope_builder(egui::UiBuilder::new().max_rect(card), |ui| {
+            egui::Frame::new()
+                .fill(ui.visuals().faint_bg_color)
+                .corner_radius(10)
                 .inner_margin(14)
-                .show(&mut cols[1], |ui| {
+                .show(ui, |ui| {
+                    ui.set_min_height((height - 28.).max(1.));
                     ui.set_min_width(ui.available_width());
                     egui::ScrollArea::vertical()
                         .id_salt("contacts-detail")
@@ -174,6 +237,21 @@ impl People {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn pane_edges_follow_the_reference_and_scale_inside_the_window() {
+        let area = egui::Rect::from_min_max(egui::pos2(12., 64.), egui::pos2(731., 408.));
+        let [left, right] = panes(area);
+        assert_eq!(
+            (left.right(), right.left(), right.width()),
+            (318., 346., 385.)
+        );
+        let [left, right] = panes(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(360., 250.),
+        ));
+        assert!(left.right() < right.left() && right.right() == 360.);
+    }
+
     #[test]
     fn cursor_tracks_one_card_and_search_resets_it() {
         let mut app = silex::Launcher::new(Default::default(), true);

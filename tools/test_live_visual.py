@@ -50,6 +50,18 @@ class PairProtocol(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "demo created a profile"):
                 visual.frame("mock", False, "root", Path(home))
 
+    def test_contact_regions_partition_list_card_and_surroundings(self):
+        reference = Image.new("RGB", (1500, 920))
+        actual = reference.copy()
+        for xy in [(24, 128), (635, 815), (692, 128), (1461, 815),
+                   (636, 128), (692, 816), (1462, 815)]:
+            actual.putpixel(xy, (9, 0, 0))
+        actual.putpixel((25, 129), (8, 8, 8))
+        parts = visual.contact_regions(reference, actual, 8)
+        self.assertEqual({k: p["changed_pixels"] for k, p in parts.items()},
+                         {"list": 2, "card": 2, "outside": 3})
+        self.assertEqual(sum(p["pixels"] for p in parts.values()), 1500 * 920)
+
     def test_threshold_and_band_boundaries(self):
         reference = Image.new("RGB", (1500, 920))
         actual = reference.copy()

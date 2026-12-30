@@ -8,6 +8,7 @@ const SAMPLES: [&str; 4] = [
     "awkward silence",
     "255 in hex",
 ];
+const QUERY_BYTES: usize = 64;
 const STEPS: usize = if cfg!(target_os = "macos") { 4 } else { 3 };
 
 #[derive(Default)]
@@ -47,22 +48,28 @@ impl Walk {
         ui.memory_mut(|m| m.request_focus(id));
         let mut end = false;
         ui.input_mut(|i| {
-            if self.sample
-                && (i.consume_key(egui::Modifiers::NONE, Key::ArrowLeft)
-                    || i.consume_key(egui::Modifiers::NONE, Key::ArrowRight))
-            {
-                self.sample = false;
-                end = true;
-            }
+            // Both arrows release the example without leaving Try It. The
+            // next character extends the text even after repeated arrows.
+            i.events.retain(|event| {
+                if matches!(event, egui::Event::Key {
+                    key: Key::ArrowLeft | Key::ArrowRight, pressed: true, ..
+                }) {
+                    self.sample = false;
+                    end = true;
+                    false
+                } else {
+                    true
+                }
+            });
             let clear = i.consume_key(egui::Modifiers::COMMAND, Key::Backspace)
                 || self.sample
                     && (i.consume_key(egui::Modifiers::NONE, Key::Backspace)
                         || i.events.iter().any(|e| {
                             matches!(
                                 e,
-                                egui::Event::Text(_)
-                                    | egui::Event::Paste(_)
-                                    | egui::Event::Ime(egui::ImeEvent::Commit(_))
+                                egui::Event::Text(text)
+                                    | egui::Event::Paste(text)
+                                    | egui::Event::Ime(egui::ImeEvent::Commit(text)) if !text.is_empty()
                             )
                         }));
             if clear {
@@ -76,6 +83,10 @@ impl Walk {
         }
     }
 
+    fn chip_active(&self, index: usize) -> bool {
+        self.query == SAMPLES[index]
+    }
+
     fn caret(&self, ui: &egui::Ui, id: egui::Id) {
         let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
         let end = egui::text::CCursor::new(self.query.chars().count());
@@ -86,6 +97,30 @@ impl Walk {
     }
 }
 
+// Fit whole facts in display order. The first is always present, even
+// when it needs clipping. Measure the actual UI font including separators.
+fn fit_segments(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
+    let mut line = String::new();
+    for part in text
+        .split('·')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
+        if line.is_empty() {
+            line.push_str(part);
+        } else {
+            let end = line.len();
+            line.push_str("  ·  ");
+            line.push_str(part);
+            if measure(&line) > width {
+                line.truncate(end);
+                break;
+            }
+        }
+    }
+    line
+}
+
 fn answer(q: &str) -> (String, String, String) {
     if let Some((kind, title, detail, _)) = silex::answers::row(q) {
         let label = match kind {
@@ -94,18 +129,13 @@ fn answer(q: &str) -> (String, String, String) {
             "color" => "Color",
             _ => "Conversion",
         };
-        let short = detail
-            .split("  ·  ")
-            .take(2)
-            .collect::<Vec<_>>()
-            .join("  ·  ");
         return (
             label.into(),
             title,
             if kind == "calculator" {
                 q.trim().into()
             } else {
-                short
+                detail
             },
         );
     }
@@ -305,6 +335,14 @@ impl Panel {
                 ui.id().with(("tour-step", i)),
                 Sense::click(),
             );
+            hit.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::SelectableLabel,
+                    true,
+                    i == current,
+                    format!("Step {} of {STEPS}", i + 1),
+                )
+            });
             let w = if i == current { 14. } else { 6. };
             p.rect_filled(
                 rect(x - w / 2., 25., w, 6.),
@@ -325,6 +363,7 @@ impl Panel {
                 ui.id().with("tour-skip"),
                 Sense::click(),
             );
+            skip.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Skip"));
             center(
                 710.,
                 28.,
@@ -349,20 +388,20 @@ impl Panel {
             ),
         };
         label(396., 119., title, if current == 0 { 28. } else { 22. }, ink);
-        label(396., 148., sub, 13.5, dim);
+        label(396., 148., sub, 13., dim);
         if current == 0 {
             if cfg!(target_os = "linux") {
                 label(396., 192., "Summon", 11.5, dim);
-                label(396., 217., "Bind this command to a shortcut", 14., ink);
-                label(396., 236., "in your compositor settings:", 14., ink);
-                p.rect_filled(rect(396., 256., 132., 30.), 7, fill);
-                p.text(
-                    point(408., 271.),
-                    Align2::LEFT_CENTER,
-                    "silex --show",
-                    FontId::monospace(13. * scale),
-                    ink,
+                label(396., 217., "Bind this command to a shortcut", 13., ink);
+                label(396., 236., "in your compositor settings:", 13., ink);
+                let command =
+                    p.layout_no_wrap("silex --show".into(), FontId::monospace(12. * scale), ink);
+                let box_rect = Rect::from_min_size(
+                    point(396., 256.),
+                    vec2((command.size().x + 24. * scale).ceil(), 30. * scale),
                 );
+                p.rect_filled(box_rect, 10. * scale, fill);
+                p.galley(box_rect.center() - command.size() / 2., command, ink);
             } else {
                 label(396., 192., "Summon with", 12., dim);
                 let current_spec = self
@@ -383,6 +422,14 @@ impl Panel {
                     let y = 208. + 56. * i as f32;
                     let row = rect(384., y, 354., 50.);
                     let response = ui.interact(row, ui.id().with(("summon", i)), Sense::click());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::WidgetType::RadioButton,
+                            true,
+                            chosen,
+                            spec,
+                        )
+                    });
                     if chosen || response.hovered() {
                         p.rect_filled(
                             row,
@@ -429,7 +476,7 @@ impl Panel {
             let walk = &mut self.tour_state;
             walk.prepare(ui, id);
             let input_rect = rect(396., 172., 335., 40.);
-            p.rect_filled(input_rect, 8, fill);
+            p.rect_filled(input_rect, 12. * scale, fill);
             p.circle_stroke(
                 point(415., 191.),
                 3.5 * scale,
@@ -440,15 +487,25 @@ impl Panel {
                 Stroke::new(1.3 * scale, dim),
             );
             let response = ui.put(
-                rect(431., 177., 294., 30.),
+                rect(432., 177., 285., 30.),
                 egui::TextEdit::singleline(&mut walk.query)
                     .id(id)
                     .frame(false)
                     .hint_text("Type anything…")
-                    .char_limit(64)
+                    .char_limit(QUERY_BYTES)
                     .font(FontId::proportional(16. * scale)),
             );
             response.request_focus();
+            crate::hotkeys::paint_preedit(ui, &response);
+            if response.changed() && walk.query.len() > QUERY_BYTES {
+                // TextEdit limits scalar count. The tour also limits UTF-8
+                // bytes, so trim only complete characters after a paste.
+                while walk.query.len() > QUERY_BYTES {
+                    walk.query.pop();
+                }
+                walk.caret(ui, id);
+                ui.ctx().request_repaint();
+            }
             if response.changed() || response.clicked() {
                 walk.sample = false;
             }
@@ -472,16 +529,33 @@ impl Panel {
                     walk.caret(ui, id);
                     ui.ctx().request_repaint();
                 }
+                let matches = walk.chip_active(i);
+                chip.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::SelectableLabel,
+                        true,
+                        matches,
+                        sample,
+                    )
+                });
                 p.rect_filled(
                     r,
-                    13,
-                    if (walk.sample && walk.query == sample) || chip.hovered() {
+                    13. * scale,
+                    if matches {
                         active
-                    } else {
+                    } else if chip.hovered() {
                         fill
+                    } else {
+                        fill.gamma_multiply(0.82)
                     },
                 );
-                center(x + w / 2., y + 13., sample, 12., ink);
+                center(
+                    x + w / 2.,
+                    y + 13.,
+                    sample,
+                    12.,
+                    if matches || chip.hovered() { ink } else { dim },
+                );
                 x += w + 6.;
             }
             walk.evaluate();
@@ -498,33 +572,53 @@ impl Panel {
                 } else {
                     format!("{elapsed} ms")
                 };
-                p.circle_filled(
-                    point(687., 315.),
-                    3. * scale,
-                    Color32::from_rgb(79, 209, 89),
-                );
-                p.text(
+                let bounds = p.text(
                     point(731., 315.),
                     Align2::RIGHT_CENTER,
                     latency,
                     FontId::proportional(11. * scale),
                     dim,
                 );
+                p.circle_filled(
+                    bounds.left_center() - vec2(10. * scale, 0.),
+                    3. * scale,
+                    Color32::from_rgb(79, 209, 89),
+                );
             }
             if !result.is_empty() {
-                let area = p.with_clip_rect(rect(396., 324., 335., 61.));
+                let bounds = rect(396., 324., 335., 61.);
+                let area = p.with_clip_rect(bounds.intersect(ui.clip_rect()));
+                let emoji = category == "Emoji";
+                if emoji {
+                    for (i, glyph) in result.split("  ").take(6).enumerate() {
+                        area.text(
+                            point(411. + i as f32 * 40., 343.),
+                            Align2::CENTER_CENTER,
+                            glyph,
+                            FontId::proportional(27. * scale),
+                            ink,
+                        );
+                    }
+                } else {
+                    area.text(
+                        point(396., 342.),
+                        Align2::LEFT_CENTER,
+                        result,
+                        FontId::proportional(22. * scale),
+                        ink,
+                    );
+                }
+                let font = FontId::proportional(12. * scale);
+                let line = fit_segments(detail, bounds.width(), |text| {
+                    area.layout_no_wrap(text.to_owned(), font.clone(), dim)
+                        .size()
+                        .x
+                });
                 area.text(
-                    point(396., 342.),
+                    point(396., if emoji { 374. } else { 370. }),
                     Align2::LEFT_CENTER,
-                    result,
-                    FontId::proportional(22. * scale),
-                    ink,
-                );
-                area.text(
-                    point(396., 370.),
-                    Align2::LEFT_CENTER,
-                    detail,
-                    FontId::proportional(12. * scale),
+                    line,
+                    font,
                     dim,
                 );
             }
@@ -630,6 +724,14 @@ impl Panel {
                     let r = rect(x + 2., y - 12., w - 4., 24.);
                     let hit = ui.interact(r, ui.id().with((key, slug)), Sense::click());
                     let on = current_value == slug;
+                    hit.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::WidgetType::RadioButton,
+                            true,
+                            on,
+                            format!("{name}, {text}"),
+                        )
+                    });
                     if on || hit.hovered() {
                         p.rect_filled(r, 5, active);
                     }
@@ -711,14 +813,13 @@ impl Panel {
                 12.,
                 dim,
             );
-            if ui
-                .interact(
-                    rect(x - 51., 422., 80., 33.),
-                    ui.id().with("tour-back"),
-                    Sense::click(),
-                )
-                .clicked()
-            {
+            let back = ui.interact(
+                rect(x - 51., 422., 80., 33.),
+                ui.id().with("tour-back"),
+                Sense::click(),
+            );
+            back.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Back"));
+            if back.clicked() {
                 next = Some(current - 1);
             }
         }
@@ -745,14 +846,13 @@ impl Panel {
         ] {
             p.line_segment([point(x, y), point(a, b)], Stroke::new(1. * scale, ink));
         }
-        if ui
-            .interact(
-                rect(630., 422., 106., 32.),
-                ui.id().with("tour-continue"),
-                Sense::click(),
-            )
-            .clicked()
-        {
+        let forward = ui.interact(
+            rect(630., 422., 106., 32.),
+            ui.id().with("tour-continue"),
+            Sense::click(),
+        );
+        forward.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, button));
+        if forward.clicked() {
             next = Some(current + 1);
         }
         if let Some(page) = next {
@@ -885,6 +985,46 @@ mod tests {
         panel.tour_state.chip(3);
         frame(&mut panel, &ctx, vec![egui::Event::Paste("2+3".into())]);
         assert_eq!(panel.tour_state.cached.1, "5");
+    }
+
+    #[test]
+    fn details_fit_whole_facts_using_the_available_width() {
+        let measure = |text: &str| text.chars().count() as f32;
+        let facts = "766 days · 109 weeks · 2024-11-01 → 2026-12-07";
+        assert_eq!(fit_segments(facts, 22., measure), "766 days  ·  109 weeks");
+        assert_eq!(
+            fit_segments("one · · two · three", 21., measure),
+            "one  ·  two  ·  three"
+        );
+        assert_eq!(fit_segments("first fact · next", 3., measure), "first fact");
+    }
+
+    #[test]
+    fn current_chip_highlight_is_independent_of_replacement_and_page_changes() {
+        use egui::Modifiers as M;
+        let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+        panel.app.set_mode("tour").unwrap();
+        let ctx = egui::Context::default();
+        frame(&mut panel, &ctx, key(Key::ArrowRight, M::NONE));
+        frame(&mut panel, &ctx, vec![]);
+        for _ in 0..2 {
+            frame(&mut panel, &ctx, key(Key::ArrowLeft, M::NONE));
+            assert!(panel.tour_state.chip_active(0));
+            assert!(!panel.tour_state.sample);
+        }
+        frame(&mut panel, &ctx, vec![egui::Event::Text("!".into())]);
+        assert_eq!(panel.tour_state.query, format!("{}!", SAMPLES[0]));
+        assert!(!panel.tour_state.chip_active(0));
+        frame(&mut panel, &ctx, key(Key::OpenBracket, M::COMMAND));
+        assert_eq!(panel.lesson, 0);
+        frame(&mut panel, &ctx, key(Key::CloseBracket, M::COMMAND));
+        frame(&mut panel, &ctx, vec![]);
+        assert_eq!(panel.lesson, 1);
+        assert_eq!(panel.tour_state.query, format!("{}!", SAMPLES[0]));
+        panel.tour_state.chip(1);
+        frame(&mut panel, &ctx, vec![egui::Event::Paste("あ".repeat(30))]);
+        assert_eq!(panel.tour_state.query, "あ".repeat(21));
+        assert!(panel.tour_state.query.len() <= QUERY_BYTES);
     }
 
     #[test]

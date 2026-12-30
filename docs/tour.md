@@ -30,7 +30,11 @@ multi-word emoji search and hexadecimal conversion. Evaluating a query never run
 The latency label measures the last lookup. Redrawing the same query
 reuses its answer and latency. Pasting or typing replaces a selected
 example. Backspace clears it and either arrow collapses the selection
-to the end. Command+Backspace clears an edited query.
+to the end. A chip stays highlighted while its text matches, even after
+an arrow releases it for editing. The field keeps up to 64 UTF-8 bytes
+without splitting a character. Command+Backspace clears an edited query.
+The answer shows up to six emoji in separate slots. Additional facts
+are included only when the whole next segment fits the column.
 
 The macOS-only third page offers a link to Accessibility settings in a
 live session. It never grants access automatically. The last page edits

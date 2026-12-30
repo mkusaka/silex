@@ -41,7 +41,7 @@ without claiming the device, permissions or operating system were tested.
 | `ResetAllRanking` | `command:reset-ranking` | All | Review and reset learned scores | Review and reset learned scores | Review and reset learned scores | [preferences](../src/preferences.rs) |
 | `UnhideItems` | `command:unhide` | All | Profile visibility settings | Profile visibility settings | Profile visibility settings | [desktop](../src/desktop.rs) |
 | `OpenAudio` | `command:audio` | All | PulseAudio-compatible pactl | SwitchAudioSource | Windows Core Audio via PowerShell | [devices](../src/native/devices.rs) |
-| `OpenBluetooth` | `command:bluetooth` | MacAndWindows | bluetoothctl | blueutil | PnP inventory and Settings only | [devices](../src/native/devices.rs) |
+| `OpenBluetooth` | `command:bluetooth` | MacAndWindows | bluetoothctl | IOBluetooth or blueutil | PnP inventory and Settings only | [devices](../src/native/devices.rs) |
 | `AudioToggleMute` | `command:toggle-mute` | All | wpctl | System output volume | Shell app command | [media](../src/media.rs) |
 | `AudioVolumeUp` | `command:volume-up` | All | wpctl | System output volume | Shell app command | [media](../src/media.rs) |
 | `AudioVolumeDown` | `command:volume-down` | All | wpctl | System output volume | Shell app command | [media](../src/media.rs) |

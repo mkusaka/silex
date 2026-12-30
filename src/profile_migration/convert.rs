@@ -225,16 +225,17 @@ impl Settings {
             }
             if tag == "A" {
                 let (alias, key) = raw.split_once('\t').ok_or("Invalid alias")?;
-                if alias.is_empty() || key.is_empty() || key.contains('\t') {
+                if key.is_empty() || key.contains('\t') {
                     return Err("Invalid alias".into());
                 }
                 out.push_str(&format!("A\t{alias}\t{}\n", target(key)));
                 continue;
             } else if tag == "X" {
-                if raw.is_empty() || raw.contains('\t') {
-                    return Err("Invalid hidden row".into());
-                }
-                out.push_str(&format!("X\t{}\n", target(raw)));
+                // Reject keys that could be hidden but never passed back to
+                // settings unhide. Keep valid escapes intact for the TSV writer.
+                let id = target(raw);
+                crate::settings::validate_key(&unescape(&id)).map_err(|_| "Invalid hidden row")?;
+                out.push_str(&format!("X\t{id}\n"));
                 continue;
             }
             // Keep portable ranking and legacy rows for round trips. No
@@ -393,4 +394,53 @@ fn ranking_targets_are_converted_independently_of_fallback_and_query_text() {
         usage("U\tql:g\t10\nA\tsnip:text\tsnip:;hello\t20\n"),
         "U\tql:g\t10\nA\tsnip:text\tsnippet:;hello\t20\n"
     );
+}
+
+#[test]
+fn hidden_rows_must_decode_to_an_addressable_settings_key() {
+    for raw in [
+        "",
+        "  ",
+        "cmd",
+        "cmd:  ",
+        ":missing",
+        "app:tab\tcolumn",
+        r"cmd:tab\tcolumn",
+        r"app:two\nlines",
+        r"app:before\rafter",
+    ] {
+        let input = format!("# switchblade-overrides v2\nX\t{raw}\n");
+        let error = Settings::default().overrides(&input, None).unwrap_err();
+        assert_eq!(error, "Invalid hidden row");
+    }
+    for (version, encoded) in [(1, r"app:folder\name"), (2, r"app:folder\\name")] {
+        let input = format!("# switchblade-overrides v{version}\nX\t{encoded}\n");
+        let output = Settings::default().overrides(&input, None).unwrap();
+        let profile = crate::search::Profile::from_tsv("", &output);
+        assert!(profile.hidden().contains(r"app:folder\name"));
+    }
+}
+
+#[test]
+fn imported_alias_rows_transfer_ownership_and_clear_previous_bindings() {
+    let input = concat!(
+        "# switchblade-overrides v2\n",
+        "A\tA\tcmd:clipboard\n",
+        "A\tb\tcmd:emoji\n",
+        "A\t a \tcmd:emoji\n",
+        "A\tb\tcmd:settings\n",
+        "A\tc\tcmd:clipboard\n",
+        "A\t\tcmd:clipboard\n",
+        "A\t12345678901234567\tcmd:settings\n",
+        "A\t東京\tcmd:weather\n",
+    );
+    let raw = Settings::default().overrides(input, None).unwrap();
+    let mut profile = crate::search::Profile::from_tsv("", &raw);
+    assert_eq!(profile.aliases().len(), 2);
+    assert_eq!(profile.aliases()["command:emoji"], "a");
+    assert_eq!(profile.aliases()["command:weather"], "東京");
+    assert!(profile.set_alias("command:clipboard", "a").is_err());
+    let saved = profile.overrides_tsv();
+    let reloaded = crate::search::Profile::from_tsv("", &saved);
+    assert_eq!(reloaded.aliases(), profile.aliases());
 }

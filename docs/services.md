@@ -23,6 +23,8 @@ coloring. Untagged fences use C-style comments.
 The renderer never evaluates the code
 or resolves external content.
 
+At the root, start with `?` and press Tab or click **Ask AI** in the footer to open a draft. The leading question mark overrides dictionary and quicklink keywords. A lone question mark opens an empty draft. This shortcut waits for an explicit send before contacting the provider.
+
 **Send** submits the message and up to eight recent exchanges from the current view to `POST /chat/completions`. The request contains no tools, clipboard data, file attachments or authorization headers. Conversation data lives in memory. Leaving chat clears it unless the OpenCode widget is enabled as described below. Switching provider or endpoint or opening a new chat clears the earlier conversation. Returning from the model selector keeps your draft. Limits are 16 KiB per prompt, 64 KiB of message text per request, and 64 KiB per text reply. Server-side history, logging and billing depend on the selected provider. Use a trusted local service or HTTPS gateway. Avoid sensitive information. Server credentials are unsupported.
 
 Remote endpoints require HTTPS. Query strings, fragments and embedded credentials are rejected. Local HTTP is limited to localhost and loopback addresses and bypasses configured proxies. Curl configuration and redirects are disabled. The client accepts successful status codes 200, 201, 202 and 204, limits each JSON body to 1 MiB and suppresses provider diagnostics. **Cancel** terminates an ongoing local transfer and discards pending results. It cannot recall data already received by a server.

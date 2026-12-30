@@ -6,6 +6,8 @@ mod commands;
 pub use commands::{DeviceCommand, command_panel};
 #[path = "devices/core_audio.rs"]
 mod core_audio;
+#[path = "devices/mac_bluetooth.rs"]
+mod mac_bluetooth;
 #[path = "devices/pulse.rs"]
 mod pulse;
 #[path = "devices/windows_audio.rs"]
@@ -274,6 +276,9 @@ impl Device {
         }
     }
     pub fn switch(&self) -> Result<String> {
+        if OS == "macos" && self.kind == Kind::Bluetooth {
+            return mac_bluetooth::switch(self);
+        }
         apply(self.command(OS)?)
     }
 }
@@ -451,14 +456,7 @@ fn paired_linux(raw: &str, mut describe: impl FnMut(&str) -> String) -> Vec<Devi
 }
 fn bluetooth(os: &str) -> Result<Vec<Device>> {
     match os {
-        "macos" => {
-            let mut devices = paired_json(array(&read(cmd(
-                "blueutil",
-                &["--paired", "--format", "json"],
-            ))?)?);
-            battery::enrich(&mut devices, read);
-            Ok(devices)
-        }
+        "macos" => mac_bluetooth::discover(false),
         "linux" => {
             let raw = read(cmd("bluetoothctl", &["devices", "Paired"]))
                 .or_else(|_| read(cmd("bluetoothctl", &["paired-devices"])))?;
@@ -483,6 +481,16 @@ ConvertTo-Json -InputObject $rows -Compress"#,
         }
         _ => Err("No Bluetooth provider".into()),
     }
+}
+/// Root search must never initiate a Bluetooth authorization prompt.
+pub fn load_for_search(key: &str) -> Result<Snapshot> {
+    if OS == "macos" && key == "bluetooth" {
+        return Ok(Snapshot {
+            devices: mac_bluetooth::discover(true)?,
+            ..Default::default()
+        });
+    }
+    load(key)
 }
 pub fn load(key: &str) -> Result<Snapshot> {
     match key {

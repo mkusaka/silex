@@ -56,7 +56,7 @@ impl Panel {
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             for name in ["audio", "bluetooth"] {
-                let snapshot = native::devices::load(name).unwrap_or_default();
+                let snapshot = native::devices::load_for_search(name).unwrap_or_default();
                 if tx.send((name == "audio", snapshot)).is_err() {
                     return;
                 }

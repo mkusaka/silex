@@ -2,6 +2,8 @@
 //! Clipboard and toast requests are previews. No OS side effects are granted.
 #[path = "plugin_http.rs"]
 mod network;
+#[path = "plugin_style.rs"]
+mod style;
 use minicbor::{Decoder, Encoder};
 use serde_json::{Value as Json, json};
 use std::{
@@ -25,6 +27,8 @@ struct Pack {
     version: String,
     wasm: String,
     commands: Vec<(String, String)>,
+    styles: std::collections::BTreeMap<String, style::Style>,
+    style: style::Style,
     mb: usize,
     copy: bool,
     domains: Vec<String>,
@@ -83,6 +87,8 @@ impl Pack {
             Some("write" | "read_write")
         );
         let notify = caps.and_then(|c| c.get("notify")).and_then(Value::as_bool) == Some(true);
+        let style = style::Style::default().inherit(&m);
+        let mut styles = std::collections::BTreeMap::new();
         let mut commands = Vec::new();
         if let Some(list) = m.get("commands") {
             for c in list.as_array().ok_or("expected command array")? {
@@ -97,6 +103,7 @@ impl Pack {
                 {
                     return Err("invalid command mode or duplicate command".into());
                 }
+                styles.insert(name.to_owned(), style.inherit(c));
                 commands.push((name.to_owned(), mode.to_owned()));
             }
         }
@@ -110,6 +117,7 @@ impl Pack {
                 if commands.iter().any(|(n, _)| n == name) {
                     return Err("duplicate widget name".into());
                 }
+                styles.insert(name.to_owned(), style.inherit(w));
                 commands.push((name.to_owned(), "widget".to_owned()));
             }
         }
@@ -122,6 +130,8 @@ impl Pack {
             wasm,
             mb,
             commands,
+            styles,
+            style,
             copy,
             review: false,
             domains: caps
@@ -1218,32 +1228,13 @@ fn read_items(d: &mut Decoder<'_>, items: &mut Vec<Json>, sections: bool) -> Was
                 "i" if !sections => item["id"] = json!(identifier(d)?),
                 "a" if !sections => item["actions"] = json!(actions(d)?),
                 "ic" if !sections => {
-                    // The ABI identifies built-in symbols. Never resolve paths or image URLs.
-                    let name = d.str().map_err(|_| invalid())?;
-                    if name.len() <= 64
-                        && include_str!("extensions/icons.txt")
-                            .lines()
-                            .any(|s| s == name)
-                    {
+                    if let Some(name) = style::icon(d.str().map_err(|_| invalid())?) {
                         item["icon"] = json!(name);
                     }
                 }
                 "tn" if !sections => {
-                    let name = d.str().map_err(|_| invalid())?;
-                    if name.len() <= 32 {
-                        let tint = name.trim().to_ascii_lowercase();
-                        let mapped = match tint.as_str() {
-                            "orange" | "yellow" => "amber",
-                            "violet" => "purple",
-                            "cyan" => "teal",
-                            "grey" | "mono" => "gray",
-                            "accent" | "green" | "amber" | "red" | "blue" | "purple" | "teal"
-                            | "gray" => &tint,
-                            _ => "",
-                        };
-                        if !mapped.is_empty() {
-                            item["tint"] = json!(mapped);
-                        }
+                    if let Some(name) = style::tint(d.str().map_err(|_| invalid())?) {
+                        item["tint"] = json!(name);
                     }
                 }
                 k @ ("t" | "s" | "cp" | "ac" | "md") if !sections => {
@@ -1436,6 +1427,7 @@ pub struct Session {
     instance: wasmi::Instance,
     mem: Memory,
     handle: i64,
+    style: style::Style,
     slug: String,
     used: u64,
     stopped: bool,
@@ -1521,6 +1513,7 @@ impl Session {
                 mem,
                 handle,
                 slug: p.slug.clone(),
+                style: p.style.clone(),
                 used,
                 stopped: false,
                 root_grant: p.root_grant.clone(),
@@ -1668,6 +1661,9 @@ impl Session {
         if d.position() != store.data().output.len() {
             return Err(Error::new("trailing view data"));
         }
+        if matches!(view, "list" | "grid") {
+            self.style.apply(&mut items);
+        }
         Ok(
             json!({"slug":self.slug,"view":view,"items":items,"metadata":metadata,"previews":store.data().effects,
             "init_fuel":used,"update_fuel":update_fuel,"view_fuel":VIEW-store.get_fuel()?}),
@@ -1730,6 +1726,7 @@ impl Session {
             p.storage = Some(Storage::new(home, slug, &raw, &binary));
         }
         let input = p.input(name, arg)?;
+        p.style = p.styles.remove(name).unwrap_or_default();
         let root = p
             .commands
             .iter()
@@ -2012,9 +2009,10 @@ pub fn cli(args: &[String]) -> Result<String, String> {
         _ => return Err("expected plugin validate DIR or plugin run DIR NAME [ARG]".into()),
     };
     let dir = Path::new(dir);
-    let (p, _, _, module) = load(dir)?;
+    let (mut p, _, _, module) = load(dir)?;
     if let Some((name, arg)) = run {
         let input = p.input(name, &arg)?;
+        p.style = p.styles.remove(name).unwrap_or_default();
         execute(
             &module,
             &p,

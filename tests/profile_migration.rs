@@ -10,7 +10,16 @@ fn migrate_and_restore_across_cli_launches() {
     fs::create_dir_all(source.join("config")).unwrap();
     fs::write(
         source.join("config/overrides.tsv"),
-        "# switchblade-overrides v2\nP\tcmd:clipboard\t0\nC\t3\nK\topt+shift+k\nH\tcmd:clipboard\t6\t9\tprivate-label\n",
+        concat!(
+            "# switchblade-overrides v2\nP\tcmd:clipboard\t0\nC\t3\nK\topt+shift+k\n",
+            "H\tcmd:clipboard\t6\t9\tprivate-label\n",
+            "A\tfind\tcmd:clipboard\nA\tFIND\tcmd:emoji\nX\tcmd:calc_history\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        source.join("config/gif.tsv"),
+        "library\tprivate-fixture\nmax_kb\t3072\nmax_kb\t+128\n",
     )
     .unwrap();
     let invoke = |args: &[&str]| {
@@ -30,19 +39,28 @@ fn migrate_and_restore_across_cli_launches() {
     assert!(preview.status.success());
     assert!(!dest.exists());
     assert!(!String::from_utf8_lossy(&preview.stdout).contains(input));
+    assert!(!String::from_utf8_lossy(&preview.stdout).contains("private-fixture"));
     assert!(
         invoke(&["migrate-profile", input, "--apply"])
             .status
             .success()
     );
+    let gif = dest.join("config/gif.tsv");
+    assert_eq!(fs::read_to_string(&gif).unwrap(), "max_kb\t3072\n");
     let items = dest.join("config/item-hotkeys.json");
     assert!(!items.exists());
     let read = invoke(&["settings", "show"]);
     let value: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
     assert_eq!(value["pins"][0], "command:clipboard");
+    assert_eq!(
+        value["aliases"],
+        serde_json::json!({"command:emoji":"find"})
+    );
+    assert_eq!(value["hidden"], serde_json::json!(["command:history"]));
     let config = invoke(&["config", "get", "accent"]);
     assert!(String::from_utf8_lossy(&config.stdout).contains("teal"));
     assert!(invoke(&["migrate-profile", "--rollback"]).status.success());
+    assert!(!gif.exists());
     assert!(!dest.join("config/overrides.tsv").exists());
     assert!(source.join("config/overrides.tsv").exists());
     // A fresh CLI process must be able to use the migrated data offline.

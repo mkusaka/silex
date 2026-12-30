@@ -66,7 +66,7 @@ The first column contains the exact keys registered in [native](../src/native.rs
 | Keys | Linux | macOS | Windows | Review |
 | --- | --- | --- | --- | --- |
 | `audio` `audio-next-input` `audio-next-output` | PulseAudio-compatible pactl | SwitchAudioSource | Windows Core Audio via PowerShell | Direct |
-| `bluetooth` | bluetoothctl | blueutil | PnP inventory and Settings only | Direct |
+| `bluetooth` | bluetoothctl | IOBluetooth or blueutil | PnP inventory and Settings only | Direct |
 | `camera` | FFmpeg V4L2 | FFmpeg AVFoundation | FFmpeg DirectShow | Direct |
 | `mic-mute` | wpctl | Input gain with per-device restore | Windows Core Audio via PowerShell | Direct |
 | `copy-now-playing` | playerctl metadata | Music or Spotify | Media session | Direct |

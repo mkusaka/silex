@@ -27,8 +27,9 @@ No filename, network request, or plugin-supplied image loader is
 involved. The host draws local vector tiles for the reference UUID,
 Hacker News and GitHub guest symbols, plus a few common symbols.
 Other symbols share an extension tile. The drawings approximate native
-symbols. A custom manifest fallback and every individual system glyph
-are not yet reproduced.
+symbols. An absent or unrecognized item symbol or tint inherits the command
+or widget setting, then the manifest setting. The same local symbol
+catalog and tint aliases apply at each level. System glyphs still differ.
 
 ## Verification
 

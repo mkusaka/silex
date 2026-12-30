@@ -78,7 +78,7 @@ pub fn complete_tour(app: &mut crate::Launcher) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_key(id: &str) -> Result<&str, String> {
+pub(crate) fn validate_key(id: &str) -> Result<&str, String> {
     if id.chars().any(char::is_control)
         || !id
             .split_once(':')

@@ -84,6 +84,24 @@ Existing snippet text, URLs and history can contain private information.
 
 ### Preference compatibility
 
+Migration validates each active boolean flag before it can change a
+destination setting. Only `0` and `1` are accepted, even when a later row
+would override the malformed value. Switchblade v0.1.3 treats most other
+strings as enabled. In particular a typo could otherwise turn on clipboard
+history, file search or snippet expansion. The other platform's `Q` or
+`QW` flag remains an inert TSV row. Hyperkey has its own field decoder.
+
+Alias rows replay in source order. A later assignment of the same
+case-normalized alias takes ownership. An empty alias or one over 16
+UTF-8 bytes clears that item's previous binding. Interactive edits
+still reject an alias held by another item.
+
+Hidden entries must decode to a key that `settings unhide` can accept.
+A missing prefix, blank target or escaped control character rejects the
+migration before publication. Legacy literal backslashes remain literal.
+Unknown but well-formed item IDs can still be restored when their app or
+extension becomes available.
+
 | Source rows | Behavior |
 | --- | --- |
 | D, B, MN, S, CT, U, HK | Retain the flags and Hyperkey fields. Migration does not change login, permissions, updates, notifications or keyboard remapping. Native effects depend on platform support. |

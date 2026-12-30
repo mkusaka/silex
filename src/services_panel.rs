@@ -521,6 +521,8 @@ impl ServicesPanel {
     }
     pub fn prefill_prompt(&mut self, app: &Launcher, ctx: &egui::Context, prompt: &str) {
         self.enter(app, ctx);
+        self.history.clear();
+        self.selection = false;
         self.query = prompt.trim().to_owned();
         self.chat_focus = true;
     }

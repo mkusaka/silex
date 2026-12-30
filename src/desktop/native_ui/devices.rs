@@ -291,7 +291,7 @@ impl Devices {
             self.actions = true;
         } else if target.device.active == target.connect {
             self.message = "Already selected".into();
-        } else if target.device.kind == Kind::Bluetooth && !target.connect {
+        } else if target.device.kind == Kind::Bluetooth {
             self.pending = Some(target.device);
         } else {
             self.start(ctx, Task::Switch(target.device));
@@ -493,11 +493,18 @@ impl Devices {
             ))
             .show(ctx, |ui| {
                 if let Some(device) = &self.pending {
-                    ui.heading(format!("Disconnect {}?", device.label));
-                    ui.label("A wireless keyboard or mouse may stop responding.");
+                    let verb = if device.active {
+                        "Disconnect"
+                    } else {
+                        "Connect"
+                    };
+                    ui.heading(format!("{verb} {}?", device.label));
+                    if device.active {
+                        ui.label("A wireless keyboard or mouse may stop responding.");
+                    }
                     if ui.button("Cancel").clicked() {
                         self.pending = None;
-                    } else if ui.button("Disconnect").clicked() {
+                    } else if ui.button(verb).clicked() {
                         action = self.pending.take().map(Task::Switch);
                     }
                     return;
@@ -797,7 +804,7 @@ impl Devices {
                                         self.message =
                                             "No unambiguous matching input and output.".into();
                                     }
-                                } else if d.kind == Kind::Bluetooth && d.active {
+                                } else if d.kind == Kind::Bluetooth {
                                     self.pending = Some(d.clone());
                                 } else if !d.active {
                                     action = Some(Task::Switch(d.clone()));
@@ -915,7 +922,7 @@ mod tests {
     }
 
     #[test]
-    fn named_actions_revalidate_and_disconnect_requires_review() {
+    fn named_actions_revalidate_and_both_bluetooth_directions_require_review() {
         let ctx = egui::Context::default();
         let mut bt = Devices::open("bluetooth", &ctx, true);
         let key = bt
@@ -929,6 +936,18 @@ mod tests {
         assert!(bt.pending.is_some());
         assert!(!bt.show(&ctx, true, &[]));
         assert!(bt.data.resolve_command(&key).unwrap().device.active);
+        let connect = bt
+            .data
+            .commands()
+            .into_iter()
+            .find(|d| !d.device.active && d.connect)
+            .unwrap()
+            .key;
+        bt.request_command(&ctx, connect.clone());
+        assert!(bt.pending.as_ref().is_some_and(|d| !d.active));
+        assert!(bt.tasks.is_none());
+        assert!(!bt.show(&ctx, true, &[]));
+        assert!(!bt.data.resolve_command(&connect).unwrap().device.active);
         bt.request_command(&ctx, "bt:disconnect:ffffffffffff".into());
         assert!(bt.pending.is_none());
         assert!(bt.tasks.is_none());

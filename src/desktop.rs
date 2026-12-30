@@ -268,6 +268,25 @@ impl Panel {
         }
         ctx.send_viewport_cmd(ViewportCommand::Close)
     }
+    fn ask_tab_prompt(&self) -> Option<&str> {
+        if self.app.mode != "root"
+            || self.actions
+            || self.inspection.is_some()
+            || self.app.profile.hidden().contains("command:ai")
+        {
+            return None;
+        }
+        self.query.strip_prefix('?').map(str::trim)
+    }
+
+    fn open_ask_draft(&mut self, ctx: &egui::Context, prompt: &str) {
+        if self.app.set_mode("ai").is_ok() {
+            self.services.prefill_prompt(&self.app, ctx, prompt);
+            self.query.clear();
+            self.refresh();
+        }
+    }
+
     fn dictionary_tab_target(&self) -> Option<usize> {
         if self.app.mode != "root"
             || self.actions
@@ -429,11 +448,7 @@ impl Panel {
                 return;
             }
             Action::Ask(prompt) => {
-                if self.app.set_mode("ai").is_ok() {
-                    self.services.prefill_prompt(&self.app, ctx, prompt);
-                    self.query.clear();
-                    self.refresh();
-                }
+                self.open_ask_draft(ctx, prompt);
                 return;
             }
             Action::Mode(mode) => {
@@ -690,7 +705,9 @@ impl Panel {
             )
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab))
         {
-            if self.root_plugins.focused() {
+            if let Some(prompt) = self.ask_tab_prompt().map(str::to_owned) {
+                self.open_ask_draft(ctx, &prompt);
+            } else if self.root_plugins.focused() {
                 self.root_plugins.complete();
             } else if self.inspection.is_some() {
                 self.inspection = None;
@@ -1051,6 +1068,7 @@ impl Panel {
         let was_open = self.actions;
         let mut reorder = None;
         let mut tab_pick = None;
+        let mut ask_draft = None;
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -1161,7 +1179,9 @@ impl Panel {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if self.root_plugins.focused() {
+                                    if self.root_plugins.focused()
+                                        && self.ask_tab_prompt().is_none()
+                                    {
                                         if results::shortcut(ui, "Run", &["Enter"]).clicked() {
                                             self.root_plugins.activate();
                                         }
@@ -1181,7 +1201,11 @@ impl Panel {
                                     if results::shortcut(ui, action, &["Enter"]).clicked() {
                                         activate = true;
                                     }
-                                    if let Some(tab) = self.dictionary_tab_target()
+                                    if let Some(prompt) = self.ask_tab_prompt() {
+                                        if results::shortcut(ui, "Ask AI", &["Tab"]).clicked() {
+                                            ask_draft = Some(prompt.to_owned());
+                                        }
+                                    } else if let Some(tab) = self.dictionary_tab_target()
                                         && results::shortcut(
                                             ui,
                                             ["Definitions", "Thesaurus", "Etymology"][tab],
@@ -1379,7 +1403,9 @@ impl Panel {
             });
         let (picked, pin) = self.action_menu(ctx, up, down, enter, was_open);
         activate = picked || (activate && !was_open);
-        if let Some(tab) = tab_pick {
+        if let Some(prompt) = ask_draft {
+            self.open_ask_draft(ctx, &prompt);
+        } else if let Some(tab) = tab_pick {
             self.enter_dictionary_tab(ctx, tab);
         } else if let Some((from, to)) = reorder {
             if let Err(e) = self.reorder(from, to) {
@@ -1510,6 +1536,40 @@ mod tests {
             let _ = ctx.run(Default::default(), |c| panel.draw(c));
         }
     }
+    #[test]
+    fn leading_question_mark_stages_an_ai_draft_even_for_other_keywords() {
+        for (query, prompt) in [
+            ("?  ", ""),
+            ("? def", "def"),
+            ("? gh why ", "gh why"),
+            ("?x", "x"),
+        ] {
+            let ctx = egui::Context::default();
+            let mut panel = Panel::new(Launcher::new(Default::default(), true));
+            panel.query = "x?".into();
+            assert!(panel.ask_tab_prompt().is_none());
+            panel.query = query.into();
+            panel.refresh();
+            assert_eq!(panel.ask_tab_prompt(), Some(prompt));
+            panel.actions = true;
+            assert!(panel.ask_tab_prompt().is_none());
+            panel.actions = false;
+            let input = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: Key::Tab,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                }],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |c| panel.draw(c));
+            assert_eq!(panel.app.mode, "ai");
+            assert!(panel.query.is_empty() && panel.inspection.is_none());
+        }
+    }
+
     #[test]
     fn dictionary_keyword_tab_opens_the_requested_view_and_preserves_other_tab_actions() {
         for (keyword, tab) in [("DEF", 0), ("syn", 1), ("origin", 2)] {

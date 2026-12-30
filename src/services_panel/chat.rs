@@ -933,3 +933,17 @@ fn cancel_or_error_restores_prompt_only_if_composer_is_empty() {
         }
     }
 }
+
+#[test]
+fn direct_drafts_start_clean_without_dispatching_or_replaying_a_demo_exchange() {
+    let ctx = egui::Context::default();
+    let mut app = Launcher::new(Default::default(), true);
+    app.mode = "ai".into();
+    let mut panel = ServicesPanel::default();
+    for prompt in ["", "gh what is 14% of 380"] {
+        panel.prefill_prompt(&app, &ctx, prompt);
+        assert_eq!(panel.query, prompt);
+        assert!(panel.chat_focus && !panel.selection);
+        assert!(panel.task.is_none() && panel.history.is_empty());
+    }
+}

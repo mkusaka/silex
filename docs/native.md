@@ -25,7 +25,7 @@ command line or restore a previous document.
 | Action | Linux | macOS | Windows |
 | --- | --- | --- | --- |
 | Audio & Volume | pactl | SwitchAudioSource and AppleScript | Windows Core Audio via PowerShell |
-| Bluetooth | bluetoothctl | blueutil | PowerShell PnP inventory and Settings |
+| Bluetooth | bluetoothctl | IOBluetooth or blueutil | PowerShell PnP inventory and Settings |
 | Camera | FFmpeg V4L2 or desktop camera app | FFmpeg AVFoundation or Photo Booth | FFmpeg DirectShow or Camera application |
 | Next Input Device, Next Output Device | pactl, excluding output monitors | SwitchAudioSource | Windows Core Audio via PowerShell |
 | Toggle Microphone Mute | wpctl | Input gain with per-device restore | Windows Core Audio via PowerShell |
@@ -136,7 +136,7 @@ provider. Actual switching and permissions require device testing.
 
 **Bluetooth** lists paired devices and shows battery readings when the provider
 returns them. Linux checks up to 32 addresses through BlueZ. On Linux and
-macOS, connect directly or review a disconnect before acting. Windows provides
+macOS, review either connection change before acting. Windows provides
 a read-only inventory and a link to Bluetooth Settings for connection changes.
 Names and addresses stay in memory. Refresh repeats discovery after a hardware
 change. System Settings remains available if a provider cannot start.
@@ -147,7 +147,24 @@ reading even when the earbuds are missing. The sample AirPods Pro row uses
 `L 82% · R 79% · Case 65%`. Like the reference, zero and values above 100
 mean unavailable. This rule does not change the valid zero volume setting.
 
-On macOS, `blueutil` owns discovery and connection control. An on-demand
+On macOS, root search checks CoreBluetooth authorization first. It skips
+Bluetooth entirely unless access was already granted, and skips battery
+queries during background discovery. The explicit panel uses `blueutil`
+when installed on an absolute PATH entry. Without that helper it reads
+paired devices through the public IOBluetooth APIs via JavaScript for
+Automation. Opening the panel may prompt for access. Denied or restricted
+access blocks the native bridge.
+
+Both paths check a fresh paired inventory for one matching address and the
+same connection state before acting. A changed, missing or ambiguous target
+requires a refresh. A change can still race the final OS call. A failed
+operation is never retried through a second provider. A successful request
+still needs a refreshed connection state to confirm it. Run
+`node src/native/devices/mock_bluetooth.cjs` to exercise the bridge with
+simulated permissions and devices. Hardware compatibility and TCC attribution
+for the signed app require a macOS session.
+
+In the panel, an on-demand
 `system_profiler SPBluetoothDataType -json` read supplements connected
 addresses with main, left, right and case readings. Devices still missing
 every reading can use `ioreg` HID battery values matched by device address
@@ -164,7 +181,7 @@ the accessory and refresh. Avoid sharing provider output containing
 addresses, names or serial numbers.
 
 Both panels open only after selecting the corresponding command. Changing a
-device queues a fresh snapshot. Escape cancels a pending disconnect, dismisses actions, clears the filter
+device queues a fresh snapshot. Escape cancels a pending connection change, dismisses actions, clears the filter
 or closes the panel, in that order. Closing a panel drops its receiver. A command already sent to the
 OS may still finish. Demo mode never starts discovery or changes a device.
 Use `silex --demo --mode audio` or `silex --demo --mode bluetooth` for
@@ -184,7 +201,7 @@ Interactive native service checks remain necessary on each OS.
 
 ### Keyboard navigation and system settings
 
-Use Command on macOS and Ctrl on Linux or Windows. In either panel, **Ctrl+R** refreshes the device list and **Ctrl+K** toggles the action menu. Refresh preserves the selected endpoint when it remains visible. On Windows, activating a live Bluetooth row opens Bluetooth Settings. On Linux and macOS the menu offers Connect or Disconnect for the selected device. A disconnect still needs confirmation.
+Use Command on macOS and Ctrl on Linux or Windows. In either panel, **Ctrl+R** refreshes the device list and **Ctrl+K** toggles the action menu. Refresh preserves the selected endpoint when it remains visible. On Windows, activating a live Bluetooth row opens Bluetooth Settings. On Linux and macOS the menu offers Connect or Disconnect for the selected device. Both actions need confirmation.
 
 In Audio, **Ctrl+B** opens Bluetooth, **Ctrl+M** toggles output mute and **Enter** selects the highlighted endpoint. Left and right change volume by five percentage points when the search box is empty. With a query, hold Ctrl as well. The volume keys require an available absolute volume reading. The separate media commands retain their platform-specific volume steps.
 
@@ -198,7 +215,7 @@ The Linux helper tests use simulated program starts. egui input tests exercise t
 
 Open **Actions** with Ctrl+K or Command+K, move with Up or Down and
 press Enter. The selected device stays visible after a refresh or a
-connection change. The Bluetooth disconnect action opens the same review
+connection change. Each Bluetooth connection action opens the same review
 as activation in the list. While a connection change is pending, the row
 shows progress. The panel reports the state returned by the next snapshot
 and distinguishes an unconfirmed change from a successful one.

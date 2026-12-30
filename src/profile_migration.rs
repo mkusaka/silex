@@ -826,6 +826,58 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn malformed_active_flags_never_replace_an_existing_hidden_profile() {
+        let (dir, source, dst) = fixture();
+        fs::create_dir_all(dst.join("config")).unwrap();
+        let previous = "# switchblade-overrides v2\nX\tcommand:clipboard\n";
+        let old_settings = r#"{"search.files":false}"#;
+        let file = "config/overrides.tsv";
+        fs::write(dst.join(file), previous).unwrap();
+        fs::write(dst.join(TYPED), old_settings).unwrap();
+        let args = [
+            source.to_string_lossy().into_owned(),
+            "--apply".into(),
+            "--replace".into(),
+        ];
+        let (active, inactive) = if cfg!(windows) {
+            ("QW", "Q")
+        } else {
+            ("Q", "QW")
+        };
+        for tag in [
+            "D", "B", "MN", active, "CT", "S", "U", "V", "CS", "FS", "IS", "LP", "F", "L", "T",
+            "G", "GM", "Y",
+        ] {
+            let input =
+                format!("# switchblade-overrides v2\nX\tcmd:calc_history\n{tag}\t1\n{tag}\t2\n");
+            fs::write(source.join(file), input).unwrap();
+            assert!(cli(&dst, &args[..1]).is_err(), "{tag}");
+            assert!(cli(&dst, &args).is_err(), "{tag}");
+            assert!(!dst.join(JOURNAL).exists());
+            assert_eq!(fs::read_to_string(dst.join(file)).unwrap(), previous);
+            assert_eq!(fs::read_to_string(dst.join(TYPED)).unwrap(), old_settings);
+        }
+        let input = format!(
+            "# switchblade-overrides v2\nX\tcmd:calc_history\nX\tcmd:calc_history\n{inactive}\t2\n{active}\t0\nFS\t1\n"
+        );
+        fs::write(source.join(file), &input).unwrap();
+        cli(&dst, &args).unwrap();
+        let after = fs::read_to_string(dst.join(file)).unwrap();
+        assert!(after.contains(&format!("{inactive}\t2\n")));
+        let profile = crate::search::Profile::from_tsv("", &after);
+        assert_eq!(profile.hidden().len(), 1);
+        assert!(profile.hidden().contains("command:history"));
+        let values = crate::settings::registry::overrides(&dst.join("config")).unwrap();
+        assert_eq!(values["snippets.auto_expand"], false);
+        assert_eq!(values["search.files"], true);
+        cli(&dst, &["--rollback".into()]).unwrap();
+        assert_eq!(fs::read_to_string(dst.join(file)).unwrap(), previous);
+        assert_eq!(fs::read_to_string(dst.join(TYPED)).unwrap(), old_settings);
+        assert_eq!(fs::read_to_string(source.join(file)).unwrap(), input);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn invalid_files_are_rejected_before_any_write() {
         let (dir, source, dst) = fixture();
         let args = vec![source.to_string_lossy().into_owned(), "--apply".into()];

@@ -1,6 +1,7 @@
 //! Explicit-clock ranking and TSV import/export. No implicit disk writes.
 use std::collections::{BTreeMap, BTreeSet};
 
+const MAX_ALIAS_BYTES: usize = 16;
 const DAY: f64 = 86_400.;
 const GLOBAL: f64 = 10. * DAY;
 const QUERY: f64 = 30. * DAY;
@@ -152,7 +153,7 @@ impl Profile {
 
     pub fn set_alias(&mut self, id: &str, alias: &str) -> Result<(), &'static str> {
         let alias = alias.trim().to_lowercase();
-        if alias.len() > 16 {
+        if alias.len() > MAX_ALIAS_BYTES {
             return Err("Alias exceeds 16 bytes");
         }
         if self.aliases.iter().any(|(k, v)| k != id && *v == alias) {
@@ -214,10 +215,23 @@ impl Profile {
             }
         }
         let mut pins = Vec::new();
+        let mut owners = BTreeMap::new();
         for line in overrides.lines() {
             match line.split('\t').collect::<Vec<_>>().as_slice() {
                 ["A", alias, id] => {
-                    let _ = p.set_alias(&unescape(id), &unescape(alias));
+                    // The v0.1.3 reader replays assignments in file order.
+                    // Keep interactive duplicate rejection in set_alias.
+                    let id = unescape(id);
+                    let alias = unescape(alias).trim().to_lowercase();
+                    if let Some(old) = p.aliases.remove(&id) {
+                        owners.remove(&old);
+                    }
+                    if (1..=MAX_ALIAS_BYTES).contains(&alias.len()) {
+                        if let Some(previous) = owners.insert(alias.clone(), id.clone()) {
+                            p.aliases.remove(&previous);
+                        }
+                        p.aliases.insert(id, alias);
+                    }
                 }
                 ["P", id, index] => {
                     if let Ok(n) = index.parse::<usize>() {

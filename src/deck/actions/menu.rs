@@ -123,6 +123,30 @@ fn read_pick(ctx: &egui::Context, empty: bool) -> Option<Pick> {
     })
 }
 
+pub(in crate::deck) fn ranked<T: Copy>(
+    commands: Vec<(T, &'static str)>,
+    query: &str,
+    keywords: impl Fn(T) -> &'static str,
+) -> Vec<(T, &'static str)> {
+    let query = query.to_lowercase();
+    let terms = query.split_whitespace().collect::<Vec<_>>();
+    if terms.is_empty() {
+        return commands;
+    }
+    let mut rows = commands
+        .into_iter()
+        .filter_map(|(action, label)| {
+            let rank = score(label, &terms).or_else(|| {
+                let aliases = keywords(action);
+                (!aliases.is_empty() && score(aliases, &terms).is_some()).then_some(1)
+            })?;
+            Some((Reverse(rank), (action, label)))
+        })
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|r| r.0);
+    rows.into_iter().map(|r| r.1).collect()
+}
+
 impl Deck {
     pub(crate) fn back_actions(&mut self) -> bool {
         if !self.actions {
@@ -147,24 +171,7 @@ impl Deck {
     }
 
     fn filtered_actions(&self) -> Vec<(Action, &'static str)> {
-        let commands = self.commands();
-        let query = self.menu.query.to_lowercase();
-        let terms = query.split_whitespace().collect::<Vec<_>>();
-        if terms.is_empty() {
-            return commands;
-        }
-        let mut rows = commands
-            .into_iter()
-            .filter_map(|(action, label)| {
-                let rank = score(label, &terms).or_else(|| {
-                    let aliases = keywords(action);
-                    (!aliases.is_empty() && score(aliases, &terms).is_some()).then_some(1)
-                })?;
-                Some((Reverse(rank), (action, label)))
-            })
-            .collect::<Vec<_>>();
-        rows.sort_by_key(|r| r.0);
-        rows.into_iter().map(|r| r.1).collect()
+        ranked(self.commands(), &self.menu.query, keywords)
     }
 
     pub(super) fn action_menu(&mut self, ui: &mut egui::Ui, demo: bool) -> Option<Action> {

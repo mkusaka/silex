@@ -1,11 +1,12 @@
 //! Paste Deck owns a session-local FIFO over the current history snapshot.
 use super::{Deck, Kind, Launcher, egui, media::Image};
 use egui::{Key, Modifiers};
+mod menu;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 #[derive(Default)]
 pub(super) struct Stack {
-    menu: Option<usize>,
+    menu: Option<menu::Menu>,
     image: Option<(usize, Result<Image, String>)>,
     direct: bool,
     together: bool,
@@ -17,10 +18,18 @@ pub(super) struct Stack {
 
 impl Stack {
     pub(super) fn back(&mut self) -> bool {
-        self.pending.is_some()
-            || self.menu.take().is_some()
-            || self.drag.take().is_some()
-            || std::mem::take(&mut self.together)
+        if self.pending.is_some() {
+            return true;
+        }
+        if let Some(menu) = &mut self.menu {
+            if menu.query.is_empty() {
+                self.menu = None;
+            } else {
+                *menu = menu::Menu::default();
+            }
+            return true;
+        }
+        self.drag.take().is_some() || std::mem::take(&mut self.together)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,6 +53,20 @@ enum Command {
     Cancel,
     Copy,
     CopyImage,
+}
+
+// consume_key also accepts extra Shift/Alt. Queue mutations require
+// an exact chord, including when the combined preview is active.
+fn exact_key(ui: &egui::Ui, expected: Modifiers, wanted: Key) -> bool {
+    ui.input_mut(|i| {
+        let before = i.events.len();
+        i.events.retain(|event| {
+            !matches!(event, egui::Event::Key {
+            key, modifiers, pressed: true, ..
+        } if *key == wanted && modifiers.matches_exact(expected))
+        });
+        before != i.events.len()
+    })
 }
 
 fn swipe(dx: f32) -> Option<Command> {
@@ -244,7 +267,7 @@ impl Deck {
         use Command::*;
         let cmd = Modifiers::COMMAND;
         let plain = Modifiers::NONE;
-        let key = |m, k| ui.input_mut(|i| i.consume_key(m, k));
+        let key = |m, k| exact_key(ui, m, k);
         if key(cmd, Key::D) {
             return Some(Close);
         }
@@ -252,10 +275,10 @@ impl Deck {
             if key(Modifiers::SHIFT, Key::Tab) || key(plain, Key::Tab) {
                 return Some(Format(!self.markdown));
             }
-            if key(plain, Key::ArrowLeft) {
+            if key(plain, Key::ArrowLeft) || key(Modifiers::SHIFT, Key::ArrowLeft) {
                 return Some(Format(false));
             }
-            if key(plain, Key::ArrowRight) {
+            if key(plain, Key::ArrowRight) || key(Modifiers::SHIFT, Key::ArrowRight) {
                 return Some(Format(true));
             }
             if key(cmd, Key::Enter) || key(plain, Key::Enter) {

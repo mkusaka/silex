@@ -2,7 +2,7 @@
 mod menu;
 use super::{Deck, Draft, Kind, Launcher, egui};
 use egui::{Key, Modifiers};
-pub(super) use menu::Menu;
+pub(super) use menu::{Menu, ranked};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {

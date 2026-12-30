@@ -86,6 +86,18 @@ fn preview_and_deck_keys_do_not_escape_to_the_system_clipboard() {
     let plain = Modifiers::NONE;
     press(&mut deck, Key::D, cmd);
     assert_eq!(deck.queue, [0, 1, 5, 7]);
+    for (key, mods) in [
+        (Key::Delete, cmd | Modifiers::SHIFT),
+        (Key::Backspace, cmd | Modifiers::ALT),
+        (Key::ArrowLeft, Modifiers::SHIFT),
+        (Key::ArrowRight, Modifiers::ALT),
+        (Key::Enter, Modifiers::SHIFT),
+        (Key::Enter, Modifiers::SHIFT | Modifiers::ALT),
+        (Key::Num2, cmd | Modifiers::SHIFT),
+    ] {
+        press(&mut deck, key, mods);
+        assert_eq!(deck.queue, [0, 1, 5, 7]);
+    }
     press(&mut deck, Key::K, cmd);
     press(&mut deck, Key::ArrowDown, plain);
     assert_eq!(deck.queue, [0, 1, 5, 7]);
@@ -97,6 +109,11 @@ fn preview_and_deck_keys_do_not_escape_to_the_system_clipboard() {
     assert_eq!(deck.queue, [5, 0]);
     press(&mut deck, Key::Enter, cmd);
     assert!(deck.stack.together);
+    for mods in [Modifiers::SHIFT, Modifiers::ALT, cmd | Modifiers::SHIFT] {
+        press(&mut deck, Key::Enter, mods);
+        assert!(deck.stack.together);
+        assert_eq!(deck.queue, [5, 0]);
+    }
     press(&mut deck, Key::Tab, plain);
     assert!(deck.markdown);
     press(&mut deck, Key::ArrowLeft, plain);
@@ -166,4 +183,45 @@ fn image_cards_preview_preserve_queue_on_cancel_and_never_expose_png_as_text() {
     deck.paste_at(&ctx, &app, 1);
     assert_eq!(deck.queue, [1, 0]);
     assert!(deck.notice.contains("PNG"));
+}
+
+#[test]
+fn queue_actions_search_filters_the_current_menu_and_never_leaks_into_history() {
+    let app = Launcher::new(Default::default(), true);
+    let ctx = egui::Context::default();
+    let mut deck = Deck::default();
+    deck.open_queue(&app);
+    let draw = |deck: &mut Deck, event| {
+        let output = ctx.run(
+            egui::RawInput {
+                events: vec![event],
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| deck.show(ui, &app));
+            },
+        );
+        assert!(output.platform_output.commands.is_empty());
+    };
+    let press = |key, modifiers| egui::Event::Key {
+        key,
+        modifiers,
+        pressed: true,
+        repeat: false,
+        physical_key: None,
+    };
+    draw(&mut deck, press(Key::K, Modifiers::COMMAND));
+    draw(&mut deck, egui::Event::Text("no-matching-command".into()));
+    assert_eq!(
+        deck.stack.menu.as_ref().unwrap().query,
+        "no-matching-command"
+    );
+    draw(&mut deck, press(Key::Enter, Modifiers::ALT));
+    assert_eq!(deck.queue, [0, 1, 5, 7]);
+    assert!(deck.back());
+    assert!(deck.stack.menu.as_ref().unwrap().query.is_empty());
+    draw(&mut deck, egui::Event::Text("bottom sink".into()));
+    draw(&mut deck, press(Key::Enter, Modifiers::NONE));
+    assert_eq!(deck.queue, [1, 5, 7, 0]);
+    assert!(deck.stack.menu.is_none() && deck.query.is_empty());
 }

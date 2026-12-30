@@ -84,7 +84,10 @@ It cannot paste or discard another entry. Use `--reduced-motion` to
 snap directly to the new state.
 
 Command-D opens the deck from Clipboard and returns to the list from
-either deck screen. Command-K opens the current set of actions. With an
+either deck screen. Command-K searches the current set of deck or
+combined-preview actions. Escape clears this search before closing the
+menu. The list stops at either edge. Clearing a queue with a shortcut
+requires the exact modifier combination. With an
 empty deck, Return queues up to five matching clips in visible
 order, including pinned entries first. Opening Paste Deck directly from
 Root uses the most recent entries instead. Demo mode starts an unfiltered
@@ -101,7 +104,8 @@ deck with four synthetic cards.
 | Command-Return with multiple cards | Preview Paste Together in queue order |
 
 In Paste Together, Tab switches formats. Left selects lines and Right
-selects Markdown. Return requests paste of the complete result. Escape
+selects Markdown. Return or Command-Return requests paste of the complete
+result. Extra Shift or Alt modifiers leave the preview open. Escape
 returns to the deck. Copying combined text always leaves the queue intact.
 
 Native paste uses the same delayed request as the buttons. The queue

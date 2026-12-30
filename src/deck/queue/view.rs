@@ -264,9 +264,9 @@ impl Deck {
         action
     }
 
-    fn stack_menu(&mut self, ui: &egui::Ui, app: &Launcher) -> Option<Command> {
+    fn stack_menu(&mut self, ui: &egui::Ui, app: &Launcher, was_open: bool) -> Option<Command> {
         use Command::*;
-        let mut index = self.stack.menu?;
+
         let paste = app.demo || crate::clipboard_os::SUPPORTED;
         let mut entries = Vec::new();
         if self.stack.together {
@@ -315,32 +315,21 @@ impl Deck {
             entries.push((Fill, "Queue up to five clips"));
         }
         entries.push((Close, "Return to Clipboard list"));
-        let key = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
-        let count = entries.len();
-        index = index.min(count - 1);
-        if key(Key::ArrowDown) {
-            index = (index + 1) % count;
-        }
-        if key(Key::ArrowUp) {
-            index = (index + count - 1) % count;
-        }
-        self.stack.menu = Some(index);
-        let mut action = key(Key::Enter).then_some(entries[index].0);
+        let menu = self.stack.menu.as_mut()?;
         let area = egui::Area::new("deck-menu".into())
             .order(egui::Order::Foreground)
             .movable(false)
             .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-14., -42.))
             .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_width(220.);
-                    for (i, (command, label)) in entries.into_iter().enumerate() {
-                        if ui.selectable_label(i == index, label).clicked() {
-                            action = Some(command);
-                        }
-                    }
-                });
+                egui::Frame::popup(ui.style())
+                    .show(ui, |ui| {
+                        ui.set_width(245.);
+                        menu.show(ui, entries, app.demo)
+                    })
+                    .inner
             });
-        if area.response.clicked_elsewhere() {
+        let (close, action) = area.inner;
+        if close || (was_open && area.response.clicked_elsewhere()) {
             self.stack.menu = None;
         }
         action
@@ -348,10 +337,8 @@ impl Deck {
 
     pub(in crate::deck) fn deck(&mut self, ui: &mut egui::Ui, app: &Launcher) {
         let menu = self.stack.menu.is_some();
-        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K))
-            || ui.button("Actions…").clicked()
-        {
-            self.stack.menu = (!menu).then_some(0);
+        if exact_key(ui, Modifiers::COMMAND, Key::K) || ui.button("Actions…").clicked() {
+            self.stack.menu = (!menu).then(menu::Menu::default);
         }
         let key = if self.stack.menu.is_none() {
             self.stack_key(ui)
@@ -379,7 +366,7 @@ impl Deck {
             self.top_card(ui, app)
         };
         let action = if self.stack.menu.is_some() {
-            if menu { self.stack_menu(ui, app) } else { None }
+            self.stack_menu(ui, app, menu)
         } else {
             clicked.or(key)
         };

@@ -18,6 +18,30 @@ impl Operation {
         }
     }
 }
+/// Query or update the installed bundle's login registration. Keep bounded
+/// process execution private to the library and accept only the helper protocol.
+#[cfg(target_os = "macos")]
+pub fn login_item(bundle: &std::path::Path, arguments: &[&str]) -> Result<String, &'static str> {
+    if !matches!(
+        arguments,
+        ["status"] | ["enable", "off"] | ["disable", "on" | "approval"]
+    ) || std::env::current_exe().ok().as_deref()
+        != Some(bundle.join("Contents/MacOS/silex").as_path())
+    {
+        return Err("Invalid login item request.");
+    }
+    let helper = bundle.join("Contents/MacOS/silex-login");
+    if !helper.symlink_metadata().is_ok_and(|meta| meta.is_file())
+        || helper.canonicalize().as_ref().ok() != Some(&helper)
+    {
+        return Err("This build has no bundled login service. Use Open Login Items.");
+    }
+    let mut command = std::process::Command::new(helper);
+    command.args(arguments);
+    super::execute_bounded::<64>(command, None, true, 5)
+        .map_err(|_| "Could not verify registration. Refresh startup status or open Login Items.")
+}
+
 const MAC: &str = include_str!("application_mac.js");
 const WINDOWS: &str = r#"
 $ErrorActionPreference = 'Stop'

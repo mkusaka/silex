@@ -35,17 +35,7 @@ pub(super) fn check(expected: Option<Status>) -> Result<Status, &'static str> {
     }
     let exe = std::env::current_exe().map_err(|_| "Cannot locate Silex.")?;
     let bundle = super::installed_bundle(&exe).ok_or("Install Silex.app in Applications first.")?;
-    let helper = bundle.join("Contents/MacOS/silex-login");
-    if !helper.symlink_metadata().is_ok_and(|meta| meta.is_file())
-        || helper.canonicalize().as_ref().ok() != Some(&helper)
-    {
-        return Err("This build has no bundled login service. Use Open Login Items.");
-    }
-    let mut command = std::process::Command::new(helper);
-    command.args(arguments(expected));
-    let output = crate::native::execute_bounded::<64>(command, None, true, 5).map_err(
-        |_| "Could not verify registration. Refresh startup status or open Login Items.",
-    )?;
+    let output = silex::native::application::login_item(bundle, arguments(expected))?;
     response(expected, &output)
 }
 

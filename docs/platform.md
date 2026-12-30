@@ -43,6 +43,19 @@ process controls are omitted for packaged rows.
 
 For per-file handler choice on macOS and Windows see [Open In](open-in.md).
 
+## Reveal a local item
+
+Use Command+Enter on macOS or Ctrl+Enter on Linux and Windows with an
+application or file selected. The same command is in Actions. Linux opens
+the containing directory. Finder selects the item with `open -R`. Explorer
+selects it using `SHOpenFolderAndSelectItems`. For a Windows shortcut the
+launcher reads one target and selects it if it exists on a local drive.
+An unreadable or missing target leaves the shortcut selected. The launcher
+does not execute the file or shortcut arguments. It does not interpret
+updater-specific launch arguments. Windows namespace applications and
+network paths have no local reveal action. A successful dispatch does not
+verify the resulting folder window.
+
 ## File discovery
 
 In the active configuration directory create roots.txt with one absolute directory per line. Blank lines, comments starting with # and relative paths are ignored. Restart to rebuild the catalog. The scanner queues subdirectories through depth six, beginning at depth zero, with a combined cap of 10,000 returned entries. Dot files, symlinks and common dependency, build and worktree directories are skipped. Hidden file attributes and reparse points are excluded on Windows. Choose only locations whose contents you want to expose in local search results. Application launchers found in these roots can start programs.

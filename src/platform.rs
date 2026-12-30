@@ -3,7 +3,9 @@
 pub(crate) mod macos;
 #[cfg(any(windows, test))]
 mod packages;
+mod reveal;
 use crate::search::FileIndex;
+pub use reveal::reveal;
 use std::{
     collections::HashSet,
     env, fs,

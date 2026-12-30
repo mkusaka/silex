@@ -76,6 +76,9 @@ cancels pending login review and shortcut capture.
 
 ## Limits and platform integration
 
+- Root searches supplied by a link use local results. Inline plugin
+  providers do not receive the draft until the user edits it. Switching
+  views drops the previous inline selection and pending query.
 - A query prefills a view without submitting it. For example, `kill`
   selects the process list and cannot signal a process. Dictionary
   aliases select the dictionary view. The URL does not force a subtab.

@@ -171,6 +171,7 @@ struct Panel {
     script: Option<script_ui::ScriptUi>,
     bridge: Option<bridge::Bridge>,
     navigation_pending: bool,
+    local_results_only: bool,
     navigation_device: Option<(&'static str, String)>,
     native: native_ui::NativeUi,
     browser: crate::browser_panel::BrowserPanel,
@@ -268,6 +269,7 @@ impl Panel {
             script: None,
             bridge: None,
             navigation_pending: false,
+            local_results_only: false,
             navigation_device: None,
             native: Default::default(),
             browser: Default::default(),
@@ -311,11 +313,16 @@ impl Panel {
     fn apply_navigation_query(&mut self, query: String) {
         self.native.clear_device_navigation();
         self.navigation_pending = true;
+        // Dropping old inline providers cancels their pending queries and
+        // selection. Never submit text supplied by a URL to a guest.
+        self.root_plugins = Default::default();
+        self.local_results_only = self.app.mode == "root" && !query.is_empty();
         self.navigation_device = None;
         self.query.clear();
         self.app.options.remove("_overlay");
         if let Some(link) = self.app.options.remove("_stage_link") {
             self.refresh();
+            self.local_results_only = true;
             self.rows = link
                 .as_str()
                 .and_then(|url| self.app.staged_command(url))
@@ -370,6 +377,9 @@ impl Panel {
     }
 
     fn refresh(&mut self) {
+        if self.app.mode != "root" || self.query.is_empty() {
+            self.local_results_only = false;
+        }
         if self.app.mode != "settings" {
             self.preferences.leave_settings();
         }
@@ -1263,7 +1273,7 @@ impl Panel {
                     .advance(step, self.selected, self.rows.len());
             }
         }
-        let mut activate = enter && !self.actions && !strip_input;
+        let mut activate = enter && !self.actions && !strip_input && !self.reveal_chord(ctx);
         let held = ctx.input(|i| i.modifiers.command) && !self.actions && self.inspection.is_none();
         if held
             && let Some(n) = inspect_keys::DIGITS
@@ -1351,6 +1361,7 @@ impl Panel {
                         );
                     }
                     if response.changed() {
+                        self.local_results_only = false;
                         self.notice.clear();
                         self.refresh();
                     }
@@ -1481,6 +1492,7 @@ impl Panel {
                 }
                 ui.add_space(2.);
                 if self.app.mode == "root"
+                    && !self.local_results_only
                     && self.root_plugins.show(
                         ui,
                         &mut self.app,

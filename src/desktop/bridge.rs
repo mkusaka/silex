@@ -238,12 +238,17 @@ fn navigation_reveals_and_refilters_the_live_panel_without_dispatching_a_result(
     );
     assert_eq!(crate::hotkeys::visibility(&ctx), Some(true));
     assert_eq!(panel.query, "2+2");
+    assert!(panel.local_results_only);
+    panel.refresh();
+    assert!(panel.local_results_only);
     assert!(!panel.actions);
     send("silex://search?q=Calculator", &mut panel).unwrap();
     assert_eq!(panel.app.mode, "root");
     assert_eq!(panel.query, "Calculator");
+    assert!(panel.local_results_only);
     send("silex://mode/settings?tab=appearance", &mut panel).unwrap();
     assert_eq!(panel.app.mode, "settings");
+    assert!(!panel.local_results_only);
     assert!(panel.query.is_empty());
     assert!(!panel.app.options.contains_key("_settings_tab"));
 }

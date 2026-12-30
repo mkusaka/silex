@@ -80,7 +80,14 @@ fn lines(app: bool, folder: bool, lifecycle: bool, pinned: bool, filter: &str) -
         if !lifecycle {
             rows.push(("◫", "Preview", "", Choice::Preview));
         }
-        rows.push(("□", "Show in Folder", "Ctrl  Enter", Choice::Folder));
+        let (label, chord) = if cfg!(target_os = "macos") {
+            ("Reveal in Finder", "Cmd  Enter")
+        } else if cfg!(windows) {
+            ("Show in File Explorer", "Ctrl  Enter")
+        } else {
+            ("Show in Folder", "Ctrl  Enter")
+        };
+        rows.push(("□", label, chord, Choice::Folder));
     }
     if folder {
         rows.push(("≡", "Copy Path", "", Choice::Path));
@@ -95,7 +102,9 @@ fn lines(app: bool, folder: bool, lifecycle: bool, pinned: bool, filter: &str) -
     });
     rows.push(("≡", "Copy title", "", Choice::Copy));
     let q = filter.trim().to_lowercase();
-    rows.retain(|r| r.1.to_lowercase().contains(&q));
+    rows.retain(|r| {
+        r.1.to_lowercase().contains(&q) || (r.3 == Choice::Folder && "show in folder".contains(&q))
+    });
     rows
 }
 fn pin_moves(rows: &mut Vec<Line>, at: usize, count: usize, filter: &str) {
@@ -195,7 +204,56 @@ fn menu_key(event: &egui::Event) -> Option<Choice> {
     })
 }
 
+fn reveal_notice(demo: bool, target: &str) -> String {
+    if demo {
+        "Demo · no system changes".into()
+    } else if silex::platform::packaged_app(target) {
+        "This application has no local path.".into()
+    } else {
+        silex::platform::reveal(target).err().unwrap_or_default()
+    }
+}
+
 impl Panel {
+    pub(super) fn reveal_chord(&mut self, ctx: &egui::Context) -> bool {
+        let Some(row) = self.rows.get(self.selected) else {
+            return false;
+        };
+        let Action::Open(target) = &row.action else {
+            return false;
+        };
+        if !matches!(row.kind, "app" | "file") {
+            return false;
+        }
+        let mut fresh = false;
+        let consumed = ctx.input_mut(|i| {
+            let before = i.events.len();
+            i.events.retain(|event| {
+                if let egui::Event::Key {
+                    key: egui::Key::Enter,
+                    pressed: true,
+                    modifiers,
+                    repeat,
+                    ..
+                } = event
+                    && modifiers.command
+                    && !modifiers.alt
+                    && !modifiers.shift
+                    && !(modifiers.mac_cmd && modifiers.ctrl)
+                {
+                    fresh |= !repeat;
+                    return false;
+                }
+                true
+            });
+            i.events.len() != before
+        });
+        if fresh {
+            self.notice = reveal_notice(self.app.demo, target);
+        }
+        consumed
+    }
+
     pub(super) fn action_menu(
         &mut self,
         ctx: &egui::Context,
@@ -513,19 +571,59 @@ impl Panel {
             Some(Choice::Copy) if row.kind != "dictionary" || !self.app.demo => {
                 ctx.copy_text(row.title.clone())
             }
-            Some(Choice::Folder) if !self.app.demo => {
-                if let Action::Open(target) = &row.action
-                    && let Some(dir) = std::path::Path::new(target)
-                        .parent()
-                        .and_then(|p| p.to_str())
-                {
-                    self.notice = silex::platform::open(dir).err().unwrap_or_default();
+            Some(Choice::Folder) => {
+                if let Action::Open(target) = &row.action {
+                    self.notice = reveal_notice(self.app.demo, target);
                 }
             }
             Some(_) => self.notice = "Demo · no system changes".into(),
             None => {}
         }
         (false, None)
+    }
+}
+#[test]
+fn reveal_shortcut_does_not_activate_a_demo_file_or_dispatch_repeats() {
+    let mut panel = Panel::new(silex::Launcher::demo_catalog(Default::default(), true));
+    panel.rows = vec![silex::Row {
+        title: "Fixture".into(),
+        kind: "file",
+        key: "fixture".into(),
+        detail: String::new(),
+        action: Action::Open("/fixture/item.txt".into()),
+    }];
+    panel.selected = 0;
+    let ctx = egui::Context::default();
+    for (modifiers, repeat, consumed) in [
+        (egui::Modifiers::COMMAND, false, true),
+        (egui::Modifiers::COMMAND, true, true),
+        (egui::Modifiers::NONE, false, false),
+    ] {
+        panel.notice.clear();
+        let _ = ctx.run(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat,
+                    modifiers,
+                }],
+                ..Default::default()
+            },
+            |ctx| {
+                assert_eq!(panel.reveal_chord(ctx), consumed);
+                assert_eq!(ctx.input(|i| i.key_pressed(egui::Key::Enter)), !consumed);
+            },
+        );
+        assert_eq!(
+            panel.notice,
+            if consumed && !repeat {
+                "Demo · no system changes"
+            } else {
+                ""
+            }
+        );
     }
 }
 #[test]

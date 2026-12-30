@@ -4,6 +4,7 @@ pub(crate) mod latest;
 pub(crate) mod media;
 mod navigation;
 mod preview;
+pub(crate) use preview::relative_time;
 mod queue;
 mod session;
 mod symbol;
@@ -206,6 +207,20 @@ impl Deck {
             .unwrap_or_default();
         self.search_view.capture(s, &self.query, selected);
     }
+    /// A retained suggestion can move or expire while the search results are visible.
+    pub(crate) fn review_match(&mut self, app: &Launcher, expected: &Clip) -> bool {
+        if self.session.same_profile(app) && self.stack.waiting() {
+            return false;
+        }
+        self.navigation_query(app, String::new());
+        let Some(i) = self.history.items.iter().position(|clip| clip == expected) else {
+            return false;
+        };
+        self.selected = Some(i);
+        self.scroll = true;
+        true
+    }
+
     pub fn open_queue(&mut self, app: &Launcher) {
         self.navigate(app, Destination::Queue);
     }

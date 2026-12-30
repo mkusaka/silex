@@ -1,5 +1,6 @@
 //! Browse an in-memory contact snapshot without loading remote photos.
 mod actions;
+pub(crate) mod root;
 use super::{People, contact_values, field};
 use eframe::egui::{self, Key, Modifiers, RichText};
 use serde_json::Value;
@@ -94,6 +95,7 @@ impl People {
         app: &silex::Launcher,
         changed: bool,
     ) {
+        let opening_from_root = std::mem::take(&mut self.from_root);
         if let Some(pending) = &self.opening_contact {
             match pending.try_recv() {
                 Err(std::sync::mpsc::TryRecvError::Empty) => ui
@@ -116,6 +118,7 @@ impl People {
                 .and_then(|state| state.cursor.char_range())
                 .is_some_and(|r| !r.is_empty());
         if !app.demo
+            && !opening_from_root
             && !changed
             && !selecting
             && let Some(row) = self.rows.get(self.selected)
@@ -144,8 +147,11 @@ impl People {
             .loaded
             .as_ref()
             .filter(|s| !app.demo && s.can_open_contact());
-        let ready =
-            native.is_some() && self.opening_contact.is_none() && !changed && !self.rows.is_empty();
+        let ready = native.is_some()
+            && !opening_from_root
+            && self.opening_contact.is_none()
+            && !changed
+            && !self.rows.is_empty();
         let mut open = ready
             && ui.input_mut(|i| {
                 i.consume_key(Modifiers::NONE, Key::Enter)

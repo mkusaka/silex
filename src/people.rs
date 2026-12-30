@@ -1,6 +1,7 @@
 //! Calendar, meeting and contact panels. Creating an event requires explicit activation.
 mod appointment;
 mod contacts;
+pub(crate) use contacts::root::RootContacts;
 mod preview;
 mod schedule;
 pub(crate) mod upcoming;
@@ -15,7 +16,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 #[derive(Default)]
 struct Source {
     pending: Option<Receiver<Result<Snapshot, String>>>,
-    loaded: Option<Snapshot>,
+    loaded: Option<std::sync::Arc<Snapshot>>,
     export: String,
     editing: bool,
     error: String,
@@ -53,7 +54,7 @@ impl Source {
         match result {
             Ok(snapshot) => {
                 self.name = std::mem::take(&mut self.next_name);
-                self.loaded = Some(snapshot);
+                self.loaded = Some(std::sync::Arc::new(snapshot));
                 self.editing = false;
                 self.export.clear();
                 true
@@ -130,6 +131,7 @@ pub struct People {
     navigation_filter: Option<String>,
     pub back: bool,
     opening_contact: Option<Receiver<bool>>,
+    from_root: bool,
     meeting_request: Option<bool>,
     meeting_shared: bool,
     pub create_event: bool,

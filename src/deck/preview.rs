@@ -34,7 +34,7 @@ pub(super) fn row_text(text: &str) -> String {
     out
 }
 
-pub(super) fn relative_time(now: i64, copied: i64) -> String {
+pub(crate) fn relative_time(now: i64, copied: i64) -> String {
     let age = now.saturating_sub(copied);
     match age {
         ..5 => "just now".into(),

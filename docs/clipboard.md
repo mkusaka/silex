@@ -329,3 +329,23 @@ Root preview. The confirmation shows exactly what others can see.
 Dismiss the prompt with Cancel or Back. The confirmed summary expires
 after one minute and can be removed earlier with **Remove from Root**.
 It is separate from Paste Deck and does not save a new history entry.
+
+### Search from the launcher
+
+In a live profile, both Clipboard History and Show Clipboard Items in Search
+must be enabled. The launcher waits 100 ms after an edit and searches a
+retention-filtered snapshot on a worker. This reads saved history only.
+It never polls the system clipboard. Queries need three trimmed UTF-8 bytes.
+Every term must match. Terms shorter than five bytes require a word boundary.
+An image contributes only its saved OCR text.
+
+At most two suggestions fit at the end of the current page. Select one to
+review it in Clipboard. The saved item must still match when the view opens.
+A selection alone does not paste. Late replies for another query are ignored.
+The launcher also offers up to three previously loaded native contact cards.
+Neither suggestion source is included in CLI or MCP search. Incoming URL
+queries keep these sources off until the search field is edited.
+
+The reference interleaves personal suggestions using numeric rank keys.
+Silex appends them to avoid moving existing keyboard targets when a worker
+returns. Saved link titles and subtitles are read locally. No preview request is issued.

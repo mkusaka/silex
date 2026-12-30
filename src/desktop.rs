@@ -13,6 +13,7 @@ pub mod motion;
 mod native_ui;
 pub(crate) mod navigation;
 mod pin_keys;
+mod private_hits;
 mod quicklink;
 mod rescan;
 pub(crate) mod results;
@@ -199,6 +200,8 @@ struct Panel {
     binding_open: bool,
     shader: shader::Watch,
     inspector: crate::inspector::Inspector,
+    root_contacts: crate::people::RootContacts,
+    clips: private_hits::Clips,
     people: crate::people::People,
     editor: crate::editor::Editor,
     deck: crate::deck::Deck,
@@ -297,6 +300,8 @@ impl Panel {
             binding_open: false,
             shader: Default::default(),
             inspector: Default::default(),
+            root_contacts: Default::default(),
+            clips: Default::default(),
             people: Default::default(),
             editor: Default::default(),
             deck: Default::default(),
@@ -414,6 +419,7 @@ impl Panel {
         } else {
             (self.rows, self.title_masks) = self.app.search_with_highlights(&self.query, 50);
         }
+        self.private_search();
     }
     fn dismiss(&self, ctx: &egui::Context) {
         #[cfg(feature = "hotkeys")]
@@ -482,6 +488,9 @@ impl Panel {
     }
     fn activate_row(&mut self, ctx: &egui::Context, row: Row) {
         self.actions = false;
+        if self.open_private_hit(&row) {
+            return;
+        }
         if self.app.mode == "root" && self.query.starts_with("uninstall ") {
             if row.kind == "app" {
                 self.native.review_uninstall(&row, self.app.demo);
@@ -728,6 +737,7 @@ impl Panel {
     }
     fn draw(&mut self, ctx: &egui::Context) {
         self.sync_tour(ctx);
+        self.poll_clips(ctx);
         #[cfg(feature = "hotkeys")]
         if let Some(key) = &self.shortcut
             && key.observe(
@@ -1161,6 +1171,9 @@ impl Panel {
                         "contacts" | "schedule" | "create-event" | "join-meeting"
                     ) {
                         self.people.show(ui, &self.app);
+                        if self.app.mode == "contacts" && !self.app.demo {
+                            self.root_contacts.capture(&self.people);
+                        }
                         let create = std::mem::take(&mut self.people.create_event);
                         let schedule = std::mem::take(&mut self.people.return_schedule);
                         if std::mem::take(&mut self.people.back) || create || schedule {

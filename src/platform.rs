@@ -53,44 +53,14 @@ fn application_roots() -> Vec<PathBuf> {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn desktop_entry(text: &str) -> Option<(String, bool)> {
-    let mut active = false;
-    let mut title = None;
-    let mut icon = false;
-    let mut app = false;
-    let mut launchable = false;
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            active = line == "[Desktop Entry]";
-            continue;
-        }
-        if !active {
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        match (key.trim(), value.trim()) {
-            ("Icon", s) if !s.is_empty() => icon = true,
-            ("Type", "Application") => app = true,
-            ("NoDisplay" | "Hidden", "true") => return None,
-            ("Name", s) if !s.is_empty() => title = Some(s.replace("\\s", " ")),
-            ("Exec", s) if !s.is_empty() => launchable = true,
-            ("DBusActivatable", "true") => launchable = true,
-            _ => (),
-        }
-    }
-    if app && launchable {
-        title.map(|title| (title, icon))
-    } else {
-        None
-    }
-}
+mod desktop_entry;
 
 fn apps(roots: Vec<PathBuf>) -> Vec<(String, String, bool)> {
     let mut out = Vec::new();
     #[cfg(target_os = "linux")]
     let mut seen = HashSet::new();
+    #[cfg(target_os = "linux")]
+    let session = desktop_entry::Session::capture();
     for root in roots {
         if !root.is_absolute() {
             continue;
@@ -129,7 +99,7 @@ fn apps(roots: Vec<PathBuf>) -> Vec<(String, String, bool)> {
                     if seen.insert(id)
                         && path.metadata().is_ok_and(|m| m.len() <= 1024 * 1024)
                         && let Ok(data) = fs::read_to_string(&path)
-                        && let Some((title, icon)) = desktop_entry(&data)
+                        && let Some((title, icon)) = session.read(&data)
                     {
                         out.push((title, s.to_owned(), icon));
                     }
@@ -319,6 +289,7 @@ mod tests {
     use super::*;
     #[test]
     fn desktop_sections_and_visibility() {
+        let desktop_entry = |text: &str| super::desktop_entry::parse(text, "", |_| true);
         let raw = "[Desktop Entry]\nType=Application\nName=Foo\\sBar\nExec=fake %U\n[Desktop Action Test]\nName=Wrong";
         assert_eq!(desktop_entry(raw), Some(("Foo Bar".into(), false)));
         assert_eq!(

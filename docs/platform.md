@@ -8,7 +8,12 @@ The live catalog reads application folders when the launcher starts. Demo data i
 | macOS | User, local and system application directories | System open utility |
 | Windows | User and common Start Menu shortcuts, plus packaged Start applications | Explorer |
 
-Linux desktop entries use their unlocalized Name. The first desktop ID wins across XDG roots, including when a user entry hides a system entry. Entries with Hidden or NoDisplay set are omitted. Exec values are never interpolated into a shell command. macOS retains bundle filenames as display titles.
+Linux desktop entries use their unlocalized Name. The first desktop ID wins across XDG roots, including when a user entry hides a system entry. Entries with Hidden or NoDisplay set are omitted. The Linux scan uses
+the first unlocalized name and requires a nonempty Exec field. A conflicting
+Type or a D-Bus-only entry is excluded. OnlyShowIn and NotShowIn compare
+case-sensitive names against the current desktop list when known. TryExec
+requires an executable file at the given absolute path or in an absolute
+PATH directory. Discovery checks file mode bits without executing the program. Exec values are never interpolated into a shell command. macOS retains bundle filenames as display titles.
 
 The macOS live catalog also includes Finder from CoreServices. A canonical
 bundle may contribute only once, and Trash entries are excluded. A single

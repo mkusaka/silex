@@ -143,7 +143,36 @@ def shortcut_round_trip(reference, candidate):
         print(f"All {len(hardware)} hardware shortcut pairs passed with rollback")
 
 
+def legacy_round_trip(reference, candidate):
+    inputs = [
+        "C\t2\nFS\t1\n",
+        "  # settings\r\n\r\n # switchblade-overrides v1 \r\nC\t1\r\nFS\t0\r\n",
+        "C\t1\n# switchblade-overrides v1\nC\t2\n# switchblade-overrides v2\nC\t3\n",
+    ]
+    for index, prefix in enumerate(inputs):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "source"
+            target = Path(temp) / "target"
+            target.mkdir()
+            original = source / "config/overrides.tsv"
+            original.parent.mkdir(parents=True)
+            raw = prefix + "A\tfind\tcmd:clipboard\nA\tFIND\tcmd:emoji\nX\tcmd:calc_history\n"
+            original.write_bytes(raw.encode())
+            before = values(reference, source)
+            invoke(candidate, target, "migrate-profile", source, "--apply")
+            if values(candidate, target) != before:
+                raise SystemExit(f"Legacy settings mismatch at step {index}")
+            saved = invoke(candidate, target, "settings", "show")
+            if saved["aliases"] != {"command:emoji": "find"} or saved["hidden"] != ["command:history"]:
+                raise SystemExit(f"Legacy item mismatch at step {index}")
+            invoke(candidate, target, "migrate-profile", "--rollback")
+            if original.read_bytes() != raw.encode() or (target / "config/overrides.tsv").exists():
+                raise SystemExit(f"Legacy rollback mismatch at step {index}")
+    print(f"All {len(inputs)} legacy profiles matched with rollback")
+
+
 def main(reference, candidate):
+    legacy_round_trip(reference, candidate)
     shortcut_round_trip(reference, candidate)
     collection_round_trip(reference, candidate)
     count = 0

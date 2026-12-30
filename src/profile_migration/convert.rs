@@ -197,16 +197,80 @@ impl Settings {
         raw: &str,
         mut hotkeys: Option<&mut super::hotkeys::Import>,
     ) -> Result<String> {
-        let mut lines = raw.lines();
-        let legacy = match lines.next() {
-            Some("# switchblade-overrides v2") => false,
-            Some("# switchblade-overrides v1") => true,
-            _ => return Err("Expected Switchblade overrides v1 or v2".into()),
-        };
+        // Switchblade starts in v2 mode, including in headerless exports.
+        // Honor per-section version markers without guessing a future schema.
+        let mut legacy = false;
+        let mut recognized = false;
         let mut out = String::from("# switchblade-overrides v2\n");
         let mut pins = 0;
-        for line in lines.filter(|l| !l.trim().is_empty() && !l.starts_with('#')) {
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some(version) = trimmed.strip_prefix("# switchblade-overrides ") {
+                legacy = match version {
+                    "v1" => true,
+                    "v2" => false,
+                    _ => return Err("Expected Switchblade overrides v1 or v2".into()),
+                };
+                recognized = true;
+                continue;
+            }
+            if trimmed.starts_with('#') {
+                continue;
+            }
             let (tag, fields) = line.split_once('\t').ok_or("Malformed override row")?;
+            if !recognized {
+                if !matches!(
+                    tag,
+                    "P" | "A"
+                        | "X"
+                        | "H"
+                        | "K"
+                        | "C"
+                        | "AP"
+                        | "N"
+                        | "Y"
+                        | "Z"
+                        | "O"
+                        | "WG"
+                        | "AM"
+                        | "S"
+                        | "DC"
+                        | "HK"
+                        | "R"
+                        | "M"
+                        | "MB"
+                        | "E"
+                        | "I"
+                        | "J"
+                        | "XE"
+                        | "FB"
+                        | "D"
+                        | "B"
+                        | "MN"
+                        | "Q"
+                        | "QW"
+                        | "CT"
+                        | "U"
+                        | "V"
+                        | "CS"
+                        | "FS"
+                        | "IS"
+                        | "LP"
+                        | "F"
+                        | "L"
+                        | "T"
+                        | "G"
+                        | "GM"
+                        | "W"
+                        | "CO"
+                ) {
+                    return Err("Unrecognized overrides file".into());
+                }
+                recognized = true;
+            }
             let normalized = if legacy {
                 fields.replace('\\', "\\\\")
             } else {
@@ -234,7 +298,11 @@ impl Settings {
                 // Reject keys that could be hidden but never passed back to
                 // settings unhide. Keep valid escapes intact for the TSV writer.
                 let id = target(raw);
-                crate::settings::validate_key(&unescape(&id)).map_err(|_| "Invalid hidden row")?;
+                if raw.chars().any(char::is_control) {
+                    return Err("Invalid hidden row".into());
+                }
+                crate::settings::validate_saved_key(&unescape(&id))
+                    .map_err(|_| "Invalid hidden row")?;
                 out.push_str(&format!("X\t{id}\n"));
                 continue;
             }
@@ -368,6 +436,9 @@ impl Settings {
                 }
             }
         }
+        if !recognized {
+            return Err("Unrecognized overrides file".into());
+        }
         Ok(out)
     }
 }
@@ -406,13 +477,17 @@ fn hidden_rows_must_decode_to_an_addressable_settings_key() {
         ":missing",
         "app:tab\tcolumn",
         r"cmd:tab\tcolumn",
-        r"app:two\nlines",
-        r"app:before\rafter",
+        "app:invalid\x1b",
+        r"app:\t\n",
     ] {
         let input = format!("# switchblade-overrides v2\nX\t{raw}\n");
         let error = Settings::default().overrides(&input, None).unwrap_err();
         assert_eq!(error, "Invalid hidden row");
     }
+    let raw = "# switchblade-overrides v2\nX\tapp:first\\trow\\nnext\\rline\n";
+    let output = Settings::default().overrides(raw, None).unwrap();
+    let profile = crate::search::Profile::from_tsv("", &output);
+    assert!(profile.hidden().contains("app:first\trow\nnext\rline"));
     for (version, encoded) in [(1, r"app:folder\name"), (2, r"app:folder\\name")] {
         let input = format!("# switchblade-overrides v{version}\nX\t{encoded}\n");
         let output = Settings::default().overrides(&input, None).unwrap();
@@ -443,4 +518,27 @@ fn imported_alias_rows_transfer_ownership_and_clear_previous_bindings() {
     let saved = profile.overrides_tsv();
     let reloaded = crate::search::Profile::from_tsv("", &saved);
     assert_eq!(reloaded.aliases(), profile.aliases());
+}
+
+#[test]
+fn headerless_overrides_use_v2_escapes_until_a_version_marker() {
+    let raw = concat!(
+        "  # export\r\n\r\nP\tapp:first\\\\name\t0\r\n",
+        "  # switchblade-overrides v1  \r\nA\tfile\tapp:legacy\\name\r\n",
+        "# switchblade-overrides v2\r\nX\tapp:last\\\\name\r\n",
+    );
+    let output = Settings::default().overrides(raw, None).unwrap();
+    let profile = crate::search::Profile::from_tsv("", &output);
+    assert_eq!(profile.pins(), [r"app:first\name"]);
+    assert_eq!(profile.aliases()[r"app:legacy\name"], "file");
+    assert!(profile.hidden().contains(r"app:last\name"));
+    for invalid in [
+        "",
+        "# comment only\n",
+        "unknown\tfield\n",
+        "# switchblade-overrides v3\nP\tapp:test\n",
+        "C\t1\n# switchblade-overrides v0\n",
+    ] {
+        assert!(Settings::default().overrides(invalid, None).is_err());
+    }
 }

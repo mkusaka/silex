@@ -84,6 +84,12 @@ Existing snippet text, URLs and history can contain private information.
 
 ### Preference compatibility
 
+The reader starts with v2 escaping for headerless exports whose first
+data row has a known tag. It skips comments and blank lines, accepts
+CRLF and honors v1 and v2 markers between sections. A declared unknown
+version or unrecognized headerless file stops the import. The differential
+suite includes three legacy profiles with rollback checks.
+
 Migration validates each active boolean flag before it can change a
 destination setting. Only `0` and `1` are accepted, even when a later row
 would override the malformed value. Switchblade v0.1.3 treats most other
@@ -97,8 +103,11 @@ UTF-8 bytes clears that item's previous binding. Interactive edits
 still reject an alias held by another item.
 
 Hidden entries must decode to a key that `settings unhide` can accept.
-A missing prefix, blank target or escaped control character rejects the
-migration before publication. Legacy literal backslashes remain literal.
+A missing prefix, blank target or extra column rejects the migration
+before publication. Escaped tabs, line breaks and carriage returns in
+application and file names are preserved. The removal commands
+`settings unhide`, `settings unpin` and `settings unalias` accept those
+decoded names. Legacy literal backslashes remain literal.
 Unknown but well-formed item IDs can still be restored when their app or
 extension becomes available.
 

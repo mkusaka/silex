@@ -20,20 +20,25 @@ function operate(request) {
         const key = address.replace(/-/g, ":").toLowerCase();
         return key === "00:00:00:00:00:00" ? "" : key;
     }
+    function flag(value) {
+        if (value === true || value === 1) return true;
+        if (value === false || value === 0) return false;
+        throw Error("Unknown Bluetooth device state");
+    }
     const selected = identity(request.address);
     const rows = [];
     let target = null;
     for (let i = 0; i < devices.count; i++) {
         const device = devices.objectAtIndex(i);
         const address = identity(ObjC.unwrap(device.addressString));
-        if (!address || !device.isPaired) continue;
+        if (!address || !flag(device.isPaired)) continue;
         if (listing) {
             const name = ObjC.unwrap(device.nameOrAddress);
             rows.push({
                 address,
                 name: typeof name === "string" && name.trim() && !/[\x00-\x1f\x7f]/.test(name) ?
                     name.trim().slice(0, 256) : address,
-                connected: Boolean(device.isConnected)
+                connected: flag(device.isConnected)
             });
         } else if (address === selected) {
             if (target) throw Error("Ambiguous device");
@@ -42,7 +47,7 @@ function operate(request) {
     }
     if (listing) return rows;
     const disconnect = action === "disconnect";
-    if (!target || !target.isPaired || Boolean(target.isConnected) !== disconnect)
+    if (!target || !flag(target.isPaired) || flag(target.isConnected) !== disconnect)
         throw Error("Refresh device selection");
     if ((disconnect ? target.closeConnection : target.openConnection) !== 0)
         throw Error("Bluetooth request failed");

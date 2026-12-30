@@ -78,7 +78,7 @@ pub fn complete_tour(app: &mut crate::Launcher) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn validate_key(id: &str) -> Result<&str, String> {
+fn validate_key(id: &str) -> Result<&str, String> {
     if id.chars().any(char::is_control)
         || !id
             .split_once(':')
@@ -87,6 +87,20 @@ pub(crate) fn validate_key(id: &str) -> Result<&str, String> {
         return Err("Expected a nonempty item key such as command:clipboard".into());
     }
     Ok(id)
+}
+
+/// Existing file and application names can contain escaped TSV delimiters.
+/// Only lookup/removal paths accept these. Never activate the saved target.
+pub(crate) fn validate_saved_key(id: &str) -> Result<&str, String> {
+    if let Some(("app" | "file", name)) = id.split_once(':')
+        && !name.trim().is_empty()
+        && name
+            .chars()
+            .all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
+    {
+        return Ok(id);
+    }
+    validate_key(id)
 }
 
 /// Use the same portable subset whether the desktop feature is enabled or not.
@@ -193,7 +207,11 @@ pub fn cli(args: &[String], home: &Path) -> Result<String, String> {
             Ok(p.usage_tsv())
         }),
         [verb @ ("alias"|"unalias"|"pin"|"unpin"|"hide"|"unhide"),key,tail @ ..]=>{
-            let key=validate_key(key)?;
+            let key = if matches!(*verb, "unpin" | "unhide" | "unalias") {
+                validate_saved_key(key)?
+            } else {
+                validate_key(key)?
+            };
             edit(&overrides,|raw|{
                 let mut p=Profile::from_tsv("",raw);
                 match (*verb,tail){
@@ -323,6 +341,31 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
         }
+    }
+
+    #[test]
+    fn escaped_file_targets_can_be_removed_but_cannot_be_assigned_interactively() {
+        let home = Temp::new("escaped_keys");
+        let config = home.0.join("config");
+        fs::create_dir_all(&config).unwrap();
+        let key = "app:sample\\name\titem\nsecond\rline";
+        let mut profile = Profile::default();
+        profile.pin(key, 0);
+        profile.hide(key, true);
+        profile.set_alias(key, "item").unwrap();
+        let file = config.join("overrides.tsv");
+        fs::write(&file, profile.overrides_tsv()).unwrap();
+        for action in ["pin", "hide", "unhide", "unpin", "unalias"] {
+            assert!(home.run(&[action, "app:invalid\x1b"]).is_err());
+        }
+        assert!(home.run(&["hide", key]).is_err());
+        assert!(home.run(&["pin", key]).is_err());
+        assert!(home.run(&["alias", key, "other"]).is_err());
+        for action in ["unhide", "unpin", "unalias"] {
+            assert_eq!(home.run(&[action, key]).unwrap()["changed"], true);
+        }
+        let saved = Profile::from_tsv("", &read(&file).unwrap());
+        assert!(saved.pins().is_empty() && saved.hidden().is_empty() && saved.aliases().is_empty());
     }
 
     #[test]

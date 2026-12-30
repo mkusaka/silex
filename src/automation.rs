@@ -184,6 +184,40 @@ impl Session {
                     .unwrap_or_else(|| json!(0));
                 state["running"] = json!(!self.quit);
                 state["items"] = json!(app.preference_rows().len());
+                if self.socket_policy.is_some() {
+                    let mut counts = [0usize; 4];
+                    for row in app.preference_rows() {
+                        match row.kind {
+                            "app" => counts[0] += 1,
+                            "file" => counts[1] += 1,
+                            "quicklink" => counts[2] += 1,
+                            "snippet" => counts[3] += 1,
+                            _ => {}
+                        }
+                    }
+                    state["channel"] = json!("stable");
+                    for (key, count) in ["apps", "files", "quicklinks", "snippets"]
+                        .into_iter()
+                        .zip(counts)
+                    {
+                        state[key] = json!(count);
+                    }
+                    // Status should not load private history in a restricted session.
+                    state["clipboard_count"] =
+                        if app.options.get("clipboard.enabled") == Some(&Value::Bool(false)) {
+                            json!(0)
+                        } else if app.demo {
+                            json!(crate::clipboard::demo::samples(0).items.len())
+                        } else if allow {
+                            json!(
+                                crate::clipboard::snapshot(&app.home.join("share"))
+                                    .ok()
+                                    .map(|h| h.items.len())
+                            )
+                        } else {
+                            Value::Null
+                        };
+                }
                 Ok(state)
             }
             "pin" if self.socket_policy.is_some() => {

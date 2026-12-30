@@ -84,23 +84,45 @@ pub fn serve_session(
 ) -> io::Result<()> {
     session.socket_policy.get_or_insert(false);
     let (_endpoint, server) = listen(path)?;
-    server.run(|args| session.execute(app, args))
+    server.run_session(true, |args| session.execute(app, args))
 }
 
-pub struct Server(UnixListener);
+pub struct Server(UnixListener, PathBuf);
 
 pub fn listen(path: &Path) -> io::Result<(Endpoint, Server)> {
     let (owner, listener) = Endpoint::bind(path)?;
-    Ok((owner, Server(listener)))
+    Ok((owner, Server(listener, path.to_owned())))
 }
 
 impl Server {
     /// Run a serial connection loop. A quit reply is written before returning.
-    pub fn run(
+    pub fn run(self, execute: impl FnMut(&[String]) -> Result<Value, String>) -> io::Result<()> {
+        self.run_session(false, execute)
+    }
+
+    fn run_session(
         self,
+        headless: bool,
         mut execute: impl FnMut(&[String]) -> Result<Value, String>,
     ) -> io::Result<()> {
-        let listener = self.0;
+        let Self(listener, path) = self;
+        // Only the connected client sees the endpoint, never the session
+        // event log or an unrelated standalone status call.
+        let mut dispatch = |args: &[String]| {
+            let mut data = execute(args)?;
+            if args
+                .first()
+                .is_some_and(|op| matches!(op.as_str(), "status" | "state"))
+                && let Some(fields) = data.as_object_mut()
+            {
+                fields.insert(
+                    "socket".into(),
+                    Value::String(path.to_string_lossy().into_owned()),
+                );
+                fields.insert("headless".into(), Value::Bool(headless));
+            }
+            Ok(data)
+        };
         for conn in listener.incoming() {
             let mut stream = match conn {
                 Ok(stream) => stream,
@@ -128,7 +150,7 @@ impl Server {
             if !line.ends_with('\n') {
                 continue;
             }
-            let (reply, quit) = respond(&line, &mut execute);
+            let (reply, quit) = respond(&line, &mut dispatch);
             let _ = writeln!(stream, "{reply}");
             if quit {
                 break;

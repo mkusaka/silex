@@ -29,15 +29,22 @@ def main(reference, binary, desktop):
         else:
             flags.append("--headless-daemon")
 
-        def call(*args):
+        def call(*args, error=None):
             result = subprocess.run([reference, "ctl", "--socket", sock, *args],
                                     env=env, cwd=root, timeout=20, capture_output=True)
-            if result.returncode:
-                raise RuntimeError(f"Reference client failed on {args[0]}")
+            command = "JSON request" if args[0].startswith("{") else args[0]
+            if result.returncode != (0 if error is None else 1):
+                raise RuntimeError(f"Reference client failed on {command}")
             message = json.loads(result.stdout)
+            if error is not None:
+                assert message == {"ok": False, "error": error}
+                return
             if message.get("ok") is not True:
-                raise RuntimeError(f"Request rejected on {args[0]}")
+                raise RuntimeError(f"Request rejected on {command}")
             return message["data"]
+
+        def raw(op, *, error=None, **fields):
+            return call(json.dumps({"op": op, **fields}), error=error)
 
         with subprocess.Popen([binary, *flags, "--socket", sock],
                               cwd=root, env=env, stdout=subprocess.DEVNULL) as daemon:
@@ -61,7 +68,23 @@ def main(reference, binary, desktop):
                         raise RuntimeError("Desktop did not answer")
                 else:
                     status = call("status")
-                assert status["running"]
+                assert status["running"] and status["demo"]
+                assert status["headless"] is (not desktop)
+                assert status["channel"] == "stable"
+                assert status["socket"] == str(sock)
+                for key in ("apps", "files", "snippets", "quicklinks", "clipboard_count"):
+                    assert type(status[key]) is int and status[key] >= 0
+                assert status["apps"] and status["snippets"] and status["clipboard_count"]
+                before = raw("config.get", key=" appearance ")
+                assert before["key"] == "appearance"
+                raw("config.reset", key="appearance", all=True,
+                    error="specify either 'key' or 'all: true', not both")
+                raw("config.reset", key=None, all=True, error="profile writes disabled in demo")
+                raw("config.set", key="appearance", value=None, error="value is required")
+                raw("fixture.unknown", error="unknown op: fixture.unknown")
+                raw("quit", extra=True, error="invalid control arguments")
+                assert raw("config.get", key="appearance") == before
+                assert raw("state")["running"]
                 assert call("show")["visible"]
                 if desktop:
                     def wait_for_shader(previous):
@@ -81,13 +104,15 @@ def main(reference, binary, desktop):
                     wait_for_shader(manual)
                 assert call("pin", "on")["pinned"]
                 assert call("mode", "emoji")["mode"] == "emoji"
+                assert raw("state")["mode"] == "emoji"
                 assert any("Rocket" in row["title"] for row in call("search", "rocket"))
                 scene = call(json.dumps({"op": "dev.set", "mode": "root",
                                          "query": "Notes", "query_cursor": 2, "selected": 0}))
                 assert scene["mode"] == "root" and scene["query"] == "Notes"
                 assert call("hide")["visible"] is False
                 assert call("status")["pinned"]
-                call("quit")
+                reply = call("quit")
+                assert reply == {"quitting": True}
                 assert daemon.wait(timeout=10) == 0 and not sock.exists()
             finally:
                 if daemon.poll() is None:

@@ -342,6 +342,16 @@ fn socket_privacy_is_a_server_choice_and_demo_never_reads_saved_clips() {
         ..Default::default()
     };
     let inspect = ["inspect".into(), "clipboard".into()];
+    let status = ["status".into()];
+    app.seed_benchmark_files(["fixture-a.txt".into(), "fixture-b.txt".into()]);
+    let demo = session.execute(&mut app, &status).unwrap();
+    assert_eq!(demo["channel"], "stable");
+    assert_eq!(demo["files"], 2);
+    assert_eq!(
+        demo["clipboard_count"],
+        clipboard::demo::samples(0).items.len()
+    );
+    assert!(!demo.to_string().contains(sample));
     assert!(
         !session
             .execute(&mut app, &inspect)
@@ -350,6 +360,7 @@ fn socket_privacy_is_a_server_choice_and_demo_never_reads_saved_clips() {
             .contains(sample)
     );
     app.demo = false;
+    assert!(session.execute(&mut app, &status).unwrap()["clipboard_count"].is_null());
     assert!(session.execute(&mut app, &inspect).is_err());
     assert!(
         session
@@ -363,11 +374,18 @@ fn socket_privacy_is_a_server_choice_and_demo_never_reads_saved_clips() {
     );
     assert!(session.execute(&mut app, &inspect).is_err());
     session.socket_policy = Some(true);
+    let live = session.execute(&mut app, &status).unwrap();
+    assert_eq!(live["clipboard_count"], 1);
+    assert!(!live.to_string().contains(sample));
     assert_eq!(
         session.execute(&mut app, &inspect).unwrap()["rows"][0]["title"],
         sample
     );
     app.options.insert("clipboard.enabled".into(), false.into());
+    assert_eq!(
+        session.execute(&mut app, &status).unwrap()["clipboard_count"],
+        0
+    );
     assert_eq!(
         session.execute(&mut app, &inspect).unwrap()["rows"],
         serde_json::json!([])

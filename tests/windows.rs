@@ -96,13 +96,39 @@ impl Drop for Demo {
 fn windows_daemon_shares_session_and_recovers_from_invalid_requests() {
     let mut demo = Demo::new();
     demo.start();
-    let mut raw = uds_windows::UnixStream::connect(demo.path()).unwrap();
-    raw.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    raw.write_all(b"{}\n").unwrap();
-    let mut line = String::new();
-    BufReader::new(raw).read_line(&mut line).unwrap();
-    assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["ok"], false);
-    assert_eq!(demo.ctl(&["status"])["data"]["demo"], true);
+    for (request, error) in [
+        ("{}", "missing operation"),
+        (r#"{"op":"quit""#, "invalid json request"),
+        (r#"["quit","extra"]"#, "invalid request"),
+        (r#"{"op":"fixture.unknown"}"#, "unknown op: fixture.unknown"),
+        (
+            r#"{"op":"config.reset","all":1}"#,
+            "invalid 'all' field: expected boolean",
+        ),
+        (
+            r#"{"op":"config.reset","key":null,"all":true}"#,
+            "profile writes disabled in demo",
+        ),
+    ] {
+        let mut raw = uds_windows::UnixStream::connect(demo.path()).unwrap();
+        raw.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        writeln!(raw, "{request}").unwrap();
+        let mut line = String::new();
+        BufReader::new(raw).read_line(&mut line).unwrap();
+        let reply = serde_json::from_str::<Value>(&line).unwrap();
+        assert_eq!(reply["ok"], false);
+        assert_eq!(reply["error"], error);
+    }
+    let status = demo.ctl(&[r#"{"op":"state"}"#]);
+    for key in ["demo", "headless", "running"] {
+        assert_eq!(status["data"][key], true);
+    }
+    for key in ["apps", "files", "quicklinks", "snippets", "clipboard_count"] {
+        assert!(status["data"][key].is_u64());
+    }
+    assert!(status["data"]["socket"].as_str() == demo.path().to_str());
+    let setting = demo.ctl(&[r#"{"op":"config.get","key":" appearance "}"#]);
+    assert_eq!(setting["data"]["key"], "appearance");
     assert_eq!(demo.ctl(&["mode", "emoji"])["ok"], true);
     assert_eq!(demo.ctl(&["status"])["data"]["mode"], "emoji");
     assert!(

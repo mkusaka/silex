@@ -132,6 +132,11 @@ from status replies.
 
 A socket `quit` request returns `{"ok":true,"data":{"quitting":true}}`
 before the endpoint closes. Malformed requests leave the session running.
+Socket `status` and `state` replies include the connected endpoint, headless
+flag, channel and catalog counts. Keep these replies private. A restricted
+session returns null for the clipboard count without loading private
+history. A demo uses its own samples. Disabling clipboard history reports
+zero.
 
 ### Collection commands
 

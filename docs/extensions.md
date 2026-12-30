@@ -4,7 +4,7 @@ Silex reads a subset of [Switchblade schema 1](https://github.com/anomalyco/swit
 
 ```toml
 schema = 1
-slug = "docs"
+slug = "docs-demo"
 title = "Documentation"
 
 [[commands]]
@@ -14,29 +14,51 @@ arg = "Topic"
 url = "https://example.org/?q={query}"
 ```
 
+Save the example as `switchblade.toml` and run these commands in that directory.
+The subshell uses a disposable profile. The first listing includes the
+installed pack. The demo listing shows only the platform fixtures.
+
 ```sh
-silex ext validate ./switchblade.toml
-silex ext install ./switchblade.toml --yes
-silex ext list
-silex ctl extensions list --demo --json
-silex ext inspect docs
-silex ext disable ext:docs/find
-silex ext enable docs/find
-silex ext icons --json
-silex ext remove docs
+(
+  set -eu
+  SILEX_HOME=$(mktemp -d)
+  export SILEX_HOME
+  silex ext validate ./switchblade.toml
+  silex ext install ./switchblade.toml --yes
+  silex ext list
+  silex ctl extensions list --demo --json
+  silex ext inspect docs-demo
+  silex ext disable ext:docs-demo/find
+  silex ext enable docs-demo/find
+  silex ext icons --json
+  silex ext remove docs-demo
+)
 ```
+
+`ext inspect` treats an existing path as a local pack. To inspect an
+installed slug, run it where no file or directory has that name.
 
 ## Install and remove local packs
 
-Use `ext` or `extensions` with the optional `ctl` prefix. Creation, installation
-and removal are local operations. Demo mode refuses all three. Use a slug of
+Use `ext` or `extensions` with the optional `ctl` prefix for `new`, `install`,
+`remove`, `validate`, `list`, `icons` and `logs` without a socket. Use `ext`
+for `inspect`, `enable` and `disable`. Creation, installation and removal are
+local operations. Demo mode refuses all three. Use a slug of
 1 to 64 lowercase ASCII letters, digits, underscores or hyphens beginning
 with a letter or digit.
 
 `ext install DIR` reviews the local manifest and validates the compiled module
-for schema 2. A terminal displays target kinds or requested capabilities and
-asks for confirmation. Pass `--yes` or `-y` for a reviewed pack in a script.
-The summary omits command payloads, URLs and machine paths. Installation
+for schema 2. The summary includes the slug, schema and command count.
+For schema 1 it lists each command name and target kind, with a notice for
+sensitive packs. For schema 2 it names requested capabilities without their
+values. Inspect the manifest itself for destinations and scopes. The summary
+omits command payloads, URLs and machine paths.
+
+Interactive installation asks for confirmation. With noninteractive stdin,
+the installer prints the summary and exits with status 1 unless you pass
+`--yes` or `-y`. Declining leaves the source untouched and creates no profile
+files. Approval installs the pack. Storage and Root access have
+[separate grants](plugin.md#permission-boundaries). Installation
 uses the same bytes that were checked. The installer writes all files to a
 private staging directory outside the catalog and renames it into place.
 A write failure leaves no partially installed package. A process crash can
@@ -56,8 +78,9 @@ lock files across removals and records an archive identifier under
 `config/.extension-<slug>.generation` before purging data. Sessions check both
 the identifier and the active installation directory before writing state.
 A session opened from a fallback directory must also be reopened after a
-higher-priority installation is removed. Close stale panels and reopen a reinstalled
-plugin to grant permissions again. These guarantees cover cooperating Silex
+higher-priority installation is removed. A fresh session with identical
+manifest and module bytes can reuse retained grants after ordinary removal.
+After a purge, grant access again from a fresh session. These guarantees cover cooperating Silex
 processes. Avoid editing the profile externally during these operations.
 
 ## Registry
@@ -66,9 +89,23 @@ processes. Avoid editing the profile externally during these operations.
 one name per line. The JSON form returns the ordered names under
 `data.icons` and their count under `data.count`, with or without `ctl`.
 
-Use `ext` or `extensions` with an optional `ctl` prefix. The default list prints one tab-separated line per command with its key, title, source and target kind. Use `list --json` to get separate `data.packs` and `data.commands` arrays. To avoid disclosing local paths, the manifest field uses logical identifiers such as `user:docs`. WebAssembly entries use the slug for the pack title and the accent tint. The `list --demo` option reads only the bundled manifests for the current platform, ignoring installed packs and host applications.
+Bare `silex ext` and `silex ext list` print one tab-separated line per command
+with its key, title, source and target kind. Use `ext list --json` for
+`data.packs` and `data.commands`. Each pack includes its command count and a
+logical manifest identifier such as `user:docs-demo`. WebAssembly entries use
+the slug as the pack title, the target `wasm` and the tint `accent`.
 
-A schema 1 install copies only the validated manifest. An ABI 1 schema 2 install also checks and copies its WebAssembly module using the [plugin loader](plugin.md). Neither starts the command or replaces an existing pack. Remove moves an installed directory to `config/extensions-removed` and preserves its data. A restart or Reload Scripts refreshes launcher search.
+The live list reflects discovered packs, including disabled commands.
+Use `ext inspect SLUG` for enabled flags. Membership depends on the local
+profile, available applications and tools. `ext list --demo` ignores all
+three. Its fixtures include Hex, Deadbolt and AI Commands on every platform.
+macOS also includes CleanShot X, Spotify and Speedtest.
+
+A schema 1 install copies only the validated manifest. An ABI 1 schema 2
+install also copies its checked WebAssembly module using the
+[plugin loader](plugin.md). Neither starts a command. Removal moves the
+installed directory to `config/extensions-removed`. A restart or Reload
+Scripts refreshes launcher search.
 
 Discovery reads the following sources in priority order.
 
@@ -119,14 +156,27 @@ The offline tests parse all six starter packs, check precedence, toggles and arc
 
 ## Create a Rust plugin
 
-Run `silex ext new hello --dir ./examples` to generate a self-contained Rust guest, ABI manifest, lockfile, dependency-free SDK source and license. This operation never downloads dependencies, builds the module or starts a guest. In the generated folder, use the local Ohm distribution with the WebAssembly standard library.
+Run `silex ext new hello --dir ./examples` to generate a self-contained Rust guest, ABI manifest, lockfile, dependency-free SDK source and license. This operation never downloads dependencies, builds the module or starts a guest. With the WebAssembly standard library installed, use the Cargo executable shipped with Ohm. The following offline check assumes the default target directory and Silex on your PATH.
 
 ```sh
-cargo build --locked --target wasm32-unknown-unknown --release
-cp target/wasm32-unknown-unknown/release/plugin.wasm .
-silex ext validate .
-silex ext install . --yes
+(
+  set -eu
+  cd examples/hello
+  SILEX_HOME=$(mktemp -d)
+  export SILEX_HOME
+  silex ext validate .
+  cargo build --locked --offline --target wasm32-unknown-unknown --release
+  cp target/wasm32-unknown-unknown/release/plugin.wasm .
+  silex plugin validate .
+  silex plugin run . hello
+  silex ext install . --yes
+  silex ext inspect hello
+)
 ```
+
+The generated `hello` command requests only a notification. The one-shot
+run returns a toast preview. The [SDK smoke example](../sdk/README.md)
+also requests clipboard output and records a completion marker.
 
 ## Speedtest
 

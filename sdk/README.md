@@ -13,7 +13,7 @@ fn run(_: &Context) -> Result {
 instant!(run);
 ```
 
-The macro exports the ABI version, init, update and view functions once per module. A command receives its initialization context as raw CBOR. The SDK currently supports plain text clipboard writes and toast notifications. It emits an unchanged status on update and an empty view. Command errors return a zero initialization handle.
+The macro exports the ABI version, init, update and view functions once per module. A command receives its initialization context as raw CBOR. The SDK supports plain text clipboard writes, toast notifications and info-level diagnostics. The copy and toast requests need the corresponding manifest permissions. It emits an unchanged status on update and an empty view. Command errors return a zero initialization handle.
 
 ## Smoke check
 
@@ -33,4 +33,18 @@ The host should report a `none` view and two previews containing `Silex` and `He
 
 Only the guest ABI module calls imports via unsafe blocks. Each transfer borrows an initialized buffer for the duration of a synchronous call and verifies the returned length. The guest assumes the ABI host follows that contract. Use a single invocation of `instant!` to keep exported symbol names unique.
 
-The smoke guest also calls `log_info` after both requests. Silex keeps bounded diagnostics in memory for the current session. On Linux with Xvfb and a built reference launcher, run `python3 tools/reference_sdk.py PATH_TO_SWITCHBLADE PATH_TO_SMOKE_WASM` to verify completion via the upstream plugin log in a disposable profile. Use `--validate-only` to check registration without launching a desktop.
+The smoke guest calls `log_info` after both requests. A one-shot Silex preview keeps diagnostics in memory. A manually launched installed guest can persist a [redacted snapshot](../docs/plugin.md#permission-boundaries). Keep private data out of messages.
+
+## Reference registration
+
+On Linux with a built reference launcher, set `SWITCHBLADE_BIN` to its executable. Run these checks from the repository root with Python 3.11 or newer. They use disposable profiles and do not start a desktop.
+
+```sh
+python3 tools/reference_sdk.py "$SWITCHBLADE_BIN" sdk/smoke/plugin.wasm --validate-only
+python3 tools/reference_sdk.py "$SWITCHBLADE_BIN" examples/hello/plugin.wasm \
+  --template examples/hello --validate-only
+```
+
+The second command uses the [generated guest](../docs/extensions.md#create-a-rust-plugin) after its WebAssembly build. The template checker expects the generated `hello` command. It checks manifest validation, installation and command registration. It never executes the guest.
+
+For the SDK smoke guest only, omit `--validate-only` on Linux with Xvfb installed to run the command inside the reference launcher and check its completion marker.

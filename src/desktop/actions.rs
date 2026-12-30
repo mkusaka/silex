@@ -8,6 +8,7 @@ mod bindings;
 pub(super) use alias::{AliasEditor, row_alias};
 pub(super) use bindings::binding_owner;
 mod collection;
+mod file_keys;
 mod picker;
 use super::{Action, Color32, Panel, egui, navigation};
 pub(super) use picker::Picker;
@@ -67,7 +68,16 @@ fn lines(app: bool, folder: bool, lifecycle: bool, pinned: bool, filter: &str) -
         Choice::Activate,
     )];
     if !app && folder && lifecycle {
-        rows.push(("↗", "Open In…", "", Choice::OpenIn));
+        rows.push((
+            "↗",
+            "Open In…",
+            if cfg!(target_os = "macos") {
+                "Cmd  O"
+            } else {
+                "Ctrl  O"
+            },
+            Choice::OpenIn,
+        ));
     }
     if app && lifecycle {
         rows.extend([
@@ -88,8 +98,18 @@ fn lines(app: bool, folder: bool, lifecycle: bool, pinned: bool, filter: &str) -
         ]);
     }
     if folder {
+        let preview = (
+            "◫",
+            "Preview",
+            if cfg!(target_os = "macos") {
+                "Cmd  Y"
+            } else {
+                "Ctrl  Y"
+            },
+            Choice::Preview,
+        );
         if !lifecycle {
-            rows.push(("◫", "Preview", "", Choice::Preview));
+            rows.push(preview);
         }
         let (label, chord) = if cfg!(target_os = "macos") {
             ("Reveal in Finder", "Cmd  Enter")
@@ -99,11 +119,18 @@ fn lines(app: bool, folder: bool, lifecycle: bool, pinned: bool, filter: &str) -
             ("Show in Folder", "Ctrl  Enter")
         };
         rows.push(("□", label, chord, Choice::Folder));
-    }
-    if folder {
-        rows.push(("≡", "Copy Path", "", Choice::Path));
+        rows.push((
+            "≡",
+            "Copy Path",
+            if cfg!(target_os = "macos") {
+                "Cmd Shift C"
+            } else {
+                "Ctrl Shift C"
+            },
+            Choice::Path,
+        ));
         if lifecycle {
-            rows.push(("◫", "Preview", "", Choice::Preview));
+            rows.push(preview);
         }
     }
     rows.push(if pinned {
@@ -114,7 +141,10 @@ fn lines(app: bool, folder: bool, lifecycle: bool, pinned: bool, filter: &str) -
     rows.push(("≡", "Copy title", "", Choice::Copy));
     let q = filter.trim().to_lowercase();
     rows.retain(|r| {
-        r.1.to_lowercase().contains(&q) || (r.3 == Choice::Folder && "show in folder".contains(&q))
+        r.1.to_lowercase().contains(&q)
+            || (r.3 == Choice::Folder && "show in folder".contains(&q))
+            || (r.3 == Choice::OpenIn && "open with app application editor choose".contains(&q))
+            || (r.3 == Choice::Preview && "quick look".contains(&q))
     });
     rows
 }
@@ -239,12 +269,7 @@ impl Panel {
         {
             return false;
         }
-        let focused = ctx.memory(|memory| memory.focused());
-        if focused
-            .and_then(|id| egui::TextEdit::load_state(ctx, id))
-            .and_then(|state| state.cursor.char_range())
-            .is_some_and(|range| !range.is_empty())
-        {
+        if file_keys::selected_text(ctx) {
             return false;
         }
         let copy = ctx.input_mut(|input| {
@@ -603,24 +628,8 @@ impl Panel {
                     self.dialog.confirm(ctx, path)
                 }
             }
-            Some(Choice::OpenIn) => {
-                if let Action::Open(path) = &row.action {
-                    self.open_with = Some(Picker::new(ctx, path.clone(), self.app.demo));
-                    ctx.request_repaint();
-                }
-            }
-            Some(Choice::Preview) => {
-                if let Action::Open(path) = &row.action {
-                    self.inspection = Some(vec![
-                        ("Name".into(), row.title.clone()),
-                        ("Path".into(), path.clone()),
-                    ]);
-                }
-            }
-            Some(Choice::Path) => {
-                if let Action::Open(path) = &row.action {
-                    ctx.copy_text(path.clone());
-                }
+            Some(choice @ (Choice::OpenIn | Choice::Preview | Choice::Path)) => {
+                self.apply_file_choice(ctx, choice)
             }
             Some(Choice::Copy) if row.kind == "clipboard" => {
                 let selected = row.clone();
@@ -715,6 +724,14 @@ fn dictionary_answer_actions_do_not_expose_generic_result_commands() {
 #[test]
 fn lifecycle_choices_require_support() {
     assert_eq!(lines(false, true, true, false, "")[1].3, Choice::OpenIn);
+    assert_eq!(
+        lines(false, true, true, false, "open with")[0].3,
+        Choice::OpenIn
+    );
+    assert_eq!(
+        lines(false, true, true, false, "quick look")[0].3,
+        Choice::Preview
+    );
     assert!(lines(false, true, false, false, "Open In").is_empty());
     assert!(lines(true, true, true, false, "Open In").is_empty());
     assert_eq!(lines(true, true, true, true, "quit").len(), 2);

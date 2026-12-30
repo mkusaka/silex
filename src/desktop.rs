@@ -425,7 +425,9 @@ impl Panel {
                 r.title = format!("Review uninstall · {}", r.title);
             }
         } else {
-            (self.rows, self.title_masks) = self.app.search_with_highlights(&self.query, 50);
+            (self.rows, self.title_masks) =
+                self.app
+                    .search_with_ranks(&self.query, 50, &mut self.clips.ranks);
         }
         self.private_search();
     }
@@ -1225,7 +1227,7 @@ impl Panel {
             self.emoji_ui(ctx);
             return;
         }
-        if self.copy_retained_shortcut(ctx) || self.root_hotkey_chord(ctx) {
+        if self.copy_retained_shortcut(ctx) || self.file_chord(ctx) || self.root_hotkey_chord(ctx) {
             return;
         }
         let pin_step = self.favorite_chord(ctx) || (up || down) && self.pin_keys(ctx);

@@ -1,7 +1,11 @@
 # Open In…
 
 Choose a file or folder result, open the actions menu with Command+K on
-macOS or Ctrl+K on Windows, and select **Open In…**. Filter by name,
+macOS or Ctrl+K on Windows, and select **Open In…**. With the file selected, Command+O or Ctrl+O
+also opens this picker directly. These shortcuts work with Actions open
+or closed. Command+Y or Ctrl+Y shows the existing name and path preview.
+Command+Shift+C or Ctrl+Shift+C copies the path. A text selection keeps
+its own editing shortcuts. Filter by name,
 application filename, word prefixes or initials. Arrow keys wrap through
 the results. A click or a fresh Enter opens the selected file once.
 Escape cancels before dispatch. The default association stays unchanged.

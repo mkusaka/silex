@@ -10,6 +10,7 @@ pub(super) struct Clips {
     pending: Option<(Instant, String)>,
     running: Option<(String, Receiver<Vec<Clip>>)>,
     matches: Vec<Clip>,
+    pub(super) ranks: Vec<u64>,
 }
 
 fn contains(text: &str, term: &str) -> bool {
@@ -109,26 +110,58 @@ impl Panel {
         if !self.allow_private_hits() {
             return;
         }
-        for row in self
-            .root_contacts
-            .hits(&self.query)
-            .into_iter()
-            .take(50usize.saturating_sub(self.rows.len()))
-        {
-            self.rows.push(row);
-            self.title_masks.push(0);
+        for (i, row) in self.root_contacts.hits(&self.query).into_iter().enumerate() {
+            self.insert_local(
+                row,
+                silex::search::rank_key(2, 940, 940, 0, 1000 - i as u16),
+                false,
+            );
         }
-        if self.allow_clip_hits() && self.rows.len() < 50 {
+        if self.allow_clip_hits() {
             self.clips.pending = Some((Instant::now(), self.query.clone()));
         }
     }
+    fn insert_local(&mut self, row: Row, key: u64, keep_selection: bool) {
+        self.clips.ranks.resize(self.rows.len(), u64::MAX);
+        self.title_masks.resize(self.rows.len(), 0);
+        let at = self
+            .clips
+            .ranks
+            .iter()
+            .position(|&existing| existing < key)
+            .unwrap_or(self.rows.len());
+        if at >= 50 {
+            return;
+        }
+        if keep_selection && !self.rows.is_empty() && at <= self.selected {
+            if self.selected == 49 {
+                return;
+            }
+            self.selected += 1;
+        }
+        self.rows.insert(at, row);
+        self.clips.ranks.insert(at, key);
+        self.title_masks.insert(at, 0);
+        self.rows.truncate(50);
+        self.clips.ranks.truncate(50);
+        self.title_masks.truncate(50);
+    }
+
     pub(super) fn poll_clips(&mut self, ctx: &egui::Context) {
         if !self.allow_clip_hits() {
             self.clips.pending = None;
             if !self.clips.matches.is_empty() {
                 self.clips.matches.clear();
-                self.rows.retain(|r| r.kind != "clipboard");
-                self.title_masks.truncate(self.rows.len());
+                for i in (0..self.rows.len()).rev() {
+                    if self.rows[i].kind == "clipboard" {
+                        self.rows.remove(i);
+                        self.title_masks.remove(i);
+                        self.clips.ranks.remove(i);
+                        if i < self.selected {
+                            self.selected -= 1;
+                        }
+                    }
+                }
                 self.selected = self.selected.min(self.rows.len().saturating_sub(1));
             }
         }
@@ -140,17 +173,17 @@ impl Panel {
                         && *query == self.query
                         && self.clips.pending.is_none() =>
                 {
-                    self.clips.matches = items;
-                    for (i, c) in self
-                        .clips
-                        .matches
-                        .iter()
-                        .enumerate()
-                        .take(50usize.saturating_sub(self.rows.len()))
-                    {
-                        self.rows.push(projected(i, c));
-                        self.title_masks.push(0);
+                    let mut keep_selection = !self.rows.is_empty();
+                    for (i, c) in items.iter().enumerate() {
+                        let posterior = if c.pinned { 1520 } else { 1420 };
+                        self.insert_local(
+                            projected(i, c),
+                            silex::search::rank_key(3, posterior, 600, 0, 15000 - i as u16),
+                            keep_selection,
+                        );
+                        keep_selection = true;
                     }
+                    self.clips.matches = items;
                 }
                 _ => {}
             }
@@ -267,6 +300,8 @@ fn live_suggestions_ignore_stale_replies_and_never_enter_the_control_catalog() {
     let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
     panel.app.demo = false;
     panel.query = "retained".into();
+    panel.rows.clear();
+    panel.title_masks.clear();
     let reply = |panel: &mut Panel, query: &str| {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         tx.send(vec![Clip::text("retained fixture".into(), 1)])
@@ -356,4 +391,24 @@ fn copy_revalidates_the_retained_item_and_uses_the_complete_text() {
         }
     }
     std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn delayed_clip_ranking_keeps_selected_identity_and_title_masks() {
+    let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+    panel.rows.truncate(2);
+    assert_eq!(panel.rows.len(), 2);
+    panel.title_masks = vec![12, 14];
+    panel.clips.ranks = vec![u64::MAX, 0];
+    panel.selected = 1;
+    let key = panel.rows[1].key.clone();
+    let clip = Clip::text("local hit".into(), 1);
+    panel.insert_local(
+        projected(0, &clip),
+        silex::search::rank_key(3, 1420, 600, 0, 15000),
+        true,
+    );
+    assert_eq!(panel.rows[1].kind, "clipboard");
+    assert_eq!(panel.title_masks, [12, 0, 14]);
+    assert_eq!(panel.rows[panel.selected].key, key);
 }

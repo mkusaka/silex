@@ -339,7 +339,7 @@ It never polls the system clipboard. Queries need three trimmed UTF-8 bytes.
 Every term must match. Terms shorter than five bytes require a word boundary.
 An image contributes only its saved OCR text.
 
-At most two suggestions fit at the end of the current page. Activate one to paste on macOS or Windows, or copy on Linux.
+At most two clipboard suggestions enter the current page. Activate one to paste on macOS or Windows, or copy on Linux.
 The launcher opens Clipboard and checks that the complete item still matches.
 Ctrl+C or Cmd+C copies the item when no search text is selected.
 Formatted transfers use the same review as the full Clipboard view. Late replies for another query are ignored.
@@ -347,6 +347,6 @@ The launcher also offers up to three previously loaded native contact cards.
 Neither suggestion source is included in CLI or MCP search. Incoming URL
 queries keep these sources off until the search field is edited.
 
-The reference interleaves personal suggestions using numeric rank keys.
-Silex appends them to avoid moving existing keyboard targets when a worker
-returns. Saved link titles and subtitles are read locally. No preview request is issued.
+Clipboard and contact matches share the catalog rank order. Late clipboard
+results retain the currently selected item. A match that would push that
+item off the page is skipped. Saved link titles and subtitles are read locally. No preview request is issued.

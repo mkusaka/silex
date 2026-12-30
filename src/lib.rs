@@ -500,18 +500,38 @@ impl Launcher {
             .or_else(|| answers::row(q))
     }
     pub fn search(&self, q: &str, limit: usize) -> Vec<Row> {
-        self.search_rows(q, limit, |_, _| {})
+        self.search_rows(q, limit, |_, _, _| {})
     }
 
     /// Return a UTF-8 byte mask for each visible title in the same pass as
     /// ranking. Synthesized answers and fallback actions have no title match.
     pub fn search_with_highlights(&self, q: &str, limit: usize) -> (Vec<Row>, Vec<u64>) {
+        self.search_with_ranks(q, limit, &mut Vec::new())
+    }
+
+    /// Rank keys align with the visible title masks. Keep synthetic answers
+    /// ahead of catalog hits and fallback commands behind local suggestions.
+    pub fn search_with_ranks(
+        &self,
+        q: &str,
+        limit: usize,
+        ranks: &mut Vec<u64>,
+    ) -> (Vec<Row>, Vec<u64>) {
+        ranks.clear();
         let mut masks = Vec::new();
-        let rows = self.search_rows(q, limit, |position, mask| {
-            masks.resize(position, 0);
-            masks.push(mask);
+        let rows = self.search_rows(q, limit, |position, mask, key| {
+            if position == 0 && !masks.is_empty() {
+                masks.insert(0, mask);
+                ranks.insert(0, key);
+            } else {
+                masks.resize(position, 0);
+                masks.push(mask);
+                ranks.resize(position, u64::MAX);
+                ranks.push(key);
+            }
         });
         masks.resize(rows.len(), 0);
+        ranks.resize(rows.len(), u64::MAX);
         (rows, masks)
     }
 
@@ -528,7 +548,12 @@ impl Launcher {
         })
     }
 
-    fn search_rows(&self, q: &str, limit: usize, mut record: impl FnMut(usize, u64)) -> Vec<Row> {
+    fn search_rows(
+        &self,
+        q: &str,
+        limit: usize,
+        mut record: impl FnMut(usize, u64, u64),
+    ) -> Vec<Row> {
         let mut hits = vec![];
         let limit = if limit == 0 { 10 } else { limit.min(50) };
         let exact_alias = self.exact_root_alias(q);
@@ -627,13 +652,13 @@ impl Launcher {
         // one replacement so filtering the GIF command never shortens a page.
         let skip_gif = root && !self.gif_enabled();
         let mut first = true;
-        for (i, mask) in self.index.search_map(
+        for (i, key, mask) in self.index.search_map(
             query,
             &self.profile,
             now(),
             limit + usize::from(skip_gif),
             kind,
-            |i, mask| (i, mask),
+            |i, key, mask| (i, key, mask),
         ) {
             if skip_gif && self.rows[i].key == "command:gif" {
                 continue;
@@ -659,16 +684,20 @@ impl Launcher {
                 *url = expanded;
             }
             if promote {
-                record(0, mask);
+                record(0, mask, key);
                 hits.insert(0, row);
                 hits.truncate(limit);
             } else {
-                record(hits.len(), mask);
+                record(hits.len(), mask, key);
                 hits.push(row);
             }
         }
         if root && hits.is_empty() {
-            return self.fallback_rows(q, limit);
+            let fallback = self.fallback_rows(q, limit);
+            for i in 0..fallback.len() {
+                record(i, 0, 0);
+            }
+            return fallback;
         }
         hits
     }

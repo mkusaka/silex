@@ -50,7 +50,7 @@ impl Catalog {
         limit: usize,
         kind: Option<&str>,
     ) -> Vec<usize> {
-        self.search_map(query, profile, now, limit, kind, |i, _| i)
+        self.search_map(query, profile, now, limit, kind, |i, _, _| i)
     }
 
     /// Apply the same cached rejection filters to both desktop and CLI queries.
@@ -61,7 +61,7 @@ impl Catalog {
         now: i64,
         limit: usize,
         kind: Option<&str>,
-        map: impl Fn(usize, u64) -> T,
+        map: impl Fn(usize, u64, u64) -> T,
     ) -> Vec<T> {
         let filters: &[(u64, u64)] =
             if limit == 0 || self.index.0.len() < 2048 || query.trim().is_empty() {
@@ -88,9 +88,7 @@ impl Catalog {
                 })
             };
         self.index
-            .ranked_masks(query, profile, now, limit, (kind, filters), |i, _, mask| {
-                map(i, mask)
-            })
+            .ranked_masks(query, profile, now, limit, (kind, filters), map)
     }
 }
 
@@ -138,7 +136,7 @@ mod tests {
             let expected = catalog.index.search(query, &profile, 0, 12);
             assert_eq!(catalog.search(query, &profile, 0, 12), expected, "{query}");
         }
-        let masks = catalog.search_map("daily 東京", &profile, 0, 12, None, |_, mask| mask);
+        let masks = catalog.search_map("daily 東京", &profile, 0, 12, None, |_, _, mask| mask);
         assert_eq!(masks, [31; 12]);
         let z = super::super::files::mask("z");
         assert!(

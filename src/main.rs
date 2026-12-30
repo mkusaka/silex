@@ -106,7 +106,50 @@ fn run() -> Result<(), String> {
         }
         args.remove(0);
     }
+    if let [command, flag, rest @ ..] = args.as_slice()
+        && command == "mcp"
+        && flag == "--socket"
+    {
+        let [path] = rest else {
+            return Err("mcp --socket requires a single path".into());
+        };
+        if socket.is_some() || path.is_empty() {
+            return Err("mcp requires one nonempty socket path".into());
+        }
+        socket = Some(PathBuf::from(path));
+        args.truncate(1);
+    }
+    if let [verb, tail @ ..] = args.as_slice()
+        && verb == "ai-model"
+        && let Some(help) = control::ai_cli::parse(tail)?
+    {
+        print!("{help}");
+        return Ok(());
+    }
     if ctl
+        && socket.is_none()
+        && let Some(data) = control::ext_cli::icons(&args)
+    {
+        return reply(Ok(data));
+    }
+    // Bare list aliases and explicit JSON queries use the control envelope.
+    // Standalone editing verbs keep their own argument grammar.
+    let collection_alias = match args.as_slice() {
+        [name] if matches!(name.as_str(), "snippets" | "quicklinks") => {
+            args.push("list".into());
+            true
+        }
+        [name, op, flag] => {
+            matches!(name.as_str(), "snippets" | "quicklinks") && op == "list" && flag == "--json"
+        }
+        _ => false,
+    };
+    let bare_control = !ctl
+        && (collection_alias
+            || args.first().is_some_and(|op| {
+                matches!(op.as_str(), "search" | "state" | "status" | "commands")
+            }));
+    if (ctl || collection_alias)
         && let [collection, verb, ..] = args.as_slice()
         && matches!(collection.as_str(), "quicklinks" | "snippets")
         && matches!(verb.as_str(), "list" | "add" | "remove")
@@ -211,7 +254,7 @@ fn run() -> Result<(), String> {
         }
     }
     if !demo && args.first().is_some_and(|s| s == "config") {
-        if matches!(&args[1..], [help] if matches!(help.as_str(), "-h"|"--help")) {
+        if matches!(&args[1..], [help] if matches!(help.as_str(), "help"|"-h"|"--help")) {
             println!("{}", config_cli::USAGE.replace("switchblade", "silex"));
             return Ok(());
         }
@@ -220,7 +263,7 @@ fn run() -> Result<(), String> {
             return reply(result);
         }
     }
-    if plain_ctl
+    if (plain_ctl || bare_control)
         && !demo
         && let Some(result) = control::offline(&home, &args)
     {
@@ -407,7 +450,7 @@ fn reply(result: Result<serde_json::Value, String>) -> Result<(), String> {
 fn main() -> std::process::ExitCode {
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(e) if e == config_cli::USAGE => {
+        Err(e) if e == config_cli::USAGE || control::ai_cli::is_usage_error(&e) => {
             eprintln!("{e}");
             std::process::ExitCode::from(2)
         }

@@ -37,7 +37,7 @@ cargo test --locked --no-default-features --lib plugin::tests::upstream_samples 
 ```
 
 Set `SILEX_REFERENCE` to the binary and `SILEX_PLUGIN_FIXTURES` to the upstream
-plugins directory. The CLI comparison matched 608 ordered result lists containing 2,154 rows, all 24 MCP tool input
+plugins directory. The expanded CLI comparison matched 750 ordered result lists containing 2,346 rows. Earlier runs also matched all 24 MCP tool input
 schemas, 27 CLI collection operations, 12 MCP collection operations and
 39 typed configuration steps across 43 settings. Migration and rollback
 exercised 24 synthetic profiles, with 1,032 matching setting values. The

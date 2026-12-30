@@ -1,4 +1,6 @@
+pub mod ai_cli;
 mod config;
+pub mod ext_cli;
 mod offline;
 mod results;
 use crate::Launcher;
@@ -74,7 +76,7 @@ pub fn offline(home: &std::path::Path, args: &[String]) -> Option<Result<Value, 
     if collection(cmd) {
         return Some(crate::productivity::control(&config, false, cmd, rest));
     }
-    if cmd == "status" && (rest.is_empty() || rest == ["--json"]) {
+    if matches!(cmd.as_str(), "state" | "status") && (rest.is_empty() || rest == ["--json"]) {
         let count = |command| {
             crate::productivity::control(&config, false, command, &[])
                 .ok()

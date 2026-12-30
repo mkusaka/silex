@@ -122,6 +122,19 @@ fn daemon_lifecycle() {
         h.run(&["ctl", "--socket", p, "search", "rocket"], "")
             .contains("Rocket")
     );
+    let status = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"switchblade_status","arguments":{}}}
+"#;
+    for transport in [
+        &["mcp", "--socket", p][..],
+        &["ctl", "mcp", "--socket", p],
+        &["--socket", p, "mcp"],
+    ] {
+        let response = h.run(transport, status);
+        assert!(
+            response.contains("emoji"),
+            "MCP did not reach the existing daemon"
+        );
+    }
     for (cmd, expected) in [("on", true), ("toggle", false), ("1", true), ("off", false)] {
         let data: Value =
             serde_json::from_str(&h.run(&["ctl", "--socket", p, "pin", cmd], "")).unwrap();

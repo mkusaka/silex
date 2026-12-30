@@ -41,6 +41,17 @@ reports the local build version, `running: false` and counts for
 quicklinks and snippets. A count is null if the store is unreadable.
 Use an explicit socket to inspect a running session.
 
+The plain commands `status`, `state`, `commands`, `search QUERY`,
+`snippets` and `quicklinks` also accept the spelling without `ctl`.
+Use `snippets list --json` or `quicklinks list --json` to request a
+control envelope explicitly. The standalone editor syntax is unchanged.
+For a running session, `mcp --socket PATH` and `ctl mcp --socket PATH`
+send standard input requests to the same socket as `--socket PATH mcp`.
+Omitting the path after this flag is an error. The object protocol accepts
+`ai_model` and `ai-model` with a get, set or reset action. Editing still
+requires a writable session. Control icon discovery uses
+`ctl ext icons --json` and returns the count and names in the data object.
+
 ```sh
 silex ctl snippets list
 silex ctl snippets add ';demo' Greeting 'Hello {date}'
@@ -117,7 +128,7 @@ or `false` case-insensitively. OpenCode URLs and models are validated
 offline. Provider requests still require an explicit separate operation.
 
 The [differential check](../tools/differential.py) uses isolated homes
-and a pinned v0.1.3 reference. It compares 39 config operations, 27
+and a pinned v0.1.3 reference. It compares 223 config operations, 27
 collection CLI operations and 12 MCP collection replies, including
 failed edits, repeated reads, optional metadata and template preservation.
 

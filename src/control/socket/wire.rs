@@ -14,6 +14,25 @@ pub(super) fn decode(line: &str) -> Result<Vec<String>, String> {
     let fields = value.as_object().ok_or("expected object")?;
     let only = |field: &str| fields.keys().all(|key| key == field);
     let name = match op {
+        "ai_model" | "ai-model" => {
+            let action = match fields.get("action") {
+                None => "get",
+                Some(value) => value.as_str().ok_or("invalid model action")?,
+            };
+            let mut args = vec!["ai-model".to_owned(), action.to_owned()];
+            match action {
+                "get" | "reset" if only("action") => {}
+                "set" if fields.len() == 2 => {
+                    let model = value["model"].as_str().ok_or("expected model")?;
+                    args.push(model.trim().to_owned());
+                }
+                _ => return Err("invalid model arguments".into()),
+            }
+            // This operation has no MCP tool. Use the same CLI validation,
+            // then keep the session's normal demo and persistence checks.
+            super::super::ai_cli::parse(&args[1..])?;
+            return Ok(args);
+        }
         "reload-shaders" | "reload_shaders" if only("dir") => {
             let mut args = vec!["reload-shaders".to_string()];
             if let Some(path) = value.get("dir") {
@@ -90,6 +109,19 @@ mod tests {
                 json!({"op":"logs.tail","clear":true}),
                 vec!["logs.tail", "50", "true"],
             ),
+            (json!({"op":"ai_model"}), vec!["ai-model", "get"]),
+            (
+                json!({"op":"ai-model","action":"get"}),
+                vec!["ai-model", "get"],
+            ),
+            (
+                json!({"op":"ai_model","action":"reset"}),
+                vec!["ai-model", "reset"],
+            ),
+            (
+                json!({"op":"ai-model","action":"set","model":" demo/test#fast "}),
+                vec!["ai-model", "set", "demo/test#fast"],
+            ),
             (json!({"op":"pin","mode":"off"}), vec!["pin", "off"]),
             (json!({"op":"quit"}), vec!["quit"]),
         ] {
@@ -102,6 +134,16 @@ mod tests {
         for value in [
             json!("show"),
             json!({"op":"pin","mode":true}),
+            json!({"op":"ai_model","action":"set"}),
+            json!({"op":"ai_model","action":"set","model":false}),
+            json!({"op":"ai_model","action":"set","model":"  "}),
+            json!({"op":"ai_model","action":"set","model":"demo//test"}),
+            json!({"op":"ai_model","action":"set","model":"demo/test","extra":1}),
+            json!({"op":"ai-model","action":"reset","model":""}),
+            json!({"op":"ai-model","action":"get","model":"demo/test"}),
+            json!({"op":"ai-model","model":"demo/test"}),
+            json!({"op":"ai-model","action":null}),
+            json!({"op":"ai-model","action":"help"}),
             json!({"op":"commands","allow_private":true}),
             json!({"op":"open_url","url":"invalid","extra":true}),
             json!({"op":"--allow-private"}),
@@ -112,6 +154,40 @@ mod tests {
         ] {
             assert!(decode(&value.to_string()).is_err());
         }
+    }
+
+    #[test]
+    fn ai_model_objects_share_session_policy_and_persist_only_explicit_changes() {
+        let home = std::env::temp_dir().join(format!("silex-wire-{}", getrandom::u64().unwrap()));
+        std::fs::create_dir(&home).unwrap();
+        let mut app = crate::Launcher::new(home.clone(), true);
+        let mut session = crate::automation::Session {
+            socket_policy: Some(false),
+            ..Default::default()
+        };
+        let get = decode(r#"{"op":"ai_model"}"#).unwrap();
+        let set = decode(r#"{"op":"ai-model","action":"set","model":"demo/provider/test#fast"}"#)
+            .unwrap();
+        let reset = decode(r#"{"op":"ai_model","action":"reset"}"#).unwrap();
+        let initial = session.execute(&mut app, &get).unwrap();
+        assert_eq!(initial["is_default"], true);
+        assert!(session.execute(&mut app, &set).is_err());
+        assert!(session.execute(&mut app, &reset).is_err());
+        assert!(!home.join("config").exists());
+
+        // Keep the synthetic catalog while allowing writes to the temporary home.
+        app.demo = false;
+        let updated = session.execute(&mut app, &set).unwrap();
+        assert_eq!(updated["configured"], "demo/provider/test#fast");
+        assert_eq!(updated["is_default"], false);
+        assert_eq!(updated["builtin_model"], updated["configured"]);
+        assert_eq!(updated["file_pack_model"], updated["configured"]);
+        let saved = || crate::settings::registry::overrides(&home.join("config")).unwrap();
+        assert_eq!(saved()["opencode.ai_model"], updated["configured"]);
+        assert_eq!(session.execute(&mut app, &get).unwrap(), updated);
+        assert_eq!(session.execute(&mut app, &reset).unwrap(), initial);
+        assert!(!saved().contains_key("opencode.ai_model"));
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

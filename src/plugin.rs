@@ -1431,6 +1431,7 @@ fn form_entry(e: &mut Encoder<Vec<u8>>, field: &Json) -> Wasm<()> {
 
 pub enum Event<'a> {
     Http(u64, Option<(u16, &'a [u8])>, bool),
+    HttpQuota(u64),
     Wake,
     Field(&'a Json),
     Submit(&'a [Json]),
@@ -1445,6 +1446,7 @@ impl Event<'_> {
     fn payload(&self) -> Wasm<Vec<u8>> {
         let mut e = Encoder::new(Vec::new());
         let fields: &[(&str, &str)] = match self {
+            Self::HttpQuota(id) => return Ok(network::quota(*id)),
             Self::Http(id, result, approved) => return Ok(network::done(*id, *result, *approved)),
             Self::Field(field) => {
                 e.map(3).unwrap().str("t").unwrap().str("field").unwrap();
@@ -1609,8 +1611,14 @@ impl Session {
         let handle = self.handle;
         let used = self.used;
         let mut update_fuel = 0;
+        // Only the host-created CBOR envelope is outside the body quota.
+        let event_limit = if matches!(event, Some(Event::Http(..))) {
+            network::MAX_EVENT
+        } else {
+            PAYLOAD
+        };
         let event = match event {
-            Some(ev @ Event::Http(id, _, _)) => {
+            Some(ev @ (Event::Http(id, _, _) | Event::HttpQuota(id))) => {
                 store
                     .data_mut()
                     .queue
@@ -1629,7 +1637,7 @@ impl Session {
         if let Some(event) = event {
             store.data_mut().allow = true;
             let len = event.len();
-            if len > PAYLOAD {
+            if len > event_limit {
                 return Err(Error::new("query event too large"));
             }
             store.data_mut().input = event;

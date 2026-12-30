@@ -121,23 +121,34 @@ impl Queue {
 }
 
 fn response(mut bytes: Vec<u8>) -> Option<(u16, Vec<u8>)> {
-    let start = bytes.len().checked_sub(3)?;
+    let start = bytes.len().checked_sub(STATUS_WIDTH)?;
     let status = std::str::from_utf8(&bytes[start..]).ok()?.parse().ok()?;
     bytes.truncate(start);
     (100..600).contains(&status).then_some((status, bytes))
 }
-fn get(request: &Pending, stop: &Cancel) -> Option<(u16, Vec<u8>)> {
+// The response body may occupy the entire 4 MiB. The definite-length
+// CBOR frame adds at most 64 bytes even with the longest request ID.
+pub(super) const MAX_EVENT: usize = PAYLOAD + 64;
+const STATUS_WIDTH: usize = 3;
+
+enum Failure {
+    Quota,
+    Network,
+}
+
+fn get(request: &Pending, stop: &Cancel) -> Result<(u16, Vec<u8>), Failure> {
     use std::net::{IpAddr, ToSocketAddrs};
     let url = &request.url;
-    let parsed = url::Url::parse(url).ok()?;
-    let host = parsed.domain()?;
+    let parsed = url::Url::parse(url).map_err(|_| Failure::Network)?;
+    let host = parsed.domain().ok_or(Failure::Network)?;
     let ip = (host, 443)
         .to_socket_addrs()
-        .ok()?
+        .map_err(|_| Failure::Network)?
         .find_map(|addr| match addr.ip() {
             IpAddr::V4(v) if crate::link_preview::public(v) => Some(v),
             _ => None,
-        })?;
+        })
+        .ok_or(Failure::Network)?;
     let resolve = format!("{host}:443:{ip}");
     let mut cmd = std::process::Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
     cmd.args([
@@ -158,9 +169,17 @@ fn get(request: &Pending, stop: &Cancel) -> Option<(u16, Vec<u8>)> {
         url,
     ]);
     let seconds = u64::from(request.timeout_ms).div_ceil(1000) + 1;
-    response(checked(&mut cmd, None, 1024 * 1024 + 3, stop, seconds).ok()?)
+    let bytes =
+        checked(&mut cmd, None, PAYLOAD + STATUS_WIDTH, stop, seconds).map_err(|error| {
+            if error == crate::services::RESPONSE_TOO_LARGE {
+                Failure::Quota
+            } else {
+                Failure::Network
+            }
+        })?;
+    response(bytes).ok_or(Failure::Network)
 }
-pub(super) fn done(id: u64, result: Option<(u16, &[u8])>, approved: bool) -> Vec<u8> {
+fn envelope(id: u64) -> Encoder<Vec<u8>> {
     let mut e = Encoder::new(Vec::new());
     e.map(3)
         .unwrap()
@@ -172,28 +191,50 @@ pub(super) fn done(id: u64, result: Option<(u16, &[u8])>, approved: bool) -> Vec
         .unwrap()
         .u64(id)
         .unwrap();
-    if let Some((status, data)) = result {
-        e.str("ok")
-            .unwrap()
-            .map(2)
-            .unwrap()
-            .str("s")
-            .unwrap()
-            .u16(status)
-            .unwrap()
-            .str("b")
-            .unwrap()
-            .bytes(data)
-            .unwrap();
-    } else {
-        e.str("err")
-            .unwrap()
-            .map(1)
-            .unwrap()
-            .str("k")
-            .unwrap()
-            .str(if approved { "io" } else { "denied" })
-            .unwrap();
+    e
+}
+
+fn failure(id: u64, kind: &str, detail: &str) -> Vec<u8> {
+    let mut e = envelope(id);
+    e.str("err")
+        .unwrap()
+        .map(if detail.is_empty() { 1 } else { 2 })
+        .unwrap()
+        .str("k")
+        .unwrap()
+        .str(kind)
+        .unwrap();
+    if !detail.is_empty() {
+        e.str("d").unwrap().str(detail).unwrap();
+    }
+    e.into_writer()
+}
+
+pub(super) fn quota(id: u64) -> Vec<u8> {
+    failure(id, "quota", "HTTP response exceeded 4 MiB limit")
+}
+
+pub(super) fn done(id: u64, result: Option<(u16, &[u8])>, approved: bool) -> Vec<u8> {
+    if !approved {
+        return failure(id, "denied", "");
+    }
+    let Some((status, data)) = result else {
+        return failure(id, "network", "HTTP request failed");
+    };
+    if data.len() > PAYLOAD {
+        return quota(id);
+    }
+    let mut e = envelope(id);
+    e.str("ok")
+        .unwrap()
+        .map(if data.is_empty() { 1 } else { 2 })
+        .unwrap()
+        .str("s")
+        .unwrap()
+        .u16(status)
+        .unwrap();
+    if !data.is_empty() {
+        e.str("b").unwrap().bytes(data).unwrap();
     }
     e.into_writer()
 }
@@ -215,19 +256,33 @@ impl Session {
             .get(&id)
             .filter(|req| !self.stopped && req.url == url)
             .ok_or("This request is no longer active.")?;
-        let reply = if approve { get(request, stop) } else { None };
-        self.send(Event::Http(
-            id,
-            reply
-                .as_ref()
-                .map(|(status, body)| (*status, body.as_slice())),
-            approve,
-        ))
+        if !approve {
+            return self.send(Event::Http(id, None, false));
+        }
+        match get(request, stop) {
+            Ok((status, body)) => self.send(Event::Http(id, Some((status, &body)), true)),
+            Err(Failure::Network) => self.send(Event::Http(id, None, true)),
+            Err(Failure::Quota) => self.send(Event::HttpQuota(id)),
+        }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn body_budget_excludes_framing_and_never_truncates() {
+        let mut bytes = vec![42; PAYLOAD];
+        let frame = done(u64::MAX, Some((200, &bytes)), true);
+        assert!(frame.len() > PAYLOAD && frame.len() <= MAX_EVENT);
+        assert!(frame.ends_with(&bytes));
+        bytes.push(43);
+        assert_eq!(done(7, Some((200, &bytes)), true), quota(7));
+        assert_eq!(done(7, Some((200, &bytes)), false), done(7, None, false));
+        assert!(done(7, None, true).ends_with(b"HTTP request failed"));
+        assert!(quota(7).ends_with(b"HTTP response exceeded 4 MiB limit"));
+        assert!(done(7, Some((204, &[])), true).ends_with(&[0xa1, 0x61, b's', 0x18, 204]));
+    }
+
     #[test]
     fn deadlines_are_bound_to_the_reviewed_request() {
         let mut queue = Queue {

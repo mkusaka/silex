@@ -23,6 +23,7 @@ use url::Url;
 pub type Cancel = Arc<AtomicBool>;
 type Res<T> = Result<T, String>;
 const MAX_JSON: usize = 1_048_576;
+pub(crate) const RESPONSE_TOO_LARGE: &str = "Response too large.";
 const STOP: &str = "Request cancelled.";
 fn read(path: &Path, limit: usize) -> Res<String> {
     let meta = match path.symlink_metadata() {
@@ -99,10 +100,12 @@ pub fn checked(
         .join()
         .map_err(|_| "Read worker stopped.")?
         .map_err(|_| "Response unreadable.")?;
-    result?;
-    if data.len() > cap {
-        return Err("Response too large.".into());
+    // The capped reader can cause a broken pipe in the producer. Report
+    // the measured limit instead of mistaking that exit for a network error.
+    if data.len() > cap && result != Err(STOP) {
+        return Err(RESPONSE_TOO_LARGE.into());
     }
+    result?;
     Ok(data)
 }
 fn transport(endpoint: &str) -> Res<Command> {

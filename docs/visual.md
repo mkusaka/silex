@@ -469,3 +469,12 @@ line of their existing detail, never their expanded payload. The tests
 cover width boundaries, duplicate text, hidden app paths and dragging a
 row with its shortcut. The layout change needs a paired render before
 claiming an improvement in the pixel metrics.
+
+### Clipboard list marks
+
+The paired clipboard demo showed a text approximation of the code, post,
+video and globe marks. The list now draws the shapes in logical points and
+keeps a pin on the trailing edge only when an image or color occupies the
+leading tile. Empty OCR text no longer reserves a badge. The classifier
+test covers rich link types and stale metadata on plain text. Native app
+icons and new pixel measurements remain separate checks.

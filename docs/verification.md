@@ -292,6 +292,9 @@ pending review. These results precede the fixes below.
 | Window review at `107f6ded` | The regression checks Return and modified Return, preservation of the pending plan, and rejection of a later summon. | Requires a rerun of the full desktop job. |
 | Rust timer guest at `bbe00aec` | 17 SDK unit tests and 30 standalone host tests passed with compiled guests and pinned upstream fixtures. | This predates the no-init adapter and subsequent suspension and paste receipt changes. |
 | Desktop contacts | Initial isolated run passed 24 of 25 tests. The cursor moved but the next text input missed the search field. | The focus fix at `797e2b21` requires another run. The JavaScript mock accepted one matching card and rejected duplicate and changed records. |
+| Search at `5c421bb5` | All 26 standalone search tests passed, including the pinned application order, randomized file comparisons, bounded-page equivalence and UTF-8 title masks. | The small runner compiles the ranking modules without the Launcher, receipt builder or desktop. It predates the root alias editor. |
+| SDK at `47122af0` | All 22 Rust SDK unit tests passed, including the no-init adapter and optional prior-trap fields. | Does not exercise the later host-side retry path. |
+| Login helper at `dd1a3a46` | Standalone Rust protocol test passed for all three registration states, malformed responses, and stale transitions. Synthetic archive tests checked executable modes and read-only invocation. | Native compilation and the packaged status probe need macOS. Registration and removal require an interactive test account. |
 | Paired rendering | Four protocol tests passed, including exact partition of the Contacts frame at the card edges. | Region accounting does not establish visual parity. |
 
 The desktop checks above used isolated Ohm builds linked with mold. They

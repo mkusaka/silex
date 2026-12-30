@@ -6,6 +6,7 @@ mod navigation;
 mod preview;
 mod queue;
 mod session;
+mod symbol;
 mod thumbnails;
 mod transforms;
 use eframe::egui::{self, Color32};
@@ -656,15 +657,12 @@ impl Deck {
                                     );
                                 }
                                 let metadata = self.links.lookup(item);
-                                let (glyph, badge) = match metadata.as_ref().map(|card| card.kind) {
-                                    Some(link_preview::Kind::Pull) => ("</>", "PR"),
-                                    Some(link_preview::Kind::Post) => ("≡", "Post"),
-                                    Some(link_preview::Kind::Video) => ("▶", "Video"),
-                                    Some(link_preview::Kind::Issue) => ("#", "Issue"),
-                                    Some(link_preview::Kind::Commit) => ("</>", "Commit"),
-                                    _ => ("⊕", ""),
-                                };
+                                let (mark, badge) = symbol::identify(
+                                    item.kind,
+                                    metadata.as_ref().map(|card| card.kind),
+                                );
                                 let spot = rect.left_center() + egui::vec2(22., 0.);
+                                let mut trailing_pin = item.pinned;
                                 if let Some(texture) = self.thumbnails.get(ui.ctx(), id, item) {
                                     let size = texture.size_vec2();
                                     p.image(
@@ -698,35 +696,25 @@ impl Deck {
                                         Color32::from_gray(if selected { 86 } else { 48 }),
                                         egui::Stroke::new(1_f32, Color32::from_white_alpha(35)),
                                     );
-                                    let tag = if item.pinned {
-                                        "★".to_owned()
+                                    let mark = if item.pinned {
+                                        trailing_pin = false;
+                                        symbol::Mark::Pin
                                     } else {
-                                        match item.kind {
-                                            Kind::Code => "</>",
-                                            Kind::Image => "▣",
-                                            Kind::Link => glyph,
-                                            Kind::Text => "T",
-                                            Kind::Color => "#",
-                                        }
-                                        .into()
+                                        mark
                                     };
-                                    p.text(
-                                        spot,
-                                        egui::Align2::CENTER_CENTER,
-                                        tag,
-                                        egui::FontId::proportional(11.),
-                                        Color32::WHITE,
-                                    );
+                                    symbol::paint(&p, spot, mark, selected);
                                 }
                                 let mut badges = Vec::new();
                                 let queue_index = self.queue.iter().position(|&k| k == id);
                                 if !badge.is_empty() && queue_index.is_none() {
                                     badges.push(badge.to_owned());
                                 }
-                                if item.kind == Kind::Image && item.ocr.is_some() {
+                                if item.kind == Kind::Image
+                                    && item.ocr.as_ref().is_some_and(|text| !text.is_empty())
+                                {
                                     badges.push("OCR".into());
                                 }
-                                if item.pinned && matches!(item.kind, Kind::Image | Kind::Color) {
+                                if trailing_pin {
                                     badges.push("★".into());
                                 }
                                 if let Some(index) = queue_index {

@@ -59,7 +59,7 @@ pub struct Start {
     pub actions_query: String,
     pub command: bool,
     pub confetti: Option<u32>,
-    pub seed: u32,
+    pub seed: Option<u64>,
     pub reduced: bool,
     overrides: serde_json::Map<String, serde_json::Value>,
     glass: Option<String>,
@@ -80,6 +80,67 @@ fn tour_index(number: &str) -> Result<usize, String> {
         .filter(|n| (1..=4).contains(n))
         .map(|n| n - 1)
         .ok_or_else(|| "expected lesson 1 through 4".into())
+}
+
+// Normalize proof flags without widening the persistent settings schema.
+fn proof_value(flag: &str, raw: &str) -> Result<(&'static str, String), String> {
+    let value = raw.trim().to_ascii_lowercase();
+    let (key, canonical) = match (flag, value.as_str()) {
+        ("--headless-monitor", v @ ("spikes" | "dense" | "desktop" | "empty")) => ("_monitor", v),
+        ("--headless-timers", v @ ("empty" | "single")) => ("_timers", v),
+        ("--headless-camera-scan", "qr") => ("_scan", "qr"),
+        ("--headless-camera-scan", "barcode" | "ean13" | "ean-13") => ("_scan", "barcode"),
+        ("--headless-card", card)
+            if !card.is_empty()
+                && card.len() <= 64
+                && card.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') =>
+        {
+            ("_card", card)
+        }
+        (
+            "--headless-weather",
+            scene @ ("week" | "clear" | "overcast" | "rain" | "storm" | "snow"),
+        ) => ("_weather", scene),
+        ("--headless-weather", hour) => {
+            let hour = hour.parse::<u64>().map_err(|_| "invalid forecast hour")?;
+            return Ok(("_weather", hour.min(7).to_string()));
+        }
+        ("--weather-units", "metric" | "celsius" | "c") => ("_weather_units", "c"),
+        ("--weather-units", "imperial" | "fahrenheit" | "f") => ("_weather_units", "f"),
+        ("--accent", "mono") => ("accent", "monochrome"),
+        ("--accent", v @ ("sapphire" | "monochrome" | "copper" | "teal")) => ("accent", v),
+        // Thread is controlled independently by --blood.
+        ("--icon", "velvet" | "velvet-blood") => ("app_icon", "velvet"),
+        ("--icon", _) => ("app_icon", "vamp"),
+        _ => return Err(format!("invalid value for {flag}")),
+    };
+    Ok((key, canonical.to_owned()))
+}
+
+fn proof_fallbacks(raw: &str) -> Result<Vec<String>, String> {
+    let mut keys = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for token in raw.split(',').map(|part| part.trim().to_lowercase()) {
+        let key = match token.as_str() {
+            "" | "none" => continue,
+            "ai" | "ask" | "cmd:chat" => "cmd:chat".to_owned(),
+            other => {
+                let keyword = other.strip_prefix("ql:").unwrap_or(other);
+                if keyword.is_empty()
+                    || keyword.contains([':', '/'])
+                    || keyword.contains(char::is_whitespace)
+                    || keyword.contains(char::is_control)
+                {
+                    return Err("invalid fallback keyword".into());
+                }
+                format!("ql:{keyword}")
+            }
+        };
+        if seen.insert(key.clone()) {
+            keys.push(key);
+        }
+    }
+    Ok(keys)
 }
 
 impl Start {
@@ -204,7 +265,7 @@ impl Start {
                 self.confetti = Some(value()?.parse().map_err(|_| "invalid milliseconds")?)
             }
             "--confetti-seed" => {
-                self.seed = value()?.parse().map_err(|_| "invalid confetti seed")?
+                self.seed = Some(value()?.parse().map_err(|_| "invalid confetti seed")?)
             }
             "--reduced-motion" => self.reduced = true,
             "--headless-monitor"
@@ -215,53 +276,21 @@ impl Start {
             | "--weather-units"
             | "--accent"
             | "--icon" => {
-                let v = value()?;
-                let key = match (flag.as_str(), v.as_str()) {
-                    ("--headless-monitor", "spikes" | "dense" | "desktop" | "empty") => "_monitor",
-                    ("--headless-timers", "empty" | "single") => "_timers",
-                    ("--headless-camera-scan", "qr" | "barcode") => "_scan",
-                    ("--headless-card", card)
-                        if !card.is_empty()
-                            && card.len() <= 64
-                            && card.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') =>
-                    {
-                        "_card"
-                    }
-                    (
-                        "--headless-weather",
-                        "week" | "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7",
-                    ) => "_weather",
-                    ("--weather-units", "c" | "f") => "_weather_units",
-                    ("--accent", "sapphire" | "monochrome" | "copper" | "teal") => "accent",
-                    ("--icon", "vamp" | "velvet") => "app_icon",
-                    _ => return Err(format!("invalid value for {flag}")),
-                };
+                let (key, v) = proof_value(&flag, &value()?)?;
                 self.overrides.insert(key.into(), v.into());
             }
             "--light" | "--dark" => {
                 self.overrides.insert("appearance".into(), flag[2..].into());
             }
             "--fallbacks" => {
-                let mut keys = Vec::new();
                 let input = value()?;
-                if input != "none" {
-                    for token in input.split(',').map(str::trim) {
-                        if token.is_empty()
-                            || !token
-                                .bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-                        {
-                            return Err("invalid fallback keyword".into());
-                        }
-                        keys.push(if matches!(token, "ai" | "ask") {
-                            "cmd:chat".to_owned()
-                        } else {
-                            format!("ql:{token}")
-                        });
-                    }
+                if input.is_empty() {
+                    self.overrides.remove("search.fallbacks");
+                } else {
+                    let keys = proof_fallbacks(&input)?;
+                    self.overrides
+                        .insert("search.fallbacks".into(), serde_json::json!(keys));
                 }
-                self.overrides
-                    .insert("search.fallbacks".into(), serde_json::json!(keys));
             }
             "--headless-pin" => self.pin = true,
             "--headless-actions" => self.actions = true,
@@ -378,7 +407,7 @@ impl Start {
             app.set_mode(mode)?;
         }
         for (key, value) in &self.overrides {
-            if app.demo || key == "_shader_dir" || (!key.starts_with('_') && key != "appearance") {
+            if app.demo || key == "_shader_dir" {
                 app.options.insert(key.clone(), value.clone());
             }
         }
@@ -679,4 +708,66 @@ fn reduced_motion_reaches_interactive_sessions_without_persistence() {
     );
     let next = silex::Launcher::new(Default::default(), true);
     assert!(!next.options.contains_key("_reduced_motion"));
+}
+
+#[test]
+fn proof_aliases_are_local_to_demo_launches() {
+    for (flag, raw, key, expected) in [
+        ("--headless-camera-scan", " EAN-13 ", "_scan", "barcode"),
+        ("--headless-camera-scan", "ean13", "_scan", "barcode"),
+        ("--headless-timers", "SINGLE", "_timers", "single"),
+        ("--weather-units", "Metric", "_weather_units", "c"),
+        ("--weather-units", "CELSIUS", "_weather_units", "c"),
+        ("--weather-units", "imperial", "_weather_units", "f"),
+        ("--weather-units", "Fahrenheit", "_weather_units", "f"),
+        ("--headless-weather", "12", "_weather", "7"),
+        ("--headless-weather", "03", "_weather", "3"),
+        ("--headless-weather", "storm", "_weather", "storm"),
+        ("--accent", " Mono ", "accent", "monochrome"),
+        ("--icon", "Velvet-blood", "app_icon", "velvet"),
+        ("--icon", "retired", "app_icon", "vamp"),
+    ] {
+        assert_eq!(proof_value(flag, raw).unwrap(), (key, expected.to_owned()));
+    }
+    for (flag, value) in [
+        ("--headless-camera-scan", "QR\tdata"),
+        ("--headless-weather", "-1"),
+        ("--accent", "missing"),
+    ] {
+        assert!(proof_value(flag, value).is_err());
+    }
+    let mut start = Start::default();
+    let mut args = [
+        "--icon",
+        "Velvet-blood",
+        "--accent",
+        "MONO",
+        "--fallbacks",
+        " AI, ask, none, ,Cmd:Chat, QL:gh, GH, wiki",
+    ]
+    .map(String::from)
+    .to_vec();
+    while start.parse(&mut args).unwrap() {}
+    assert!(args.is_empty());
+    let mut app = Launcher::new(Default::default(), true);
+    app.demo = false;
+    let before = app.options.clone();
+    start.apply(&mut app).unwrap();
+    for key in ["app_icon", "accent", "search.fallbacks"] {
+        assert_eq!(app.options.get(key), before.get(key));
+    }
+    app.demo = true;
+    start.apply(&mut app).unwrap();
+    assert_eq!(app.options["app_icon"], "velvet");
+    assert_eq!(app.options["accent"], "monochrome");
+    assert_eq!(
+        app.options["search.fallbacks"],
+        serde_json::json!(["cmd:chat", "ql:gh", "ql:wiki"])
+    );
+    assert_ne!(
+        app.options.get("app_icon_thread"),
+        Some(&serde_json::json!(true))
+    );
+    assert!(proof_fallbacks("none, ,None").unwrap().is_empty());
+    assert!(proof_fallbacks("cmd:quit").is_err());
 }

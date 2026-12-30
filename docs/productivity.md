@@ -17,6 +17,15 @@ silex quicklinks remove search
 
 Each list row is a JSON array containing keyword, title and raw template. Expand prints the resolved text or URL. For a Quicklink the first value after the keyword is the query. Additional values take the form `Name=value`. The CLI never opens a browser as part of expansion.
 
+## Editing a search result
+
+Select a Quicklink or snippet and press Ctrl+E (Cmd+E on macOS),
+or choose Edit Quicklink or Edit Snippet in Actions. The editor
+loads the saved template even when the search result shows an
+expanded URL. Escape returns to the launcher. Saving or removing
+requires confirmation and checks whether the original item changed.
+Demo entries remain read-only.
+
 ## Entering a Quicklink argument
 
 Type a keyword such as `gh` in the launcher and press Tab, or select a
@@ -49,6 +58,10 @@ and remove compare Unicode lowercase forms. For example, `DÖcs` and
 * User-supplied clipboard and selection fields may be passed explicitly during expansion. The module never reads a live clipboard. Unset values expand to empty strings. The cursor token is removed without moving the caret. Required named arguments must be provided to the expand command.
 
 ## Named argument forms
+
+For a Quicklink with both `{query}` and named fields, Tab starts with
+the search term. Enter or Tab binds that term and opens the remaining
+fields. A named-only link opens the form immediately.
 
 Selecting a template at root or in Snippets and Quicklinks opens a form
 when it contains named arguments. Tab and Shift+Tab cycle through up to

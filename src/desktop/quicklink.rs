@@ -7,15 +7,22 @@ pub(super) use arguments::Prompt;
 pub(super) struct Stage {
     template: Row,
     input: String,
+    named: bool,
 }
 
 impl Stage {
+    fn argument(&self) -> Option<&str> {
+        let text = self.input.trim();
+        (!text.is_empty() && text.len() <= 4096 && !text.chars().any(char::is_control))
+            .then_some(text)
+    }
+
     fn resolve(&self) -> Option<Row> {
-        let argument = self.input.trim();
+        let argument = self.argument()?;
         let Action::Open(template) = &self.template.action else {
             return None;
         };
-        if argument.is_empty() || argument.len() > 4096 || argument.chars().any(char::is_control) {
+        if self.named {
             return None;
         }
         let url = silex::productivity::resolve(template, argument)?;
@@ -68,7 +75,14 @@ impl Panel {
     }
 
     pub(super) fn stage_quicklink(&mut self, template: Row) {
-        if self.begin_arguments(&template) {
+        let (query, named) = match &template.action {
+            Action::Open(url) => {
+                let form = silex::productivity::forms::collect(url);
+                (form.query, !form.fields.is_empty())
+            }
+            _ => return,
+        };
+        if !query && self.begin_arguments(&template) {
             return;
         }
         self.query.clear();
@@ -76,6 +90,7 @@ impl Panel {
         self.refresh();
         self.quicklink_stage = Some(Stage {
             template,
+            named,
             input: String::new(),
         });
     }
@@ -110,23 +125,29 @@ impl Panel {
                 ui.horizontal(|ui| {
                     cancel = ui.button("‹").on_hover_text("Back").clicked();
                     ui.label(RichText::new(&stage.template.title).strong());
-                    let edit = ui.add(
+                    let id = ui.id().with("quicklink-query");
+                    ui.memory_mut(|m| m.request_focus(id));
+                    ui.add(
                         egui::TextEdit::singleline(&mut stage.input)
+                            .id(id)
                             .hint_text("Search…")
                             .font(egui::FontId::proportional(19.))
                             .desired_width(f32::INFINITY)
                             .char_limit(4096)
                             .frame(false),
                     );
-                    edit.request_focus();
                 });
                 ui.separator();
                 ui.add_space(10.);
-                if let Some(row) = stage.resolve() {
+                if stage.argument().is_some() && (stage.named || stage.resolve().is_some()) {
                     submit = ui
                         .selectable_label(
                             true,
-                            format!("Search {} for “{}”", row.title, stage.input.trim()),
+                            format!(
+                                "Search {} for “{}”",
+                                stage.template.title,
+                                stage.input.trim()
+                            ),
                         )
                         .clicked();
                 } else {
@@ -150,6 +171,16 @@ impl Panel {
             && let Some(prompt) = stage.input.strip_prefix('?')
         {
             self.open_ask_draft(ctx, prompt);
+        } else if (enter || submit || tab)
+            && stage.named
+            && let Some(query) = stage.argument()
+            && let Some(prompt) = Prompt::new(
+                &stage.template,
+                &format!("{} {query}", stage.template.detail),
+            )
+        {
+            self.arguments = Some(prompt);
+            ctx.request_repaint();
         } else if (enter || submit || tab)
             && let Some(row) = stage.resolve()
         {

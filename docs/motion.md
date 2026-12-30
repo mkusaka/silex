@@ -30,3 +30,31 @@ The final growth response still takes longer to settle than the reference. Switc
 text coordinates, selection geometry and clipping. Silex checks mesh
 validity and motion direction but does not yet reproduce those geometry
 checks. Compare movement and timing separately from GPU frame pacing.
+
+## Confetti
+
+The v0.1.3 command renders a liquid sheet. Older Silex builds used colored
+lines and one ballistic trajectory per line. The current renderer emits
+drops, pools and streaks in seed order. Closed-form flight with linear drag
+allows the proof renderer to sample a timestamp without playing earlier frames.
+
+The first GPU pass adds thickness and film into a two-channel floating point
+texture. The second shades the gradient, applies the theme's danger colors,
+and composites premultiplied pixels. The particle buffer is shared across
+frames of one burst. Reduced motion holds fourteen drips still and animates
+only the opacity. The normal and reduced deadlines are 5,200 and 1,400 ms.
+
+On Windows and macOS, Silex requests a transparent, non-activating viewport
+with pointer passthrough if the launcher's monitor can be placed unambiguously.
+Demo, embedded, Linux and uncertain placements use the launcher itself.
+The launcher remains available and another activation restarts the burst.
+The reference macOS overlay can merge consecutive bursts and hide the panel.
+Native focus behavior and physical multi-monitor placement need device checks.
+
+For deterministic captures, pass `--demo --headless-render frame.png
+--headless-confetti 2900 --confetti-seed 42`. The 1500 by 920 proof retains
+a synthetic backdrop after expiration. The default seed is
+`0x5357424c434e4654`. The [GPU smoke test](../tools/flood_smoke.py) compares
+12 frames for repeatability, changed seeds, coverage, drainage, reduced motion
+and restoration of the proof backdrop. It does not establish pixel equality
+with Metal or the Windows software renderer.

@@ -66,7 +66,7 @@ without claiming the device, permissions or operating system were tested.
 | `OpenSettings` | `command:settings` | All | Preferences and typed settings | Preferences and typed settings | Preferences and typed settings | [preferences](../src/preferences.rs) |
 | `OpenOnboarding` | `command:tour` | All | Interactive welcome tour | Interactive welcome tour | Interactive welcome tour | [desktop](../src/desktop.rs) |
 | `CheckUpdates` | `command:check-updates` | All | xdg-open | open | Explorer | [native](../src/native.rs) |
-| `Confetti` | `command:confetti` | MacAndWindows | egui animation | egui animation | egui animation | [studio](../src/desktop/studio.rs) |
+| `Confetti` | `command:confetti` | MacAndWindows | wgpu in panel | wgpu overlay or panel | wgpu overlay or panel | [studio](../src/desktop/studio.rs) |
 | `SendFeedback` | `command:feedback` | All | xdg-open | open | Explorer | [native](../src/native.rs) |
 | `QuitAllApps` | `command:quit-all-apps` | MacAndWindows | Unavailable | NSRunningApplication termination requests | CloseMainWindow requests | [native](../src/native/quit.rs) |
 | `QuitAllOtherApps` | `command:quit-all-other-apps` | MacAndWindows | Unavailable | NSRunningApplication termination requests | CloseMainWindow requests | [native](../src/native/quit.rs) |

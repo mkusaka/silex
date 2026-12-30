@@ -99,7 +99,7 @@ pub fn render_with(
             }
             crate::preferences::draw_card(c, &panel.app);
             if let Some(ms) = start.confetti {
-                super::studio::paint_at(c, ms as f32 / 1000., start.seed, start.reduced);
+                super::studio::paint_at(c, ms as f32 / 1000., start.seed, start.reduced, format);
             }
         });
         if trace

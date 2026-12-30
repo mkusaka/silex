@@ -123,6 +123,38 @@ mod tests {
     }
 
     #[test]
+    fn tab_entry_binds_query_first_and_preserves_first_frame_typing() {
+        let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+        panel.stage_quicklink(link());
+        assert!(panel.quicklink_stage.is_some() && panel.arguments.is_none());
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            events: vec![egui::Event::Text("snow & ice".into())],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            assert!(panel.quicklink_tick(ctx, false, false));
+        });
+        assert_eq!(panel.quicklink_stage.as_ref().unwrap().input, "snow & ice");
+        let _ = ctx.run(Default::default(), |ctx| {
+            assert!(panel.quicklink_tick(ctx, true, false));
+        });
+        assert!(panel.quicklink_stage.is_none());
+        let prompt = panel.arguments.as_mut().unwrap();
+        assert_eq!(prompt.query, "snow & ice");
+        assert_eq!(prompt.values, ["", "main"]);
+        prompt.values[0] = "team".into();
+        assert!(prompt.ready());
+        assert!(panel.arguments_tick(&ctx, false, true));
+        let named = Row {
+            action: Action::Open(r#"https://example.test/{argument name="Owner"}"#.into()),
+            ..link()
+        };
+        panel.stage_quicklink(named);
+        assert!(panel.quicklink_stage.is_none() && panel.arguments.is_some());
+    }
+
+    #[test]
     fn prefix_prefills_query_and_required_fields_gate_submit() {
         let mut prompt = Prompt::new(&link(), "REPO ice & snow").unwrap();
         assert_eq!(prompt.query, "ice & snow");

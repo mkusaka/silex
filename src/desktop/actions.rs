@@ -3,6 +3,7 @@
 mod dialog;
 #[cfg(all(target_os = "macos", feature = "hotkeys"))]
 pub(super) use dialog::Dialog;
+mod collection;
 mod picker;
 use super::{Action, Color32, Panel, egui, navigation};
 pub(super) use picker::Picker;
@@ -13,6 +14,7 @@ enum Choice {
     Activate,
     FollowPrice,
     EditPrice,
+    EditItem,
     RefreshPrice,
     #[cfg(all(target_os = "macos", feature = "hotkeys"))]
     OpenDialog,
@@ -145,6 +147,7 @@ fn menu_key(event: &egui::Event) -> Option<Choice> {
     }
     Some(match (key, modifiers.alt) {
         (Key::Enter, false) => Choice::Folder,
+        (Key::E, false) if !(modifiers.ctrl && modifiers.mac_cmd) => Choice::EditItem,
         (Key::H, false) => Choice::Lifecycle(Operation::Hide),
         (Key::R, false) => Choice::Lifecycle(Operation::Restart),
         (Key::Backspace, false) => Choice::Lifecycle(Operation::Quit),
@@ -191,6 +194,19 @@ impl Panel {
                 .take_while(|line| matches!(line.3, Choice::Activate | Choice::OpenIn))
                 .count();
             rows.insert(at, ("≡", "Copy for Open Dialog", "", Choice::OpenDialog));
+        }
+        if let Some(label) = self.edit_item_label()
+            && label
+                .to_lowercase()
+                .contains(&self.actions_query.trim().to_lowercase())
+        {
+            let index = usize::from(rows.first().is_some_and(|r| r.3 == Choice::Activate));
+            let hint = if cfg!(target_os = "macos") {
+                "Cmd  E"
+            } else {
+                "Ctrl  E"
+            };
+            rows.insert(index, ("✎", label, hint, Choice::EditItem));
         }
         if !self.favorite_action() {
             rows.retain(|line| !matches!(line.3, Choice::Pin | Choice::Unpin));
@@ -371,6 +387,7 @@ impl Panel {
             Some(Choice::Activate) => return (true, None),
             Some(Choice::FollowPrice) => self.follow_root_price(),
             Some(Choice::EditPrice) => self.price_action(false),
+            Some(Choice::EditItem) => self.edit_item(ctx),
             Some(Choice::RefreshPrice) => self.price_action(true),
             Some(Choice::MovePin(up)) => self.step_pin(up),
             Some(Choice::Pin) => return (false, Some(true)),

@@ -81,6 +81,7 @@ jobs:
           xvfb-run -a python3 -B tools/reference_socket.py "$ref" target/debug/silex --desktop
           python3 -m pip install Pillow==11.3.0
           python3 -B tools/shader_smoke.py target/debug/silex
+          python3 -B tools/flood_smoke.py target/debug/silex
           python3 tools/live_visual.py --reference "$ref" --binary target/debug/silex \
             --tolerance 8 --report-only
           SILEX_REFERENCE="$ref" cargo +stable test --locked --no-default-features live_upstream_application_order -- --ignored

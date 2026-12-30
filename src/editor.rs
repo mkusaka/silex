@@ -22,6 +22,7 @@ pub struct Editor {
     menu_index: usize,
     focus: bool,
     draft: Option<Entry>,
+    from_root: bool,
     prompt: Option<(arguments::Prompt, bool)>,
     original: Option<Entry>,
     confirm: Option<bool>,
@@ -63,6 +64,54 @@ fn matches_filter(entry: &Entry, filter: &str) -> bool {
 }
 
 impl Editor {
+    pub(crate) fn edit_result(
+        &mut self,
+        app: &mut Launcher,
+        source: &silex::Row,
+    ) -> Result<(), String> {
+        let (mode, body) = match (source.kind, &source.action) {
+            ("snippet", silex::Action::Copy(text)) => ("snippets", text),
+            ("quicklink", silex::Action::Open(url)) => ("quicklinks", url),
+            _ => return Err("No editable item selected".into()),
+        };
+        let entry = (source.detail.clone(), source.title.clone(), body.clone());
+        let entries = list(&app.home.join("config"), mode, app.demo)?;
+        let mut candidates = entries.iter().enumerate().filter(|(_, item)| {
+            if entry.0.is_empty() {
+                **item == entry
+            } else {
+                item.0.to_lowercase() == entry.0.to_lowercase()
+            }
+        });
+        let Some((selected, original)) = candidates.next() else {
+            return Err("Item is no longer available".into());
+        };
+        if original != &entry || candidates.next().is_some() {
+            return Err("Collection changed or entry is ambiguous. Refresh and retry.".into());
+        }
+        app.set_mode(mode)?;
+        *self = Self {
+            mode: mode.into(),
+            demo: app.demo,
+            card: app
+                .options
+                .get("_card")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            entries,
+            selected,
+            from_root: true,
+            ..Default::default()
+        };
+        self.begin(Some(entry));
+        Ok(())
+    }
+
+    pub(crate) fn finished_root_edit(&self) -> bool {
+        self.from_root && self.draft.is_none()
+    }
+
     pub fn stage_clipboard_text(&mut self, app: &Launcher, text: String) {
         self.create(app);
         self.draft = Some((String::new(), "Clipboard text".into(), text));
@@ -133,6 +182,9 @@ impl Editor {
         } else if self.draft.take().is_some() {
             self.original = None;
             self.notice.clear();
+            if self.from_root {
+                return false;
+            }
         } else if !self.filter.is_empty() {
             self.filter.clear();
             self.selected = 0;
@@ -253,7 +305,9 @@ impl Editor {
                             if updated.set_mode(&self.mode).is_ok() {
                                 *app = updated;
                             }
+                            let from_root = self.from_root;
                             self.load(app);
+                            self.from_root = from_root;
                             self.notice = if remove { "Removed" } else { "Saved" }.into();
                         }
                         Err(e) => {
@@ -413,6 +467,41 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn root_edit_requires_the_saved_template_and_keeps_demo_read_only() {
+        let mut app = Launcher::new(Default::default(), true);
+        let mut editor = Editor::default();
+        let source = app
+            .preference_rows()
+            .iter()
+            .find(|r| r.kind == "quicklink" && r.detail == "gh")
+            .unwrap()
+            .clone();
+        let changed = silex::Row {
+            action: silex::Action::Open("https://example.test/stale".into()),
+            ..source.clone()
+        };
+        assert!(editor.edit_result(&mut app, &changed).is_err());
+        assert_eq!(app.mode, "root");
+        editor.edit_result(&mut app, &source).unwrap();
+        assert!(editor.demo);
+        assert!(editor.draft.as_ref().unwrap().2.contains("{query}"));
+        assert!(!editor.back());
+        assert!(editor.finished_root_edit());
+
+        let (detail, title, text) = productivity::starter_snippets().remove(0);
+        let item = silex::Row {
+            kind: "snippet",
+            key: String::new(),
+            detail,
+            title,
+            action: silex::Action::Copy(text.clone()),
+        };
+        editor.edit_result(&mut app, &item).unwrap();
+        assert_eq!(app.mode, "snippets");
+        assert_eq!(editor.original.unwrap().2, text);
+    }
+
     #[test]
     fn save_edit_expand_and_remove() {
         let config = std::env::temp_dir().join(format!("silex-editor-{}", std::process::id()));

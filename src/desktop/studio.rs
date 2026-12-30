@@ -1,5 +1,6 @@
 //! Presentation preferences and a local dashboard. No system polling on startup.
 mod combos;
+mod flood;
 mod glass_keys;
 mod strip;
 use super::{Color32, Panel, egui};
@@ -16,7 +17,7 @@ pub(super) struct Studio {
     cards: [bool; 4],
     slot: u8,
     preset: u8,
-    burst: Option<f64>,
+    burst: Option<(f64, u64, bool)>,
     message: String,
 }
 impl Default for Studio {
@@ -76,59 +77,67 @@ impl Studio {
         let [r, g, b] = self.tint;
         Color32::from_rgba_unmultiplied(r, g, b, self.alpha)
     }
-    pub(super) fn celebrate(&mut self, ctx: &egui::Context) {
-        self.burst = Some(ctx.input(|i| i.time));
+    pub(super) fn celebrate(&mut self, ctx: &egui::Context, demo: bool) {
+        self.burst = Some((
+            ctx.input(|i| i.time),
+            if demo {
+                DEMO_SEED
+            } else {
+                getrandom::u64().unwrap_or(DEMO_SEED)
+            },
+            demo,
+        ));
         ctx.request_repaint();
     }
-    pub(super) fn paint(&mut self, ctx: &egui::Context) {
-        let Some(start) = self.burst else { return };
+    pub(super) fn present(
+        &mut self,
+        ctx: &egui::Context,
+        state: &eframe::egui_wgpu::RenderState,
+        reduced: bool,
+    ) {
+        if self.burst.is_none() {
+            return;
+        }
+        self.paint(ctx, state.target_format, reduced);
+        if self.burst.is_none() {
+            flood::release(&mut state.renderer.write().callback_resources);
+        }
+    }
+    pub(super) fn paint(
+        &mut self,
+        ctx: &egui::Context,
+        format: wgpu::TextureFormat,
+        reduced: bool,
+    ) {
+        let Some((start, seed, demo)) = self.burst else {
+            return;
+        };
         let t = (ctx.input(|i| i.time) - start) as f32;
-        if t > 2.6 {
+        let remaining = flood::lifetime(reduced) - t;
+        if remaining <= 0. {
             self.burst = None;
             return;
         }
-        paint_at(ctx, t, 0, false);
-        ctx.request_repaint_after(Duration::from_millis(16));
+        if !demo && flood::overlay::paint(ctx, start, seed, reduced, format) {
+            return;
+        }
+        flood::paint(ctx, t, seed, reduced, format, false);
+        ctx.request_repaint_after(if reduced && t >= 0.2 && remaining > 0.4 {
+            Duration::from_secs_f32(remaining - 0.4)
+        } else {
+            Duration::from_millis(16)
+        });
     }
 }
-pub(super) fn paint_at(ctx: &egui::Context, t: f32, seed: u32, reduced: bool) {
-    let t = if reduced { 0.62 } else { t };
-    if t > 2.6 {
-        return;
-    }
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::new("confetti"),
-    ));
-    let area = ctx.content_rect();
-    let colors = [
-        [121, 229, 206],
-        [255, 187, 113],
-        [156, 175, 255],
-        [241, 129, 180],
-    ];
-    for index in 0..144 {
-        let i = index + (seed as usize % 2048);
-        let dt = t - (i % 11) as f32 * 0.026;
-        if dt < 0. {
-            continue;
-        }
-        let sign = if i.is_multiple_of(2) { 1. } else { -1. };
-        let origin = if sign > 0. {
-            area.left_bottom()
-        } else {
-            area.right_bottom()
-        };
-        let vx = sign * (110. + ((i * 421) % 490) as f32);
-        let vy = -(470. + ((i * 157) % 510) as f32);
-        let pos = origin + egui::vec2(vx * dt, vy * dt + 460. * dt * dt);
-        let direction = egui::Vec2::angled((i as f32 + 5.) * dt) * 4.;
-        let [r, g, b] = colors[i % 4];
-        painter.line_segment(
-            [pos - direction, pos + direction],
-            egui::Stroke::new(3.0_f32, Color32::from_rgb(r, g, b)),
-        );
-    }
+const DEMO_SEED: u64 = 0x5357_424c_434e_4654;
+pub(super) fn paint_at(
+    ctx: &egui::Context,
+    t: f32,
+    seed: Option<u64>,
+    reduced: bool,
+    format: wgpu::TextureFormat,
+) {
+    flood::paint(ctx, t, seed.unwrap_or(DEMO_SEED), reduced, format, true);
 }
 impl Panel {
     pub(super) fn clipboard_draft(&mut self, ctx: &egui::Context) {
@@ -246,9 +255,9 @@ fn confetti_stops_painting_and_can_restart() {
         };
         ctx.run(input, |c| {
             if begin {
-                view.celebrate(c);
+                view.celebrate(c, true);
             }
-            view.paint(c);
+            view.paint(c, wgpu::TextureFormat::Rgba8Unorm, false);
         })
         .shapes
         .len()
@@ -256,7 +265,7 @@ fn confetti_stops_painting_and_can_restart() {
     let idle = render(1., false);
     assert!(render(2., true) > idle);
     assert!(render(2.6, false) > idle);
-    assert_eq!(render(5., false), idle);
-    assert_eq!(render(6., false), idle);
-    assert!(render(7., true) > idle);
+    assert!(render(5., false) > idle);
+    assert_eq!(render(7.3, false), idle);
+    assert!(render(8., true) > idle);
 }

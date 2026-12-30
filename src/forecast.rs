@@ -27,6 +27,7 @@ pub struct Forecast {
     selected: Option<Place>,
     imperial: bool,
     demo: bool,
+    demo_code: Option<u8>,
     pending: Option<Receiver<Result<Value, String>>>,
     data: Option<Value>,
     error: Option<String>,
@@ -284,6 +285,19 @@ impl Forecast {
         }
         self.data.as_ref()
     }
+    fn demo_reading(&self) -> Option<Value> {
+        let mut view = local_city(&self.city, self.imperial, self.hour, self.week)?;
+        // A proof changes the initial observation and hour zero only.
+        if let Some(code) = self.demo_code
+            && self.city.trim().is_empty()
+        {
+            view["hourly"][0]["weather_code"] = json!(code);
+            if self.hour == 0 {
+                view["current"]["weather_code"] = json!(code);
+            }
+        }
+        Some(view)
+    }
     pub fn show(&mut self, ui: &mut egui::Ui, app: &silex::Launcher) {
         if app.demo && !self.demo {
             let arg = app
@@ -300,6 +314,14 @@ impl Forecast {
                     .filter(|i| *i < 8)
                     .unwrap_or_default(),
                 week: arg == "week",
+                demo_code: match arg {
+                    "clear" => Some(0),
+                    "overcast" => Some(3),
+                    "rain" => Some(63),
+                    "storm" => Some(95),
+                    "snow" => Some(73),
+                    _ => None,
+                },
                 ..Default::default()
             };
         }
@@ -381,7 +403,7 @@ impl Forecast {
             });
         }
         if is_demo {
-            let Some(data) = local_city(&self.city, self.imperial, self.hour, self.week) else {
+            let Some(data) = self.demo_reading() else {
                 ui.label("Offline samples · San Francisco, Tokyo, London or Sydney");
                 return;
             };
@@ -820,6 +842,33 @@ mod tests {
         assert_eq!(demo(true)["daily"].as_array().unwrap().len(), 7);
         assert_eq!(measure(&demo(true)["current"]["temperature"], "°F"), "64°F");
     }
+    #[test]
+    fn weather_proofs_override_only_the_first_synthetic_hour() {
+        let ctx = egui::Context::default();
+        let mut app = silex::Launcher::new(Default::default(), true);
+        for (scene, code) in [
+            ("clear", 0),
+            ("overcast", 3),
+            ("rain", 63),
+            ("storm", 95),
+            ("snow", 73),
+        ] {
+            let mut forecast = Forecast::default();
+            app.options.insert("_weather".into(), json!(scene));
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| forecast.show(ui, &app));
+            });
+            let now = forecast.demo_reading().unwrap();
+            assert_eq!(now["current"]["weather_code"], code);
+            assert_eq!(now["hourly"][0]["weather_code"], code);
+            forecast.hour = 1;
+            let next = forecast.demo_reading().unwrap();
+            assert_eq!(next["current"]["weather_code"], 1);
+            assert_eq!(next["hourly"][0]["weather_code"], code);
+            assert!(forecast.pending.is_none() && forecast.data.is_none());
+        }
+    }
+
     #[test]
     fn selected_hour_changes_all_header_metrics() {
         let view = selected_demo(true, 3, false);

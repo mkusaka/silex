@@ -370,7 +370,7 @@ impl Panel {
                 return;
             }
             Action::Celebrate => {
-                self.studio.celebrate(ctx);
+                self.studio.celebrate(ctx, self.app.demo);
                 return;
             }
             Action::Shell(key) => {
@@ -791,6 +791,9 @@ impl Panel {
         }
         if self.app.mode != "translate" {
             self.translator = Default::default();
+        }
+        if self.collection_key(ctx) {
+            return;
         }
         self.sync_latest_clip(ctx);
         self.glass_keys(ctx);
@@ -1482,8 +1485,9 @@ impl eframe::App for Panel {
                 ctx.request_repaint();
             }
         }
-        self.studio.paint(ctx);
         if let Some(state) = frame.wgpu_render_state() {
+            self.studio
+                .present(ctx, state, self.app.options.contains_key("_reduced_motion"));
             self.shader
                 .update(ctx, state, &mut self.app, &mut self.notice);
         }

@@ -11,6 +11,7 @@ use std::{
 };
 #[path = "focus.rs"]
 mod focus;
+mod presets;
 
 static LISTENER: Mutex<Option<mpsc::Sender<GlobalHotKeyEvent>>> = Mutex::new(None);
 const RETRY: Duration = Duration::from_millis(80);
@@ -300,6 +301,7 @@ fn held_chords_debounce_independently_and_pending_items_expire() {
 pub struct Shortcut {
     manager: GlobalHotKeyManager,
     key: HotKey,
+    active: Arc<std::sync::atomic::AtomicU32>,
     items: Vec<HotKey>,
     labels: HashMap<String, String>,
     state: Shared,
@@ -421,12 +423,20 @@ impl Shortcut {
         *LISTENER
             .lock()
             .map_err(|_| "Shortcut listener unavailable")? = Some(tx);
+        let active = Arc::new(std::sync::atomic::AtomicU32::new(key.id()));
+        let listener_key = active.clone();
         std::thread::spawn(move || {
+            let mut previous = key.id();
             let mut down = HashSet::new();
             for event in rx {
                 let id = event.id();
                 let item = dispatch.get(&id);
-                if id != key.id() && item.is_none() {
+                let current = listener_key.load(std::sync::atomic::Ordering::Acquire);
+                if current != previous {
+                    down.remove(&previous);
+                    previous = current;
+                }
+                if id != current && item.is_none() {
                     continue;
                 }
                 if !pressed_once(&mut down, id, event.state() == HotKeyState::Pressed) {
@@ -439,6 +449,7 @@ impl Shortcut {
         Ok(Self {
             manager,
             key,
+            active,
             items,
             labels,
             state,

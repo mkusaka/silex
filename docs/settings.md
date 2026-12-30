@@ -114,6 +114,15 @@ choice never escalates to Command+Space or Ctrl+Space. A one-off
 Spotlight appears active. In the absence of a saved choice Welcome
 shows the actual registered chord on macOS and Windows.
 
+The **Switch Summon Hotkey** command changes the current binding
+immediately on macOS (Command+Space and Option+Space) and Windows
+(Ctrl+Space and Alt+Space). It needs an active shortcut listener.
+Silex reserves the next key before saving the preference, then redirects
+the listener and releases the previous key. An occupied shortcut, an
+item binding conflict or a failed save keeps the existing key active.
+The command never rewrites Spotlight settings. Linux uses the custom
+shortcut editor instead. Demo mode never registers or saves a shortcut.
+
 Use **Hotkeys → Shortcut → Record** to capture a summon key, or
 **Hotkeys → Item shortcuts → Record** for an item. Press Escape to
 cancel recording without leaving the page. The summon editor includes

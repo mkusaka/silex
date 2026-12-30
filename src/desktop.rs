@@ -427,6 +427,28 @@ impl Panel {
                 self.start_media(ctx, key);
                 return;
             }
+            Action::Shortcut("shortcut") => {
+                self.notice = if self.app.demo {
+                    "Demo · shortcut changes disabled".into()
+                } else if cfg!(target_os = "linux") {
+                    "Summon presets unavailable on Linux · open Settings to choose a shortcut"
+                        .into()
+                } else {
+                    #[cfg(feature = "hotkeys")]
+                    {
+                        if let Some(shortcut) = &mut self.shortcut {
+                            shortcut.switch_preset(&mut self.app)
+                        } else {
+                            "No active summon shortcut".into()
+                        }
+                    }
+                    #[cfg(not(feature = "hotkeys"))]
+                    {
+                        "Shortcut registration is disabled".into()
+                    }
+                };
+                return;
+            }
             Action::Shortcut(key) => {
                 let mode = match *key {
                     "deck" => "clipboard",
@@ -1542,7 +1564,7 @@ mod tests {
             ("Volume Up", "root", "media disabled"),
             ("Create Snippet", "snippets", ""),
             ("Paste Deck", "clipboard", ""),
-            ("Switch Summon Hotkey", "settings", ""),
+            ("Switch Summon Hotkey", "root", "shortcut changes disabled"),
             ("Reset All Ranking", "settings", ""),
         ] {
             let mut panel = Panel::new(Launcher::new(Default::default(), true));

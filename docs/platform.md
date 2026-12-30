@@ -82,7 +82,8 @@ The first column contains the exact keys registered in [native](../src/native.rs
 | `hide-others` | Unavailable | AppKit with summon origin | Minimize others with summon origin | Direct |
 | `open-trash` | xdg-open trash URI | Finder | Recycle Bin | Direct |
 | `latest-copy` | wl-copy or xclip URI list | POSIX file reference | Clipboard file drop list | Direct |
-| `feedback` `check-updates` | xdg-open | open | Explorer | Direct |
+| `feedback` | xdg-open | open | Explorer | Direct |
+| `check-updates` | Review then xdg-open | Review then open | Review then Explorer | Direct |
 | `latest-open` | xdg-open | open | Explorer | Confirm |
 | `empty-trash` | GIO | Finder | Clear-RecycleBin | Confirm |
 | `restart` `shut-down` | systemctl | System Events | shutdown.exe | Confirm |

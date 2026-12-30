@@ -3,6 +3,7 @@ mod devices;
 mod discovery;
 mod playback;
 mod uninstall;
+mod updates;
 use super::{Panel, egui};
 use silex::native;
 use std::sync::mpsc::{self, Receiver};
@@ -96,6 +97,11 @@ impl Panel {
         }
         if matches!(key, "audio" | "bluetooth") {
             self.native.devices = Some(devices::Devices::open(key, ctx, self.app.demo));
+            ctx.request_repaint();
+            return;
+        }
+        if key == "check-updates" && !confirmed {
+            self.native.pending = Some(key);
             ctx.request_repaint();
             return;
         }
@@ -305,6 +311,18 @@ impl Panel {
         let Some(key) = self.native.pending else {
             return false;
         };
+        if key == "check-updates" {
+            match updates::show(ctx, &self.app, escape) {
+                updates::Event::Wait => return true,
+                updates::Event::Back => self.native.pending = None,
+                updates::Event::OpenReleases => {
+                    self.native.pending = None;
+                    self.start_native(key, ctx, true);
+                }
+            }
+            ctx.request_repaint();
+            return true;
+        }
         let title = native::COMMANDS.iter().find(|(k, _)| *k == key).unwrap().1;
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.vertical_centered(|ui| {

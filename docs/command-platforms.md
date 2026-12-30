@@ -56,7 +56,7 @@ without claiming the device, permissions or operating system were tested.
 | `SaveCurrentPage` | `command:save-tab` | MacAndWindows | Unavailable | Active Safari or Chromium page | Recognized address bar | [browser](../src/browser.rs) |
 | `OpenScriptsFolder` | `command:scripts-dir` | All | xdg-open scripts directory | open scripts directory | Explorer scripts directory | [desktop](../src/desktop.rs) |
 | `ReloadScripts` | `command:reload-scripts` | All | Local scripts catalog rescan | Local scripts catalog rescan | Local scripts catalog rescan | [scripts](../src/scripts.rs) |
-| `ToggleSummonHotkey` | `command:shortcut` | MacAndWindows | Edit X11 shortcut, restart | Edit shortcut, restart | Edit shortcut, restart | [summon](../src/hotkeys/summon.rs) |
+| `ToggleSummonHotkey` | `command:shortcut` | MacAndWindows | Preset unavailable, custom shortcut in Settings | Toggle Command/Option+Space if free | Toggle Ctrl/Alt+Space if free | [summon](../src/hotkeys/summon/presets.rs) |
 | `RestoreSpotlightHotkey` | `command:restore-spotlight` | MacOnly | Unavailable | Symbolic hotkey preferences | Unavailable | [shell_prefs](../src/shell_prefs.rs) |
 | `ToggleDockIcon` | `command:dock-icon` | MacOnly | Unavailable | AppKit activation policy | Unavailable | [shell_prefs](../src/shell_prefs.rs) |
 | `ToggleMenuBarIcon` | `command:menu-icon` | MacAndWindows | Unavailable | AppKit status item | Windows Forms tray | [shell_prefs](../src/shell_prefs.rs) |
@@ -65,7 +65,7 @@ without claiming the device, permissions or operating system were tested.
 | `OpenLatestDownload` | `command:latest-open` | All | xdg-open | open | Explorer | [native](../src/native.rs) |
 | `OpenSettings` | `command:settings` | All | Preferences and typed settings | Preferences and typed settings | Preferences and typed settings | [preferences](../src/preferences.rs) |
 | `OpenOnboarding` | `command:tour` | All | Interactive welcome tour | Interactive welcome tour | Interactive welcome tour | [desktop](../src/desktop.rs) |
-| `CheckUpdates` | `command:check-updates` | All | xdg-open | open | Explorer | [native](../src/native.rs) |
+| `CheckUpdates` | `command:check-updates` | All | Review then xdg-open | Review then open | Review then Explorer | [updates](../src/desktop/native_ui/updates.rs) |
 | `Confetti` | `command:confetti` | MacAndWindows | wgpu in panel | wgpu overlay or panel | wgpu overlay or panel | [studio](../src/desktop/studio.rs) |
 | `SendFeedback` | `command:feedback` | All | xdg-open | open | Explorer | [native](../src/native.rs) |
 | `QuitAllApps` | `command:quit-all-apps` | MacAndWindows | Unavailable | NSRunningApplication termination requests | CloseMainWindow requests | [native](../src/native/quit.rs) |
@@ -155,7 +155,7 @@ explicit local paths.
 
 [Process control](system.md#reviewing-a-process) requires Linux pidfds. Other platforms support inspection.
 **Shared limitations** include saving a shortcut for the next launch. Glass preferences control tint and opacity, with compositor-dependent
-results. Check for Updates opens the releases page. See [native actions](native.md),
+results. Check for Updates displays the current build and offers a link to releases. See [native actions](native.md),
 [window handling](windows.md), [clipboard](clipboard.md), [OCR](vision.md),
 [calendar and contacts](agenda.md) and [desktop settings](settings.md) for
 the separate permission, helper and file requirements.

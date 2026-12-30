@@ -1,4 +1,13 @@
-# Offline update rehearsal
+# Updates
+
+**Check for Updates** opens a local panel showing the running version,
+operating system, architecture and stored update preference. To compare
+versions, select **Open releases on GitHub**. Demo mode disables that button.
+Opening the panel never polls a server or applies an update. This build has
+no configured publisher feed. Enabling the preference alone cannot download
+or install a new version.
+
+## Offline update rehearsal
 
 Use a new temporary profile to check a local release artifact before deciding how to install it. Silex never downloads, extracts, executes or installs a staged file. Rollback changes the staged selection only. It does not restore an installed application.
 

@@ -267,7 +267,10 @@ impl Session {
                     {
                         crate::platform::open(target)?
                     }
-                    Action::Reload => *app = Launcher::new(app.home.clone(), app.demo),
+                    // Match desktop reindexing. Demo catalogs are in memory and
+                    // a reload must retain their selected fixture and edits.
+                    Action::Reload if app.demo => {}
+                    Action::Reload => *app = Launcher::new(app.home.clone(), false),
                     _ => return Err("operation requires explicit desktop activation".into()),
                 }
                 if a.get(1).is_some_and(|v| v == "true") {
@@ -300,6 +303,31 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reload_preserves_the_selected_demo_catalog_and_local_edits() {
+        for synthetic in [false, true] {
+            let mut session = Session::default();
+            let mut app = Launcher::demo_catalog(Default::default(), synthetic);
+            app.profile
+                .set_alias("command:clipboard", "localclip")
+                .unwrap();
+            let pins = app.profile.pins().to_vec();
+            for title in ["Reload Applications", "Reload Scripts"] {
+                session
+                    .execute(&mut app, &["run".into(), title.into()])
+                    .unwrap();
+                assert_eq!(app.profile.pins(), pins);
+                assert_eq!(app.search("localclip", 1)[0].key, "command:clipboard");
+                assert_eq!(
+                    app.preference_rows()
+                        .iter()
+                        .any(|row| row.key == "app:Slack.app"),
+                    !synthetic
+                );
+            }
+        }
+    }
+
     #[test]
     fn command_precedes_same_named_application() {
         let mut session = Session::default();

@@ -1,5 +1,6 @@
 //! CLI diagnostics for an explicit manifest. Discovery and installation keep
 //! their own checks, including binary validation for installed guests.
+mod nested;
 use super::*;
 use std::{collections::BTreeMap, fmt::Write};
 
@@ -10,6 +11,7 @@ const COMMAND: &str = "name id slug title subtitle description icon symbol tint 
 
 #[derive(Default)]
 struct Position {
+    section: String,
     header: usize,
     fields: BTreeMap<String, usize>,
 }
@@ -22,19 +24,16 @@ impl Position {
 // Use TOML for values. This index only provides line hints for diagnostics.
 fn positions(raw: &str) -> (Position, Vec<Position>) {
     let mut sections = vec![Position::default()];
-    let mut active = true;
     for (index, line) in raw.lines().enumerate() {
         let line = line.trim();
         if line.starts_with('[') {
-            active = line.split('#').next().unwrap_or_default().trim() == "[[commands]]";
-            if active {
-                sections.push(Position {
-                    header: index + 1,
-                    ..Default::default()
-                });
-            }
-        } else if active
-            && !line.starts_with('#')
+            let section = line.split('#').next().unwrap_or_default().trim();
+            sections.push(Position {
+                section: section.into(),
+                header: index + 1,
+                ..Default::default()
+            });
+        } else if !line.starts_with('#')
             && let Some((key, _)) = line.split_once('=')
             && let Some(pos) = sections.last_mut()
         {
@@ -130,7 +129,7 @@ fn check(raw: &str, issues: &mut Vec<Json>) -> Option<(String, usize)> {
             return None;
         }
     };
-    let (pos, headers) = positions(raw);
+    let (pos, sections) = positions(raw);
     fields(&root, &pos, false, issues);
     let schema = root.get("schema").and_then(Value::as_integer);
     match schema {
@@ -181,10 +180,12 @@ fn check(raw: &str, issues: &mut Vec<Json>) -> Option<(String, usize)> {
             "manifest defines 0 [[commands]]",
         ));
     }
+    nested::check(&root, &sections, rows, schema == Some(2), issues);
     let mut names = HashSet::new();
-    for (index, row) in rows.iter().enumerate() {
+    let mut headers = sections.iter().filter(|p| p.section == "[[commands]]");
+    for row in rows {
         let fallback = Position::default();
-        let pos = headers.get(index).unwrap_or(&fallback);
+        let pos = headers.next().unwrap_or(&fallback);
         let line = pos.header.max(1);
         fields(row, pos, true, issues);
         let name = ["name", "id", "slug"]

@@ -10,6 +10,32 @@ const W: u32 = 1500;
 const H: u32 = 920;
 const STRIDE: u32 = (W * 4).div_ceil(256) * 256;
 
+/// Rebuild the same inert catalog and forward only presentation state.
+/// Socket capture must never inherit a shader path or a desktop effect.
+pub fn control_scene(app: &Launcher) -> Result<Launcher, String> {
+    if !app.demo {
+        return Err("capture requires --demo".into());
+    }
+    let mut scene = Launcher::demo_catalog(
+        app.home.clone(),
+        app.options.contains_key("_synthetic_catalog"),
+    );
+    scene.set_mode(&app.mode)?;
+    for key in [
+        "_dev_view",
+        "_dev_actions",
+        "_dev_inspect",
+        "_dev_script",
+        "_reduced_motion",
+        "appearance",
+    ] {
+        if let Some(v) = app.options.get(key) {
+            scene.options.insert(key.into(), v.clone());
+        }
+    }
+    Ok(scene)
+}
+
 pub fn render(app: Launcher, query: String, path: &Path) -> Result<(), Box<dyn Error>> {
     render_with(app, query, path, &crate::startup::Start::default())
 }
@@ -223,4 +249,34 @@ pub fn render_with(
         );
     }
     Ok(())
+}
+
+#[test]
+fn socket_capture_keeps_selected_demo_script_and_accessibility_settings() {
+    for synthetic in [true, false] {
+        let mut app = Launcher::demo_catalog(Default::default(), synthetic);
+        app.options.insert("_reduced_motion".into(), true.into());
+        app.options.insert("appearance".into(), "light".into());
+        app.options
+            .insert("_shader_dir".into(), "never-open".into());
+        let mut session = silex::automation::Session {
+            socket_policy: Some(false),
+            ..Default::default()
+        };
+        session
+            .execute(
+                &mut app,
+                &["dev.set".into(), r#"{"active_script":"local-ip"}"#.into()],
+            )
+            .unwrap();
+        let capture = control_scene(&app).unwrap();
+        let scene = silex::dev_session::Scene::current(&capture).unwrap();
+        assert_eq!(scene.script.as_deref(), Some("script:local-ip.js"));
+        assert_eq!(capture.profile.pins(), app.profile.pins());
+        assert_eq!(capture.options["appearance"], "light");
+        assert_eq!(capture.options["_reduced_motion"], true);
+        assert!(!capture.options.contains_key("_shader_dir"));
+        app.demo = false;
+        assert!(control_scene(&app).is_err());
+    }
 }

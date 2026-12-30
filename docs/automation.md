@@ -83,8 +83,8 @@ For a running session, `mcp --socket PATH` and `ctl mcp --socket PATH`
 send standard input requests to the same socket as `--socket PATH mcp`.
 Omitting the path after this flag is an error. The object protocol accepts
 `ai_model` and `ai-model` with a get, set or reset action. Editing still
-requires a writable session. Control icon discovery uses
-`ctl ext icons --json` and returns the count and names in the data object.
+requires a writable session. Both `ext icons --json` and `ctl extensions icons --json`
+return the count and names in the data object. Omit `--json` for newline-separated names.
 
 ```sh
 silex ctl snippets list

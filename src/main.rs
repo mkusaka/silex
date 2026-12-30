@@ -1,4 +1,4 @@
-use silex::{Launcher, control};
+use silex::control;
 use std::{env, path::PathBuf};
 mod bench_root;
 #[cfg(feature = "desktop")]
@@ -149,11 +149,14 @@ fn run() -> Result<(), String> {
         print!("{help}");
         return Ok(());
     }
-    if ctl
-        && socket.is_none()
-        && let Some(data) = control::ext_cli::icons(&args)
-    {
-        return reply(Ok(data));
+    if socket.is_none() {
+        if let Some(text) = control::ext_cli::text(&args) {
+            print!("{text}");
+            return Ok(());
+        }
+        if let Some(data) = control::ext_cli::icons(&args) {
+            return reply(Ok(data));
+        }
     }
     // Bare list aliases and explicit JSON queries use the control envelope.
     // Standalone editing verbs keep their own argument grammar.
@@ -423,7 +426,7 @@ fn run() -> Result<(), String> {
     }
     #[cfg(feature = "desktop")]
     if bare_launch {
-        return desktop::show(Launcher::interactive(home), String::new());
+        return desktop::show(silex::Launcher::interactive(home), String::new());
     }
     let mut app = start.launcher(home, demo);
     start.apply(&mut app)?;
@@ -504,19 +507,7 @@ fn control_session() -> silex::automation::Session {
     silex::automation::Session {
         #[cfg(feature = "capture")]
         capture: Some(|app, path| {
-            if !app.demo {
-                return Err("capture requires --demo".into());
-            }
-            let mut scene = Launcher::demo_catalog(
-                app.home.clone(),
-                app.options.contains_key("_synthetic_catalog"),
-            );
-            scene.set_mode(&app.mode)?;
-            for key in ["_dev_view", "_dev_actions", "_dev_inspect"] {
-                if let Some(v) = app.options.get(key) {
-                    scene.options.insert(key.into(), v.clone());
-                }
-            }
+            let scene = desktop::capture::control_scene(app)?;
             desktop::capture::render(scene, String::new(), path).map_err(|e| e.to_string())
         }),
         ..Default::default()

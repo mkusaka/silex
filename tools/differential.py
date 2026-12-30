@@ -370,6 +370,22 @@ def extension_validation(binary, root):
         base.replace('name = "check"\n', ""), base.replace('slug = "fixture"\n', ""),
         base + "[[commands]]\n" + base.split("[[commands]]\n")[1],
     ]
+    cases += [
+        base + '[capabilities]\nnetwork = true\n',
+        base + '[capabilities]\nnetwork = "true"\n',
+        base + '[capabilities]\nfuture_field = true\n',
+        base + '[capabilities]\nnotify = true\n',
+        base + '[budget]\nmemory_mb = 32\n',
+        base + '[[commands.arguments]]\nname = "term"\nfuture_field = true\n',
+        base + '[[commands.args]]\nname = "term"\noptional = "true"\n',
+        guest + '[capabilities]\nnotify = true\n',
+        guest + '[capabilities]\nnotify = "true"\n',
+        guest + '[capabilities]\nhttp = "example.invalid"\n',
+        guest + '[budget]\nmemory_mb = 12\n',
+        guest + '[budget]\nmemory_mb = 32\n',
+        guest + '[[widgets]]\nname = "sample"\ntitle = "Sample"\nrefresh_s = 10\n',
+        guest + '[[widgets]]\nname = "sample"\ntitle = "Sample"\nrefresh_s = 60\n',
+    ]
     manifest = root / "switchblade.toml"
     results = []
     for source in cases:
@@ -393,7 +409,12 @@ def extension_listing(binary, root):
         [binary, "ctl", "extensions", "list", "--demo", "--json"], env=env, timeout=15))
     if len(rows.splitlines()) != 9 or len(result["data"]["packs"]) != 3:
         raise ValueError("Unexpected Linux demo extension catalog")
-    return rows, result
+    icons = subprocess.check_output([binary, "extensions", "icons"], env=env, timeout=15)
+    catalog = json.loads(subprocess.check_output([binary, "ext", "icons", "--json"],
+                                                 env=env, timeout=15))
+    if len(icons.splitlines()) != 230 or catalog["data"]["count"] != 230:
+        raise ValueError("Unexpected icon catalog")
+    return rows, result, icons, catalog
 
 
 def collections(binary, root):

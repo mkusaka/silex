@@ -82,22 +82,29 @@ fn ai_model_cli_rejects_invalid_requests_before_profile_access() {
 }
 
 #[test]
-fn control_icon_list_wraps_the_existing_packaging_catalog() {
+fn extension_aliases_expose_the_same_help_and_catalog() {
     let home = Home::new();
-    let output = home.run(false, &["ext", "icons", "--json"]);
-    assert!(output.status.success());
-    let names: Vec<String> = serde_json::from_slice(&output.stdout).unwrap();
+    let text = include_str!("../src/extensions/icons.txt");
+    let names: Vec<_> = text.lines().collect();
     assert_eq!(names.len(), 230);
-    for command in ["ext", "extensions"] {
-        let output = home.run(true, &[command, "icons", "--json"]);
-        assert!(output.status.success());
-        let response: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(
-            response,
-            serde_json::json!({
-                "ok": true, "data": {"count": names.len(), "icons": names}
-            })
-        );
+    let expected = serde_json::json!({"ok": true, "data": {"count": 230, "icons": names}});
+    for ctl in [true, false] {
+        for command in ["ext", "extensions"] {
+            let output = home.run(ctl, &[command, "icons", "--json"]);
+            assert!(output.status.success());
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+                expected
+            );
+            let output = home.run(ctl, &[command, "icons"]);
+            assert!(output.status.success());
+            assert_eq!(output.stdout, text.as_bytes());
+            for flag in ["help", "-h", "--help"] {
+                let output = home.run(ctl, &[command, flag]);
+                assert!(output.status.success() && output.stderr.is_empty());
+                assert!(output.stdout.starts_with(b"usage: silex ext "));
+            }
+        }
     }
     assert!(!home.0.join("config").exists());
 }

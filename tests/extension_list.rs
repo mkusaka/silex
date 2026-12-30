@@ -276,3 +276,66 @@ fn validation_rejects_symlinks_and_world_writable_files() {
         assert_eq!(report["diagnostics"][0]["code"], "ext.trust.unreadable");
     }
 }
+
+#[test]
+fn schema_specific_diagnostics_report_nested_field_lines() {
+    let home = Home::new();
+    let path = home.0.join("switchblade.toml");
+    let syntax = r#"schema=1
+slug="sample"
+[[commands]]
+name="check"
+title="Check"
+url="https://example.invalid/"
+"#;
+    let guest = r#"schema=2
+abi=1
+wasm="plugin.wasm"
+slug="sample"
+[[commands]]
+name="check"
+title="Check"
+"#;
+    for (base, tail, line, code) in [
+        (syntax, "[capabilities]\nnotify=true", 8, "unknown_key"),
+        (
+            syntax,
+            "[[commands.arguments]]\nname='term'\nrequired='true'",
+            9,
+            "type_mismatch",
+        ),
+        (guest, "[budget]\nmemory_mb=128", 9, "invalid_budget"),
+        (
+            guest,
+            "[capabilities]\nhttp='example.invalid'",
+            9,
+            "type_mismatch",
+        ),
+        (
+            guest,
+            "[[widgets]]\nname='clock'\nrefresh_s=10",
+            8,
+            "invalid_widget_refresh",
+        ),
+    ] {
+        fs::write(&path, format!("{base}{tail}\n")).unwrap();
+        let out = home.run(&["extensions", "validate", "switchblade.toml", "--json"]);
+        assert_eq!(out.status.code(), Some(1));
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(result["diagnostics"][0]["line"], line);
+        assert_eq!(
+            result["diagnostics"][0]["code"],
+            format!("ext.manifest.{code}")
+        );
+    }
+    fs::write(
+        &path,
+        format!("{guest}[budget]\nmemory_mb=16\n[capabilities]\nnotify=true\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        list(&home, &["ext", "validate", "."]),
+        "OK: sample (1 commands)\n"
+    );
+    assert_eq!(fs::read_dir(&home.0).unwrap().count(), 1);
+}

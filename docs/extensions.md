@@ -28,6 +28,10 @@ silex ext remove docs
 
 ## Registry
 
+`ext help` and `extensions --help` list the public commands. `ext icons` prints
+one name per line. The JSON form returns the ordered names under
+`data.icons` and their count under `data.count`, with or without `ctl`.
+
 Use `ext` or `extensions` with an optional `ctl` prefix. The default list prints one tab-separated line per command with its key, title, source and target kind. Use `list --json` to get separate `data.packs` and `data.commands` arrays. To avoid disclosing local paths, the manifest field uses logical identifiers such as `user:docs`. WebAssembly entries use the slug for the pack title and the accent tint. The `list --demo` option reads only the bundled manifests for the current platform, ignoring installed packs and host applications.
 
 A schema 1 install copies only the validated manifest. An ABI 1 schema 2 install also checks and copies its WebAssembly module using the [plugin loader](plugin.md). Neither starts the command or replaces an existing pack. Remove moves an installed directory to `config/extensions-removed` and preserves its data. A restart or Reload Scripts refreshes launcher search.
@@ -51,8 +55,11 @@ return 2. Passing a directory looks for `switchblade.toml` first. The
 report identifies the manifest by a logical filename to avoid including
 machine paths in test output. Unknown icon names are warnings. Validation
 rejects unknown root and command keys, symbolic links, empty or oversized
-files, and world-writable files on Unix. Nested table diagnostics and source
-line hints are partial. Host-specific rejections can use the generic
+files, and world-writable files on Unix. The validator checks argument,
+capability, memory budget and widget field types. For schema 2, memory
+budgets must be 16 to 64 MiB and widgets need a refresh interval of at least
+60 seconds. Line hints assume conventional table headers. Host-specific
+rejections can use the generic
 `ext.manifest.invalid` code.
 
 Validation checks manifest declarations without installing anything or

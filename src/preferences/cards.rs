@@ -10,6 +10,19 @@ fn card(app: &Launcher) -> Option<&str> {
 }
 const SHORT: &str = if cfg!(windows) { "wt" } else { "gt" };
 
+// Both caption and query must resolve to real rows of the selected demo.
+// The eight-application synthetic catalog has no browser.
+fn alias_target(app: &Launcher, editing: bool) -> (&'static str, &'static str) {
+    match (app.demo_terminal_key(), editing) {
+        ("app:Windows Terminal.app", true) => ("Windows Terminal", SHORT),
+        ("app:Ghostty.app", true) => ("Ghostty", SHORT),
+        (_, true) => ("Terminal", SHORT),
+        ("app:Windows Terminal.app", false) => ("Microsoft Edge", "edge"),
+        (_, false) if app.options.contains_key("_synthetic_catalog") => ("Notes", "notes"),
+        (_, false) => ("Safari", "safari"),
+    }
+}
+
 /// Set up only the alias fixtures. Chord recording leaves the existing query intact.
 pub fn prepare_card(app: &mut Launcher) -> Option<String> {
     match card(app)? {
@@ -20,12 +33,17 @@ pub fn prepare_card(app: &mut Launcher) -> Option<String> {
         }
         "alias" | "alias-hover" | "alias-new" | "alias-error" => {
             let existing = matches!(card(app), Some("alias" | "alias-hover"));
-            app.profile.set_alias("app:Terminal.app", SHORT).ok()?;
+            let terminal = app.demo_terminal_key().to_owned();
+            app.profile.set_alias(&terminal, SHORT).ok()?;
+            let (title, query) = alias_target(app, existing);
             if card(app) == Some("alias-error") {
-                let reason = app.profile.set_alias("app:Safari.app", SHORT).err()?;
+                let reason = app
+                    .profile
+                    .set_alias(&format!("app:{title}.app"), SHORT)
+                    .err()?;
                 app.options.insert("_alias_note".into(), reason.into());
             }
-            Some(if existing { SHORT } else { "safari" }.into())
+            Some(query.into())
         }
         _ => None,
     }
@@ -224,10 +242,8 @@ pub fn draw_card(ctx: &egui::Context, app: &Launcher) {
     let left = Align2::LEFT_CENTER;
     let center = Align2::CENTER_CENTER;
     let right = Align2::RIGHT_CENTER;
-    let caption = if editing {
-        "Terminal"
-    } else if alias {
-        "Safari"
+    let caption = if alias {
+        alias_target(app, editing).0
     } else {
         "Switch Window"
     };
@@ -372,5 +388,25 @@ fn card_fixtures_are_distinct_and_demo_only() {
         let ctx = egui::Context::default();
         let out = ctx.run(Default::default(), |ctx| draw_card(ctx, &app));
         assert!(seen.insert(format!("{:?}", out.shapes)), "duplicate {card}");
+    }
+}
+
+#[test]
+fn alias_previews_keep_the_selected_demo_targets_and_show_real_conflicts() {
+    for synthetic in [true, false] {
+        let mut app = Launcher::demo_catalog(Default::default(), synthetic);
+        for name in ["alias", "alias-hover", "alias-new", "alias-error"] {
+            app.options.insert("_card".into(), name.into());
+            let query = prepare_card(&mut app).unwrap();
+            let row = app.search(&query, 1).remove(0);
+            assert_eq!(row.kind, "app");
+            if matches!(name, "alias" | "alias-hover") {
+                assert_eq!(row.key, app.demo_terminal_key());
+            } else {
+                assert_eq!(row.key, app.profile.pins()[0]);
+                assert!(!app.profile.aliases().contains_key(&row.key));
+            }
+        }
+        assert_eq!(app.options["_alias_note"], "Alias already in use");
     }
 }

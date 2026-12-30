@@ -148,7 +148,8 @@ def smoke(binary, home, version, *, reinstall=False, upgraded=False):
     require(emoji["data"] and emoji["data"][0]["copy_text"] == "🔥",
             "Missing embedded emoji catalog")
     icons = json.loads(run("ext", "icons", "--json"))
-    require(icons == (ROOT / "src/extensions/icons.txt").read_text(encoding="utf-8").splitlines(),
+    names = (ROOT / "src/extensions/icons.txt").read_text(encoding="utf-8").splitlines()
+    require(icons == {"ok": True, "data": {"count": len(names), "icons": names}},
             "Missing or mismatched extension icons")
     request = '{"jsonrpc":"2.0","id":7,"method":"tools/list"}\n'
     catalog = json.loads(run("--demo", "mcp", request=request))

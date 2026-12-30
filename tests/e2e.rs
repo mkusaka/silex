@@ -59,7 +59,7 @@ fn mcp_keeps_framing_after_errors() {
     let h = Home::new("mcp");
     let lines=h.run(&["--demo","mcp"],r#"{
 {"jsonrpc":"2.0","method":"notifications/initialized"}
-{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"switchblade_search","arguments":{"query":"Safari","limit":1}}}
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"switchblade_search","arguments":{"query":"Slack","limit":1}}}
 "#);
     let replies: Vec<Value> = lines
         .lines()
@@ -67,12 +67,9 @@ fn mcp_keeps_framing_after_errors() {
         .collect();
     assert_eq!(replies.len(), 2);
     assert_eq!(replies[0]["error"]["code"], -32700);
-    assert!(
-        replies[1]["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("Safari")
-    );
+    let result: Value =
+        serde_json::from_str(replies[1]["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(result["data"][0]["key"], "app:Slack.app");
 }
 #[test]
 fn clipboard_roundtrip() {

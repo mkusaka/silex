@@ -114,27 +114,34 @@ def unpack(archive, root, system, version, *, signed=False):
     def copy(name, mode, source):
         require(name in expected, "Unexpected or duplicate archive entry")
         expected.remove(name)
+        runnable = name in (exe, LOGIN_HELPER, LINK_HELPER)
+        require(mode == (0o755 if runnable else 0o644), "Unexpected archive permissions")
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("xb") as out:
             shutil.copyfileobj(source, out)
-        if name in (exe, LOGIN_HELPER, LINK_HELPER) and system != "Windows":
-            require(mode & stat.S_IXUSR, "Missing executable mode")
+        if runnable and system != "Windows":
             path.chmod(0o755)
 
     if system == "Linux":
         with tarfile.open(archive, "r|gz") as tar:
             for entry in tar:
-                require(entry.isfile(), "Expected regular tar entry")
+                require(entry.type == tarfile.REGTYPE, "Expected regular tar entry")
+                require(entry.uid == entry.gid == entry.mtime == 0 and not entry.uname
+                        and not entry.gname and not entry.pax_headers, "Unexpected tar metadata")
                 with tar.extractfile(entry) as src:
                     copy(entry.name, entry.mode, src)
     else:
         with zipfile.ZipFile(archive) as bundle:
+            require(not bundle.comment, "Unexpected ZIP archive comment")
             for entry in bundle.infolist():
                 mode = entry.external_attr >> 16
                 require(stat.S_ISREG(mode), "Expected regular ZIP entry")
+                require(entry.create_system == 3 and entry.orig_filename == entry.filename
+                        and entry.date_time == (1980, 1, 1, 0, 0, 0) and not entry.comment
+                        and not entry.extra, "Unexpected ZIP metadata")
                 with bundle.open(entry) as src:
-                    copy(entry.filename, mode, src)
+                    copy(entry.filename, stat.S_IMODE(mode), src)
     require(not expected, "Incomplete archive payload")
     if system == "Darwin":
         info = plistlib.loads((root / PLIST).read_bytes())

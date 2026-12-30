@@ -216,6 +216,12 @@ The script reads the existing `dist` directory. Use `--dist PATH` to select
 another directory. Each tar.gz, ZIP, deb and DMG file must have a matching
 SHA-256 sidecar. Missing or orphaned sidecars, checksum mismatches, links,
 subdirectories and unexpected file types stop the check before launch.
+Archive verification also checks the exact executable and data modes
+(`0755` and `0644` respectively), including the Unix metadata on Windows
+ZIPs. TAR headers must carry zero IDs and timestamps, empty account
+names and no extended headers. ZIP entries use the fixed 1980 timestamp
+and carry no comments or extra metadata. Synthetic fixtures vary each
+field independently and check that verification rejects the altered file.
 
 The script selects the archive matching the host OS, machine and version.
 It unpacks the expected files, checks the macOS metadata when applicable,

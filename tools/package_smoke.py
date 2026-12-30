@@ -20,11 +20,13 @@ from unittest.mock import Mock, patch
 if __package__:
     from . import package
     from .deb_smoke import check_linux_icons
-    from .native_archive import check_bundle_icon, check_handlers, check_login_status, handlers_only, install_cycle
+    from .native_archive import (check_bundle_icon, check_handlers, check_login_status,
+                                 handlers_only, install_cycle, unpack)
 else:
     import package
     from deb_smoke import check_linux_icons
-    from native_archive import check_bundle_icon, check_handlers, check_login_status, handlers_only, install_cycle
+    from native_archive import (check_bundle_icon, check_handlers, check_login_status,
+                                 handlers_only, install_cycle, unpack)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -167,6 +169,57 @@ def check_signature_barrier(archive, system, version):
             and target.parent.name == "staging", "Wrong preflight signature target")
 
 
+def check_archive_metadata(stage):
+    """Exercise tiny archives with one altered header field at a time."""
+    for system, exe in (("Linux", "silex"), ("Windows", "silex.exe")):
+        linux = system == "Linux"
+        metadata = ({"mtime": 10, "uid": 5, "gid": 5, "uname": "fixture", "gname": "fixture",
+                     "pax_headers": {"comment": "fixture"}} if linux else
+                    {"date_time": (2001, 1, 1, 0, 0, 0), "create_system": 0,
+                     "comment": b"fixture", "extra": b"\xfe\xca\x00\x00"})
+        cases = ["clean", "unrunnable", "writable", "executable_data", *metadata]
+        if not linux:
+            cases.append("archive_comment")
+        for case in cases:
+            prefix = stage / f"metadata-{system}-{case}"
+            candidate = prefix.with_suffix(".archive")
+            with (tarfile.open(candidate, "w:gz") if linux else zipfile.ZipFile(candidate, "w")) as bundle:
+                if case == "archive_comment":
+                    bundle.comment = b"fixture"
+                for name in [exe, "install.py", "LICENSE", "README.md", "INSTALL.md"]:
+                    mode = 0o755 if name == exe else 0o644
+                    if name == exe and case == "unrunnable":
+                        mode = 0o644
+                    if name == exe and case == "writable":
+                        mode = 0o777
+                    if name == "install.py" and case == "executable_data":
+                        mode = 0o755
+                    if linux:
+                        member = tarfile.TarInfo(name)
+                        member.mode = mode
+                    else:
+                        member = zipfile.ZipInfo(name)
+                        member.create_system = 3
+                        member.external_attr = (0o100000 | mode) << 16
+                    if name == exe and case in metadata:
+                        setattr(member, case, metadata[case])
+                    if linux:
+                        bundle.addfile(member)
+                    else:
+                        bundle.writestr(member, b"")
+            try:
+                unpack(candidate, prefix, system, "0.0.0")
+            except SystemExit as error:
+                expected = "Unexpected archive permissions"
+                if case in metadata:
+                    expected = "Unexpected tar metadata" if linux else "Unexpected ZIP metadata"
+                elif case == "archive_comment":
+                    expected = "Unexpected ZIP archive comment"
+                require(case != "clean" and str(error) == expected, f"Wrong failure for {system} {case}")
+            else:
+                require(case == "clean", f"Accepted unexpected {system} {case}")
+
+
 def check_zip_layouts(stage, version, env):
     """Exercise the real ZIP paths with placeholder bytes, without a native toolchain."""
     driver = """
@@ -301,6 +354,7 @@ def smoke(stage, source):
     version = tomllib.loads((stage / "Cargo.toml").read_text())["package"]["version"]
     subprocess.run([sys.executable, "-B", ROOT / "tools/install_smoke.py"],
                    cwd=stage, env=env, check=True, timeout=30)
+    check_archive_metadata(stage)
     check_zip_layouts(stage, version, env)
     check_deb_reproducibility(stage, version)
     for script, flag in (("package.py", "--sign"), ("native_archive.py", "--signed")):

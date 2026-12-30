@@ -273,7 +273,7 @@ impl Deck {
             ui.set_min_height(30.);
             ui.add_space(9.);
             let (icon, _) = ui.allocate_exact_size(egui::vec2(12., 16.), egui::Sense::hover());
-            let stroke = egui::Stroke::new(1.2, ui.visuals().weak_text_color());
+            let stroke = egui::Stroke::new(1.2_f32, ui.visuals().weak_text_color());
             ui.painter().rect_stroke(
                 icon.shrink2(egui::vec2(1., 2.)),
                 2.,

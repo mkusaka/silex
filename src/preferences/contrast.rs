@@ -55,7 +55,7 @@ pub(crate) fn outline(p: &egui::Painter, rect: egui::Rect, radius: f32, color: C
     p.rect_stroke(
         rect,
         radius,
-        egui::Stroke::new(2., color),
+        egui::Stroke::new(2_f32, color),
         egui::StrokeKind::Inside,
     );
 }

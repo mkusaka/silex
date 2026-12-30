@@ -1,4 +1,6 @@
 //! Opt-in clipboard history. Native capture must supply provenance and privacy hints.
+mod assets;
+pub use assets::Asset;
 mod codec;
 pub mod demo;
 mod policy;
@@ -15,8 +17,8 @@ use std::{
 };
 
 const LIMIT: usize = 262144;
-// Inline PNGs live in the same atomic snapshot and share the same retention
-// policy as OCR. Legacy image paths stay inert.
+// PNG1 remains the import format. A successful save replaces valid inline
+// image payloads with PNG2 references to private, bounded assets.
 pub const PNG_PREFIX: &str = "PNG1:";
 pub const PNG_BYTES: usize = 4 * 1024 * 1024;
 const PNG_FIELD: usize = PNG_BYTES.div_ceil(3) * 4 + PNG_PREFIX.len();
@@ -84,7 +86,9 @@ pub struct Clip {
     pub pinned: bool,
     pub at: i64,
     pub kind: Kind,
-    /// Inline PNG or inert legacy reference. History never opens a path.
+    /// A profile-bound reader for a validated PNG2 reference, never a user path.
+    pub asset: Option<Asset>,
+    /// Inline PNG, managed digest, plain text or inert legacy reference.
     pub text: String,
     pub width: u32,
     pub height: u32,
@@ -114,8 +118,13 @@ impl Clip {
         }
     }
     fn cost(&self) -> u64 {
+        let size = if self.png().is_some() {
+            assets::REFERENCE_SIZE
+        } else {
+            self.text.len()
+        };
         self.bytes.saturating_add(
-            (self.text.len()
+            (size
                 + self.ocr.as_ref().map_or(0, String::len)
                 + self.rtf.len()
                 + self.html.len()
@@ -175,6 +184,7 @@ impl History {
             return false;
         }
         let image = clip.kind == Kind::Image;
+        clip.asset = None;
         if image {
             if clip.width == 0 || clip.height == 0 || clip.bytes >= 1_000_000_000_000 {
                 return false;
@@ -199,11 +209,10 @@ impl History {
         if !policy.permits(&clip) {
             return false;
         }
-        if let Some(i) = self
-            .items
-            .iter()
-            .position(|c| (c.kind == Kind::Image) == image && clip.text == c.text)
-        {
+        let identity = clip.storage_identity();
+        if let Some(i) = self.items.iter().position(|c| {
+            (c.kind == Kind::Image) == image && (clip.text == c.text || identity == c.text)
+        }) {
             let old = self.items.remove(i);
             clip.pinned = old.pinned;
             clip.link = old.link;
@@ -346,17 +355,17 @@ pub(crate) fn load(path: &Path) -> Result<History, String> {
     if !raw.starts_with(codec::HEADER) {
         return Err("unknown history format".into());
     }
-    Ok(History::decode(&raw))
+    let mut history = History::decode(&raw);
+    assets::attach(path, &mut history);
+    Ok(history)
 }
 
 fn save(path: &Path, h: &History) -> Result<(), String> {
     if h.skipped > 0 {
         return Err("history contains unreadable rows, refusing overwrite".into());
     }
-    let data = h.encode();
-    if data.len() as u64 > MAX_FILE {
-        return Err("oversized history".into());
-    }
+    let mut stage = assets::Stage::new(path);
+    let data = stage.encode(h)?;
     let tmp = path.with_extension(format!("{}.new", std::process::id()));
     let mut file = private_options()
         .create_new(true)
@@ -370,6 +379,7 @@ fn save(path: &Path, h: &History) -> Result<(), String> {
         let _ = fs::remove_file(&tmp);
         return Err("cannot save clipboard".into());
     }
+    stage.commit();
     Ok(())
 }
 
@@ -503,6 +513,7 @@ pub(crate) fn apply_saved_limits(root: &Path) -> Result<(), String> {
     }
     let _held = write_lock(root)?;
     let mut history = load(&path)?;
+    let previous = assets::owned(&history);
     let before = history.items.len();
     let (_, age, max, bytes) = rules(root)?;
     let now = SystemTime::now()
@@ -512,6 +523,7 @@ pub(crate) fn apply_saved_limits(root: &Path) -> Result<(), String> {
     history.prune(now, age, max, bytes);
     if history.items.len() != before {
         save(&path, &history)?;
+        assets::reclaim(&path, previous, &history);
     }
     Ok(())
 }
@@ -525,6 +537,7 @@ fn operation(
     let _held = write_lock(root)?;
     let path = root.join("clipboard.tsv");
     let mut h = load(&path)?;
+    let previous = assets::owned(&h);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -548,7 +561,7 @@ fn operation(
             let ids=h.search(&rest.join(" "),now,0);
             return Ok(ids.into_iter().map(|i|{
                 let c=&h.items[i];
-                format!("{}\t{}\t{}\t{}",i,if c.pinned{"*"}else{"-"},c.kind.name(),if c.png().is_some(){format!("PNG {}x{}",c.width,c.height)}else{codec::escaped(&c.text)})
+                format!("{}\t{}\t{}\t{}",i,if c.pinned{"*"}else{"-"},c.kind.name(),if c.has_png(){format!("PNG {}x{}",c.width,c.height)}else{codec::escaped(&c.text)})
             }).collect::<Vec<_>>().join("\n"));
         }
         "deck" if !rest.is_empty()=>{
@@ -567,7 +580,7 @@ fn operation(
         "ocr" if rest.len()==1 && expected.is_some()=>{
             let i=index(&rest[0],h.items.len())?;
             let clip=&mut h.items[i];
-            if expected!=Some(&*clip)||clip.png().is_none(){return Err("Image changed. Refresh before saving.".into());}
+            if expected!=Some(&*clip)||!clip.has_png(){return Err("Image changed. Refresh before saving.".into());}
             let text=input.ok_or("missing OCR text")?.text;
             if text.trim().is_empty() || text.len()>LIMIT{return Err("Invalid OCR text.".into());}
             clip.ocr=Some(text);
@@ -583,6 +596,7 @@ fn operation(
     }
     h.prune(now, age, max, bytes);
     save(&path, &h)?;
+    assets::reclaim(&path, previous, &h);
     Ok("ok".into())
 }
 

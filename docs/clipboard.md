@@ -9,7 +9,7 @@ Recording defaults to off. The local CLI accepts an explicit addition via standa
 - `silex clipboard pin INDEX` toggles a pin. `delete INDEX` removes one entry. `clear` retains pinned entries.
 - `silex clipboard deck markdown 1 0` or `silex clipboard deck lines 1 0` returns the selected text in argument order. Missing entries or images reject the whole request. Indices can change between commands. Recheck them after any mutation.
 
-Clipboard history defaults to 90 days, 2,000 items and 512 MiB of estimated storage for unpinned entries. The CLI and desktop use the same saved limits. Disk history additionally has a 128 MiB serialized file limit. Listing filters expired records in memory. Mutations persist the pruning. Read-only access does not purge expired data from disk.
+Clipboard history defaults to 90 days, 2,000 items and 512 MiB of estimated storage for unpinned entries. The CLI and desktop use the same saved limits. The history index, including text and markup, has a separate 128 MiB serialized file limit. Managed PNG payloads live outside it. Listing filters expired records in memory. Mutations persist the pruning. Read-only access does not purge expired data from disk.
 
 Changing or resetting a saved retention, item or storage limit also prunes the on-disk history immediately under the clipboard lock. Increasing a limit later cannot restore removed items. Pinned rows are exempt. If the history is busy or unreadable, the settings remain saved and the result includes a warning. The next successful history mutation enforces the saved limits.
 
@@ -19,7 +19,7 @@ Focused tests run with the local Ohm compiler and mold. They cover an upstream e
 
 Choose Clipboard, filter rows and select a clip to pin, unpin, copy or delete. A second activation confirms deletion. The write lock compares the stored entry against the displayed one before an edit, so a stale index cannot delete a different row. Refresh loads a fresh snapshot and reconciles queued cards.
 
-Choose Actions → Add to Paste Stack or press Alt-Return on a text clip or inline PNG. With cards queued, the footer offers Paste Next, Deck and Stack. Stack toggles the selected clip. Filtering away the selection keeps Paste Next and Deck available. Open Deck to preview, rotate or clear the queue. Lines and Markdown modes use the same formatter as the CLI. Copy combined text copies the complete result. A preview only displays the first 8,192 Unicode scalar values. Images show dimensions and any cached OCR text. Use Paste Together only with text cards. Demo mode uses nine synthetic clips and disables clipboard writes.
+Choose Actions → Add to Paste Stack or press Alt-Return on a text clip or managed PNG. With cards queued, the footer offers Paste Next, Deck and Stack. Stack toggles the selected clip. Filtering away the selection keeps Paste Next and Deck available. Open Deck to preview, rotate or clear the queue. Lines and Markdown modes use the same formatter as the CLI. Copy combined text copies the complete result. A preview only displays the first 8,192 Unicode scalar values. Images show dimensions and any cached OCR text. Use Paste Together only with text cards. Demo mode uses nine synthetic clips and disables clipboard writes.
 
 The All, Pinned, Links, Code and Images filters combine with the query. Select a row or move with the up and down arrows. The preview supports syntax highlighting, color swatches, inline PNGs, link titles and plain text. Code clips share the chat lexer. The preview infers JSON, SQL and shell syntax from the opening text and otherwise uses general programming rules. Highlighting preserves the selected source and never runs it. The color card uses the launcher’s color parser to show hex, RGB, HSL and OKLCH values. The underlying URL stays visible for links. No lookup starts on selection. Hover a row to check its source app. The details area shows the clip type, size and age.
 
@@ -251,12 +251,23 @@ All desktop platforms can save an explicitly chosen local PNG with
 **Save PNG…**. The action accepts a regular file at an absolute path.
 Images must be static, at most 4 MiB before and after conversion, at most
 8 megapixels and at most 8,192 pixels per side. Decoding and re-encoding
-discard ancillary metadata. The stored image reference uses a Silex
-extension, `PNG1:` followed by base64 PNG data. This keeps pixels and
-associated OCR in the same atomic file under the same retention policy.
-Other readers may treat the reference as an unknown path. Silex never
-opens image paths embedded in imported records. Search ignores the
-encoded payload and the CLI lists dimensions instead of image bytes.
+discard ancillary metadata. The history file stores a `PNG2:` marker and a SHA-256
+digest. A private `clipboard-images` directory next to the history
+contains the PNGs. Each payload is written and flushed before publishing
+the index. Images count toward storage limits at their binary size plus
+their reference and OCR. A single asset is read only for a requested
+preview, transfer, verification or removal. Silex verifies its size,
+dimensions and digest before use. Imported paths are never followed.
+Search ignores the marker and CLI listings show dimensions.
+
+Older `PNG1:` base64 snapshots stay readable. A successful history
+mutation migrates eligible inline images, preserving pins and OCR.
+Read-only access does not migrate the data. Back up the index and image
+directory together. Older versions cannot display compact references.
+A failed index replacement rolls back new assets. After publication,
+deletion and retention cleanup remove previously referenced, matching
+assets. An interruption between file operations or a failed unlink can
+leave an unreferenced image. Silex never sweeps unrelated files.
 
 Select **Image / OCR…** to preview a saved image and copy its pixels.
 For local OCR, install Tesseract and the required language data. Set the

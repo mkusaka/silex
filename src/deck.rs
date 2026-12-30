@@ -331,9 +331,7 @@ impl Deck {
         self.prepared = None;
         if let Some(pos) = self.queue.iter().position(|&n| n == id) {
             self.queue.remove(pos);
-        } else if self.history.items[id].kind != Kind::Image
-            || self.history.items[id].png().is_some()
-        {
+        } else if self.history.items[id].kind != Kind::Image || self.history.items[id].has_png() {
             self.queue.push(id);
         }
     }

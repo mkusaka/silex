@@ -76,7 +76,7 @@ impl Deck {
             return items;
         };
         let item = &self.history.items[index];
-        if item.kind != Kind::Image || item.png().is_some() {
+        if item.kind != Kind::Image || item.has_png() {
             items.extend([
                 (
                     Paste,
@@ -127,7 +127,7 @@ impl Deck {
                 "Pin Entry"
             },
         ));
-        if item.kind != Kind::Image || item.png().is_some() {
+        if item.kind != Kind::Image || item.has_png() {
             items.push((
                 Toggle,
                 if self.queue.contains(&index) {
@@ -317,7 +317,7 @@ impl Deck {
                 } else {
                     "Alt"
                 };
-                let can_send = clip.is_some_and(|c| c.kind != Kind::Image || c.png().is_some());
+                let can_send = clip.is_some_and(|c| c.kind != Kind::Image || c.has_png());
                 if stacked {
                     if can_send && shortcut(ui, "Stack", &[alt, "Enter"]).clicked() {
                         act = Some(Toggle);

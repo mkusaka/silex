@@ -1,4 +1,4 @@
-//! A single decode in flight and bounded thumbnails of visible, inline PNGs.
+//! A single decode in flight and bounded thumbnails of visible clipboard PNGs.
 //! No legacy image paths or external URLs are resolved.
 use super::{Clip, egui, media};
 use std::{
@@ -38,19 +38,25 @@ impl Cache {
         id: usize,
         clip: &Clip,
     ) -> Option<&egui::TextureHandle> {
-        let data = clip.png()?;
+        if !clip.has_png() {
+            return None;
+        }
         if let Some(index) = self.entries.iter().position(|(i, _)| *i == id) {
             self.entries.make_contiguous()[..=index].rotate_right(1);
             return self.entries.front()?.1.as_ref();
         }
         if self.work.is_none() {
-            let encoded = data.to_owned();
+            let source = clip.clone();
             let size = [clip.width as usize, clip.height as usize];
             let ctx = ctx.clone();
             let (tx, rx) = mpsc::channel();
             self.work = Some((id, rx));
             std::thread::spawn(move || {
-                let _ = tx.send(thumbnail(&encoded, size));
+                let image = source
+                    .png_data()
+                    .ok()
+                    .and_then(|encoded| thumbnail(&encoded, size));
+                let _ = tx.send(image);
                 ctx.request_repaint();
             });
         }

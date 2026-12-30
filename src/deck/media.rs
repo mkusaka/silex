@@ -114,10 +114,7 @@ pub(super) fn pixels(data: &str, expected: [usize; 2]) -> Result<Vec<u8>> {
 impl Image {
     pub(super) fn load(ctx: &egui::Context, clip: &Clip) -> Result<Self> {
         let size = [clip.width as usize, clip.height as usize];
-        let rgba = pixels(
-            clip.png().ok_or("External image paths are not opened.")?,
-            size,
-        )?;
+        let rgba = pixels(&clip.png_data()?, size)?;
         let pixels = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
         if size.into_iter().max().unwrap_or_default() > ctx.input(|i| i.max_texture_side) {
             return Err("Image exceeds the display limit.".into());
@@ -459,7 +456,8 @@ mod tests {
         assert!(!root.exists());
         clipboard::add_content(&root, clip.clone(), "Editor".into(), false).unwrap();
         let before = clipboard::snapshot(&root).unwrap().items.remove(0);
-        assert_eq!(before.png(), clip.png());
+        assert!(before.has_png() && before.png().is_none());
+        assert_eq!(before.png_data().unwrap().as_ref(), clip.png().unwrap());
         let listing = clipboard::cli(&["list".into()], &root).unwrap();
         assert!(listing.contains("PNG 2x1") && !listing.contains("PNG1:"));
         assert!(clipboard::save_ocr(&root, 0, &before, " ".into()).is_err());

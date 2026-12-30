@@ -32,9 +32,10 @@ impl Session {
     fn id(&self, clip: &Clip) -> [u64; 2] {
         // Match History::record's deduplication identity. Recopying or pinning a
         // clip may change its index, timestamp, source and formatting.
+        let identity = clip.storage_identity();
         self.keys
             .each_ref()
-            .map(|key| key.hash_one((clip.kind == Kind::Image, clip.text.as_str())))
+            .map(|key| key.hash_one((clip.kind == Kind::Image, identity.as_ref())))
     }
 
     pub(super) fn restore(&mut self, app: &Launcher, items: &[Clip]) -> Vec<usize> {

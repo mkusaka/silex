@@ -92,7 +92,7 @@ impl Query {
         if self.terms.is_empty() {
             return true;
         }
-        let mut hay = if c.png().is_some() {
+        let mut hay = if c.has_png() {
             String::new()
         } else {
             c.text.to_lowercase()

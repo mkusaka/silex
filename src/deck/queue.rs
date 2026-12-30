@@ -132,8 +132,7 @@ impl Deck {
         };
         order
             .filter(|&i| {
-                (items[i].kind != Kind::Image || items[i].png().is_some())
-                    && !items[i].text.is_empty()
+                (items[i].kind != Kind::Image || items[i].has_png()) && !items[i].text.is_empty()
             })
             .take(5)
             .collect()

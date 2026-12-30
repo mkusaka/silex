@@ -447,7 +447,10 @@ impl CalcHistory {
                 egui::TextEdit::singleline(&mut self.filter)
                     .frame(false)
                     .font(FontId::proportional(19.))
-                    .hint_text("Search calculator history…")
+                    .hint_text(
+                        egui::RichText::new("Search calculator history…")
+                            .color(Color32::from_gray(143)),
+                    )
                     .char_limit(128)
                     .desired_width(f32::INFINITY),
             );
@@ -461,7 +464,7 @@ impl CalcHistory {
                 act = None;
             }
         });
-        ui.add_space(14.);
+        ui.add_space(13.);
         if self.confirm {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Clear all calculations, including hidden results?");
@@ -477,8 +480,8 @@ impl CalcHistory {
         self.selected = self.selected.min(visible.len().saturating_sub(1));
         let h = (ui.available_height() - 36.).max(60.);
         let now = chrono::Utc::now().timestamp();
-        let quiet = Color32::from_gray(150);
-        let ink = ui.visuals().text_color();
+        let quiet = Color32::from_gray(143);
+        let ink = Color32::from_gray(229);
         ui.allocate_ui(vec2(ui.available_width(), h), |ui| {
             ui.set_min_height(h);
             ui.spacing_mut().item_spacing.y = 0.;
@@ -502,7 +505,7 @@ impl CalcHistory {
                     for (n, &index) in visible.iter().enumerate() {
                         let item = &self.items[index];
                         let (rect, response) = ui.allocate_exact_size(
-                            vec2(ui.available_width(), 40.),
+                            vec2(ui.available_width(), 36.),
                             egui::Sense::click(),
                         );
                         let selected = self.selected == n;
@@ -521,22 +524,22 @@ impl CalcHistory {
                             p.rect_filled(
                                 rect.shrink2(vec2(4., 0.)),
                                 8.,
-                                ink.gamma_multiply(if selected { 0.11 } else { 0.07 }),
+                                Color32::from_gray(if selected { 37 } else { 28 }),
                             );
                         }
                         let left = rect.left_center();
                         let calc = item.category == "Calculator";
-                        let tile = left + vec2(24., 0.);
-                        p.rect_filled(
-                            egui::Rect::from_center_size(tile, vec2(25., 25.)),
-                            6.,
-                            ink.gamma_multiply(0.13),
+                        let tile = left + vec2(22., 0.);
+                        p.circle_filled(
+                            tile,
+                            11.,
+                            Color32::from_gray(if selected { 77 } else { 54 }),
                         );
                         p.text(
                             tile,
                             Align2::CENTER_CENTER,
-                            if calc { "=" } else { "↔" },
-                            FontId::proportional(16.),
+                            if calc { "=" } else { "→" },
+                            FontId::proportional(14.),
                             ink,
                         );
                         let age = now.saturating_sub(item.at);
@@ -560,24 +563,24 @@ impl CalcHistory {
                         clip.max.x = meta.left() - 8.;
                         let content = p.with_clip_rect(clip);
                         let expr = content.text(
-                            left + vec2(46., 0.),
+                            left + vec2(43., 0.),
                             Align2::LEFT_CENTER,
                             &item.query,
-                            FontId::proportional(14.),
-                            quiet,
+                            FontId::proportional(15.),
+                            Color32::from_gray(185),
                         );
                         content.text(
                             expr.right_center() + vec2(10., 0.),
                             Align2::LEFT_CENTER,
                             if calc { "=" } else { "→" },
-                            FontId::proportional(14.),
-                            quiet,
+                            FontId::proportional(15.),
+                            Color32::from_gray(185),
                         );
                         content.text(
                             expr.right_center() + vec2(32., 0.),
                             Align2::LEFT_CENTER,
                             &item.title,
-                            FontId::proportional(14.),
+                            FontId::proportional(15.),
                             ink,
                         );
                     }
@@ -590,20 +593,27 @@ impl CalcHistory {
                 ui.weak(&self.notice);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Actions  K").clicked() {
+                use crate::desktop::results::shortcut;
+                let modifier = if cfg!(target_os = "macos") {
+                    "Cmd"
+                } else {
+                    "Ctrl"
+                };
+                ui.visuals_mut().override_text_color = Some(Color32::from_gray(175));
+                if shortcut(ui, "Actions", &[modifier, "K"]).clicked() {
                     self.actions = !self.actions;
                     self.cursor = 0;
                 }
                 if self.confirm || visible.is_empty() {
                     return;
                 }
-                if self.filter.is_empty() && ui.button("Delete").clicked() {
+                if self.filter.is_empty() && shortcut(ui, "Delete", &[modifier, "⌫"]).clicked() {
                     act = Some(3);
                 }
-                if ui.button("Paste").clicked() {
+                if shortcut(ui, "Paste", &[modifier, "Enter"]).clicked() {
                     act = Some(1);
                 }
-                if ui.button("Copy").clicked() {
+                if shortcut(ui, "Copy", &["Enter"]).clicked() {
                     act = Some(0);
                 }
             });

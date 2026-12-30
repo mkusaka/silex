@@ -161,8 +161,24 @@ On explicit summon the launcher remembers the previous foreground application
 on macOS or window and process identity on Windows and X11. Escape and a
 shortcut dismissal attempt to restore that target if Silex still has focus.
 Opening a result or clicking into another app skips restoration. Native OS
-focus policy can deny a request. X11 uses xdotool. A Wayland compositor may
-restrict global shortcuts and focus changes.
+focus policy can deny a request.
+
+The X11 backend uses x11rb to read the active window and its owner.
+Before sending an activation request it checks that the previous window
+still belongs to its original process and that Silex is foreground.
+Unmapping before this check let the window manager choose a different
+window first. The check now runs on a worker before unmapping. After
+80 ms the UI can dismiss even if the worker is waiting. A later summon
+cancels stale requests. On Wayland or without a window manager publishing
+the active window, Silex leaves focus restoration to the compositor.
+
+The isolated Xvfb regression uses a private unmapped window as a simulated
+window-manager root. It verifies both the activation message and rejection
+of a reused window ID. The test does not change desktop root properties.
+
+```sh
+xvfb-run -a env SILEX_TEST_XVFB=1 cargo test --locked --bin silex x11_focus_round_trip -- --ignored
+```
 
 The text editor handles native input method events. While composing,
 candidate navigation and confirmation are kept out of the launcher shortcut

@@ -30,6 +30,9 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std"], optional = true }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std","NSWorkspace","libc","NSApplication","NSRunningApplication","NSResponder","NSDockTile","NSImageView","NSImage","NSView","NSControl","NSCell","NSButton","NSButtonCell","NSStatusBar","NSStatusBarButton","NSStatusItem","objc2-core-foundation"], optional = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13.2", optional = true }
+
 [target.'cfg(windows)'.dependencies]
 uds_windows = "1.2.1"
 winsafe = { version="0.0.29", features=["user"], optional=true }
@@ -38,7 +41,7 @@ winsafe = { version="0.0.29", features=["user"], optional=true }
 default = ["desktop","hotkeys","capture"]
 capture = ["desktop","dep:png","dep:pollster"]
 desktop = ["dep:ttf-parser","dep:quircs","dep:eframe", "dep:wgpu","dep:objc2","dep:objc2-app-kit","dep:objc2-foundation","dep:dispatch2","dep:png"]
-hotkeys = ["desktop","dep:global-hotkey","dep:winsafe"]
+hotkeys = ["desktop","dep:global-hotkey","dep:winsafe","dep:x11rb"]
 
 [profile.release]
 lto = "thin"

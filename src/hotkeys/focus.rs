@@ -21,69 +21,8 @@ mod platform {
 }
 
 #[cfg(target_os = "linux")]
-fn output(mut command: std::process::Command) -> Option<String> {
-    use std::{
-        process::Stdio,
-        time::{Duration, Instant},
-    };
-    let mut child = command
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .stdout(Stdio::piped())
-        .spawn()
-        .ok()?;
-    let end = Instant::now() + Duration::from_millis(200);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => {
-                return String::from_utf8(child.wait_with_output().ok()?.stdout).ok();
-            }
-            Ok(Some(_)) => return None,
-            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(4)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-mod platform {
-    use std::process::Command;
-    pub struct Target {
-        window: u64,
-        pid: u32,
-    }
-    fn query(args: &[&str]) -> Option<String> {
-        let mut cmd = Command::new("xdotool");
-        cmd.args(args);
-        super::output(cmd)
-    }
-    fn pid(window: u64) -> Option<u32> {
-        query(&["getwindowpid", &window.to_string()])?
-            .trim()
-            .parse()
-            .ok()
-    }
-    pub fn capture() -> Option<Target> {
-        let window = query(&["getactivewindow"])?.trim().parse().ok()?;
-        let owner = pid(window)?;
-        (window != 0 && owner != 0 && owner != std::process::id())
-            .then_some(Target { window, pid: owner })
-    }
-    pub fn restore(target: Target) {
-        std::thread::spawn(move || {
-            let current = query(&["getactivewindow"]).and_then(|id| id.trim().parse().ok());
-            if current.and_then(pid) == Some(std::process::id())
-                && pid(target.window) == Some(target.pid)
-            {
-                let _ = query(&["windowactivate", &target.window.to_string()]);
-            }
-        });
-    }
-}
+#[path = "focus_x11.rs"]
+mod platform;
 
 #[cfg(windows)]
 mod platform {

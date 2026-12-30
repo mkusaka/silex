@@ -168,14 +168,29 @@ impl Deck {
         None
     }
 
-    pub(super) fn footer(&mut self, ui: &mut egui::Ui, was_open: bool) -> Option<Action> {
+    pub(super) fn footer(
+        &mut self,
+        ui: &mut egui::Ui,
+        was_open: bool,
+        app: &Launcher,
+    ) -> Option<Action> {
         use Action::*;
         let mut act = None;
         let i = self.selected?;
         let clip = &self.history.items[i];
         let queued = self.queue.contains(&i);
+        let modifier = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        let enter_copy = app
+            .options
+            .get("clipboard.enter_action")
+            .is_some_and(|v| v == "copy");
         ui.horizontal_wrapped(|ui| {
-            ui.weak("  Clipboard");
+            ui.set_min_height(30.);
+            ui.weak("   Clipboard");
             if self.confirm == Some(i) {
                 if ui.button("Confirm delete").clicked() {
                     act = Some(Delete);
@@ -185,13 +200,18 @@ impl Deck {
                 }
                 return;
             }
-            if ui
-                .small_button(if queued {
-                    "Remove from deck"
-                } else {
-                    "Add to deck"
-                })
-                .clicked()
+            if clip.kind != Kind::Image
+                && ui
+                    .add(
+                        egui::Button::new(if queued {
+                            "Remove from deck"
+                        } else {
+                            "Add to deck"
+                        })
+                        .frame(false)
+                        .small(),
+                    )
+                    .clicked()
             {
                 act = Some(Toggle);
             }
@@ -203,15 +223,24 @@ impl Deck {
                 act = Some(Review);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Actions  K").clicked() {
+                use crate::desktop::results::shortcut;
+                ui.visuals_mut().override_text_color = Some(egui::Color32::from_gray(175));
+                if shortcut(ui, "Actions", &[modifier, "K"]).clicked() {
                     self.actions = !self.actions;
                     self.cursor = 0;
                 }
                 if clip.kind != Kind::Image {
-                    if ui.button("Paste  ↵").clicked() {
+                    if shortcut(ui, "Paste", if enter_copy { &[] } else { &["Enter"] }).clicked() {
                         act = Some(Paste);
                     }
-                    if ui.button("Copy").clicked() {
+                    let keys: &[&str] = if enter_copy {
+                        &["Enter"]
+                    } else if self.query.is_empty() {
+                        &[modifier, "C"]
+                    } else {
+                        &[]
+                    };
+                    if shortcut(ui, "Copy", keys).clicked() {
                         act = Some(Copy);
                     }
                 } else if ui.button("Image / OCR…").clicked() {

@@ -75,7 +75,7 @@ Camera preview requires an explicit start. The system camera application can be 
 
 | Surface and source | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| [Restore focus](../src/hotkeys/focus.rs) | xdotool window and PID | NSWorkspace running app | Foreground HWND and owning process |
+| [Restore focus](../src/hotkeys/focus.rs) | x11rb window and PID | NSWorkspace running app | Foreground HWND and owning process |
 | [Dock, menu bar and Spotlight](../src/shell_prefs.rs) | None of these integrations | AppKit Dock and status item, explicit symbolic shortcut repair | Windows Forms tray only |
 | [Launch at login](../src/preferences.rs) | No settings link | Opens Login Items | Opens Startup Apps |
 | [Tabs and menus](../src/browser.rs) | Unavailable | Running browsers and System Events | UI Automation controls exposed by each application |

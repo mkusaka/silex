@@ -47,6 +47,7 @@ pub struct ServicesPanel {
     selection: bool,
     chat_focus: bool,
     chat_actions: bool,
+    chat_cursor: usize,
     suspended: Option<Box<ServicesPanel>>,
     dictionary: Option<Entry>,
     providers: [bool; 3],
@@ -243,6 +244,7 @@ impl ServicesPanel {
     pub fn chat_back(&mut self) -> bool {
         if self.chat_actions {
             self.chat_actions = false;
+            self.chat_focus = false;
         } else if self.task.is_some() {
             self.task = None;
             self.notice = "Cancelled".into();
@@ -646,6 +648,68 @@ mod tests {
         frame(&mut panel, &mut app, Some(Key::N));
         assert!(panel.query.is_empty() && panel.history.is_empty());
     }
+    #[test]
+    fn chat_menu_takes_enter_before_the_composer() {
+        use egui::{Key, Modifiers};
+        let mut app = Launcher::new(Default::default(), true);
+        app.mode = "ai".into();
+        let mut panel = ServicesPanel::default();
+        let ctx = egui::Context::default();
+        let draw = |panel: &mut ServicesPanel, app: &mut Launcher, key: Option<Key>| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    Default::default(),
+                    egui::vec2(750., 460.),
+                )),
+                ..Default::default()
+            };
+            if let Some(key) = key {
+                input.modifiers = if matches!(key, Key::K | Key::J) {
+                    Modifiers::COMMAND
+                } else {
+                    Modifiers::NONE
+                };
+                input.events.push(egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: input.modifiers,
+                });
+            }
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, app));
+            });
+            assert!(output.platform_output.commands.is_empty());
+            assert!(panel.task.is_none());
+        };
+        draw(&mut panel, &mut app, None);
+        panel.query = "Unsent draft".into();
+        for key in [
+            Key::K,
+            Key::ArrowDown,
+            Key::ArrowDown,
+            Key::ArrowDown,
+            Key::ArrowUp,
+            Key::Enter,
+        ] {
+            draw(&mut panel, &mut app, Some(key));
+        }
+        assert_eq!(app.mode, "ai-model");
+        assert!(!panel.chat_actions && panel.notice.is_empty());
+        draw(&mut panel, &mut app, None);
+        assert!(panel.return_chat(&mut app));
+        draw(&mut panel, &mut app, None);
+        assert_eq!(panel.query, "Unsent draft");
+        draw(&mut panel, &mut app, Some(Key::J));
+        assert!(panel.notice.contains("not launched"));
+        draw(&mut panel, &mut app, Some(Key::K));
+        assert_eq!(panel.chat_cursor, 0);
+        draw(&mut panel, &mut app, Some(Key::Enter));
+        assert_eq!(panel.query, "Unsent draft");
+        assert!(!panel.chat_actions);
+    }
+
     #[test]
     fn cancellation_disconnects_and_late_results_cannot_be_delivered() {
         let (tx, incoming) = mpsc::sync_channel(1);

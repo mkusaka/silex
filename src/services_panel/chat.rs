@@ -64,12 +64,12 @@ fn prose(ui: &mut Ui, line: &str) {
         let code = i % 2 != 0;
         job.append(
             span,
-            0.,
+            if i == 0 { 0. } else { 3. },
             TextFormat {
                 font_id: if code {
-                    FontId::monospace(12.8)
+                    FontId::monospace(12.5)
                 } else {
-                    FontId::proportional(14.9)
+                    FontId::proportional(14.5)
                 },
                 color: if code {
                     Color32::from_rgb(187, 211, 246)
@@ -106,7 +106,7 @@ fn code_block(ui: &mut Ui, lang: &str, code: &str, demo: bool) {
         });
     Frame::new()
         .fill(Color32::from_rgb(11, 12, 14))
-        .inner_margin(7)
+        .inner_margin(egui::Margin::symmetric(7, 9))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let mut job = egui::text::LayoutJob::default();
@@ -136,9 +136,9 @@ fn code_block(ui: &mut Ui, lang: &str, code: &str, demo: bool) {
                     token,
                     0.,
                     TextFormat {
-                        font_id: FontId::monospace(13.),
+                        font_id: FontId::monospace(12.5),
                         color: if keyword { BLUE } else { FG },
-                        line_height: Some(20.),
+                        line_height: Some(20.5),
                         ..Default::default()
                     },
                 );
@@ -167,8 +167,74 @@ fn answer(ui: &mut Ui, body: &str, demo: bool) {
     });
 }
 
+#[derive(Clone, Copy)]
+enum Command {
+    Paste,
+    Copy,
+    Switch,
+    Open,
+    Reset,
+}
+
 impl ServicesPanel {
+    fn chat_menu(&mut self, ui: &mut Ui, was_open: bool) -> Option<Command> {
+        let answer = !self.history.is_empty();
+        let commands = [
+            (
+                answer && (self.demo || crate::clipboard_os::SUPPORTED),
+                Command::Paste,
+                "Paste Answer",
+            ),
+            (answer, Command::Copy, "Copy Answer"),
+            (true, Command::Switch, "Switch Model"),
+            (answer && self.demo, Command::Open, "Open in OpenCode"),
+            (true, Command::Reset, "New Thread"),
+        ];
+        let items = commands.iter().filter(|item| item.0).collect::<Vec<_>>();
+        let mut action = None;
+        ui.input_mut(|i| {
+            use egui::{Key, Modifiers};
+            if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                self.chat_cursor += 1;
+            }
+            if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                self.chat_cursor = self.chat_cursor.saturating_sub(1);
+            }
+            self.chat_cursor = self.chat_cursor.min(items.len() - 1);
+            if i.consume_key(Modifiers::NONE, Key::Enter) {
+                action = Some(items[self.chat_cursor].1);
+            }
+        });
+        let menu = egui::Area::new("chat-menu".into())
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-12., -44.))
+            .movable(false)
+            .show(ui.ctx(), |ui| {
+                Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_width(210.);
+                    for (index, &&(_, command, label)) in items.iter().enumerate() {
+                        if ui
+                            .add_sized(
+                                [210., 26.],
+                                egui::Button::selectable(self.chat_cursor == index, label),
+                            )
+                            .clicked()
+                        {
+                            action = Some(command);
+                        }
+                    }
+                });
+            });
+        if action.is_some() || (was_open && menu.response.clicked_elsewhere()) {
+            self.chat_actions = false;
+            self.chat_focus = false;
+        }
+        action
+    }
+
     pub(super) fn chat(&mut self, ui: &mut Ui, app: &mut Launcher) {
+        let was_open = self.chat_actions;
+        let mut open = false;
         let mut reset = false;
         let mut switch = false;
         let mut copy = false;
@@ -178,26 +244,29 @@ impl ServicesPanel {
             let cmd = Modifiers::COMMAND;
             if i.consume_key(cmd, Key::K) {
                 self.chat_actions = !self.chat_actions;
+                self.chat_cursor = 0;
+                self.chat_focus = false;
             }
+            open = self.demo && !self.history.is_empty() && i.consume_key(cmd, Key::J);
             reset = i.consume_key(cmd, Key::N);
             switch = i.consume_key(cmd, Key::M);
             copy = i.consume_key(cmd | Modifiers::SHIFT, Key::C);
             paste = i.consume_key(cmd, Key::Enter);
         });
-        if self.chat_actions {
-            ui.horizontal_wrapped(|ui| {
-                if !self.history.is_empty() {
-                    copy |= ui.button("Copy answer").clicked();
-                    paste |= ui
-                        .add_enabled(
-                            crate::clipboard_os::SUPPORTED && !self.demo,
-                            egui::Button::new("Paste answer in 3s"),
-                        )
-                        .clicked();
-                }
-                switch |= ui.button("Switch model").clicked();
-                reset |= ui.button("New thread").clicked();
-            });
+        if self.chat_actions
+            && let Some(action) = self.chat_menu(ui, was_open)
+        {
+            match action {
+                Command::Copy => copy = true,
+                Command::Paste => paste = true,
+                Command::Switch => switch = true,
+                Command::Open => open = true,
+                Command::Reset => reset = true,
+            }
+        }
+        if open {
+            self.chat_actions = false;
+            self.notice = "Offline demo · OpenCode was not launched".into();
         }
         if reset {
             self.chat_actions = false;
@@ -256,13 +325,16 @@ impl ServicesPanel {
                     .char_limit(16384)
                     .desired_width(f32::INFINITY),
             );
-            if !self.chat_focus {
+            if !self.chat_focus && !self.chat_actions {
                 input.request_focus();
                 self.chat_focus = true;
             }
-            send = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            send = !was_open
+                && !self.chat_actions
+                && input.lost_focus()
+                && ui.input(|i| i.key_pressed(egui::Key::Enter));
         });
-        if back {
+        if back && !self.chat_back() {
             let _ = app.set_mode("root");
             return;
         }
@@ -334,18 +406,22 @@ impl ServicesPanel {
                         } else {
                             "Ctrl"
                         };
-                        if ui.button(format!("Actions   {ctrl} K")).clicked() {
-                            self.chat_actions = !self.chat_actions;
+                        use crate::desktop::results::shortcut as hint;
+                        ui.visuals_mut().override_text_color = Some(DIM);
+                        if hint(ui, "Actions", &[ctrl, "K"]).clicked() {
+                            self.chat_cursor = 0;
+                            self.chat_actions = !was_open;
                         }
-                        if self.demo && ui.available_width() > 400. {
-                            shortcut(ui, "J");
-                            shortcut(ui, ctrl);
-                            ui.label(RichText::new("Open in OpenCode").size(12.).color(DIM));
-                            shortcut(ui, "");
-                            shortcut(ui, ctrl);
-                            ui.label(RichText::new("Paste").size(12.).color(DIM));
+                        if self.demo && !self.history.is_empty() && ui.available_width() > 400. {
+                            if hint(ui, "Open in OpenCode", &[ctrl, "J"]).clicked() {
+                                self.notice = "Offline demo · OpenCode was not launched".into();
+                            }
+                            if hint(ui, "Paste", &[ctrl, "Enter"]).clicked() {
+                                self.notice = "Offline demo · No answer pasted".into();
+                            }
                         } else if let Some((_, a)) = self.history.last()
                             && ui.button("Copy answer").clicked()
+                            && !self.demo
                         {
                             ui.ctx().copy_text(a.clone());
                         }
@@ -356,12 +432,11 @@ impl ServicesPanel {
                             }
                             ui.spinner();
                         } else {
-                            shortcut(ui, "");
                             if ui
-                                .add_enabled(
-                                    ready || self.demo,
-                                    egui::Button::new("Send").frame(false),
-                                )
+                                .add_enabled_ui(ready || self.demo, |ui| {
+                                    hint(ui, "Send", &["Enter"])
+                                })
+                                .inner
                                 .clicked()
                             {
                                 send = true;
@@ -397,7 +472,7 @@ impl ServicesPanel {
         if send && self.demo {
             self.notice = "Offline demo · No prompt sent".into();
         }
-        if send && ready && !paste {
+        if send && ready && !paste && !self.chat_actions && !was_open {
             let (p, h, q) = (
                 self.provider.clone(),
                 self.history.clone(),

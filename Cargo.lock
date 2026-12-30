@@ -2346,6 +2346,7 @@ dependencies = [
  "wasmi",
  "wgpu",
  "winsafe",
+ "x11rb",
 ]
 
 [[package]]

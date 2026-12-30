@@ -40,17 +40,22 @@ pub struct Deck {
 
 fn samples(now: i64) -> History {
     let mut history = History::default();
-    let mut add = |age: i64, kind: Kind, text: &str, app: &str, card: Option<(&str, &str)>| {
+    let mut add = |age: i64,
+                   kind: Kind,
+                   text: &str,
+                   app: &str,
+                   card: Option<(link_preview::Kind, &str, &str)>| {
         let mut entry = Clip::text(text.into(), now - age);
         entry.kind = kind;
         entry.app = app.into();
-        if let Some((site, title)) = card {
-            let mut fields = [""; 18];
-            fields[0] = "0";
-            fields[1] = "0";
-            fields[2] = site;
-            fields[3] = title;
-            entry.link = format!("LP1:{}", fields.join("\u{1f}"));
+        if let Some((kind, site, title)) = card {
+            entry.link = link_preview::Card {
+                kind,
+                site: site.into(),
+                title: title.into(),
+                ..Default::default()
+            }
+            .encode();
         }
         history.items.push(entry)
     };
@@ -61,6 +66,7 @@ fn samples(now: i64) -> History {
         "https://github.com/anomalyco/switchblade/pull/42",
         "Browser",
         Some((
+            link_preview::Kind::Pull,
             "anomalyco/switchblade  ·  PR #42",
             "feat(clipboard): Liquid Glass rich links",
         )),
@@ -70,14 +76,22 @@ fn samples(now: i64) -> History {
         Kind::Link,
         "https://example.org/demo-post",
         "Browser",
-        Some(("@orbital_lab  ·  Post", "First light from the spectrometer")),
+        Some((
+            link_preview::Kind::Post,
+            "@orbital_lab  ·  Post",
+            "First light from the spectrometer",
+        )),
     );
     add(
         180,
         Kind::Link,
         "https://example.org/demo-video",
         "Browser",
-        Some(("Design Systems  ·  Video", "Designing 120 Hz Liquid Glass")),
+        Some((
+            link_preview::Kind::Video,
+            "Design Systems  ·  Video",
+            "Designing 120 Hz Liquid Glass",
+        )),
     );
     add(
         300,
@@ -85,6 +99,7 @@ fn samples(now: i64) -> History {
         "https://developer.apple.com/documentation/metal/mtlrendercommandencoder",
         "Browser",
         Some((
+            link_preview::Kind::Article,
             "Apple Developer  ·  developer.apple.com",
             "MTLRenderCommandEncoder",
         )),
@@ -252,7 +267,7 @@ fn preview(ui: &mut egui::Ui, clip: &Clip, height: f32, links: &mut Cards, app: 
     } else {
         clip.text.as_str()
     };
-    let h = (height - 120.).max(50.);
+    let h = (height - 116.).max(50.);
     let width = ui.available_width();
     egui::Frame::new()
         .fill(Color32::from_gray(35))
@@ -320,7 +335,7 @@ fn preview(ui: &mut egui::Ui, clip: &Clip, height: f32, links: &mut Cards, app: 
                             job.append(
                                 word,
                                 0.,
-                                egui::TextFormat::simple(egui::FontId::monospace(11.), ink),
+                                egui::TextFormat::simple(egui::FontId::monospace(12.), ink),
                             );
                         }
                         ui.add(egui::Label::new(job).wrap());
@@ -336,19 +351,19 @@ fn preview(ui: &mut egui::Ui, clip: &Clip, height: f32, links: &mut Cards, app: 
                     }
                 });
         });
-    ui.add_space(8.);
+    ui.add_space(12.);
     let details = if image {
         format!("{} × {}", clip.width, clip.height)
     } else {
         format!(
-            "{} lines   ·   {} chars",
+            "{} lines · {} chars",
             body.lines().count(),
             body.chars().count()
         )
     };
     let age = chrono::Utc::now().timestamp().saturating_sub(clip.at);
     let time = if age < 60 {
-        "Just now".into()
+        "just now".into()
     } else if age < 3600 {
         format!("{}m ago", age / 60)
     } else if age < 86400 {
@@ -358,9 +373,17 @@ fn preview(ui: &mut egui::Ui, clip: &Clip, height: f32, links: &mut Cards, app: 
     };
     for (field, text) in [("Type", kind), ("Size", &details), ("Copied", &time)] {
         ui.horizontal(|ui| {
-            ui.weak(field);
+            ui.label(
+                egui::RichText::new(field)
+                    .size(12.)
+                    .color(Color32::from_gray(143)),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(text);
+                ui.label(
+                    egui::RichText::new(text)
+                        .size(12.)
+                        .color(Color32::from_gray(193)),
+                );
             });
         });
     }
@@ -620,10 +643,11 @@ impl Deck {
             return;
         }
         let mut background = ui.clip_rect();
-        background.min.y = ui.cursor().min.y;
+        // The shared title bar has already painted its Back button.
+        background.min.y = ui.cursor().min.y + if app.demo { 40. } else { 0. };
         ui.painter()
             .rect_filled(background, 0., Color32::from_gray(15));
-        ui.visuals_mut().weak_text_color = Some(Color32::from_gray(158));
+        ui.visuals_mut().weak_text_color = Some(Color32::from_gray(143));
         if !app.demo || self.preview {
             ui.horizontal_wrapped(|ui| {
                 ui.weak("Clipboard");
@@ -673,7 +697,9 @@ impl Deck {
                         .desired_width(f32::INFINITY)
                         .font(egui::FontId::proportional(19.))
                         .frame(false)
-                        .hint_text("Search clipboard…"),
+                        .hint_text(
+                            egui::RichText::new("Search clipboard…").color(Color32::from_gray(143)),
+                        ),
                 )
             })
             .inner;
@@ -690,19 +716,48 @@ impl Deck {
             action = None;
             self.filter();
         }
-        let mut changed = false;
         ui.horizontal(|ui| {
+            ui.add_space(11.);
+            ui.spacing_mut().item_spacing.x = 6.;
             for (i, title) in ["All", "Pinned", "Links", "Code", "Images"]
-                .iter()
+                .into_iter()
                 .enumerate()
             {
-                changed |= ui.selectable_value(&mut self.category, i, *title).changed();
-            }
-            if changed {
-                self.filter();
+                let selected = self.category == i;
+                let label = ui.painter().layout_no_wrap(
+                    title.into(),
+                    egui::FontId::proportional(12.),
+                    Color32::from_gray(if selected { 228 } else { 146 }),
+                );
+                let (rect, response) = ui.allocate_exact_size(
+                    egui::vec2(label.size().x + 21., 22.),
+                    egui::Sense::click(),
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::SelectableLabel,
+                        true,
+                        selected,
+                        title,
+                    )
+                });
+                if selected || response.hovered() || response.has_focus() {
+                    ui.painter().rect_filled(
+                        rect,
+                        11.,
+                        Color32::from_gray(if selected { 74 } else { 39 }),
+                    );
+                }
+                ui.painter()
+                    .galley(rect.center() - label.size() * 0.5, label, Color32::WHITE);
+                if response.clicked() && !self.actions && !selected {
+                    self.category = i;
+                    self.filter();
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.weak(format!("{} items", self.visible.len()));
+                ui.add_space(11.);
+                ui.weak(egui::RichText::new(format!("{} items", self.visible.len())).size(12.));
             });
         });
         if self.visible.is_empty() {
@@ -711,17 +766,18 @@ impl Deck {
             ui.weak("No matching clips");
             return;
         }
-        ui.add_space(5.);
-        let height = (ui.available_height() - 31.).max(110.);
-        let width = ui.available_width();
+        ui.add_space(8.);
+        let height = (ui.available_height() - 34.).max(110.);
+        let width = ui.available_width() - 11.;
         let reveal = std::mem::take(&mut self.scroll);
         ui.horizontal_top(|ui| {
             ui.set_max_height(height);
+            ui.spacing_mut().item_spacing.x = 12.;
             ui.allocate_ui_with_layout(
-                egui::vec2(width * 0.425, height),
+                egui::vec2(width * 0.43, height),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
-                    ui.set_width(width * 0.425);
+                    ui.set_width(width * 0.43);
                     let mut scroll = self.search_view.list();
                     if reveal
                         && let Some(index) =
@@ -747,11 +803,20 @@ impl Deck {
                                 let selected = self.selected == Some(id);
                                 if selected || response.hovered() {
                                     p.rect_filled(
-                                        rect,
-                                        7.,
+                                        rect.shrink2(egui::vec2(4., 0.)),
+                                        9.,
                                         Color32::from_gray(if selected { 37 } else { 28 }),
                                     );
                                 }
+                                let metadata = self.links.lookup(item);
+                                let (glyph, badge) = match metadata.as_ref().map(|card| card.kind) {
+                                    Some(link_preview::Kind::Pull) => ("</>", "PR"),
+                                    Some(link_preview::Kind::Post) => ("≡", "Post"),
+                                    Some(link_preview::Kind::Video) => ("▶", "Video"),
+                                    Some(link_preview::Kind::Issue) => ("#", "Issue"),
+                                    Some(link_preview::Kind::Commit) => ("</>", "Commit"),
+                                    _ => ("⊕", ""),
+                                };
                                 let spot = rect.left_center() + egui::vec2(22., 0.);
                                 if let Some(ink) = color(&item.text) {
                                     p.rect_filled(
@@ -771,7 +836,7 @@ impl Deck {
                                         match item.kind {
                                             Kind::Code => "</>",
                                             Kind::Image => "▣",
-                                            Kind::Link => "↗",
+                                            Kind::Link => glyph,
                                             Kind::Text => "T",
                                             Kind::Color => "#",
                                         }
@@ -785,12 +850,23 @@ impl Deck {
                                         Color32::WHITE,
                                     );
                                 }
+                                let inset = if badge.is_empty() {
+                                    12.
+                                } else {
+                                    let tag = p.text(
+                                        rect.right_center() - egui::vec2(12., 0.),
+                                        egui::Align2::RIGHT_CENTER,
+                                        badge,
+                                        egui::FontId::proportional(11.),
+                                        Color32::from_gray(145),
+                                    );
+                                    rect.right() - tag.left() + 10.
+                                };
                                 let text_area = egui::Rect::from_min_max(
                                     rect.min + egui::vec2(43., 0.),
-                                    rect.max - egui::vec2(5., 0.),
+                                    rect.max - egui::vec2(inset, 0.),
                                 );
                                 let painter = ui.painter_at(text_area);
-                                let metadata = self.links.lookup(item);
                                 let (summary, note) = if let Some(card) = &metadata {
                                     (
                                         card.title.clone(),
@@ -823,12 +899,19 @@ impl Deck {
                                         Color32::from_gray(154),
                                     );
                                 }
-                                painter.text(
-                                    pos,
-                                    egui::Align2::LEFT_CENTER,
+                                let mut job = egui::text::LayoutJob::simple_singleline(
                                     summary,
-                                    egui::FontId::proportional(13.),
+                                    egui::FontId::proportional(13.5),
                                     Color32::from_gray(229),
+                                );
+                                job.wrap.max_width = text_area.width().max(1.);
+                                job.wrap.max_rows = 1;
+                                job.wrap.break_anywhere = true;
+                                let title = painter.layout_job(job);
+                                painter.galley(
+                                    pos - egui::vec2(0., title.size().y * 0.5),
+                                    title,
+                                    Color32::WHITE,
                                 );
                                 if response.clicked() && !self.actions {
                                     self.selected = Some(id);
@@ -849,13 +932,14 @@ impl Deck {
             );
             ui.separator();
             ui.vertical(|ui| {
+                ui.set_width((ui.available_width() - 11.).max(60.));
                 if let Some(i) = self.selected {
                     preview(ui, &self.history.items[i], height, &mut self.links, app)
                 }
             });
         });
 
-        if let Some(a) = self.footer(ui, was_open).or(action) {
+        if let Some(a) = self.footer(ui, was_open, app).or(action) {
             self.run(ui.ctx(), app, a);
         }
     }
@@ -967,6 +1051,12 @@ mod tests {
                 "feat(clipboard)",
                 "MTLRenderCommandEncoder",
                 "#2E3440",
+                "PR",
+                "Post",
+                "Video",
+                "Copy",
+                "Paste",
+                "Actions",
                 "Add to deck",
                 "3 lines",
             ] {

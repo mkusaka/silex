@@ -31,6 +31,7 @@ struct Session {
     visible: bool,
     focused: bool,
     hidden: Option<Instant>,
+    hide_sent: bool,
     elapsed: Option<Duration>,
     retry: Option<Instant>,
     previous: Option<focus::Target>,
@@ -43,6 +44,7 @@ impl Session {
             visible: true,
             focused: false,
             hidden: None,
+            hide_sent: false,
             elapsed: None,
             retry: None,
             previous: None,
@@ -53,6 +55,7 @@ impl Session {
     fn record(&mut self, show: bool, summoned: bool, now: Instant) {
         self.generation = self.generation.wrapping_add(1);
         self.visible = show;
+        self.hide_sent = false;
         self.pending = None;
         self.retry = show.then_some(now + RETRY);
         self.elapsed = None;
@@ -119,19 +122,63 @@ fn toggle(ctx: &Context, state: &Shared, item: Option<(String, String)>) {
     ctx.request_repaint();
 }
 fn dismiss(ctx: &Context, state: &Shared, restore: bool) {
-    let target = {
+    let (target, generation) = {
         let Ok(mut s) = state.lock() else { return };
         if !s.visible {
             return;
         }
         let target = s.previous.take();
-        s.record(false, false, Instant::now());
-        target
+        let now = Instant::now();
+        s.record(false, false, now);
+        if cfg!(target_os = "linux") && restore && target.is_some() {
+            // The UI must still unmap if the window manager stops replying.
+            s.retry = Some(now + RETRY);
+        }
+        (target, s.generation)
     };
-    if restore && let Some(target) = target {
-        focus::restore(target)
-    }
     super::stop_preview(ctx);
+    if restore && let Some(target) = target {
+        #[cfg(target_os = "linux")]
+        {
+            // Query the WM before unmapping Silex, otherwise the active-window
+            // check sees whichever window the WM picked after the unmap.
+            ctx.request_repaint_after(RETRY);
+            let state = Arc::downgrade(state);
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let Some(state) = state.upgrade() else { return };
+                focus::restore(target, || {
+                    state.lock().is_ok_and(|s| {
+                        s.generation == generation
+                            && !s.visible
+                            && s.retry.is_some_and(|deadline| Instant::now() < deadline)
+                    })
+                });
+                finish_hide(&ctx, &state, generation);
+            });
+            return;
+        }
+        #[cfg(not(target_os = "linux"))]
+        focus::restore(target);
+    }
+    finish_hide(ctx, state, generation);
+}
+
+fn claim_hide(state: &Shared, generation: u64) -> bool {
+    let Ok(mut s) = state.lock() else {
+        return false;
+    };
+    if s.visible || s.hide_sent || s.generation != generation {
+        return false;
+    }
+    s.retry = None;
+    s.hide_sent = true;
+    true
+}
+fn finish_hide(ctx: &Context, state: &Shared, generation: u64) {
+    if !claim_hide(state, generation) {
+        return;
+    }
     ctx.send_viewport_cmd(ViewportCommand::Visible(false));
     ctx.request_repaint();
 }
@@ -329,6 +376,15 @@ impl Shortcut {
                 return false;
             };
             if !s.visible {
+                if let Some(deadline) = s.retry {
+                    let generation = s.generation;
+                    drop(s);
+                    if now >= deadline {
+                        finish_hide(ctx, &self.state, generation);
+                    } else {
+                        ctx.request_repaint_after(deadline - now);
+                    }
+                }
                 return false;
             }
             reset = s.reset(mode);
@@ -471,5 +527,21 @@ mod tests {
         ] {
             assert_eq!(candidates(os, auto, want, cli).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn a_later_summon_invalidates_delayed_focus_and_hide() {
+        let state = Arc::new(Mutex::new(Session::new()));
+        let now = Instant::now();
+        state.lock().unwrap().record(false, false, now);
+        let before = state.lock().unwrap().generation;
+
+        state.lock().unwrap().record(true, true, now);
+        assert!(!claim_hide(&state, before));
+        state.lock().unwrap().record(false, false, now);
+        assert!(!claim_hide(&state, before));
+        let now = state.lock().unwrap().generation;
+        assert!(claim_hide(&state, now));
+        assert!(!claim_hide(&state, now));
     }
 }

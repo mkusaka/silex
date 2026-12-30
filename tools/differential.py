@@ -354,6 +354,37 @@ def usage_contracts(binary, root):
     return results
 
 
+def extension_validation(binary, root):
+    root.mkdir(parents=True)
+    env = environment(root)
+    base = ('schema = 1\nslug = "fixture"\ntitle = "Synthetic"\nicon = "waveform"\n'
+            '[[commands]]\nname = "check"\ntitle = "Check"\nurl = "https://example.invalid/"\n')
+    guest = base.split("url =")[0].replace("schema = 1", 'schema = 2\nabi = 1\nwasm = "plugin.wasm"')
+    cases = [
+        None, "", base, guest,
+        base.replace("waveform", "unknown.fixture") + 'icon = "unknown.command"\n',
+        base.replace("fixture", "BadSlug"), base.replace("schema = 1", "schema = 3"),
+        base.replace("schema = 1", ""), base.split("[[commands]]")[0], base.split("url =")[0],
+        base + 'future_field = "demo"\n', base + 'argv = ["test"]\n',
+        base.replace('title = "Synthetic"\n', ""), base.replace('title = "Check"\n', ""),
+        base.replace('name = "check"\n', ""), base.replace('slug = "fixture"\n', ""),
+        base + "[[commands]]\n" + base.split("[[commands]]\n")[1],
+    ]
+    manifest = root / "switchblade.toml"
+    results = []
+    for source in cases:
+        if source is not None:
+            manifest.write_text(source, encoding="utf-8")
+        proc = subprocess.run([Path(binary).resolve(), "ctl", "extensions", "validate",
+                               manifest.name, "--json"], env=env, cwd=root, capture_output=True,
+                              timeout=15)
+        result = json.loads(proc.stdout)
+        for issue in result.get("warnings", []):
+            issue["message"] = issue["message"].replace("switchblade ext icons", "silex ext icons")
+        results.append((proc.returncode, result))
+    return results
+
+
 def extension_listing(binary, root):
     root.mkdir(parents=True)
     env = environment(root)
@@ -520,7 +551,8 @@ with tempfile.TemporaryDirectory() as tmp:
     if baseline == candidate:
         print(f"All {len(candidate)} configuration steps and 43 settings matched")
     for name, check in [("CLI collection", collections), ("MCP collection", collection_mcp),
-                        ("demo extension listing", extension_listing), ("CLI usage", usage_contracts)]:
+                        ("demo extension listing", extension_listing), ("CLI usage", usage_contracts),
+                        ("manifest validation", extension_validation)]:
         baseline, candidate = [check(binary, Path(tmp)/f"{check.__name__}-{i}")
                                for i, binary in enumerate(sys.argv[1:])]
         for index, (left, right) in enumerate(zip(baseline, candidate, strict=True)):

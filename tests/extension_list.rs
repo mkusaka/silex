@@ -198,3 +198,81 @@ fn plugin_log_output_only_contains_recognized_metadata() {
         assert_eq!(list(&home, &["ext", "logs", "link"]), "No logs for link\n");
     }
 }
+
+#[test]
+fn validation_reports_line_numbers_without_loading_a_module_or_disclosing_targets() {
+    let home = Home::new();
+    let file = home.0.join("switchblade.toml");
+    let base = r#"schema = 1
+slug = "fixture"
+title = "Synthetic"
+icon = "waveform"
+[[commands]]
+name = "check"
+title = "Check"
+url = "https://example.invalid/"
+"#;
+    fs::write(&file, base).unwrap();
+    assert_eq!(
+        list(&home, &["ext", "validate", "."]),
+        "OK: fixture (1 commands)\n"
+    );
+    let args = [
+        "ctl",
+        "extensions",
+        "validate",
+        "--json",
+        file.to_str().unwrap(),
+    ];
+    let data: Value = serde_json::from_str(&list(&home, &args)).unwrap();
+    assert_eq!(
+        data,
+        serde_json::json!({"ok":true,"slug":"fixture","commands":1,"warnings":[],"path":"switchblade.toml"})
+    );
+    let warn =
+        base.replace("waveform", "unknown.fixture") + "icon = \"private/folder/fixture.png\"\n";
+    fs::write(&file, &warn).unwrap();
+    let text = list(&home, &args);
+    assert!(!text.contains("private/"));
+    let data: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(data["warnings"][0]["line"], 4);
+    assert_eq!(data["warnings"][1]["line"], 9);
+    assert_eq!(data["warnings"][1]["severity"], "warning");
+    fs::write(&file, format!("{warn}future_field = \"internal\"\n")).unwrap();
+    let out = home.run(&args);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stderr.is_empty());
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["diagnostics"][2]["line"], 10);
+    assert_eq!(result["diagnostics"][2]["code"], "ext.manifest.unknown_key");
+    assert!(!result.to_string().contains("internal"));
+    let module = base
+        .split("url =")
+        .next()
+        .unwrap()
+        .replace("schema = 1", "schema = 2\nabi = 1\nwasm = \"plugin.wasm\"");
+    fs::write(&file, module).unwrap();
+    assert_eq!(
+        list(&home, &["--demo", "ext", "validate", "."]),
+        "OK: fixture (1 commands)\n"
+    );
+    assert_eq!(home.run(&["ext", "validate"]).status.code(), Some(2));
+    assert_eq!(fs::read_dir(&home.0).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn validation_rejects_symlinks_and_world_writable_files() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let home = Home::new();
+    let path = home.0.join("fixture.toml");
+    fs::write(&path, "schema=1\n").unwrap();
+    symlink(&path, home.0.join("switchblade.toml")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).unwrap();
+    for file in ["fixture.toml", "switchblade.toml", "."] {
+        let out = home.run(&["ext", "validate", file, "--json"]);
+        assert_eq!(out.status.code(), Some(1));
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["diagnostics"][0]["code"], "ext.trust.unreadable");
+    }
+}

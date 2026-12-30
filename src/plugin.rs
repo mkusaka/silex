@@ -2013,6 +2013,11 @@ pub fn install(home: &Path, source: &Path) -> Result<String, String> {
     }
     Ok(json!({"installed":pack.slug,"commands":pack.commands.len()}).to_string())
 }
+/// Check the declarations without loading, compiling or running a WebAssembly module.
+pub(crate) fn validate_manifest(raw: &str) -> Result<(), String> {
+    Pack::parse(raw).map(|_| ())
+}
+
 pub fn cli(args: &[String]) -> Result<String, String> {
     let (dir, run) = match args {
         [op, dir] if op == "validate" => (dir, None),

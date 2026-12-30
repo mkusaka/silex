@@ -117,6 +117,17 @@ fn run() -> Result<(), String> {
         println!("{text}");
         return Ok(());
     }
+    if socket.is_none()
+        && let Some(report) = silex::extensions::validate::cli(&args)
+    {
+        let report = report?;
+        print!("{}", report.text);
+        return if report.success {
+            Ok(())
+        } else {
+            Err(silex::extensions::validate::REJECTED.into())
+        };
+    }
     cli_alias::normalize(&mut args)?;
     if let [command, flag, rest @ ..] = args.as_slice()
         && command == "mcp"
@@ -470,8 +481,10 @@ fn reply(result: Result<serde_json::Value, String>) -> Result<(), String> {
 fn main() -> std::process::ExitCode {
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) if e == silex::extensions::validate::REJECTED => std::process::ExitCode::FAILURE,
         Err(e)
             if e == config_cli::USAGE
+                || e == silex::extensions::validate::USAGE
                 || e == silex::plugin::logs::USAGE
                 || cli_help::is_usage_error(&e)
                 || cli_alias::is_usage_error(&e)

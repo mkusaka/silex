@@ -12,6 +12,7 @@ pub use list::list_cli;
 mod registry;
 mod runtime;
 pub mod speedtest;
+pub mod validate;
 pub(crate) use registry::disabled;
 pub use registry::{command, installed};
 pub use runtime::{Inputs, Plan};
@@ -313,6 +314,11 @@ fn parse(raw: &str) -> Result<Pack, String> {
 }
 
 fn read(path: &Path) -> Result<(Pack, String), String> {
+    let raw = read_manifest(path, false)?;
+    Ok((parse(&raw)?, raw))
+}
+
+fn read_manifest(path: &Path, strict: bool) -> Result<String, String> {
     if path.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
         return Err("expected a regular path".into());
     }
@@ -327,8 +333,18 @@ fn read(path: &Path) -> Result<(Pack, String), String> {
     } else {
         path.to_path_buf()
     };
-    if !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
+    let metadata = file
+        .symlink_metadata()
+        .map_err(|_| "missing extension manifest")?;
+    if !metadata.is_file() || (strict && metadata.len() == 0) {
         return Err("expected a regular extension manifest".into());
+    }
+    #[cfg(unix)]
+    if strict {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o002 != 0 {
+            return Err("unsafe manifest permissions".into());
+        }
     }
     File::open(file)
         .map_err(|_| "cannot open manifest")?
@@ -338,7 +354,7 @@ fn read(path: &Path) -> Result<(Pack, String), String> {
     if raw.len() > 1048576 {
         return Err("manifest exceeds 1 MiB".into());
     }
-    Ok((parse(&raw)?, raw))
+    Ok(raw)
 }
 fn discover(config: &Path) -> Vec<Pack> {
     let mut packs = Vec::new();

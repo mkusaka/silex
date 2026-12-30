@@ -42,6 +42,23 @@ Discovery reads the following sources in priority order.
 
 The six bundled manifests and 230 symbol names are derived from Switchblade v0.1.3, distributed under the [MIT license](../LICENSE). AI Commands work independently of installed apps. Hex and Deadbolt depend on a matching app or command. Spotify and CleanShot X require macOS. Speedtest requires Apple networkQuality or a locally installed speedtest executable. Search by title, pack, alias or keyword. A user pack with the same slug takes precedence. Use `ext disable SLUG` for a pack or `ext disable SLUG/COMMAND` for one command. A command remains disabled when its parent is re-enabled. These switches apply to both schema 1 packs and schema 2 WASM plugins. Disabled commands remain visible in the CLI inspection output. A newly opened plugin session checks the switches before loading a guest. Close active sessions to release them.
 
+## Manifest diagnostics
+
+Use `silex ext validate DIR` or `silex ctl extensions validate FILE --json`.
+The report gives a command count and warnings on success, or diagnostics
+on failure. Invalid manifests return exit status 1. Missing arguments
+return 2. Passing a directory looks for `switchblade.toml` first. The
+report identifies the manifest by a logical filename to avoid including
+machine paths in test output. Unknown icon names are warnings. Validation
+rejects unknown root and command keys, symbolic links, empty or oversized
+files, and world-writable files on Unix. Nested table diagnostics and source
+line hints are partial. Host-specific rejections can use the generic
+`ext.manifest.invalid` code.
+
+Validation checks manifest declarations without installing anything or
+loading guest code. Use `silex plugin validate DIR` to check a compiled
+WebAssembly module. Installation still verifies the binary.
+
 ## Review and execution
 
 The launcher stages the selected command. Review the complete URL, direct argument array, AppleScript invocation or AI request before pressing the action button. The CLI lists metadata without printing target values. The panel accepts text supplied by the user for selection and clipboard placeholders. It displays paste-mode results with an explicit copy action. No extension command arguments or selected text enter launch history.

@@ -82,9 +82,11 @@ bounds output at 4 MiB and preserves UTF-8 byte lengths.
 
 ## Request and approval
 
-The [stream example](../sdk/examples/stream.rs) queues one HTTPS GET
-and displays the byte count after a successful response. Its reserved
-example domain is a fixture. No live service is required to test it.
+The [stream example](../sdk/examples/stream.rs) queues a streaming
+HTTPS GET by default. The `buffered` command argument first queues and
+cancels an obsolete request, then requests a buffered response with two
+query values for the same name. Its reserved domain is a fixture.
+No live service is required to test it.
 The corresponding manifest capabilities are
 
 ```toml
@@ -100,6 +102,16 @@ approval before fetching. An immediate refusal returns an SDK error.
 A later refusal arrives as a terminal event. Keep private data out of
 URLs, notifications and diagnostics.
 
+Use `http::get` to receive the full response body in the final event.
+`get_with` and `get_stream_with` accept `http::GetOptions` with ordered
+query pairs and an optional timeout override. Pass unescaped names and
+values. The host appends them to the URL before review and bounds the
+timeout to 1–10,000 ms. The guest allows at most 32 pairs and 4,096
+bytes of encoded request data. The host also checks the expanded URL
+against its 2,048-byte limit. Use `http::cancel(id)` to remove pending
+work and clear the guest's tracking state. Cancelling a finished or
+unknown request in a session with HTTP review enabled has no effect.
+
 ## Event handling
 
 Match the request ID before updating state. A callback borrows its data
@@ -114,8 +126,8 @@ for a single invocation. Store only what the next invocation needs.
 A successful streamed response reports `streamed = true`. The body was
 delivered in earlier chunks. The decoder also handles a buffered response
 with a body and no preceding chunks. An error may occur before any
-headers or after some bytes have arrived. The example treats only
-streamed 2xx completions as successful.
+headers or after some bytes have arrived. The example counts bytes
+only for 2xx completions.
 
 `http::decode` accepts definite-length CBOR and borrows text and binary
 slices from the input. It returns `Ok(None)` for other event tags.

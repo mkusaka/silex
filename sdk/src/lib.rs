@@ -495,7 +495,7 @@ pub mod budget {
 /// HTTP events in the schema 2, ABI 1 guest protocol.
 /// The host controls the domain list, user approval and transport.
 pub mod http {
-    use super::{Error, MAX, Result, abi, encode};
+    use super::{Error, MAX, Result, abi, encode, header, reply, unsigned};
 
     #[derive(Debug, PartialEq, Eq)]
     pub enum Event<'a> {
@@ -600,7 +600,23 @@ pub mod http {
             _ => return Ok(None),
         }))
     }
-    fn request(url: &str) -> Result<Vec<u8>> {
+    /// Ordered query pairs are encoded by the host. Duplicated names are retained.
+    #[derive(Clone, Copy, Debug)]
+    pub struct GetOptions<'a> {
+        pub query: &'a [(&'a str, &'a str)],
+        pub timeout_ms: u32,
+    }
+
+    impl Default for GetOptions<'_> {
+        fn default() -> Self {
+            Self {
+                query: &[],
+                timeout_ms: 10_000,
+            }
+        }
+    }
+
+    fn request(url: &str, options: GetOptions<'_>, stream: bool) -> Result<Vec<u8>> {
         if url.len() > 2048 {
             return Err(Error::TooLarge);
         }
@@ -615,8 +631,38 @@ pub mod http {
         {
             return Err(Error::Rejected);
         }
-        let mut data = encode(b"\xa2\x61u", url)?;
-        data.extend_from_slice(b"\x61s\x66stream");
+        if options.query.len() > 32 {
+            return Err(Error::TooLarge);
+        }
+        let mut data = encode(b"\xa1\x61u", url)?;
+        if !options.query.is_empty() {
+            data[0] += 1;
+            data.extend_from_slice(b"\x61q");
+            header(&mut data, 0x80, options.query.len() as u32);
+            for &(name, value) in options.query {
+                data.push(0xa2);
+                for (tag, text) in [(b'n', name), (b'v', value)] {
+                    if text.len() > 2048 || data.len() + text.len() > 4096 {
+                        return Err(Error::TooLarge);
+                    }
+                    data.extend_from_slice(&[0x61, tag]);
+                    header(&mut data, 0x60, text.len() as u32);
+                    data.extend_from_slice(text.as_bytes());
+                }
+            }
+        }
+        if stream {
+            data[0] += 1;
+            data.extend_from_slice(b"\x61s\x66stream");
+        }
+        if options.timeout_ms != 10_000 {
+            data[0] += 1;
+            data.extend_from_slice(b"\x62to");
+            header(&mut data, 0, options.timeout_ms);
+        }
+        if data.len() > 4096 {
+            return Err(Error::TooLarge);
+        }
         Ok(data)
     }
     fn request_id(bytes: &[u8]) -> Result<u64> {
@@ -626,10 +672,32 @@ pub mod http {
         }
         reply.required("i")?.count(0)
     }
-    /// Queue a credential-free HTTPS GET for host review. The returned
-    /// request identifier does not imply approval or successful delivery.
+    /// Queue a buffered HTTPS GET for review. A request ID never implies approval.
+    pub fn get(url: &str) -> Result<u64> {
+        get_with(url, GetOptions::default())
+    }
+    pub fn get_with(url: &str, options: GetOptions<'_>) -> Result<u64> {
+        request_id(&abi::request(1, &request(url, options, false)?)?)
+    }
+
+    /// Queue a streaming HTTPS GET for review.
     pub fn get_stream(url: &str) -> Result<u64> {
-        request_id(&abi::request(1, &request(url)?)?)
+        get_stream_with(url, GetOptions::default())
+    }
+    pub fn get_stream_with(url: &str, options: GetOptions<'_>) -> Result<u64> {
+        request_id(&abi::request(1, &request(url, options, true)?)?)
+    }
+
+    fn cancellation(id: u64) -> Vec<u8> {
+        let mut request = b"\xa1\x61i".to_vec();
+        unsigned(&mut request, id);
+        request
+    }
+
+    /// Cancel a pending request. Unknown or already completed IDs are harmless.
+    pub fn cancel(id: u64) -> Result {
+        reply(&abi::request(2, &cancellation(id))?, "ok")?;
+        Ok(())
     }
 
     #[doc(hidden)]
@@ -648,7 +716,7 @@ pub mod http {
         #[test]
         fn request_and_reply_match_host_codec() {
             assert_eq!(
-                request("https://example.invalid").unwrap(),
+                request("https://example.invalid", GetOptions::default(), true).unwrap(),
                 b"\xa2\x61u\x77https://example.invalid\x61s\x66stream"
             );
             assert_eq!(request_id(b"\xa2\x61t\x63req\x61i\x19\x01\x00"), Ok(256));
@@ -662,10 +730,68 @@ pub mod http {
                 "https://example.invalid#fragment",
                 "https://example.invalid:1234",
             ] {
-                assert_eq!(request(invalid), Err(Error::Rejected));
+                assert_eq!(
+                    request(invalid, GetOptions::default(), true),
+                    Err(Error::Rejected)
+                );
             }
         }
 
+        #[test]
+        fn ordered_queries_optional_sink_timeout_and_cancellation() {
+            let url = "https://example.invalid";
+            assert_eq!(
+                request(url, GetOptions::default(), false).unwrap(),
+                b"\xa1\x61u\x77https://example.invalid"
+            );
+            let options = GetOptions {
+                query: &[("a", ""), ("a", "x y")],
+                timeout_ms: 1250,
+            };
+            assert_eq!(request(url,options,false).unwrap(),
+                b"\xa3\x61u\x77https://example.invalid\x61q\x82\xa2\x61n\x61a\x61v\x60\xa2\x61n\x61a\x61v\x63x y\x62to\x19\x04\xe2");
+            let streamed = request(url, options, true).unwrap();
+            assert_eq!(streamed[0], 0xa4);
+            assert!(streamed.ends_with(b"\x61s\x66stream\x62to\x19\x04\xe2"));
+            assert_eq!(
+                cancellation(u64::MAX),
+                b"\xa1\x61i\x1b\xff\xff\xff\xff\xff\xff\xff\xff"
+            );
+            assert_eq!(cancellation(5), b"\xa1\x61i\x05");
+        }
+        #[test]
+        fn get_payload_limits_are_enforced_before_enqueue() {
+            let url = "https://example.invalid";
+            let pairs = [("k", "v"); 33];
+            let options = GetOptions {
+                query: &pairs,
+                ..Default::default()
+            };
+            assert_eq!(request(url, options, false), Err(Error::TooLarge));
+            assert!(
+                request(
+                    url,
+                    GetOptions {
+                        query: &pairs[..32],
+                        ..options
+                    },
+                    false
+                )
+                .is_ok()
+            );
+            let text = "a".repeat(2048);
+            assert_eq!(
+                request(
+                    url,
+                    GetOptions {
+                        query: &[(&text, &text)],
+                        ..options
+                    },
+                    true
+                ),
+                Err(Error::TooLarge)
+            );
+        }
         #[test]
         fn host_stream_frames_keep_request_id_and_binary_body() {
             let head = b"\xa3\x61t\x65hhead\x61i\x01\x61s\x18\xc8";

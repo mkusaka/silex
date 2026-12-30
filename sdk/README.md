@@ -75,6 +75,9 @@ cargo test --locked --lib plugin::sdk_choices::sdk_timer_round_trip -- --ignored
 
 A guest can call `http::get_stream` to queue an HTTPS GET for review. Use
 `instant!(run, on_http = receive)` to receive typed response events.
+For a buffered GET, use `http::get`. Both modes also support ordered
+query pairs and a timeout via `GetOptions`. Call `http::cancel(id)` to
+retire a request when a new query replaces it.
 The [stream example](examples/stream.rs) counts bytes without retaining
 the body. See the [guest protocol notes](../docs/plugin-sdk.md) for
 permissions, event order, limits and test commands.

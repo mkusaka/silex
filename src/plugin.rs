@@ -2487,6 +2487,30 @@ mode="no-view"
             assert!(guest.store.data().queue.pending.is_empty());
             assert_eq!(view["previews"], json!([{"kind":"toast","text":expected}]));
         }
+        let buffered = || pack.input("show", "buffered").unwrap();
+        let mut guest = Session::start(&module, &pack, buffered()).unwrap();
+        let pending = &guest.store.data().queue.pending;
+        assert_eq!(pending.len(), 1);
+        let (&id, request) = pending.first_key_value().unwrap();
+        assert_eq!(id, 2);
+        assert!(!request.stream);
+        assert_eq!(
+            request.url,
+            "https://example.invalid/fixture?topic=one+two&topic=%E4%B8%89"
+        );
+        let view = guest
+            .send(Event::Http(id, Some((200, b"\xff\x00x")), true))
+            .unwrap();
+        assert_eq!(
+            view["previews"],
+            json!([{"kind":"toast","text":"Received 3 bytes"}])
+        );
+        assert!(guest.store.data().queue.pending.is_empty());
+
+        // The guest cannot enqueue either request in a session lacking review.
+        let input = buffered();
+        pack.review = false;
+        assert!(Session::start(&module, &pack, input).is_err());
     }
 
     #[test]

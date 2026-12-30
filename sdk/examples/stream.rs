@@ -1,8 +1,9 @@
-//! Compile-only guest example. The reserved domain has no live service.
+//! Offline replay example. The reserved domain has no live service.
 use silex_sdk::{
     Context, Result,
     http::{self, Event},
     instant, toast,
+    view::Trigger,
 };
 use std::cell::Cell;
 
@@ -11,8 +12,23 @@ thread_local! {
     static COUNT: Cell<usize> = const { Cell::new(0) };
 }
 
-fn run(_: &Context) -> Result {
-    let id = http::get_stream("https://example.invalid/fixture")?;
+fn run(context: &Context) -> Result {
+    let id = match context.trigger()? {
+        Some(Trigger::Command {
+            arg: "buffered", ..
+        }) => {
+            let superseded = http::get("https://example.invalid/old")?;
+            http::cancel(superseded)?;
+            http::get_with(
+                "https://example.invalid/fixture",
+                http::GetOptions {
+                    query: &[("topic", "one two"), ("topic", "三")],
+                    timeout_ms: 1250,
+                },
+            )?
+        }
+        _ => http::get_stream("https://example.invalid/fixture")?,
+    };
     COUNT.set(0);
     PENDING.set(Some(id));
     Ok(())
@@ -26,8 +42,13 @@ fn receive(event: Event<'_>) -> Result {
         Event::Done { id, result } if PENDING.get() == Some(id) => {
             PENDING.set(None);
             match result {
-                Ok(response) if response.streamed && (200..300).contains(&response.status) => {
-                    toast(&format!("Received {} bytes", COUNT.get()))?
+                Ok(response) if (200..300).contains(&response.status) => {
+                    let count = if response.streamed {
+                        COUNT.get()
+                    } else {
+                        response.body.len()
+                    };
+                    toast(&format!("Received {count} bytes"))?
                 }
                 _ => toast("Request incomplete")?,
             }

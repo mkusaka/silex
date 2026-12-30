@@ -18,29 +18,7 @@ impl Operation {
         }
     }
 }
-const MAC: &str = r#"
-ObjC.import('AppKit');
-function run(argv) {
- const apps = $.NSWorkspace.sharedWorkspace.runningApplications;
- const matches = [];
- for(let i=0;i<apps.count;i++){
-   const a=apps.objectAtIndex(i);
-   if(a.activationPolicy!==0 || !a.bundleURL) continue;
-   const path=ObjC.unwrap(a.bundleURL.path);
-   if(path===argv[0]) matches.push(a);
- }
- if(matches.length!==1) throw Error("Select a single running application");
- const app=matches[0], id=ObjC.unwrap(app.bundleIdentifier);
- if(!id || id==='com.apple.finder' || ObjC.unwrap(app.localizedName).toLowerCase()==='silex') throw Error("Protected application");
- const url=app.bundleURL;
- if(argv[1]==='Hide'){ if(!app.hide) throw Error("Cannot hide"); return; }
- if(!(argv[1]==='Force Quit'?app.forceTerminate:app.terminate)) throw Error("Quit refused");
- if(argv[1]==='Restart'){
-    for(let i=0;i<80 && !app.terminated;i++) $.NSThread.sleepForTimeInterval(0.1);
-    if(!app.terminated || !$.NSWorkspace.sharedWorkspace.openURL(url)) throw Error("Restart cancelled");
- }
-}
-"#;
+const MAC: &str = include_str!("application_mac.js");
 const WINDOWS: &str = r#"
 $ErrorActionPreference = 'Stop'
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SILEX_SELECTED_LINK)
@@ -70,7 +48,18 @@ fn command(os: &str, path: &str, op: Operation) -> Result<Command, String> {
     match os {
         "macos" if path.starts_with('/') && path.ends_with(".app") => {
             let mut c = Command::new("/usr/bin/osascript");
-            c.args(["-l", "JavaScript", "-e", MAC, "--", path, op.title()]);
+            let (policy, _) = include_str!("quit_mac.js")
+                .split_once("function run(argv)")
+                .ok_or("Missing application policy")?;
+            c.args([
+                "-l",
+                "JavaScript",
+                "-e",
+                &format!("{policy}\n{MAC}"),
+                "--",
+                path,
+                op.title(),
+            ]);
             Ok(c)
         }
         "windows"
@@ -102,6 +91,10 @@ fn commands_keep_paths_out_of_scripts() {
         let app = "/Applications/Example ' Test.app";
         let mac = command("macos", app, op).unwrap();
         let args = mac.get_args().collect::<Vec<_>>();
+        let script = args[3].to_str().unwrap();
+        assert_eq!(script.matches("function run(argv)").count(), 1);
+        assert!(script.contains("function restartApplication("));
+        assert!(!script.contains(app));
         assert_eq!(args[5], app);
         assert_eq!(args[6], op.title());
         let windows = command("windows", r"C:\Menu\a'b.lnk", op).unwrap();

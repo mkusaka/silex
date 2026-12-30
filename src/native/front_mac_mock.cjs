@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const helpers = fs.readFileSync(require.resolve("./quit_mac.js"), "utf8").split("function run(argv)")[0];
 const script = helpers + "\n" + fs.readFileSync(require.resolve("./front_mac.js"), "utf8");
+const application = helpers + "\n" + fs.readFileSync(require.resolve("./application_mac.js"), "utf8");
 const hide = ["hide-others","42","99","100000"];
 const restart = ["restart-frontmost","42","99","100000"];
 const unhide = ["unhide-all","0","99","0"];
@@ -25,6 +26,7 @@ function run(argv, rows, options = {}) {
                 return !row.refused;
             },
             get unhide() { calls.push(["unhide", row.id]); return !row.refused; },
+            get forceTerminate() { calls.push(["force", row.id]); return !row.refused; },
             get terminate() { calls.push(["quit", row.id]); return !row.refused; }
         };
     });
@@ -48,7 +50,10 @@ function run(argv, rows, options = {}) {
         }}},
         NSDate: {dateWithTimeIntervalSinceNow: n => n}
     };
-    const value = vm.runInNewContext(script + "\nrun(argv)", {
+    const body = options.application
+        ? application + '\ntry { run(argv); "ok" } catch (error) { error.message }'
+        : script + "\nrun(argv)";
+    const value = vm.runInNewContext(body, {
         argv, $, ObjC: {import() {}, unwrap: v => v}
     });
     return [value, calls];
@@ -78,3 +83,24 @@ assert.deepEqual(run(restart,fixtures,{replaced:true}), ["failed",[["quit",42]]]
 assert.deepEqual(run(restart,fixtures,{failed:true}), ["failed",[["quit",42],["open"]]]);
 assert.deepEqual(run(restart,fixtures), ["started",[["quit",42],["open"]]]);
 console.log("AppKit hide, unhide and restart policy mocks passed");
+
+const act = (action, rows = [selected], options = {}) =>
+    run(["/Applications/Example.app", action], rows, {application:true, ...options});
+assert.deepEqual(act("Hide"), ["ok", [["hide",42]]]);
+assert.deepEqual(act("Quit"), ["ok", [["quit",42]]]);
+assert.deepEqual(act("Force Quit"), ["ok", [["force",42]]]);
+assert.deepEqual(act("Restart"), ["ok", [["quit",42],["open"]]]);
+assert.deepEqual(act("Restart", [{id:42,isHidden:true}]), ["ok", [["quit",42],["open"]]]);
+assert.deepEqual(act("Restart", [selected], {timeout:true}), ["Restart cancelled", [["quit",42]]]);
+assert.deepEqual(act("Restart", [selected], {replaced:true}), ["Restart cancelled", [["quit",42]]]);
+assert.deepEqual(act("Restart", [{id:42,refused:true}]), ["Restart cancelled", [["quit",42]]]);
+assert.deepEqual(act("Unknown"), ["Unknown option", []]);
+assert.deepEqual(act("Quit", [selected, {id:43}]), ["Ambiguous application", []]);
+assert.deepEqual(act("Hide", [{id:42,path:"/Applications/Other.app"}]), ["Application unavailable", []]);
+for (const change of [
+    {bundleIdentifier:"com.apple.finder"}, {bundleIdentifier:"io.github.mkusaka.silex"},
+    {isTerminated:true}, {isFinishedLaunching:false}
+]) {
+    assert.deepEqual(act("Force Quit", [{...selected,...change}]), ["Protected application", []]);
+}
+console.log("Selected application lifecycle mocks passed");

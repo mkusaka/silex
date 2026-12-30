@@ -43,17 +43,7 @@ function run(argv) {
     if (!unhide && !valid()) return invalid;
     if (restart) {
         if (!eligible(front)) return invalid;
-        const url = front.bundleURL.URLByResolvingSymlinksInPath;
-        const matches = () => clean($.NSBundle.bundleWithURL(url).bundleIdentifier) === bundle;
-        if (!matches() || !valid()) return invalid;
-        const accepted = front.terminate;
-        if (!(accepted === true || accepted === 1)) return "declined";
-        for (let i = 0; i < 50 && running(front); i++) {
-            $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.1));
-        }
-        if (!(front.isTerminated === true || front.isTerminated === 1)) return "declined";
-        try { return matches() && workspace.openURL(url) ? "started" : "failed"; }
-        catch (_) { return "failed"; }
+        return restartApplication(front, bundle, workspace, valid);
     }
 
     let changed = 0, failed = 0;

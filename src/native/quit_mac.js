@@ -54,6 +54,21 @@ function eligible(app, onlyHidden) {
     return !excludedPath(url.path) && !excludedPath(url.URLByResolvingSymlinksInPath.path);
 }
 
+// Shared with the catalog selection and foreground restart handlers.
+function restartApplication(front, bundle, workspace, valid) {
+    const url = front.bundleURL.URLByResolvingSymlinksInPath;
+    const matches = () => clean($.NSBundle.bundleWithURL(url).bundleIdentifier) === bundle;
+    if (!matches() || !valid()) return "unavailable";
+    const accepted = front.terminate;
+    if (!(accepted === true || accepted === 1)) return "declined";
+    for (let i = 0; i < 50 && running(front); i++) {
+        $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.1));
+    }
+    if (!(front.isTerminated === true || front.isTerminated === 1)) return "declined";
+    try { return matches() && workspace.openURL(url) ? "started" : "failed"; }
+    catch (_) { return "failed"; }
+}
+
 function run(argv) {
     const invalid = "0 0 1";
     if (argv.length !== 3 || (argv[0] !== "all" && argv[0] !== "others")) return invalid;

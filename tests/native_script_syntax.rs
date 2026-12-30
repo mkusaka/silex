@@ -56,6 +56,10 @@ fn jxa_helpers_compile_without_loading_apps_or_running_scripts() {
     let quit = include_str!("../src/native/quit_mac.js");
     let policy = quit.split_once("function run(argv)").unwrap().0;
     let front = format!("{policy}\n{}", include_str!("../src/native/front_mac.js"));
+    let selected = format!(
+        "{policy}\n{}",
+        include_str!("../src/native/application_mac.js")
+    );
     let contacts = include_str!("../src/agenda/contacts.js");
     let open = format!(
         "{contacts}\n{}",
@@ -70,6 +74,7 @@ fn jxa_helpers_compile_without_loading_apps_or_running_scripts() {
         ("snapshot", include_str!("../src/media/snapshot.js")),
         ("quit", quit),
         ("front", front.as_str()),
+        ("selected", selected.as_str()),
         ("eject", include_str!("../src/native/eject.js")),
         (
             "notifications",

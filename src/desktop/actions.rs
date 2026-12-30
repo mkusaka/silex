@@ -69,6 +69,7 @@ impl Panel {
         up: bool,
         down: bool,
         enter: bool,
+        was_open: bool,
     ) -> (bool, Option<bool>) {
         let opacity = self.motion.opacity(ctx, self.actions);
         let Some(row) = self.rows.get(self.selected).filter(|_| opacity > 0.) else {
@@ -179,7 +180,9 @@ impl Panel {
                                     ui.weak("No matching actions");
                                 }
                             });
+                        ui.add_space(7.);
                         ui.separator();
+                        ui.add_space(6.);
                         let input = ui.add(
                             egui::TextEdit::singleline(&mut self.actions_query)
                                 .frame(false)
@@ -187,6 +190,7 @@ impl Panel {
                                 .hint_text("Filter actions...")
                                 .desired_width(f32::INFINITY),
                         );
+                        ui.add_space(3.);
                         if self.actions {
                             input.request_focus();
                         }
@@ -199,7 +203,7 @@ impl Panel {
         if !self.actions {
             return (false, None);
         }
-        if area.response.clicked_elsewhere() || selected.is_some() {
+        if (was_open && area.response.clicked_elsewhere()) || selected.is_some() {
             self.actions = false;
         }
         match selected {
@@ -245,4 +249,41 @@ fn lifecycle_choices_require_support() {
         Choice::Folder
     );
     assert!(lines(false, false, false, false, "folder").is_empty());
+}
+
+#[test]
+fn opening_click_does_not_dismiss_the_overlay() {
+    let ctx = egui::Context::default();
+    let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+    panel.refresh();
+    assert!(!panel.rows.is_empty());
+    let pos = egui::pos2(40., 40.);
+    let mut frame = |pressed, open| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(750., 460.),
+            )),
+            events: vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ],
+            ..Default::default()
+        };
+        let before = panel.actions;
+        panel.actions |= open;
+        let _ = ctx.run(input, |ctx| {
+            panel.action_menu(ctx, false, false, false, before);
+        });
+        panel.actions
+    };
+    assert!(!frame(true, false));
+    assert!(frame(false, true));
+    assert!(frame(true, false));
+    assert!(!frame(false, false));
 }

@@ -1101,7 +1101,7 @@ impl Panel {
                     });
                 self.search_view.offset(results.state.offset.y);
             });
-        let (picked, pin) = self.action_menu(ctx, up, down, enter);
+        let (picked, pin) = self.action_menu(ctx, up, down, enter, was_open);
         activate = picked || (activate && !was_open);
         if let Some((from, to)) = reorder {
             if let Err(e) = self.reorder(from, to) {

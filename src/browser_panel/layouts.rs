@@ -209,6 +209,23 @@ impl Panel {
             .and_then(serde_json::Value::as_i64)
             .unwrap_or_default();
         self.prepare_pair(current, gap);
+        if self.review.is_some() {
+            // Return can otherwise activate a focused Back or Cancel button.
+            // An explicit pointer action confirms a review. Escape still
+            // dismisses it through the parent panel.
+            ui.input_mut(|input| {
+                input.events.retain(|event| {
+                    !matches!(
+                        event,
+                        egui::Event::Key {
+                            key: Key::Enter,
+                            pressed: true,
+                            ..
+                        }
+                    )
+                });
+            });
+        }
         let mut task = None;
         ui.horizontal(|ui| {
             if ui.button("‹ Back").clicked() {
@@ -497,9 +514,14 @@ fn pair_with_current_never_applies_on_return_or_reuses_a_later_summon() {
         &panel.layouts.review,
         Some(Review::Move(_, Some(_)))
     ));
-    frame(&mut panel, Some(Key::Enter), none);
-    assert!(panel.layouts.review.is_some());
-    assert!(!panel.layouts.state.as_ref().unwrap().can_restore());
+    for modifiers in [none, egui::Modifiers::COMMAND, none] {
+        frame(&mut panel, Some(Key::Enter), modifiers);
+        assert!(!panel.layouts.state.as_ref().unwrap().can_restore());
+        assert!(matches!(
+            panel.layouts.review,
+            Some(Review::Move(_, Some(_)))
+        ));
+    }
     panel.window_origin.as_mut().unwrap().0 += 1;
     frame(&mut panel, None, none);
     assert!(panel.layouts.review.is_none());

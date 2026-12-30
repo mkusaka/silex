@@ -219,7 +219,10 @@ impl BrowserPanel {
                 self.layouts.open_save(ui, app);
             }
             if self.layouts.visible {
-                self.layouts.show(ui, app, self.window_origin.as_ref());
+                // The layout panel must not inherit the switcher's focused row.
+                ui.push_id("window-layouts", |ui| {
+                    self.layouts.show(ui, app, self.window_origin.as_ref());
+                });
                 self.focus = !self.layouts.visible;
                 return;
             }

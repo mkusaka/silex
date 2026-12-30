@@ -1,4 +1,5 @@
 //! Explicit, local OCR and screenshot discovery. Never capture on entry or while typing.
+mod linux;
 use eframe::egui::{self, Color32};
 use silex::{
     Launcher,
@@ -152,59 +153,43 @@ fn windows_region(stop: &Cancel) -> Res<Vec<u8>> {
     Ok(data)
 }
 
+fn private_png(select: impl FnOnce(&Path) -> Res<Vec<u8>>) -> Res<Vec<u8>> {
+    let nonce = getrandom::u64().map_err(|_| "No temporary path.")?;
+    let root = std::env::temp_dir().join(format!("silex-ocr-{nonce:016x}"));
+    if !root.is_absolute() {
+        return Err("An absolute temporary folder is required.".into());
+    }
+    let mut dir = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        dir.mode(0o700);
+    }
+    dir.recursive(false)
+        .create(&root)
+        .map_err(|_| "Cannot create capture folder.")?;
+    let path = root.join("selection.png");
+    let result = select(&path).and_then(|_| file_bytes(&path));
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_dir(root);
+    result
+}
+
 fn region(stop: &Cancel) -> Res<Vec<u8>> {
     match std::env::consts::OS {
         "windows" => windows_region(stop),
-        "linux" if std::env::var_os("WAYLAND_DISPLAY").is_some() => {
-            let bounds = checked(&mut Command::new("slurp"), None, 128, stop, 60)?;
-            let bounds = std::str::from_utf8(&bounds)
-                .map_err(|_| "Invalid selection.")?
-                .trim();
-            if !geometry(bounds) {
-                return Err("Select a smaller region.".into());
-            }
+        "linux" => linux::region(stop),
+        "macos" => private_png(|path| {
             checked(
-                Command::new("grim").args(["-g", bounds, "-"]),
-                None,
-                MAX,
-                stop,
-                15,
-            )
-        }
-        "linux" => checked(
-            Command::new("import").args(["-silent", "png:-"]),
-            None,
-            MAX,
-            stop,
-            60,
-        ),
-        "macos" => {
-            let nonce = getrandom::u64().map_err(|_| "No temporary path.")?;
-            let root = std::env::temp_dir().join(format!("silex-ocr-{nonce:016x}"));
-            let mut dir = fs::DirBuilder::new();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                dir.mode(0o700);
-            }
-            dir.recursive(false)
-                .create(&root)
-                .map_err(|_| "Cannot create capture folder.")?;
-            let path = root.join("selection.png");
-            let result = checked(
                 Command::new("/usr/sbin/screencapture")
                     .args(["-i", "-s", "-t", "png"])
-                    .arg(&path),
+                    .arg(path),
                 None,
                 4096,
                 stop,
                 60,
             )
-            .and_then(|_| file_bytes(&path));
-            let _ = fs::remove_file(path);
-            let _ = fs::remove_dir(root);
-            result
-        }
+        }),
         _ => Err("Save a selection to a file, then choose that file.".into()),
     }
 }

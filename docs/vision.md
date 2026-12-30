@@ -2,7 +2,30 @@
 
 Open **Screen OCR**, enter an absolute PNG or JPEG path and press **Read image**. Tesseract must be on PATH. Select an installed language ID such as `eng`, `jpn` or `eng+jpn`. The app reads text from the local process and only copies it when **Copy text** is pressed. No image or OCR text is sent to a service.
 
-**Select screen region** launches an interactive picker. Wayland requires slurp and grim. X11 uses ImageMagick import, where dragging selects a region and clicking selects a window. macOS uses screencapture and may request Screen Recording access. macOS writes a temporary private PNG and attempts to remove it immediately after reading, even on cancellation. An interrupted process may leave the temporary folder behind.
+**Select screen region** launches an interactive picker. Opening the OCR
+view never starts a capture. Linux chooses the first installed option for
+the current session. The following order follows the v0.1.3 selector list.
+
+| Session | Interactive tools in preference order |
+| --- | --- |
+| KDE Wayland | Spectacle, Flameshot, slurp with grim, GNOME Screenshot |
+| GNOME, Unity, Pantheon or Budgie Wayland | GNOME Screenshot, Flameshot, Spectacle, slurp with grim |
+| Other Wayland | slurp with grim, Spectacle, GNOME Screenshot, Flameshot |
+| X11 | maim, scrot, Flameshot, Spectacle, GNOME Screenshot, Xfce Screenshooter, ImageMagick import |
+
+On X11, dragging in ImageMagick import selects a region and clicking selects
+a window. If a helper is missing, the launcher skips it. A failed or
+cancelled selection ends the request because some pickers report both
+outcomes identically. If a tool does not work on the current compositor,
+select a saved image instead. No fallback takes a full-screen image.
+
+macOS uses screencapture and may request Screen Recording access.
+Spectacle, GNOME Screenshot, scrot, Xfce Screenshooter and screencapture
+write the selection to a temporary PNG in a private directory. The launcher
+attempts to remove that file and directory immediately after reading,
+including on errors and cancellation. An interrupted process may leave
+the temporary folder behind. The remaining Linux providers send image
+bytes to the worker through standard output.
 
 On Windows, a visible Windows Forms overlay lets you drag a rectangle.
 Review the dimensions and press **Enter** to capture only that area.

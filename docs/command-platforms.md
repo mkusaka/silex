@@ -47,7 +47,7 @@ without claiming the device, permissions or operating system were tested.
 | `AudioVolumeDown` | `command:volume-down` | All | wpctl | System output volume | Shell app command | [media](../src/media.rs) |
 | `AudioNextOutput` | `command:audio-next-output` | All | PulseAudio-compatible pactl | system_profiler inventory, SwitchAudioSource for switching | Windows Core Audio via PowerShell | [native](../src/native.rs) |
 | `AudioNextInput` | `command:audio-next-input` | All | PulseAudio-compatible pactl | system_profiler inventory, SwitchAudioSource for switching | Windows Core Audio via PowerShell | [native](../src/native.rs) |
-| `ScreenOcr` | `command:ocr` | All | Tesseract with grim or ImageMagick | Tesseract with screencapture | Tesseract with Windows Forms region picker | [vision](../src/vision.rs) |
+| `ScreenOcr` | `command:ocr` | All | Tesseract with interactive Wayland or X11 region pickers | Tesseract with screencapture | Tesseract with Windows Forms region picker | [vision](../src/vision.rs) |
 | `OpenSnippets` | `command:snippets` | All | Local snippet editor | Local snippet editor | Local snippet editor | [editor](../src/editor.rs) |
 | `CreateSnippet` | `command:new-snippet` | All | Open blank snippet editor | Open blank snippet editor | Open blank snippet editor | [editor](../src/editor.rs) |
 | `OpenPasteDeck` | `command:deck` | All | Compose and copy queue | Queue and guarded paste | Queue and guarded paste | [deck](../src/deck.rs) |

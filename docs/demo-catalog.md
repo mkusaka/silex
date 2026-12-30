@@ -19,9 +19,12 @@ orders select the same fixture. The comparison runner explicitly selects
 the fixed catalog on both sides so the first two rows remain comparable.
 
 Platform demos include the terminal alias `gt` or `wt` on Windows, `cb`
-for Clipboard and `repo` for GitHub. The reference's script and snippet
-aliases are omitted because the corresponding demo targets are absent.
-The fixed catalog has no aliases. Offline `ctl search` without demo flags
+for Clipboard, `repo` for GitHub, `bye` for Email Sign-off and `myip` for
+Copy Local IP. The fixed catalog has no aliases. Both variants include the
+six starter snippets and four script previews. Scripts have no backing
+file and cannot run, even if a real profile contains a matching filename.
+Snippet templates remain in memory and previewing a script never reads
+the clipboard. Offline `ctl search` without demo flags
 continues to use the independent command and setting inventory.
 
 The v0.1.3 source selects these catalogs in `src/boot.blood`, with application

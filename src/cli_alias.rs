@@ -57,6 +57,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         return Ok(());
     };
     *args = match cmd.as_str() {
+        // The reference ignores trailing arguments for these three read-only
+        // commands. Never let a stray flag switch to an in-process live session.
+        "commands" | "status" | "state" if !rest.is_empty() => vec![cmd.clone()],
         "active-tab" if rest.is_empty() => vec!["active_tab".into()],
         "active-tab" => return Err(TAB.into()),
         "quicklinks" if rest.first().is_some_and(|op| op == "save-tab") => save_tab(&rest[1..])?,

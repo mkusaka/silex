@@ -41,7 +41,7 @@ fn matches_filter(label: &str, alias: &str, key: &str, terms: &[&str]) -> bool {
     terms.iter().all(|term| haystack.contains(term))
 }
 
-fn chord(key: egui::Key, m: egui::Modifiers) -> String {
+fn modifier_names(m: egui::Modifiers) -> Vec<&'static str> {
     let mut parts = Vec::new();
     if m.ctrl || m.command && !m.mac_cmd && !cfg!(target_os = "macos") {
         parts.push("Ctrl");
@@ -55,6 +55,18 @@ fn chord(key: egui::Key, m: egui::Modifiers) -> String {
     if m.mac_cmd || m.command && !m.ctrl && cfg!(target_os = "macos") {
         parts.push("Super");
     }
+    parts
+}
+
+pub(super) fn held_modifiers(ui: &mut egui::Ui) {
+    let held = ui.input(|i| modifier_names(i.modifiers));
+    if !held.is_empty() {
+        ui.monospace(format!("{} + …", held.join(" + ")));
+    }
+}
+
+fn chord(key: egui::Key, m: egui::Modifiers) -> String {
+    let mut parts = modifier_names(m);
     use egui::Key;
     let label = match key {
         Key::Minus => "-",
@@ -189,6 +201,14 @@ impl ItemShortcuts {
             }
         }
         self.select(selection);
+    }
+    pub(super) fn record_saved(&mut self, app: &Launcher, key: &str) {
+        // Keep the snapshot that supplied the row. A concurrent edit must
+        // invalidate a later removal or reassignment, even on first keypress.
+        self.filter.clear();
+        self.message.clear();
+        self.select(key);
+        self.recording = self.saved.contains_key(key) && bindings::target(app, key).is_some();
     }
     fn select(&mut self, key: &str) {
         self.selected = key.to_owned();
@@ -423,6 +443,7 @@ impl ItemShortcuts {
                 ui.weak("No custom shortcuts");
             }
             if self.recording {
+                held_modifiers(ui);
                 ui.label(
                     "Press a shortcut. Enter stops recording. Backspace removes the saved binding.",
                 );

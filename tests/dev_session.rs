@@ -81,3 +81,34 @@ fn demo_and_synthetic_profiles_have_distinct_starting_pins() {
     assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
     fs::remove_dir(&home).unwrap();
 }
+
+#[test]
+fn demo_aliases_resolve_shared_fixtures_without_entering_offline_search() {
+    let home = std::env::temp_dir().join(format!("silex-demo-alias-{}", std::process::id()));
+    fs::create_dir(&home).unwrap();
+    let search = |flags: &[&str], query: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_silex"))
+            .env("SILEX_HOME", &home)
+            .args(flags)
+            .args(["ctl", "search", query])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        response["data"].as_array().unwrap().clone()
+    };
+    for (alias, title, kind) in [
+        ("bye", "Email Sign-off", "snippet"),
+        ("myip", "Copy Local IP", "script"),
+    ] {
+        let demo = search(&["--demo"], alias);
+        assert_eq!(demo[0]["title"], title);
+        assert_eq!(demo[0]["kind"], kind);
+        let fixture = search(&["--demo", "--synthetic-catalog"], title);
+        assert!(fixture.iter().any(|row| row["title"] == title));
+        let offline = search(&[], alias);
+        assert!(!offline.iter().any(|row| row["title"] == title));
+    }
+    assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
+    fs::remove_dir(&home).unwrap();
+}

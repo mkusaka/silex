@@ -30,13 +30,14 @@ commands:
 
 Use --socket PATH to control a running session. Add --demo before ctl for synthetic data.";
 
+const ENDPOINT: &str = "usage: silex ctl opencode-url [get | set <url> | <url> | reset]";
 const IMPORT: &str = "usage: silex [ctl] import <path> [--format auto|raycast|alfred|espanso|csv|macos-plist|textexpander|json] [--dry-run]";
 const SNIPPETS: &str =
     "usage: silex snippets list | add <keyword> <name> <content> | remove <keyword>";
 const QUICKLINKS: &str = "usage: silex quicklinks list | add <keyword> <url> [--name N] [--symbol S] [--app A] | remove <keyword> | save-tab [--keyword K] [--name N]";
 
 pub fn is_usage_error(message: &str) -> bool {
-    matches!(message, IMPORT | SNIPPETS | QUICKLINKS)
+    matches!(message, IMPORT | SNIPPETS | QUICKLINKS | ENDPOINT)
 }
 
 fn help(arg: &str) -> bool {
@@ -46,6 +47,17 @@ fn help(arg: &str) -> bool {
 pub fn topic(ctl: bool, args: &[String]) -> Result<Option<String>, String> {
     if ctl && args.first().is_none_or(|first| help(first)) {
         return Ok(Some(CONTROL.into()));
+    }
+    if let [verb, tail @ ..] = args
+        && verb == "opencode-url"
+    {
+        return match tail {
+            [op] if help(op) => Ok(Some(ENDPOINT.into())),
+            [] => Ok(None),
+            [op] if op != "set" && !op.starts_with('-') => Ok(None),
+            [op, _] if op == "set" => Ok(None),
+            _ => Err(ENDPOINT.into()),
+        };
     }
     if args == ["import"] {
         return Err(IMPORT.into());
@@ -84,7 +96,6 @@ Options:
   --dry-run      preview counts and warnings without saving
 
 With ctl, import saves by default. Standalone import previews by default and accepts --apply to save."))),
-        "opencode-url" => Ok(Some("usage: silex ctl opencode-url [get | set <url> | <url> | reset]".into())),
         "snippets" => Err(SNIPPETS.into()),
         "quicklinks" => Err(QUICKLINKS.into()),
         _ => Ok(None),

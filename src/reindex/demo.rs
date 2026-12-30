@@ -144,6 +144,18 @@ impl Catalog {
         let count = app.rows.iter().take_while(|row| row.kind == "app").count();
         app.rows.splice(..count, files.rows);
         app.index.0.splice(..count, files.items);
+        // Both reference demo variants include these in-memory targets.
+        // They are independent of the user's script directory and snippet store.
+        app.add_scripts(Vec::new(), crate::scripts::demo());
+        for (keyword, title, template) in crate::productivity::starter_snippets() {
+            app.add(
+                "snippet",
+                &title,
+                &keyword,
+                crate::Action::Copy(template),
+                &keyword,
+            );
+        }
         app.profile = Default::default();
         for (index, name) in self.pins().iter().enumerate() {
             app.profile.pin(&format!("app:{name}.app"), index);
@@ -159,6 +171,8 @@ impl Catalog {
                 (terminal.as_str(), alias),
                 ("command:clipboard", "cb"),
                 ("quicklink:gh", "repo"),
+                ("snippet:;sig", "bye"),
+                ("script:local-ip.js", "myip"),
             ] {
                 app.profile.set_alias(id, key).expect("valid demo alias");
             }
@@ -184,6 +198,39 @@ impl Launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn demo_targets_are_shared_but_only_platform_demos_seed_aliases() {
+        for synthetic in [false, true] {
+            let app = Launcher::demo_catalog(Default::default(), synthetic);
+            assert_eq!(
+                app.rows.iter().filter(|row| row.kind == "script").count(),
+                4
+            );
+            assert_eq!(
+                app.rows.iter().filter(|row| row.kind == "snippet").count(),
+                6
+            );
+            for (alias, key, title) in [
+                ("bye", "snippet:;sig", "Email Sign-off"),
+                ("myip", "script:local-ip.js", "Copy Local IP"),
+            ] {
+                let row = app.rows.iter().find(|r| r.key == key).unwrap();
+                assert_eq!(row.title, title);
+                assert_eq!(app.profile.aliases().contains_key(key), !synthetic);
+                if !synthetic {
+                    assert_eq!(app.search(alias, 1)[0].key, key);
+                }
+                match &row.action {
+                    crate::Action::Script(script) => assert_eq!(script.aliases, "ip address"),
+                    crate::Action::Copy(body) => {
+                        assert_eq!(body, "Thanks so much,\n\nBest regards")
+                    }
+                    _ => panic!("wrong demo action for {key}"),
+                }
+            }
+        }
+    }
 
     #[test]
     fn demo_catalogs_use_platform_titles_and_distinct_pins_without_host_paths() {

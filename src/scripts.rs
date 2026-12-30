@@ -15,8 +15,9 @@ pub struct Script {
     pub description: String,
     pub argument: Option<String>,
     pub mode: String,
-    path: PathBuf,
-    digest: [u8; 32],
+    // The demo catalog has metadata only. It cannot bind to a real script,
+    // even if a user happens to have a file with the same name.
+    source: Option<(PathBuf, [u8; 32])>,
 }
 fn read(file: &Path) -> Option<Vec<u8>> {
     let meta = file.symlink_metadata().ok()?;
@@ -53,8 +54,7 @@ fn parse(path: PathBuf, bytes: &[u8]) -> Option<Script> {
         argument: None,
         description: String::new(),
         mode: "compact".into(),
-        path,
-        digest: Sha256::digest(bytes).into(),
+        source: Some((path, Sha256::digest(bytes).into())),
     };
     for line in text.lines().take(64) {
         let line = line.trim().trim_start_matches(['#', '/']).trim();
@@ -92,6 +92,56 @@ fn parse(path: PathBuf, bytes: &[u8]) -> Option<Script> {
     }
     Some(cmd)
 }
+pub(crate) fn demo() -> Vec<Script> {
+    [
+        (
+            "flush-dns.sh",
+            "Flush DNS Cache",
+            "silent",
+            "dns cache network",
+            "Reset the macOS resolver cache",
+            None,
+        ),
+        (
+            "git-status.sh",
+            "Git Status Summary",
+            "fullOutput",
+            "Developer",
+            "",
+            None,
+        ),
+        (
+            "local-ip.js",
+            "Copy Local IP",
+            "compact",
+            "ip address",
+            "",
+            None,
+        ),
+        (
+            "jq-filter.sh",
+            "Filter JSON with jq",
+            "paste",
+            "jq json filter transform",
+            "Pipe selection or clipboard JSON through jq",
+            Some("jq expression"),
+        ),
+    ]
+    .into_iter()
+    .map(
+        |(file, title, mode, aliases, description, argument)| Script {
+            file: file.into(),
+            title: title.into(),
+            mode: mode.into(),
+            aliases: aliases.into(),
+            description: description.into(),
+            argument: argument.map(str::to_owned),
+            source: None,
+        },
+    )
+    .collect()
+}
+
 pub fn catalog(home: &Path) -> Vec<Script> {
     let dir = home.join("config/scripts");
     if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
@@ -118,9 +168,9 @@ impl Script {
         if arg.len() > 4096 || arg.contains('\0') {
             return Err("Invalid argument".into());
         }
-        let path = &self.path;
+        let (path, digest) = self.source.as_ref().ok_or("Demo scripts cannot run")?;
         let bytes = read(path).ok_or("Script unavailable")?;
-        if Sha256::digest(&bytes)[..] != self.digest {
+        if Sha256::digest(&bytes)[..] != *digest {
             return Err("Script changed. Reload Scripts and review it again.".into());
         }
         let full = path.canonicalize().map_err(|_| "Cannot locate script")?;
@@ -191,6 +241,16 @@ impl Script {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn demo_commands_cannot_resolve_a_local_file() {
+        let commands = demo();
+        assert_eq!(commands.len(), 4);
+        assert_eq!(commands[3].argument.as_deref(), Some("jq expression"));
+        for item in commands {
+            assert!(item.source.is_none());
+            assert_eq!(item.run("").unwrap_err(), "Demo scripts cannot run");
+        }
+    }
     #[test]
     fn parse_raycast_header() {
         let s = parse(

@@ -107,6 +107,9 @@ fn read_only_control_aliases_preserve_json_output_and_order() {
     let home = Home::new();
     for (short, long) in [
         (&["state", "--json"][..], &["status"][..]),
+        (&["state", "help"], &["status"]),
+        (&["status", "--help"], &["status"]),
+        (&["commands", "-h"], &["commands"]),
         (&["status"], &["status"]),
         (&["commands", "--json"], &["commands"]),
         (&["search", "weather"], &["search", "weather"]),
@@ -122,5 +125,53 @@ fn read_only_control_aliases_preserve_json_output_and_order() {
             assert!(actual.status.success(), "{short:?}");
             assert_eq!(actual.stdout, expected.stdout, "{short:?}");
         }
+    }
+}
+
+#[test]
+fn endpoint_aliases_share_validation_and_never_echo_rejected_values() {
+    let home = Home::new();
+    let endpoint = "https://example.invalid/service";
+    let marker = format!("fixture-{}", getrandom::u64().unwrap());
+    for ctl in [false, true] {
+        let saved = home.run(ctl, &["opencode-url", "set", endpoint]);
+        assert!(saved.status.success());
+        assert_eq!(
+            saved.stdout,
+            home.run(!ctl, &["opencode-url", "get"]).stdout
+        );
+        for raw in [
+            format!("https://sample:{marker}@example.invalid"),
+            format!("https://example.invalid/?q={marker}"),
+            format!("https://example.invalid/#{marker}"),
+        ] {
+            let out = home.run(ctl, &["opencode-url", &raw]);
+            assert!(!out.status.success());
+            assert!(!String::from_utf8_lossy(&out.stdout).contains(&marker));
+            assert!(!String::from_utf8_lossy(&out.stderr).contains(&marker));
+        }
+        for tail in [
+            &["set"][..],
+            &["get", "extra"],
+            &["--invalid"],
+            &["reset", &marker],
+        ] {
+            let mut args = vec!["opencode-url"];
+            args.extend_from_slice(tail);
+            let out = home.run(ctl, &args);
+            assert_eq!(out.status.code(), Some(2));
+            assert!(out.stdout.is_empty());
+            assert!(out.stderr.starts_with(b"usage: silex ctl opencode-url "));
+            assert!(!String::from_utf8_lossy(&out.stderr).contains(&marker));
+        }
+        assert_eq!(saved.stdout, home.run(ctl, &["opencode-url"]).stdout);
+        for file in fs::read_dir(home.0.join("config")).unwrap().flatten() {
+            if file.file_type().unwrap().is_file() {
+                assert!(
+                    !String::from_utf8_lossy(&fs::read(file.path()).unwrap()).contains(&marker)
+                );
+            }
+        }
+        assert!(home.run(ctl, &["opencode-url", "reset"]).status.success());
     }
 }

@@ -64,7 +64,14 @@ quicklinks and snippets. A count is null if the store is unreadable.
 Use an explicit socket to inspect a running session.
 
 The plain commands `status`, `state`, `commands`, `search QUERY`,
-`snippets` and `quicklinks` also accept the spelling without `ctl`.
+`snippets`, `quicklinks` and `opencode-url` also accept the spelling without `ctl`.
+The endpoint alias uses the same offline URL validation and never contacts
+a server. Use `opencode-url get` to read the active endpoint, `opencode-url set URL`
+to configure an HTTP or HTTPS endpoint and `opencode-url reset` to clear it.
+User information, queries and fragments are rejected. The read-only
+`commands`, `state` and `status` verbs ignore extra arguments, including help
+flags, matching the reference. Put `--socket PATH` before the verb to select a
+running session.
 Use `snippets list --json` or `quicklinks list --json` to request a
 control envelope explicitly. The standalone editor syntax is unchanged.
 For a running session, `mcp --socket PATH` and `ctl mcp --socket PATH`

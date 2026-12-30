@@ -65,7 +65,9 @@ impl Panel {
             ui.monospace(&state.item.file);
             ui.label(&state.item.description);
             ui.add_space(8.);
-            if state.preview {
+            if self.app.demo {
+                ui.label("Demo preview. This command has no executable script.");
+            } else if state.preview {
                 ui.label("Automation preview. Open the script from search to run it.");
             } else {
                 ui.label("This script runs with your user permissions. Run only code you trust.");

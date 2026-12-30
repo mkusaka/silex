@@ -4,6 +4,7 @@ mod aliases;
 mod cards;
 mod sections;
 mod shortcuts;
+mod stepper;
 #[cfg(feature = "capture")]
 pub use cards::{draw_card, prepare_card};
 use eframe::egui::{self, Color32, RichText};
@@ -462,6 +463,7 @@ impl Preferences {
         if self.recording {
             use shortcuts::Capture;
             let key = shortcuts::capture(ui, app);
+            shortcuts::held_modifiers(ui);
             ui.label("Press a shortcut. Enter or Escape stops recording. Backspace stages the default shortcut.");
             if ui.button("Stop recording").clicked() || key == Some(Capture::Finish) {
                 self.recording = false;
@@ -715,10 +717,65 @@ mod tests {
         f.type_text("clipboard keybind shift");
         f.click("Ctrl+Shift+V  ›");
         assert!(f.panel.page == Page::Bindings);
+        assert!(f.panel.editing());
         f.click("Remove shortcut");
         let data = settings::bindings::load(&config).unwrap();
         assert_eq!(data.len(), 1);
         assert_eq!(data["command:emoji"], "F13");
+    }
+
+    #[test]
+    fn space_activates_empty_search_but_separates_terms_in_a_filter() {
+        let mut f = Fixture::new(true);
+        f.frame(Vec::new());
+        f.panel.bindings.example("hotkeys");
+        f.click("Hotkeys");
+        f.type_text("clipboard");
+        f.type_text(" ");
+        f.type_text("keybind");
+        assert!(f.panel.page == Page::Overview);
+        f.frame(vec![Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }]);
+        assert!(f.panel.page == Page::Bindings && f.panel.editing());
+        let mut f = Fixture::new(true);
+        f.click("Hotkeys");
+        f.type_text(" ");
+        assert!(f.panel.page == Page::Shortcut);
+    }
+
+    #[test]
+    fn changing_history_limits_requires_enter_and_escape_cancels_the_proposal() {
+        let mut f = Fixture::new(false);
+        let config = f.path.join("config");
+        f.frame(Vec::new());
+        f.type_text("retention");
+        let press = |key| {
+            [true, false]
+                .map(|pressed| Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Default::default(),
+                })
+                .to_vec()
+        };
+        f.frame(press(egui::Key::ArrowLeft));
+        assert!(f.panel.back());
+        assert!(!config.join("control-settings.json").exists());
+        f.frame(press(egui::Key::ArrowRight));
+        assert!(!config.join("control-settings.json").exists());
+        f.frame(press(egui::Key::Enter));
+        assert_eq!(
+            settings::registry::overrides(&config).unwrap()["clipboard.retention"],
+            "1y"
+        );
+        assert!(f.panel.page == Page::Overview);
     }
 
     #[test]

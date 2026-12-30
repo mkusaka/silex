@@ -4,6 +4,18 @@
 
 Open **Preferences** from the launcher. Use Tab and Shift+Tab to cycle through the sections. Type to filter across sections, then use the arrow keys and Enter to open a row. Back or Escape returns to the overview. Platform-specific options appear only on the corresponding systems. Select a value, choose **Save** to apply the validated option, or use **Restore default** to remove an override. In a list, add items individually and use the arrows to reorder them.
 
+When the footer shows **Change**, use Left and Right to cycle presets
+without leaving the filter. The choices wrap in either direction. Shift
+and modified arrows keep their text editing behavior. Window gaps cycle
+through 0, 4, 8, 12, 16 and 24 points. The glass row cycles the built-in
+presets. Use the Glass editor for custom slots.
+
+Arrows save ordinary presets immediately. The reference also applies
+clipboard limits immediately, which can permanently prune history.
+Silex shows the proposed retention, item cap or byte cap until Enter
+confirms it. Escape, changing rows or editing the filter cancels the
+proposal. Demo presets affect memory only.
+
 In **Search → Applications** or **Search → Commands**, type a name or alias, then use the arrow keys or click a row. Save an alias with Enter or **Save alias**. The item editor also lets you clear the alias, pin the item first, unpin it, change its visibility, or reset its learned usage. Hidden items remain visible here so you can restore them. If the Preferences command itself is hidden, run `silex settings unhide command:settings` while the launcher is closed.
 
 **Hotkeys → Shortcut** validates and saves a global shortcut for the next launch. Ranking clears all learned preferences after confirmation. Item edits update the live session immediately. Demo edits affect only memory, and the Shortcut tab is disabled in demo mode.
@@ -138,12 +150,18 @@ Choose **Save shortcut** or **Assign shortcut** to persist it, then
 restart to request registration. The hotkeys feature and a free OS
 binding are required.
 
-The Hotkeys tab lists saved item shortcuts. Click the × on a saved
+The Hotkeys tab lists saved item shortcuts. Click an available item or
+press Enter to start recording. The recorder shows held modifiers as
+you type. Space activates the selected settings row when the filter
+is empty and separates search terms once you start typing.
+
+Click the × on a saved
 binding, or select its row and press Ctrl+Backspace (Cmd+Backspace
 on macOS) to remove it. The filter stays in place. A concurrent change
 to the saved bindings cancels removal. The listener rejects removed
 targets immediately and releases the OS registration on restart.
- The main settings search and
+
+The main settings search and
 the item shortcut filter match all entered terms across the displayed title,
 shortcut, item type and saved alias. Unavailable applications show their
 filename without parent directories. Other missing targets hide the internal

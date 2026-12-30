@@ -17,6 +17,7 @@ pub(super) struct Nav {
     focus: bool,
     reset_scroll: bool,
     selected_binding: Option<String>,
+    stepper: super::stepper::Stepper,
 }
 
 fn section(key: &str) -> usize {
@@ -52,7 +53,7 @@ fn title(raw: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-fn specs(key: &str) -> Option<&'static Value> {
+pub(super) fn specs(key: &str) -> Option<&'static Value> {
     registry::specs().iter().find(|r| r["key"] == key)
 }
 fn current(app: &Launcher, key: &str) -> Value {
@@ -115,6 +116,7 @@ fn supported(index: usize) -> bool {
 
 impl Nav {
     fn select_tab(&mut self, tab: usize) {
+        self.stepper.reset();
         self.tab = tab;
         self.selected_binding = None;
         self.needle.clear();
@@ -175,6 +177,9 @@ impl Preferences {
             return true;
         }
         if self.page == Page::Overview {
+            if self.nav.stepper.cancel() {
+                return true;
+            }
             if self.nav.needle.is_empty() {
                 return false;
             }
@@ -306,8 +311,11 @@ impl Preferences {
             }
             "Ranking" => self.page = Page::Ranking,
             id if id == "Item shortcuts" || id.contains(':') => {
-                self.bindings
-                    .open(app, if id == "Item shortcuts" { "" } else { id });
+                if id == "Item shortcuts" {
+                    self.bindings.open(app, "");
+                } else {
+                    self.bindings.record_saved(app, id);
+                }
                 self.page = Page::Bindings;
             }
             "Shortcut" => self.page = Page::Shortcut,
@@ -350,6 +358,53 @@ impl Preferences {
         if std::mem::take(&mut self.nav.focus) || !ui.memory(|memory| memory.has_focus(id)) {
             ui.memory_mut(|m| m.request_focus(id));
         }
+        // Space activates a row only on an empty search. Paste and IME
+        // commits must still reach the filter intact.
+        let space = self.nav.needle.is_empty()
+            && !ui
+                .ctx()
+                .data(|data| data.get_temp::<bool>(egui::Id::new("silex-ime-preedit")))
+                .unwrap_or(false)
+            && ui.input_mut(|input| {
+                let activate = input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::Text(text) if text == " "))
+                    && !input.events.iter().any(|event| match event {
+                        egui::Event::Paste(_) | egui::Event::Ime(_) => true,
+                        egui::Event::Text(text) => text != " ",
+                        _ => false,
+                    });
+                if activate {
+                    input.events.retain(|event| {
+                        !matches!(
+                            event,
+                            egui::Event::Text(_)
+                                | egui::Event::Key {
+                                    key: egui::Key::Space,
+                                    ..
+                                }
+                        )
+                    });
+                }
+                activate
+            });
+        let horizontal = self.nav.stepper.input(ui);
+        let enter = ui.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(event, egui::Event::Key {
+                    key: egui::Key::Enter, pressed: true, repeat: false, modifiers, ..
+                } if modifiers.is_none())
+            }) && !input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Paste(_) | egui::Event::Ime(_) | egui::Event::Text(_)
+                )
+            })
+        }) && !ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(egui::Id::new("silex-ime-preedit")))
+            .unwrap_or(false);
         let query = ui.add(
             egui::TextEdit::singleline(&mut self.nav.needle)
                 .id(id)
@@ -359,6 +414,7 @@ impl Preferences {
                 .frame(false),
         );
         if query.changed() {
+            self.nav.stepper.reset();
             self.message.clear();
             self.nav.row = 0;
             self.nav.reset_scroll = true;
@@ -421,11 +477,10 @@ impl Preferences {
         }
         let end = rows.len().saturating_sub(1);
         self.nav.row = self.nav.row.min(end);
-        let (up, down, enter) = ui.input(|i| {
+        let (up, down) = ui.input(|i| {
             (
                 i.key_pressed(egui::Key::ArrowUp),
                 i.key_pressed(egui::Key::ArrowDown),
-                i.key_pressed(egui::Key::Enter),
             )
         });
         if up {
@@ -438,6 +493,33 @@ impl Preferences {
             .get(self.nav.row)
             .filter(|_| self.nav.row >= first_binding)
             .map(|(key, _, _)| key.clone());
+        let mut entered = enter;
+        if let Some((key, _, value)) = rows.get_mut(self.nav.row) {
+            if self.nav.stepper.select(key) {
+                let selected = if let Some(forward) = horizontal {
+                    self.message.clear();
+                    entered = false;
+                    self.nav.stepper.step(&current(app, key), forward, app.demo)
+                } else if enter && self.nav.stepper.pending().is_some() {
+                    entered = false;
+                    self.nav.stepper.confirm()
+                } else {
+                    None
+                };
+                if let Some(new) = selected {
+                    self.nav.key.clone_from(key);
+                    self.nav.draft = new;
+                    let result = self.store(app, false);
+                    self.report(result, if app.demo { "Preview updated" } else { "Saved" });
+                    *value = summary(key, &current(app, key));
+                }
+                if let Some(pending) = self.nav.stepper.pending() {
+                    *value = format!("{} · draft", summary(key, pending));
+                }
+            }
+        } else {
+            self.nav.stepper.reset();
+        }
         let mut remove = remove_key
             .filter(|key| self.nav.selected_binding.as_ref() == Some(key) && !query.changed());
         let mut action = None;
@@ -521,7 +603,7 @@ impl Preferences {
                     {
                         self.nav.row = i;
                         remove = Some(key.clone());
-                    } else if response.clicked() || (selected && enter) {
+                    } else if response.clicked() || (selected && (entered || space)) {
                         self.nav.row = i;
                         action = Some(key.as_str());
                     }
@@ -561,11 +643,12 @@ impl Preferences {
                         "Remove  Ctrl+Backspace      Edit  Enter"
                     }
                 } else {
-                    "Section  Tab      Choose  Enter"
+                    self.nav.stepper.hint()
                 });
             });
         });
         if let Some(key) = action {
+            self.nav.stepper.reset();
             self.activate(app, key);
         }
     }
@@ -937,6 +1020,42 @@ mod navigation_tests {
                 modifiers,
             })
             .into()
+    }
+
+    #[test]
+    fn plain_arrows_cycle_filtered_rows_without_moving_the_search_caret() {
+        let mut panel = Preferences::default();
+        let mut app = Launcher::new(Default::default(), true);
+        let ctx = Context::default();
+        frame(
+            &ctx,
+            &mut panel,
+            &mut app,
+            vec![Event::Text("accent".into())],
+        );
+        frame(
+            &ctx,
+            &mut panel,
+            &mut app,
+            press(Key::ArrowLeft, Modifiers::NONE),
+        );
+        assert_eq!(current(&app, "accent"), "teal");
+        frame(
+            &ctx,
+            &mut panel,
+            &mut app,
+            press(Key::ArrowRight, Modifiers::NONE),
+        );
+        assert_eq!(current(&app, "accent"), "sapphire");
+        frame(
+            &ctx,
+            &mut panel,
+            &mut app,
+            press(Key::ArrowLeft, Modifiers::SHIFT),
+        );
+        assert_eq!(current(&app, "accent"), "sapphire");
+        assert_eq!(panel.nav.needle, "accent");
+        assert!(panel.page == Page::Overview);
     }
 
     #[test]

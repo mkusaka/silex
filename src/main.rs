@@ -159,7 +159,10 @@ fn run() -> Result<(), String> {
     let bare_control = !ctl
         && (collection_alias
             || args.first().is_some_and(|op| {
-                matches!(op.as_str(), "search" | "state" | "status" | "commands")
+                matches!(
+                    op.as_str(),
+                    "search" | "state" | "status" | "commands" | "opencode-url"
+                )
             }));
     if (ctl || collection_alias)
         && let [collection, verb, ..] = args.as_slice()

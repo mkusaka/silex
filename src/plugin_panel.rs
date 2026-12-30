@@ -285,9 +285,13 @@ impl PluginPanel {
             let mut initial = initial;
             initial["logs"] = serde_json::json!(session.logs().collect::<Vec<_>>());
             if tx.send(Ok(initial)).is_err() {
+                let _ = session.send(Event::Suspend);
                 return;
             }
             for message in rx {
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
                 let mut response = match message {
                     Message::Request(id, url, approve) => {
                         session.review_get_with_progress(id, &url, approve, &stop, |view| {
@@ -305,6 +309,9 @@ impl PluginPanel {
                     break;
                 }
             }
+            // Send on the worker after disconnect, never in Drop on the UI
+            // thread. A stopped or revoked session rejects further calls.
+            let _ = session.send(Event::Suspend);
         });
     }
     fn poll(&mut self, ui: &egui::Ui) {

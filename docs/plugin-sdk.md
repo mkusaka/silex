@@ -142,6 +142,34 @@ rewriting it. A denied guest reports
 that storage is unavailable. The [manifest](../sdk/store/switchblade.toml)
 requests storage and notifications.
 
+## Leaving a desktop session
+
+When the panel releases its worker, the worker discards queued input and
+gives a running guest one final Suspend event. The event uses the normal
+update fuel limit. It has no clipboard snapshot. Existing storage grants
+still govern writes. The worker discards effect previews, timers and pending
+requests without rendering a new view. Session memory is cleared and later
+events are rejected. A stopped guest cannot run a second cleanup turn.
+
+This covers teardown when the desktop drops the worker. A fresh invocation
+initializes a new instance. Keeping an instance alive across hide and resume
+is a separate lifecycle case.
+
+## Timers and cooperative work
+
+The [timer example](../sdk/examples/timer.rs) starts with a 250 ms
+one-shot timer. Only a Tick with the requested ID starts the repeating
+timer. After two matching ticks it cancels that timer, yields and waits
+for Continue before showing the final result. Elapsed time is measured
+from the host monotonic clock. The guest samples the remaining fuel at
+each transition. It never blocks the event loop to wait for a deadline.
+
+The [host test](../src/plugin/sdk_choices.rs) drives the compiled module
+through those transitions by advancing deadlines. It checks that cancelling
+the repeating timer leaves only the continuation, and that no wakeup is
+pending once the continuation finishes. The test does not measure
+the accuracy of a system clock or wakeups after the device sleeps.
+
 ## Verification
 
 Use the local Ohm toolchain from the repository root. The guest tests

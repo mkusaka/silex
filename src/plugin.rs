@@ -1464,6 +1464,8 @@ pub enum Event<'a> {
     Back,
     Refresh,
     End,
+    /// Terminal event for a desktop session that will not be retained.
+    Suspend,
 }
 impl Event<'_> {
     fn payload(&self) -> Wasm<Vec<u8>> {
@@ -1506,6 +1508,7 @@ impl Event<'_> {
             Self::Back => &[("t", "back")],
             Self::Refresh => &[("t", "refresh"), ("r", "user")],
             Self::End => &[("t", "end")],
+            Self::Suspend => &[("t", "suspend")],
         };
         e.map(fields.len() as u64).unwrap();
         for (key, s) in fields {
@@ -1638,6 +1641,7 @@ impl Session {
         let used = self.used;
         let mut update_fuel = 0;
         // Only the host-created CBOR envelope is outside the body quota.
+        let suspending = matches!(event, Some(Event::Suspend));
         let event_limit = if matches!(event, Some(Event::Http(..))) {
             network::MAX_EVENT
         } else {
@@ -1696,6 +1700,14 @@ impl Session {
         store.data_mut().input.clear();
         store.data_mut().reply.clear();
         store.data_mut().output.clear();
+        if suspending {
+            // A final guest turn can flush granted storage and logs. Never
+            // render a hidden view or forward new effects to the next panel.
+            store.data_mut().effects.clear();
+            store.data_mut().queue.pending.clear();
+            store.data_mut().schedule = Schedule::default();
+            return Ok(Json::Null);
+        }
         store.set_fuel(VIEW)?;
         let status = instance
             .get_typed_func::<(i64, i32), i32>(&store, "plugin_view")?
@@ -1813,6 +1825,10 @@ impl Session {
             self.stopped = true;
             return Err("Plugin stopped.".into());
         }
+        let suspending = matches!(event, Event::Suspend);
+        if suspending {
+            self.store.data_mut().clipboard = None;
+        }
         self.store.data_mut().effects.clear();
         self.store.data_mut().remaining = PAYLOAD * 4;
         self.store.data_mut().disk_budget = PAYLOAD * 16;
@@ -1820,7 +1836,7 @@ impl Session {
         let result = self
             .step(Some(event))
             .map_err(|e| format!("plugin stopped: {e}"));
-        if result.is_err() {
+        if suspending || result.is_err() {
             self.stopped = true;
             self.mem.data_mut(&mut self.store).fill(0);
         }
@@ -2386,6 +2402,13 @@ mode="no-view"
         ] {
             assert_eq!(session.send(msg).unwrap()["previews"], json!([]));
         }
+        let (mut leaving, _) = Session::open(&home, "ext:test/show").unwrap();
+        assert_eq!(Event::Suspend.payload().unwrap(), b"\xa1\x61t\x67suspend");
+        assert_eq!(leaving.send(Event::Suspend).unwrap(), Json::Null);
+        assert!(leaving.store.data().effects.is_empty());
+        assert!(leaving.mem.data(&leaving.store).iter().all(|b| *b == 0));
+        assert!(leaving.send(Event::Refresh).is_err());
+        assert!(leaving.send(Event::Suspend).is_err());
         assert!(session.send(Event::Query(&"a".repeat(PAYLOAD))).is_err());
         assert!(session.send(Event::Refresh).is_err());
         fs::remove_dir_all(home).unwrap();

@@ -326,7 +326,9 @@ impl TranslatePanel {
                         .hint_text("Enter text to translate…")
                         .desired_width(f32::INFINITY)
                         .min_size(egui::vec2(0., height - 6.));
-                    if ui.add_enabled(!busy, editor).changed() {
+                    let response = ui.add_enabled(!busy, editor);
+                    crate::hotkeys::paint_preedit(ui, &response);
+                    if response.changed() {
                         self.result = None;
                     }
                 });

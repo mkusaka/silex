@@ -1,6 +1,9 @@
 //! Preserve IME candidate navigation before reading launcher shortcuts.
 use eframe::egui::{Context, Event, Id, ImeEvent, Key, ViewportCommand};
 
+mod ime;
+pub(crate) use ime::paint_preedit;
+
 #[cfg(feature = "hotkeys")]
 mod summon;
 #[cfg(feature = "hotkeys")]
@@ -18,6 +21,9 @@ fn stop_preview(ctx: &Context) {
 }
 
 pub fn remember_visibility(ctx: &Context, show: bool) {
+    if !show {
+        ime::cancel(ctx);
+    }
     ctx.data_mut(|d| d.insert_temp(Id::new("silex-requested-visibility"), show));
 }
 pub fn visibility(ctx: &Context) -> Option<bool> {
@@ -87,7 +93,7 @@ pub fn guard_raw_ime(ctx: &Context, input: &mut eframe::egui::RawInput) {
 pub fn guard_ime(ctx: &Context) {
     let id = Id::new("silex-ime-preedit");
     let active = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-    let next = ctx.input_mut(|input| filter(&mut input.events, active) && input.focused);
+    let next = ime::prepare(ctx, active);
     if active != next {
         ctx.data_mut(|d| d.insert_temp(id, next));
     }

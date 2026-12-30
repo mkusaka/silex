@@ -71,6 +71,9 @@ pub(crate) fn field(
             .margin(0)
             .desired_width(rect.width()),
     );
+    if multiline {
+        crate::hotkeys::paint_preedit(&child, &response);
+    }
     if response.changed() {
         *editing = true;
     }

@@ -24,6 +24,15 @@ For Google, Silex passes the text to curl over standard input. The provider rece
 
 The client uses the fixed `translate.googleapis.com/translate_a/single` endpoint from upstream. This web endpoint may change or become unavailable. The OS curl client must support `--data-urlencode`. Curl configuration files and redirects are disabled. Connection setup is limited to four seconds, the request to eight seconds and the response body to 64 KiB. Failures omit provider diagnostics and source text.
 
+## Input method composition
+
+The desktop keeps marked text separate from search queries and editor drafts.
+Translate underlines the current candidate at the caret. Accepting a candidate
+replaces the selection once. Cancelling leaves the selection and any previous
+translation intact. Hiding the launcher, switching fields or losing window
+focus discards the preview. The next Enter after composition uses the normal
+editor behavior. No candidate text is submitted to a provider.
+
 ## Verification
 
 The tests exercise invalid language codes, malformed UTF-8, oversized input, multi-segment replies and error redaction. On Unix a synthetic subprocess verifies the input pipe, redirect rejection, unsuccessful exit and oversized response handling. No provider request is required by the tests.
@@ -31,3 +40,8 @@ The tests exercise invalid language codes, malformed UTF-8, oversized input, mul
 Open Translate in the desktop panel. Select a source or leave detection on,
 choose the target and enter the text. Only the submission button starts a
 request. Returning to the launcher discards the panel state. Cancel or leave the view to interrupt the local worker. Already submitted data may remain with a provider. Demo mode renders the offline reference examples, including the language picker and failure scenario. The fallback illustration opens no browser.
+
+Headless editor tests inject Japanese preedit, commit, cancellation, focus
+transfer and blur events. Native candidate placement and keyboard input still
+need a check with a platform IME. Select a word, start composing, then cancel
+and repeat with a commit. Check that only the second attempt changes the word.

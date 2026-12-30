@@ -16,6 +16,7 @@ enum Edit {
 #[derive(Default, Clone)]
 pub(super) struct Picker {
     focus: usize,
+    select_symbol: bool,
     menu: bool,
     menu_index: usize,
     message: String,
@@ -118,7 +119,31 @@ fn desc(kind: &str, demo: bool) -> &'static str {
         _ => "Type a stock or crypto symbol above to change it",
     }
 }
+const REFRESH_INDEX: usize = 4;
+
 impl Strip {
+    pub(super) fn edit_price(&mut self, app: &Launcher) {
+        if let Some(index) = self.config.slots.iter().position(|s| s.0 == "price") {
+            self.picker.focus = index;
+            self.edit(app, Edit::Price);
+        }
+    }
+
+    pub(super) fn focus_refresh(&mut self, app: &Launcher) -> bool {
+        let Some(index) = self.config.slots.iter().position(|s| s.0 == "price") else {
+            return false;
+        };
+        let before = self.picker.focus;
+        self.picker.focus = index;
+        if self.refresh_label(app).is_none() {
+            self.picker.focus = before;
+            return false;
+        }
+        self.picker.menu = true;
+        self.picker.menu_index = REFRESH_INDEX;
+        true
+    }
+
     pub(in crate::desktop::studio) fn back(&mut self) -> bool {
         if self.picker.menu {
             self.picker.menu = false;
@@ -208,6 +233,7 @@ impl Strip {
             }
             Edit::Price => {
                 self.ticker.clone_from(&self.config.price);
+                self.picker.select_symbol = true;
                 return;
             }
             Edit::Follow => {
@@ -315,11 +341,17 @@ impl Strip {
             (refresh.unwrap_or_default(), Edit::Refresh),
         ];
         let menu_actions: &[(&str, Edit)] = if self.ticker.is_empty() {
-            &standard[..if refresh.is_some() { 5 } else { 4 }]
+            &standard[..REFRESH_INDEX + usize::from(refresh.is_some())]
         } else {
             &[("Follow price", Edit::Follow)]
         };
-        if self.picker.menu {
+        if refresh.is_some() && key(Modifiers::COMMAND, Key::R) {
+            self.focus_refresh(app);
+        } else if self.picker.menu && self.picker.menu_index >= menu_actions.len() {
+            // A player or timer can push Price out of the three available cards.
+            // Never let a pending refresh become Move down or Follow.
+            self.picker.menu = false;
+        } else if self.picker.menu {
             let cursor = &mut self.picker.menu_index;
             if key(Modifiers::NONE, Key::ArrowDown) {
                 *cursor += 1;
@@ -685,16 +717,16 @@ impl Strip {
             });
         } else if let Some(edit) = action {
             self.edit(app, edit);
-            if edit == Edit::Price {
-                use egui::text::{CCursor, CCursorRange};
-                input.request_focus();
-                let mut state = egui::TextEdit::load_state(ui.ctx(), input.id).unwrap_or_default();
-                state.cursor.set_char_range(Some(CCursorRange::two(
-                    CCursor::new(0),
-                    CCursor::new(self.ticker.chars().count()),
-                )));
-                state.store(ui.ctx(), input.id);
-            }
+        }
+        if std::mem::take(&mut self.picker.select_symbol) {
+            use egui::text::{CCursor, CCursorRange};
+            input.request_focus();
+            let mut state = egui::TextEdit::load_state(ui.ctx(), input.id).unwrap_or_default();
+            state.cursor.set_char_range(Some(CCursorRange::two(
+                CCursor::new(0),
+                CCursor::new(self.ticker.chars().count()),
+            )));
+            state.store(ui.ctx(), input.id);
         }
     }
 }
@@ -775,6 +807,7 @@ mod tests {
         };
         strip.refresh_price(&app, &ctx, |_, _| panic!("demo refresh"));
         assert!(strip.picker.pending.is_none());
+        assert!(!strip.focus_refresh(&app));
         app.demo = false;
         strip.config.slots[0].1 = false;
         assert!(strip.refresh_label(&app).is_none());
@@ -786,6 +819,10 @@ mod tests {
             strip.refresh_label(&app),
             Some("Refresh via Coinbase / CoinGecko")
         );
+        assert!(strip.focus_refresh(&app));
+        assert!(strip.picker.menu);
+        assert_eq!(strip.picker.menu_index, REFRESH_INDEX);
+        assert!(strip.picker.pending.is_none());
         let (tx, rx) = std::sync::mpsc::channel();
         strip.refresh_price(&app, &ctx, move |_, ticker| {
             tx.send(ticker.to_string()).unwrap();

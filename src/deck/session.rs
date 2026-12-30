@@ -25,6 +25,10 @@ fn enabled(app: &Launcher) -> bool {
 }
 
 impl Session {
+    pub(super) fn same_profile(&self, app: &Launcher) -> bool {
+        self.profile == app.home && self.demo == app.demo
+    }
+
     fn id(&self, clip: &Clip) -> [u64; 2] {
         // Match History::record's deduplication identity. Recopying or pinning a
         // clip may change its index, timestamp, source and formatting.

@@ -37,9 +37,13 @@ The resident launcher keeps up to 16 frames for each of 64 recently changed
 windows. Restore takes the newest frame for the foreground window and clamps
 it into a visible work area. A failed request leaves the history untouched.
 History disappears when the process exits, so separate one-shot CLI calls
-cannot share restore history. The macOS adapter uses a process and window
-identifier, with a title hash fallback. Changing titles or identical titles
-can affect matching when a window has no usable accessibility identifier.
+cannot share restore history. The macOS adapter uses the process ID and accessibility window number.
+If that number is unavailable, the owner and observed frame must identify
+exactly one standard Accessibility window and one layer-zero Core Graphics
+window. The adapter never queries document titles. It rechecks identity,
+position, size and foreground status before writing, and rejects ambiguous,
+minimized, self-owned or unresizable targets. Exit fullscreen before moving
+a macOS window.
 
 Repeating the same half layout on the same window cycles between one half,
 two thirds and one third. For 250 ms after a request, a subsequent operation
@@ -70,7 +74,7 @@ windows and avoids activation or Z-order changes.
 
 Next Display and Previous Display preserve relative position and size across
 different work areas. The source display is selected by greatest overlap,
-then nearest center. Windows and X11 sort monitors by their left and top edges. Navigation wraps at each end.
+then nearest center. Adapters sort monitors by their left and top edges. Navigation wraps at each end.
 X11 intersects each monitor with the active desktop work area and keeps
 the physical rectangle for disjoint monitors. Without RandR 1.5 the native
 adapter uses the root screen. The fallback uses the wmctrl work area
@@ -89,6 +93,17 @@ The ignored `x11_layout_round_trip` test runs only with
 `SILEX_TEST_XVFB=1` on an isolated Xvfb server. It simulates EWMH
 properties and checks outgoing messages using two private, unmapped
 windows. No window manager is needed.
+
+On sway, the active workspace of each output supplies its usable bounds,
+clipped to the physical output. The internal scratchpad is excluded. One
+tree snapshot supplies both displays and focus, and a second confirms the
+container, PID, frame and fullscreen state. Hyprland checks the focused
+address, PID and fullscreen state before each dispatch, supporting both
+boolean and numeric fullscreen flags. Both adapters reject hidden or
+self-owned clients and explicitly request entry or exit. Hyprland needs
+the `fullscreenstate` dispatcher for these transitions. If a compositor
+updates state asynchronously a subsequent operation can stop before
+placement. Retry once the transition is complete.
 
 Toggle Fullscreen uses the compositor or WM fullscreen request on Linux,
 the accessibility fullscreen attribute on macOS and maximize or restore

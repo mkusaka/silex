@@ -12,6 +12,7 @@ const LABELS: [&str; 6] = ["1D", "1W", "1M", "3M", "1Y", "5Y"];
 #[derive(Default)]
 pub struct Quotes {
     symbol: String,
+    follow: bool,
     range: usize,
     demo: bool,
     card: String,
@@ -20,6 +21,10 @@ pub struct Quotes {
     error: String,
 }
 impl Quotes {
+    pub(crate) fn take_follow(&mut self) -> bool {
+        std::mem::take(&mut self.follow)
+    }
+
     fn request(&mut self, ctx: &egui::Context, app: &Launcher) {
         if app.demo || self.pending.is_some() {
             return;
@@ -95,6 +100,9 @@ impl Quotes {
                 ui.horizontal_centered(|ui| {
                     ui.weak(if mixed { "2 results" } else { "1 result" });
                     if !self.demo {
+                        if ui.button("Follow on Root").clicked() {
+                            self.follow = true;
+                        }
                         if self.pending.is_some() {
                             ui.spinner();
                         } else if ui
@@ -450,6 +458,7 @@ mod tests {
             });
             assert!(!output.shapes.is_empty());
             assert!(panel.pending.is_none());
+            assert!(!panel.take_follow());
         }
     }
 }

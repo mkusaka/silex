@@ -61,3 +61,58 @@ assert.match(observe(request),/10\t20\t640\t480\t60/);
 assert.deepEqual(writes,['size','position']);
 assert.throws(()=>observe(request),/Window changed/);
 console.log('Verified mocked window snapshot, identity guards and one reviewed placement.');
+
+// Exercise the foreground-window adapter separately from named layouts.
+let frontmost = true;
+let overlaps = false;
+let fullscreen = false;
+let number;
+host.ObjC.import = framework => assert.ok(['AppKit','CoreGraphics'].includes(framework));
+host.Application = () => ({applicationProcesses:{whose:q=>q.frontmost?[{
+    unixId:()=>123,
+    frontmost:()=>frontmost,
+    windows:()=>overlaps?[win,win]:[win]
+}]:[]}});
+const attributes = win.attributes;
+win.attributes = {byName(name) {
+    if (name === 'AXWindowNumber') return {value:()=>number};
+    if (name === 'AXFullScreen') return {
+        get value(){return ()=>fullscreen;},
+        set value(v){fullscreen=v;},
+        settable:()=>true
+    };
+    return attributes.byName(name);
+}};
+vm.runInNewContext(fs.readFileSync(require.resolve('../active.js'), 'utf8'),host);
+const foreground = args => host.run(args.map(String));
+const move = [900,123,55,20,30,400,500,...rect];
+writes.length = 0;
+assert.equal(foreground([900]),'123 55 10 20 640 480 0 0 1280 960');
+assert.throws(()=>foreground([123]),/Invalid owner/);
+duplicate=true;
+assert.throws(()=>foreground(move),/Ambiguous/);
+duplicate=false;
+overlaps=true;
+assert.throws(()=>foreground(move),/Ambiguous/);
+overlaps=false;
+number=57;
+assert.throws(()=>foreground(move),/changed/);
+number=undefined;
+frontmost=false;
+assert.throws(()=>foreground(move),/changed/);
+frontmost=true;
+resizable=false;
+assert.throws(()=>foreground(move),/unavailable/);
+resizable=true;
+const toggle=[...move];
+toggle[3]='fullscreen';
+assert.equal(foreground(toggle),'ok');
+assert.equal(fullscreen,true);
+assert.throws(()=>foreground(move),/unavailable/);
+assert.equal(foreground(toggle),'ok');
+assert.equal(fullscreen,false);
+assert.deepEqual(writes,[]);
+assert.equal(foreground(move),'ok');
+assert.deepEqual(writes,['size','position']);
+assert.throws(()=>foreground(move),/changed/);
+console.log('Verified private foreground placement and fullscreen fixtures.');

@@ -1,5 +1,6 @@
 //! Explicit clipboard history actions. The UI never monitors the OS clipboard.
 mod actions;
+pub(crate) mod latest;
 pub(crate) mod media;
 mod navigation;
 mod preview;
@@ -22,6 +23,7 @@ pub(crate) enum Draft {
 
 #[derive(Default)]
 pub struct Deck {
+    sharing: latest::Sharing,
     pub(crate) draft: Option<Draft>,
     media: media::Media,
     thumbnails: thumbnails::Cache,
@@ -209,6 +211,9 @@ impl Deck {
         self.filter();
     }
     pub fn back(&mut self) -> bool {
+        if std::mem::take(&mut self.sharing.confirming) {
+            return true;
+        }
         if std::mem::take(&mut self.confirm_clear) {
             return true;
         }
@@ -369,6 +374,9 @@ impl Deck {
         if first {
             self.load(app);
         }
+        if self.confirm_latest(ui, app) {
+            return;
+        }
         if self.confirm_clear {
             let count = self
                 .history
@@ -437,6 +445,7 @@ impl Deck {
                     self.open_stack(false);
                 }
                 if !app.demo {
+                    self.latest_button(ui, app);
                     if ui.button("Refresh").clicked() {
                         self.load(app);
                     }

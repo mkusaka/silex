@@ -7,6 +7,8 @@ use std::process::Command;
 mod extra;
 pub mod layouts;
 #[cfg(target_os = "linux")]
+mod wayland;
+#[cfg(target_os = "linux")]
 mod x11;
 
 pub const COMMANDS: &[&str] = &[
@@ -48,6 +50,18 @@ struct Rect {
     h: i64,
 }
 impl Rect {
+    #[cfg(target_os = "linux")]
+    fn intersection_or_self(self, area: Self) -> Self {
+        let x = self.x.max(area.x);
+        let y = self.y.max(area.y);
+        let w = (self.x + self.w).min(area.x + area.w) - x;
+        let h = (self.y + self.h).min(area.y + area.h) - y;
+        if w > 0 && h > 0 {
+            Self { x, y, w, h }
+        } else {
+            self
+        }
+    }
     fn checked([x, y, w, h]: [i64; 4]) -> Result<Self, String> {
         if !(-1_000_000..=1_000_000).contains(&x)
             || !(-1_000_000..=1_000_000).contains(&y)
@@ -168,173 +182,12 @@ fn frames(values: &[i64]) -> Result<(Rect, Rect), String> {
 #[cfg(target_os = "linux")]
 mod native {
     use super::*;
-    fn rect(v: &Value) -> Result<Rect, String> {
-        let f = |k: &str| v[k].as_i64().ok_or("missing compositor rectangle");
-        Rect::checked([f("x")?, f("y")?, f("width")?, f("height")?])
-    }
-    fn focused(v: &Value) -> Option<&Value> {
-        if v["focused"] == true {
-            return Some(v);
-        }
-        ["nodes", "floating_nodes"]
-            .into_iter()
-            .flat_map(|k| v[k].as_array().into_iter().flatten())
-            .find_map(focused)
-    }
-    fn sway(cmd: &str, gap: i64) -> Result<Rect, String> {
-        let read = |kind: &str| -> Result<Value, String> {
-            serde_json::from_str(&run("swaymsg", &["-r", "-t", kind])?)
-                .map_err(|_| "invalid sway response".into())
-        };
-        let tree = read("get_tree")?;
-        let node = focused(&tree).ok_or("no focused sway window")?;
-        if !matches!(node["type"].as_str(), Some("con" | "floating_con")) {
-            return Err("focused sway node is not a window".into());
-        }
-        let id = node["id"].as_u64().ok_or("no focused sway window id")?;
-        let spaces = read("get_workspaces")?;
-        let workspace = spaces
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|w| w["focused"] == true)
-            .ok_or("missing focused sway workspace")?;
-        let outputs = read("get_outputs")?;
-        let mut screens = outputs
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|o| o["active"] == true)
-            .filter_map(|o| {
-                if o["name"] == workspace["output"] {
-                    rect(&workspace["rect"]).ok()
-                } else {
-                    rect(&o["rect"]).ok()
-                }
-            })
-            .collect::<Vec<_>>();
-        if screens.is_empty() {
-            screens.push(rect(&workspace["rect"])?)
-        }
-        let pid = node["pid"].as_u64().unwrap_or_default();
-        extra::change(
-            &format!("sway:{pid}:{id}"),
-            cmd,
-            &screens,
-            rect(&node["rect"])?,
-            gap,
-            |r| {
-                let command = if cmd == "toggle-fullscreen" {
-                    format!("[con_id={id}] fullscreen toggle")
-                } else {
-                    format!(
-                        "[con_id={id}] floating enable, resize set width {} px height {} px, move absolute position {} px {} px",
-                        r.w, r.h, r.x, r.y
-                    )
-                };
-                let result: Value = serde_json::from_str(&run("swaymsg", &["-r", &command])?)
-                    .map_err(|_| "invalid sway result")?;
-                if !result
-                    .as_array()
-                    .is_some_and(|a| !a.is_empty() && a.iter().all(|v| v["success"] == true))
-                {
-                    return Err("sway rejected the requested position".into());
-                }
-                Ok(())
-            },
-        )
-    }
-    fn hypr(cmd: &str, gap: i64) -> Result<Rect, String> {
-        let read = |kind: &str| -> Result<Value, String> {
-            serde_json::from_str(&run("hyprctl", &["-j", kind])?)
-                .map_err(|_| "invalid Hyprland response".into())
-        };
-        let win = read("activewindow")?;
-        let id = win["address"]
-            .as_str()
-            .and_then(|s| s.strip_prefix("0x"))
-            .and_then(|s| u64::from_str_radix(s, 16).ok())
-            .filter(|n| *n > 0)
-            .ok_or("no active Hyprland window")?;
-        let monitors = read("monitors")?;
-        let num = |v: &Value| v.as_i64().ok_or("missing Hyprland geometry");
-        let frame = |m: &Value| -> Result<Rect, String> {
-            let scale = m["scale"]
-                .as_f64()
-                .filter(|s| *s >= 0.1)
-                .ok_or("missing monitor scale")?;
-            let (mut w, mut h) = (num(&m["width"])?, num(&m["height"])?);
-            if m["transform"].as_i64().unwrap_or_default() % 2 != 0 {
-                std::mem::swap(&mut w, &mut h)
-            }
-            let base = Rect::checked([
-                num(&m["x"])?,
-                num(&m["y"])?,
-                (w as f64 / scale).round() as i64,
-                (h as f64 / scale).round() as i64,
-            ])?;
-            let reserved = |i: usize| m["reserved"][i].as_i64().unwrap_or(0).clamp(0, 1_000_000);
-            Rect::checked([
-                base.x + reserved(0),
-                base.y + reserved(1),
-                base.w - reserved(0) - reserved(2),
-                base.h - reserved(1) - reserved(3),
-            ])
-        };
-        let screens = monitors
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|m| m["disabled"] != true)
-            .map(frame)
-            .collect::<Result<Vec<_>, _>>()?;
-        let current = Rect::checked([
-            num(&win["at"][0])?,
-            num(&win["at"][1])?,
-            num(&win["size"][0])?,
-            num(&win["size"][1])?,
-        ])?;
-        let pid = win["pid"].as_u64().unwrap_or_default();
-        extra::change(
-            &format!("hypr:{pid}:{id}"),
-            cmd,
-            &screens,
-            current,
-            gap,
-            |r| {
-                let target = format!("address:0x{id:x}");
-                if cmd == "toggle-fullscreen" {
-                    if read("activewindow")?["address"] != win["address"] {
-                        return Err("Focus changed".into());
-                    }
-                    return if run("hyprctl", &["dispatch", "fullscreen", "0"])? == "ok" {
-                        Ok(())
-                    } else {
-                        Err("Fullscreen request rejected".into())
-                    };
-                }
-                for (op, arg) in [
-                    ("setfloating", target.clone()),
-                    (
-                        "resizewindowpixel",
-                        format!("exact {} {},{target}", r.w, r.h),
-                    ),
-                    ("movewindowpixel", format!("exact {} {},{target}", r.x, r.y)),
-                ] {
-                    if run("hyprctl", &["dispatch", op, &arg])? != "ok" {
-                        return Err("Hyprland rejected the requested position".into());
-                    }
-                }
-                Ok(())
-            },
-        )
-    }
     pub(super) fn apply(cmd: &str, gap: i64) -> Result<Rect, String> {
         use std::env::var_os;
         if var_os("SWAYSOCK").is_some() {
-            sway(cmd, gap)
+            wayland::sway(cmd, gap, |args| run("swaymsg", args))
         } else if var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-            hypr(cmd, gap)
+            wayland::hypr(cmd, gap, |args| run("hyprctl", args))
         } else if var_os("DISPLAY").is_some()
             && var_os("WAYLAND_DISPLAY").is_none()
             && !std::env::var("XDG_SESSION_TYPE")
@@ -350,41 +203,15 @@ mod native {
 #[cfg(target_os = "macos")]
 mod native {
     use super::*;
-    const SCRIPT: &str = r#"ObjC.import('AppKit')
-function run(args) {
- const p = Application('System Events').processes.whose({frontmost:true})[0];
- const w = p.windows[0], pos = w.position(), size = w.size();
- const pid = p.unixId();
- let key;
- try { key=w.attributes.byName("AXWindowNumber").value(); } catch (_) {}
- if (!Number.isInteger(key)) {
-   const title=String(w.name() || "");
-   key=0;
-   for(let i=0; i<title.length; i++) key=(key*31 + title.charCodeAt(i))|0;
- }
- if (args.length) {
-   if (Number(args[0]) !== pid || Number(args[1]) !== key) throw Error('focus changed');
-   if(args[2]==='fullscreen'){
-      const attribute=w.attributes.byName("AXFullScreen");
-      attribute.value=!attribute.value();
-   } else {
-      w.size = [Number(args[4]),Number(args[5])];
-      w.position = [Number(args[2]),Number(args[3])];
-   }
-   return 'ok';
- }
- const screens = $.NSScreen.screens, height = screens.objectAtIndex(0).frame.size.height;
- const data = [pid,key].concat(pos,size);
- for(let i=0;i<screens.count;i++){
-   const f = screens.objectAtIndex(i).visibleFrame;
-   data.push(f.origin.x,height-f.origin.y-f.size.height,f.size.width,f.size.height);
- }
- return data.map(Math.round).join(' ');
-}"#;
+    const SCRIPT: &str = include_str!("windows/active.js");
     pub(super) fn apply(cmd: &str, gap: i64) -> Result<Rect, String> {
         let error = "macOS window access needs an active window and Accessibility permission";
-        let raw =
-            run("/usr/bin/osascript", &["-l", "JavaScript", "-e", SCRIPT]).map_err(|_| error)?;
+        let launcher = std::process::id().to_string();
+        let raw = run(
+            "/usr/bin/osascript",
+            &["-l", "JavaScript", "-e", SCRIPT, &launcher],
+        )
+        .map_err(|_| error)?;
         let (pid, id, w, screens) = extra::snapshot(&raw)?;
         extra::change(&format!("macos:{pid}:{id}"), cmd, &screens, w, gap, |r| {
             let x = if cmd == "toggle-fullscreen" {
@@ -399,12 +226,17 @@ function run(args) {
                     "JavaScript",
                     "-e",
                     SCRIPT,
+                    &launcher,
                     &pid.to_string(),
                     &id.to_string(),
                     &x,
                     &r.y.to_string(),
                     &r.w.to_string(),
                     &r.h.to_string(),
+                    &w.x.to_string(),
+                    &w.y.to_string(),
+                    &w.w.to_string(),
+                    &w.h.to_string(),
                 ],
             )
             .map_err(|_| error)?;

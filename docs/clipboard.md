@@ -270,3 +270,13 @@ Clipboard cancels it. The AI view cannot inherit or enable clipboard
 monitoring. Disabling Clipboard in preferences blocks both paste paths.
 
 Run `node tools/mock_paste.cjs` to check the embedded macOS file action using synthetic pasteboard and focus objects. It checks a single successful request and rejects changed paths, changed sequence, multiple files, concealed data and secure fields. The test never invokes the system clipboard.
+
+
+## Latest Clip on Root
+
+The [Latest Clip widget](widgets.md#latest-clip) shows a generic label
+unless you select the newest history entry and explicitly confirm its
+Root preview. The confirmation shows exactly what others can see.
+Dismiss the prompt with Cancel or Back. The confirmed summary expires
+after one minute and can be removed earlier with **Remove from Root**.
+It is separate from Paste Deck and does not save a new history entry.

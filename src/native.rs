@@ -5,6 +5,7 @@ pub mod application;
 pub mod devices;
 #[path = "native/linux_settings.rs"]
 mod linux_settings;
+pub mod open_with;
 #[path = "native/uninstall.rs"]
 pub mod uninstall;
 use std::{

@@ -429,3 +429,34 @@ fn unicode_keyword_lookup_uses_the_same_key_as_add_and_remove() {
     assert_eq!(h.call(&["snippets", "remove", ";ÉDITION"])["ok"], true);
     assert_eq!(h.call(&["snippets", "remove", ";Édition"])["ok"], false);
 }
+
+#[test]
+fn plain_options_need_values_and_last_metadata_wins() {
+    let h = Home::new();
+    let url = "https://example.invalid/";
+    for flag in ["--app", "--symbol", "--name"] {
+        for value in ["", "  "] {
+            assert_eq!(
+                h.call(&["quicklinks", "add", "guide", url, flag, value])["ok"],
+                false
+            );
+        }
+    }
+    assert!(!h.0.join("config/quicklinks.tsv").exists());
+    let saved = h.call(&[
+        "quicklinks",
+        "add",
+        "guide",
+        url,
+        "--name",
+        "Prior",
+        "--name",
+        "Last",
+        "--symbol",
+        "book",
+        "--symbol",
+        "star",
+    ]);
+    assert_eq!(saved["data"]["name"], "Last");
+    assert_eq!(saved["data"]["symbol"], "star");
+}

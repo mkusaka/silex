@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,9 @@ def main(reference, binary, desktop):
 
         flags = ["--demo"]
         if desktop:
+            source = Path(__file__).resolve().parents[1] / "examples/shaders"
+            shaders = shutil.copytree(source, root / "shaders")
+            flags.extend(["--shader-dir", shaders])
             env.update({key: os.environ[key] for key in ("DISPLAY", "XAUTHORITY")
                         if key in os.environ})
             env.update(SILEX_NO_HOTKEY="1", WGPU_BACKEND="vulkan")
@@ -59,6 +63,22 @@ def main(reference, binary, desktop):
                     status = call("status")
                 assert status["running"]
                 assert call("show")["visible"]
+                if desktop:
+                    def wait_for_shader(previous):
+                        deadline = time.monotonic() + 25
+                        while time.monotonic() < deadline:
+                            generation = call("status")["shader_reload_gen"]
+                            if generation > previous:
+                                return generation
+                            time.sleep(.15)
+                        raise RuntimeError("Shader generation did not advance")
+
+                    initial = wait_for_shader(0)
+                    assert call("reload-shaders")["queued"]
+                    manual = wait_for_shader(initial)
+                    part = shaders / "ui_types.wgsl"
+                    part.write_text(part.read_text() + "\n// automatic reload\n")
+                    wait_for_shader(manual)
                 assert call("pin", "on")["pinned"]
                 assert call("mode", "emoji")["mode"] == "emoji"
                 assert any("Rocket" in row["title"] for row in call("search", "rocket"))

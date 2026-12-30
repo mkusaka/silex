@@ -55,6 +55,12 @@ copy and open buttons resolve only the unchanged, saved template.
 Non-cooperating writers can still change a file between the final check and
 the atomic replacement.
 
+For `ctl quicklinks add`, supply a nonempty value after each `--name`,
+`--app` and `--symbol` option. Repeating an option keeps its last value.
+MCP updates with `orig_keyword` keep omitted metadata. Explicit empty
+strings reset the name to the keyword, the icon to `globe` and the
+application to the default handler.
+
 ## Editor captures
 
 ```sh

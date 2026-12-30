@@ -33,6 +33,12 @@ pub fn render_with(
     if app.options.get("appearance").is_some_and(|v| v == "light") {
         ctx.set_visuals(egui::Visuals::light());
     }
+    let preview = app
+        .options
+        .get("_shader_dir")
+        .and_then(|s| s.as_str())
+        .map(|dir| super::shader::compile(Path::new(dir), &device, format))
+        .transpose()?;
     let mut panel = Panel::new(app);
     panel.query = query;
     panel.refresh();
@@ -87,6 +93,9 @@ pub fn render_with(
         input.modifiers.command = start.command;
         let frame = ctx.run(input, |c| {
             panel.draw(c);
+            if let Some(pipeline) = &preview {
+                super::shader::paint(c, pipeline);
+            }
             crate::preferences::draw_card(c, &panel.app);
             if let Some(ms) = start.confetti {
                 super::studio::paint_at(c, ms as f32 / 1000., start.seed, start.reduced);

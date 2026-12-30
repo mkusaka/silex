@@ -1,10 +1,16 @@
 //! Result actions are an overlay. Filtering must never reflow the selected row.
+mod picker;
 use super::{Action, Color32, Panel, egui};
+pub(super) use picker::Picker;
 use silex::native::application::Operation;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Choice {
     Activate,
+    FollowPrice,
+    EditPrice,
+    RefreshPrice,
+    OpenIn,
     Folder,
     Pin,
     Unpin,
@@ -21,6 +27,9 @@ fn lines(app: bool, folder: bool, lifecycle: bool, pinned: bool, filter: &str) -
         "Enter",
         Choice::Activate,
     )];
+    if !app && folder && lifecycle {
+        rows.push(("↗", "Open In…", "", Choice::OpenIn));
+    }
     if app && lifecycle {
         rows.extend([
             ("−", "Hide", "Ctrl  H", Choice::Lifecycle(Operation::Hide)),
@@ -103,13 +112,27 @@ impl Panel {
         let app = row.kind == "app";
         let folder = matches!(row.action, Action::Open(_)) && (app || row.kind == "file");
         let pinned = self.app.profile.pins().contains(&row.key);
-        let rows = lines(
+        let mut rows = lines(
             app,
             folder,
             self.app.demo || cfg!(any(windows, target_os = "macos")),
             pinned,
             &self.actions_query,
         );
+        let price = self.price_focused();
+        if price {
+            rows = vec![
+                ("✎", "Change Price Symbol", "", Choice::EditPrice),
+                ("⟳", "Refresh Price…", "Ctrl  R", Choice::RefreshPrice),
+            ];
+            let filter = self.actions_query.trim().to_lowercase();
+            rows.retain(|line| line.1.to_lowercase().contains(&filter));
+        } else if self.app.mode == "root"
+            && silex::online::quotes::symbol(&self.query).is_some()
+            && "follow price on root".contains(&self.actions_query.trim().to_lowercase())
+        {
+            rows.push(("+", "Follow Price on Root", "", Choice::FollowPrice));
+        }
         let last = rows.len().saturating_sub(1);
         self.menu_index = self.menu_index.min(last);
         if up {
@@ -124,6 +147,11 @@ impl Panel {
             ctx.input_mut(|input| {
                 input.events.retain(|event| {
                     if let Some(command) = menu_key(event) {
+                        let command = if price && command == Choice::Lifecycle(Operation::Restart) {
+                            Choice::RefreshPrice
+                        } else {
+                            command
+                        };
                         modified_enter |= command == Choice::Folder;
                         if selected.is_none() && rows.iter().any(|line| line.3 == command) {
                             selected = Some(command);
@@ -229,7 +257,9 @@ impl Panel {
                                         selected = Some(*choice);
                                     }
                                 }
-                                if "uninstall".contains(&self.actions_query.to_lowercase()) {
+                                if !price
+                                    && "uninstall".contains(&self.actions_query.to_lowercase())
+                                {
                                     self.native.uninstall_action(ui, row, self.app.demo);
                                 }
                                 if rows.is_empty() {
@@ -264,9 +294,18 @@ impl Panel {
         }
         match selected {
             Some(Choice::Activate) => return (true, None),
+            Some(Choice::FollowPrice) => self.follow_root_price(),
+            Some(Choice::EditPrice) => self.price_action(false),
+            Some(Choice::RefreshPrice) => self.price_action(true),
             Some(Choice::Pin) => return (false, Some(true)),
             Some(Choice::Unpin) => return (false, Some(false)),
             Some(Choice::Lifecycle(op)) if !self.app.demo => self.review_app_action(op),
+            Some(Choice::OpenIn) => {
+                if let Action::Open(path) = &row.action {
+                    self.open_with = Some(Picker::new(ctx, path.clone(), self.app.demo));
+                    ctx.request_repaint();
+                }
+            }
             Some(Choice::Preview) => {
                 if let Action::Open(path) = &row.action {
                     self.inspection = Some(vec![
@@ -298,6 +337,9 @@ impl Panel {
 }
 #[test]
 fn lifecycle_choices_require_support() {
+    assert_eq!(lines(false, true, true, false, "")[1].3, Choice::OpenIn);
+    assert!(lines(false, true, false, false, "Open In").is_empty());
+    assert!(lines(true, true, true, false, "Open In").is_empty());
     assert_eq!(lines(true, true, true, true, "quit").len(), 2);
     assert!(lines(true, true, false, true, "quit").is_empty());
     assert_eq!(
@@ -305,6 +347,57 @@ fn lifecycle_choices_require_support() {
         Choice::Folder
     );
     assert!(lines(false, false, false, false, "folder").is_empty());
+}
+
+#[test]
+fn focused_price_menu_routes_refresh_without_restarting_a_search_result() {
+    let ctx = egui::Context::default();
+    let mut app = silex::Launcher::new(Default::default(), true);
+    app.options.insert("_widgets".into(), "price:BTC".into());
+    app.options.insert("_strip".into(), true.into());
+    let mut panel = Panel::new(app);
+    panel.refresh();
+    assert!(panel.strip_input(&ctx, false, false, false));
+    assert!(panel.price_focused());
+    panel.actions = true;
+    let input = egui::RawInput {
+        events: vec![egui::Event::Key {
+            key: egui::Key::R,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        }],
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| {
+        panel.action_menu(ctx, false, false, false, true);
+    });
+    assert!(!panel.actions);
+    assert_eq!(panel.notice, "Demo prices are fixed");
+    assert!(panel.price_focused());
+    panel.actions = true;
+    let _ = ctx.run(Default::default(), |ctx| {
+        panel.action_menu(ctx, false, false, true, true);
+    });
+    assert_eq!(panel.app.mode, "widgets");
+}
+
+#[test]
+fn follow_from_a_filtered_root_quote_menu_clears_the_cashtag() {
+    let ctx = egui::Context::default();
+    let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+    panel.query = "$NVDA".into();
+    panel.refresh();
+    panel.actions = true;
+    panel.actions_query = "follow".into();
+    let _ = ctx.run(Default::default(), |ctx| {
+        let (picked, pin) = panel.action_menu(ctx, false, false, true, true);
+        assert!(!picked && pin.is_none());
+    });
+    assert!(!panel.actions);
+    assert!(panel.query.is_empty());
+    assert!(panel.notice.starts_with("Following NVDA"));
 }
 
 #[test]

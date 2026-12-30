@@ -95,6 +95,13 @@ impl Start {
             }
         };
         match flag.as_str() {
+            "--shader-dir" => {
+                let dir = value()?;
+                if dir.trim().is_empty() || dir.contains(['\n', '\r']) {
+                    return Err("expected shader directory".into());
+                }
+                self.overrides.insert("_shader_dir".into(), dir.into());
+            }
             "--root" => {
                 let root = value()?;
                 if root.contains(['\r', '\n']) || !std::path::Path::new(&root).is_absolute() {
@@ -371,7 +378,7 @@ impl Start {
             app.set_mode(mode)?;
         }
         for (key, value) in &self.overrides {
-            if app.demo || (!key.starts_with('_') && key != "appearance") {
+            if app.demo || key == "_shader_dir" || (!key.starts_with('_') && key != "appearance") {
                 app.options.insert(key.clone(), value.clone());
             }
         }

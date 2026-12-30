@@ -97,7 +97,7 @@ fn run() -> Result<(), String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "silex [--demo] [COMMAND]\n\nSearch: ctl search QUERY [--limit N], ctl commands, ctl status, ctl inspect\nProfile: migrate-profile SOURCE [--history] [--hotkeys] [--replace] [--apply], settings, clipboard, quicklinks, snippets, import, timers\nSystem: windows, monitor, storage, schedule, contacts\nOnline: weather, rates, translate\nExtensions: ext, plugin\nOffline update rehearsal: update init | init-signed PUBLIC_KEY | stage | stage-signed PROFILE FILE SHA256 SIGNATURE | stage-release PROFILE CHANNEL TARGET MANIFEST MANIFEST_SIG FILE FILE_SIG | status | status-json | prepare | recover PROFILE | rollback\nAutomation: mcp, --headless-daemon --socket PATH [--allow-private], ctl --socket PATH COMMAND\nDev: --demo --dev-session NAME [inspect | clear | set MODE QUERY [BYTE_CURSOR [SELECTED]] ]\nDesktop: --mode MODE, --onboarding-step N, --root DIR, --glass PRESET, --lab-gif, --perf, --hotkey CHORD, --background, --resident, --pin-dev, --show, --toggle\nBenchmark: --motion-trace [NAME|all], --bench, --bench-json, --bench-summon, --bench-screens, --bench-screens-json\nCapture: --demo screenshot OUTPUT.png [QUERY | --mode MODE], --demo --headless-render PNG [--headless-query TEXT] [--headless-downs N] [--headless-pin] [--headless-actions] [--headless-ticks N]\n\nRun without a command to open the launcher. Set SILEX_HOME for an isolated profile."
+                    "silex [--demo] [COMMAND]\n\nSearch: ctl search QUERY [--limit N], ctl commands, ctl status, ctl inspect\nProfile: migrate-profile SOURCE [--history] [--hotkeys] [--replace] [--apply], settings, clipboard, quicklinks, snippets, import, timers\nSystem: windows, monitor, storage, schedule, contacts\nOnline: weather, rates, translate\nExtensions: ext, plugin\nOffline update rehearsal: update init | init-signed PUBLIC_KEY | stage | stage-signed PROFILE FILE SHA256 SIGNATURE | stage-release PROFILE CHANNEL TARGET MANIFEST MANIFEST_SIG FILE FILE_SIG | status | status-json | prepare | recover PROFILE | rollback\nAutomation: mcp, --headless-daemon --socket PATH [--allow-private], ctl --socket PATH COMMAND\nDev: --demo --dev-session NAME [inspect | clear | set MODE QUERY [BYTE_CURSOR [SELECTED]] ]\nDesktop: --mode MODE, --onboarding-step N, --root DIR, --glass PRESET, --shader-dir DIR, --lab-gif, --perf, --hotkey CHORD, --background, --resident, --pin-dev, --show, --toggle\nBenchmark: --motion-trace [NAME|all], --bench, --bench-json, --bench-summon, --bench-screens, --bench-screens-json\nCapture: --demo screenshot OUTPUT.png [QUERY | --mode MODE], --demo --headless-render PNG [--headless-query TEXT] [--headless-downs N] [--headless-pin] [--headless-actions] [--headless-ticks N]\n\nRun without a command to open the launcher. Set SILEX_HOME for an isolated profile."
                 );
                 return Ok(());
             }
@@ -110,6 +110,13 @@ fn run() -> Result<(), String> {
         && matches!(collection.as_str(), "quicklinks" | "snippets")
         && matches!(verb.as_str(), "list" | "add" | "remove")
     {
+        // CLI options require values. MCP can intentionally clear saved metadata.
+        if collection == "quicklinks"
+            && verb == "add"
+            && args.iter().skip(5).step_by(2).any(|s| s.trim().is_empty())
+        {
+            return reply(Err("missing quicklink option value".into()));
+        }
         let operation = format!("{collection}.{verb}");
         args.splice(..2, [operation]);
     }

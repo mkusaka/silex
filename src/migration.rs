@@ -43,10 +43,29 @@ fn entities(mut s: &str) -> Res<String> {
     Ok(out)
 }
 
+const INVALID_XML_FLAG: &str = "Invalid 'on' flag in plist";
 struct Plist<'a>(&'a str);
 impl Plist<'_> {
+    // Skip comments only between elements. Scalars do not allow nested markup.
+    fn skip_space(&mut self) -> bool {
+        loop {
+            self.0 = self.0.trim_start();
+            let Some(start) = self.0.strip_prefix("<!--") else {
+                return true;
+            };
+            let Some((comment, tail)) = start.split_once("-->") else {
+                return false;
+            };
+            if comment.contains("--") || comment.ends_with('-') {
+                return false;
+            }
+            self.0 = tail;
+        }
+    }
     fn eat(&mut self, tag: &str) -> bool {
-        self.0 = self.0.trim_start();
+        if !self.skip_space() {
+            return false;
+        }
         if let Some(tail) = self.0.strip_prefix(tag) {
             self.0 = tail;
             true
@@ -61,6 +80,22 @@ impl Plist<'_> {
         }
         self.0 = tail;
         entities(v)
+    }
+    fn enabled(&mut self) -> Res<Value> {
+        let flag = if self.eat("<integer>") {
+            match self.string("</integer>")?.trim() {
+                "0" => false,
+                "1" => true,
+                _ => return Err(INVALID_XML_FLAG.into()),
+            }
+        } else if self.eat("<true/>") || self.eat("<true />") {
+            true
+        } else if self.eat("<false/>") || self.eat("<false />") {
+            false
+        } else {
+            return Err(INVALID_XML_FLAG.into());
+        };
+        Ok(Value::Bool(flag))
     }
     fn value(&mut self, depth: usize) -> Res<Value> {
         if depth > 24 {
@@ -83,7 +118,12 @@ impl Plist<'_> {
                     return Err("expected plist key".into());
                 }
                 let key = self.string("</key>")?;
-                if map.insert(key, self.value(depth + 1)?).is_some() {
+                let value = if key == "on" {
+                    self.enabled()?
+                } else {
+                    self.value(depth + 1)?
+                };
+                if map.insert(key, value).is_some() {
                     return Err("duplicate plist key".into());
                 }
             }
@@ -100,6 +140,15 @@ impl Plist<'_> {
         } else if self.eat("<date>") {
             self.string("</date>")?;
             Ok(Value::Null)
+        } else if self.eat("<real>") {
+            let number = self
+                .string("</real>")?
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .ok_or("invalid plist real")?;
+            Ok(Value::from(number))
         } else if self.eat("<integer>") {
             self.string("</integer>")?
                 .trim()
@@ -135,11 +184,11 @@ fn parse(raw: &str) -> Res<Value> {
         }
         p.0 = tail;
     }
-    if !p.eat("<plist>") && !p.eat("<plist version=\"1.0\">") {
+    if !p.eat("<plist>") && !p.eat("<plist version=\"1.0\">") && !p.eat("<plist version='1.0'>") {
         return Err("expected XML plist".into());
     }
     let value = p.value(0)?;
-    if !p.eat("</plist>") || !p.0.trim().is_empty() {
+    if !p.eat("</plist>") || !p.skip_space() || !p.0.is_empty() {
         return Err("unexpected trailing XML".into());
     }
     Ok(value)
@@ -910,6 +959,14 @@ mod tests {
 <plist version="1.0"><array><dict><key>phrase</key><string>Now &amp; &#x2603;</string>
 <key>shortcut</key><string>omw</string></dict></array></plist>"#;
         assert_eq!(entry(&parse(xml).unwrap()[0]).unwrap().value, "Now & ☃");
+        assert_eq!(parse("<!-- head --><plist version='1.0'><array><!-- item --><string>  text</string></array></plist><!-- end -->").unwrap(), json!(["  text"]));
+        for malformed in [
+            "<plist><!--unclosed<string/></plist>",
+            "<plist><string>x<!-- comment -->y</string></plist>",
+            "<plist><array/></plist><!-- bad -- comment -->",
+        ] {
+            assert!(parse(malformed).is_err());
+        }
         assert!(parse("<!DOCTYPE plist [ ]><plist><string/></plist>").is_err());
         assert!(parse("<plist><string>&other;</string></plist>").is_err());
         assert!(
@@ -917,6 +974,19 @@ mod tests {
         );
         assert!(parse(&format!("<plist>{}", "<dict><key>n</key>".repeat(100))).is_err());
         assert!(entry(&json!({"replace":"off","with":"text","on":0})).is_none());
+        for bad in [
+            "<integer>2</integer>",
+            "<integer>01</integer>",
+            "<real>1</real>",
+            "<string>1</string>",
+        ] {
+            assert_eq!(
+                parse(&format!("<plist><dict><key>on</key>{bad}</dict></plist>")).unwrap_err(),
+                INVALID_XML_FLAG
+            );
+        }
+        assert!(parse("<plist><real>NaN</real></plist>").is_err());
+        assert!(parse("<plist><real>1e9999</real></plist>").is_err());
     }
     #[test]
     fn preview_append_and_repeat() {

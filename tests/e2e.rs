@@ -143,6 +143,21 @@ fn daemon_lifecycle() {
         assert_eq!(&bytes[20..24], &920_u32.to_be_bytes());
         assert!(!h.cmd(&args).output().unwrap().status.success());
         assert_eq!(std::fs::read(path).unwrap(), bytes);
+        let set = r#"{"op":"dev.set","mode":"root","query":"[1,2,3]","dev_inspect":true,"dev_inspect_selected":1}"#;
+        let state: Value = serde_json::from_str(&h.run(&["ctl", "--socket", p, set], "")).unwrap();
+        assert_eq!(state["data"]["query"], "[1,2,3]");
+        let mut previous = Vec::new();
+        for (i, open) in [true, false].into_iter().enumerate() {
+            let update = serde_json::json!({"op":"dev.set","dev_inspect":open}).to_string();
+            h.run(&["ctl", "--socket", p, &update], "");
+            let target = h.0.join(format!("inspector-{i}.png"));
+            let command = serde_json::json!({"op":"screenshot","path":target}).to_string();
+            h.run(&["ctl", "--socket", p, &command], "");
+            let frame = std::fs::read(target).unwrap();
+            assert!(frame.starts_with(b"\x89PNG\r\n\x1a\n"));
+            assert!(frame != previous && frame != bytes);
+            previous = frame;
+        }
     }
     h.run(&["ctl", "--socket", p, "quit"], "");
     assert!(child.wait().unwrap().success());

@@ -100,6 +100,26 @@ impl Session {
             return Err(gate.into());
         }
         match cmd {
+            "reload-shaders" | "reload_shaders" if self.socket_policy.is_some() => {
+                let dir = app
+                    .options
+                    .get("_shader_dir")
+                    .and_then(|s| s.as_str())
+                    .ok_or("start the desktop with --shader-dir")?
+                    .to_owned();
+                match a {
+                    [] => {}
+                    [flag, requested]
+                        if flag == "--dir"
+                            && std::path::Path::new(requested) == std::path::Path::new(&dir) => {}
+                    _ => return Err("shader directory must match the launch option".into()),
+                }
+                if !app.options.contains_key("_shader_desktop") {
+                    return Err("live reload requires the desktop".into());
+                }
+                app.options.insert("_shader_reload".into(), true.into());
+                Ok(json!({"queued":true,"ui":true,"ui_dir":dir}))
+            }
             "dev.set" if self.socket_policy.is_some() && a.len() == 1 => {
                 let mut scene = crate::dev_session::Scene::current(app).unwrap_or_default();
                 let value = scene.update(app, &a[0], allow)?;
@@ -151,6 +171,11 @@ impl Session {
                 let mut state = crate::control::dispatch(app, args)?;
                 state["visible"] = json!(self.visible);
                 state["pinned"] = json!(app.options.contains_key("_pin_dev"));
+                state["shader_reload_gen"] = app
+                    .options
+                    .get("_shader_gen")
+                    .cloned()
+                    .unwrap_or_else(|| json!(0));
                 state["running"] = json!(!self.quit);
                 state["items"] = json!(app.preference_rows().len());
                 Ok(state)
@@ -308,4 +333,29 @@ mod tests {
         assert_eq!(lines["lines"], json!(["ok toast", "ok toast"]));
         assert!(session.log.is_empty());
     }
+}
+
+#[test]
+fn socket_can_only_reload_the_configured_desktop_shader_directory() {
+    let mut app = Launcher::new(Default::default(), true);
+    let mut session = Session {
+        socket_policy: Some(false),
+        ..Default::default()
+    };
+    let command = ["reload-shaders".into()];
+    assert!(session.execute(&mut app, &command).is_err());
+    app.options.insert("_shader_dir".into(), "example".into());
+    assert!(session.execute(&mut app, &command).is_err());
+    app.options.insert("_shader_desktop".into(), true.into());
+    assert!(
+        session
+            .execute(
+                &mut app,
+                &["reload-shaders".into(), "--dir".into(), "other".into()]
+            )
+            .is_err()
+    );
+    assert!(!app.options.contains_key("_shader_reload"));
+    assert_eq!(session.execute(&mut app, &command).unwrap()["queued"], true);
+    assert!(app.options.contains_key("_shader_reload"));
 }

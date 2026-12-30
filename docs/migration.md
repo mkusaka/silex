@@ -63,7 +63,7 @@ across the two files.
 
 Run `python3 tools/import_differential.py REFERENCE SILEX` to compare preview,
 apply, both collection lists and repeated import previews for 31 disposable
-exports. Another 16 malformed or unsupported files exercise rejection in both
+exports. Another 17 malformed or unsupported files exercise rejection in both
 preview and apply mode, checking exit status, diagnostics and absence of
 collection writes. Another 13 steps edit persisted imports across CLI and MCP.
 Updating a Quicklink keeps its position. Renaming it appends it. Omitted
@@ -103,7 +103,7 @@ Control import preserves longer keywords up to 128 UTF-8 bytes for manual use.
 Its compatibility warning counts at most 512 eligible auto-expansion triggers.
 This count does not enable system-wide expansion.
 
-For non-archive inputs, limits are 1 MiB total input, 4,096 records (2,000 for tables, Espanso and TextExpander), 64 table columns, 1 MiB of expanded Espanso text and labels, 24 levels of plist nesting, and regular input files. XML supports dictionaries, arrays, strings, integers and booleans. DTD subsets and custom entities are unsupported. Standalone binary plists, encrypted Raycast backups, scripts and automatic undo are outside this importer.
+For non-archive inputs, limits are 1 MiB total input, 4,096 records (2,000 for tables, Espanso and TextExpander), 64 table columns, 1 MiB of expanded Espanso text and labels, 24 levels of plist nesting, and regular input files. XML supports dictionaries, arrays, strings, integers, finite real numbers, booleans and comments between elements. The XML replacement flag `on` accepts booleans and integer 0 or 1. An ambiguous flag rejects the file before any row is applied. DTD subsets and custom entities are unsupported. Standalone binary plists, encrypted Raycast backups, scripts and automatic undo are outside this importer.
 
 ## Alfred archives
 

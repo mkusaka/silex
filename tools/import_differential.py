@@ -48,9 +48,11 @@ def examples():
     yield "dictionary.json", {"NSUserDictionaryReplacementItems": [{"shortcut": "sig", "phrase": "See you"}]}, []
     yield "base.yml", 'matches:\n  - trigger: ":hi"\n    replace: "Hello $|$"\n', []
     yield "vars.yaml", 'matches:\n  - trigger: ":hi"\n    replace: "Hello"\n  - trigger: ":no"\n    replace: "{{custom}}"\n', []
-    yield "xml.plist", ('<?xml version="1.0"?><plist version="1.0"><array><dict>'
+    yield "xml.plist", ('<?xml version="1.0"?><!-- export -->'
+                        "<plist version='1.0'><array><!-- entry --><dict>"
+                        '<key>on</key><integer>1</integer><key>metadata</key><real>0.5</real>'
                         '<key>replace</key><string>;legacy</string><key>with</key>'
-                        '<string>Snow &amp; 雪</string></dict></array></plist>'), []
+                        '<string>Snow &amp; 雪</string></dict></array></plist><!-- end -->'), []
     yield "group.textexpander", ('<?xml version="1.0"?><plist version="1.0"><dict>'
                                  '<key>snippetPlists</key><array><dict>'
                                  '<key>label</key><string>Thanks</string>'
@@ -156,6 +158,9 @@ def rejected_exports():
     yield "missing.yaml", b"global: example"
     yield "scalar.yml", b"matches: example"
     yield "empty.textexpander", b"<plist><dict></dict></plist>"
+    yield "flag.plist", (b"<plist><array><dict><key>shortcut</key><string>;test</string>"
+                         b"<key>phrase</key><string>Disabled</string>"
+                         b"<key>on</key><integer>2</integer></dict></array></plist>")
     yield "binary.plist", b"bplist00\0"
     yield "binary.tsv", b"a\0b"
     yield "broken.alfredsnippets", b"{}"

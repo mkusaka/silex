@@ -41,6 +41,7 @@ pub(super) struct Strip {
     paused: bool,
     playback_paused: bool,
     meeting: Option<crate::people::upcoming::Meeting>,
+    latest: Option<crate::deck::latest::Latest>,
     // None uses configured slots in the demo. Live slots depend on availability.
     active_timer: Option<bool>,
     has_player: Option<bool>,
@@ -154,6 +155,13 @@ impl Strip {
                 }
             }
             "clipboard" => {
+                if !app.demo
+                    && let Some(latest) = &self.latest
+                {
+                    card.title.clone_from(&latest.title);
+                    card.time = latest.age();
+                    return card;
+                }
                 card.title = if app.demo {
                     "Quarterly review notes"
                 } else {
@@ -530,6 +538,79 @@ impl Strip {
 }
 
 impl Panel {
+    pub(crate) fn price_focused(&self) -> bool {
+        let strip = &self.studio.strip;
+        self.app.mode == "root"
+            && self.query.is_empty()
+            && strip
+                .selected
+                .and_then(|i| strip.current.get(i))
+                .is_some_and(|card| card.kind == "price")
+    }
+
+    pub(crate) fn price_action(&mut self, refresh: bool) {
+        if !self.price_focused() {
+            return;
+        }
+        let strip = &mut self.studio.strip;
+        if refresh {
+            if self.app.demo {
+                self.notice = "Demo prices are fixed".into();
+                return;
+            }
+            if !strip.focus_refresh(&self.app) {
+                self.notice = "Price refresh unavailable".into();
+                return;
+            }
+        } else {
+            strip.edit_price(&self.app);
+        }
+        strip.selected = None;
+        let _ = self.app.set_mode("widgets");
+        self.refresh();
+    }
+
+    pub(crate) fn follow_root_price(&mut self) {
+        if self.app.mode != "root" {
+            return;
+        }
+        let Some(ticker) = silex::online::quotes::symbol(&self.query) else {
+            return;
+        };
+        let mut next = self.studio.strip.clone();
+        next.ticker.clone_from(&ticker);
+        if let Err(error) = next.save(&self.app) {
+            self.notice = error;
+            return;
+        }
+        self.notice = if next.visible("price") {
+            format!("Following {ticker}")
+        } else {
+            format!("Following {ticker} · Move Price up in Widgets to show it")
+        };
+        self.studio.strip = next;
+        self.query.clear();
+        self.refresh();
+    }
+
+    pub(crate) fn sync_latest_clip(&mut self, ctx: &egui::Context) {
+        let strip = &mut self.studio.strip;
+        let visible = strip.visible("clipboard");
+        if self.deck.sync_latest(&self.app, &mut strip.latest, visible) {
+            strip.until = 0.;
+            for card in &mut strip.current {
+                if card.kind == "clipboard" {
+                    card.title.clear();
+                    card.time.clear();
+                }
+            }
+            ctx.request_repaint();
+        }
+        if let Some(latest) = &strip.latest {
+            ctx.request_repaint_after(latest.remaining());
+        }
+    }
+
     pub(crate) fn sync_meeting(&mut self, ctx: &egui::Context) {
         let strip = &mut self.studio.strip;
         let visible = !self.app.demo && strip.visible("schedule");
@@ -715,6 +796,12 @@ impl Panel {
             }
             return false;
         };
+        if strip.current[i].kind == "price"
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::R))
+        {
+            self.price_action(true);
+            return true;
+        }
         if enter {
             let card = strip.current[i].clone();
             // The modified schedule shortcut opens the day instead of the meeting.
@@ -751,6 +838,43 @@ mod tests {
         app.options.insert("_strip".into(), true.into());
         Panel::new(app)
     }
+    #[test]
+    fn focused_price_edit_prefills_the_symbol_and_demo_refresh_keeps_selection() {
+        let mut panel = demo();
+        let ctx = egui::Context::default();
+        panel.studio.strip.sync(&panel.app, &ctx, None);
+        panel.studio.strip.selected = Some(1);
+        assert!(panel.price_focused());
+        panel.price_action(true);
+        assert_eq!(panel.notice, "Demo prices are fixed");
+        assert!(panel.price_focused());
+        panel.price_action(false);
+        assert_eq!(panel.app.mode, "widgets");
+        assert_eq!(panel.studio.strip.ticker, "BTC");
+        assert!(!panel.price_focused());
+    }
+
+    #[test]
+    fn follow_from_a_quote_only_accepts_cashtags_and_retains_slot_order() {
+        let mut panel = demo();
+        let before = panel.studio.strip.config.clone();
+        panel.query = "NVDA".into();
+        panel.follow_root_price();
+        assert_eq!(panel.query, "NVDA");
+        assert_eq!(panel.studio.strip.config, before);
+        panel.query = "$nvda".into();
+        panel.follow_root_price();
+        assert!(panel.query.is_empty());
+        assert_eq!(panel.studio.strip.config.price, "NVDA");
+        assert_eq!(panel.studio.strip.config.slots, before.slots);
+        assert_eq!(panel.notice, "Following NVDA");
+        panel.studio.strip.config = Config::slugs("schedule,clipboard,opencode");
+        panel.query = "$BTC".into();
+        panel.follow_root_price();
+        assert_eq!(panel.studio.strip.config.price, "BTC");
+        assert!(panel.notice.contains("Move Price up"));
+    }
+
     #[test]
     fn recent_chat_widget_only_exposes_the_count_in_a_visible_slot() {
         let mut app = Launcher::new(Default::default(), true);

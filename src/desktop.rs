@@ -11,6 +11,7 @@ mod native_ui;
 pub(crate) mod results;
 mod script_ui;
 pub(crate) mod session;
+mod shader;
 mod studio;
 mod tour;
 use eframe::egui::{self, Color32, Key, RichText, ViewportCommand};
@@ -84,6 +85,9 @@ fn run(
                 cc.egui_ctx.set_visuals(egui::Visuals::light());
             }
             let mut p = Panel::new(app);
+            if p.app.options.contains_key("_shader_dir") {
+                p.app.options.insert("_shader_desktop".into(), true.into());
+            }
             p.shell.start(&cc.egui_ctx, &p.app);
             #[cfg(feature = "hotkeys")]
             if !p.app.demo && std::env::var_os("SILEX_NO_HOTKEY").is_none() {
@@ -152,6 +156,8 @@ struct Panel {
     processes: crate::processes::Processes,
     layout: Option<layout::Pending>,
     layout_job: Option<layout::Job>,
+    open_with: Option<actions::Picker>,
+    shader: shader::Watch,
     inspector: crate::inspector::Inspector,
     people: crate::people::People,
     editor: crate::editor::Editor,
@@ -207,6 +213,8 @@ impl Panel {
             processes: Default::default(),
             layout: None,
             layout_job: None,
+            open_with: None,
+            shader: Default::default(),
             inspector: Default::default(),
             people: Default::default(),
             editor: Default::default(),
@@ -223,6 +231,7 @@ impl Panel {
     fn refresh(&mut self) {
         self.root_plugins.reset_selection();
         self.motion.retain_pins(self.app.profile.pins());
+        self.open_with = None;
         self.inspection = None;
         self.selected = 0;
         self.actions = false;
@@ -502,6 +511,7 @@ impl Panel {
                 &self.app.mode,
                 self.layout.is_none()
                     && self.layout_job.is_none()
+                    && self.open_with.is_none()
                     && self.script.is_none()
                     && self.bridge.is_none()
                     && !self.native.busy()
@@ -521,6 +531,7 @@ impl Panel {
             .and_then(|key| key.take_item(&self.app))
             && self.layout.is_none()
             && self.layout_job.is_none()
+            && self.open_with.is_none()
             && self.script.is_none()
             && self.bridge.is_none()
             && !self.native.busy()
@@ -589,6 +600,9 @@ impl Panel {
             return;
         }
         if self.layout_tick(ctx, esc) {
+            return;
+        }
+        if self.open_with_tick(ctx, up, down, enter, esc) {
             return;
         }
         if esc && self.app.mode == "ai-model" && self.services.return_chat(&mut self.app) {
@@ -698,6 +712,7 @@ impl Panel {
         if self.app.mode != "translate" {
             self.translator = Default::default();
         }
+        self.sync_latest_clip(ctx);
         if self.app.mode != "clipboard" {
             self.deck.leave(&self.app);
         }
@@ -1067,6 +1082,9 @@ impl Panel {
                 ui.add_space(13.);
                 if self.app.mode == "root" && self.quotes.show(ui, &self.app, &self.query, activate)
                 {
+                    if self.quotes.take_follow() {
+                        self.follow_root_price();
+                    }
                     activate = false;
                     return;
                 }
@@ -1329,7 +1347,7 @@ impl eframe::App for Panel {
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         [0.; 4]
     }
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let trace = self
             .app
             .options
@@ -1360,6 +1378,10 @@ impl eframe::App for Panel {
             }
         }
         self.studio.paint(ctx);
+        if let Some(state) = frame.wgpu_render_state() {
+            self.shader
+                .update(ctx, state, &mut self.app, &mut self.notice);
+        }
         self.tick_session(ctx);
         if let Some(start) = trace {
             eprintln!("frame_cpu_us={}", start.elapsed().as_micros());

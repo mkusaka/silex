@@ -110,10 +110,11 @@ fn add_link(raw: &str, rows: &[Value], key: &str, args: &[String]) -> Result<Str
             flag.as_str(),
             "--name" | "--symbol" | "--app" | "--orig-keyword"
         ) || value.starts_with("--")
-            || fields.insert(flag.as_str(), value.as_str()).is_some()
+            || (flag == "--orig-keyword" && fields.contains_key(flag.as_str()))
         {
             return Err("invalid quicklink option".into());
         }
+        fields.insert(flag.as_str(), value.as_str());
     }
     let old = fields.get("--orig-keyword").copied().unwrap_or("");
     let prior = find(rows, old);

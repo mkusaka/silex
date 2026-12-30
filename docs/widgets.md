@@ -10,7 +10,10 @@ ticker draft, then returns to search.
 
 The preview and empty Root search show up to three available cards in
 slot order. Inactive timers and players leave space for later cards. The default demo preview starts with one synthetic meeting.
-Type a symbol and press Enter to follow it. Saving a ticker such
+Type a symbol and press Enter to follow it. From a Root cashtag such as
+`$NVDA`, open Actions, filter for **Follow** and choose **Follow Price on
+Root**. Live quote cards also have a **Follow on Root** button. Following
+changes the saved ticker without fetching a price or moving the slot. Saving a ticker such
 as `AAPL`, `BRK-B` or `BTC` enables Price. Move it into the first three
 available slots to make it visible. A fresh installation keeps the Root
 strip hidden until the first edit. Changes save immediately in a live profile.
@@ -32,9 +35,15 @@ Price opens a cashtag query and uses the local quote cache. A matching
 
 ## Refreshing a price
 
+On a focused Root price card, open Actions to change the symbol or
+refresh it. Changing the symbol opens Widgets with the ticker selected.
+Demo refresh leaves the card in place and reports that prices are fixed.
+
 In Widgets, focus the enabled Price row while it is visible in the preview.
-Open Actions and choose the provider-labeled Refresh command. This is a
-one-time opt-in. A stock request sends the saved symbol to Yahoo Finance.
+Open Actions and choose the provider-labeled Refresh command. Ctrl+R
+(Command+R on macOS) on a focused Price card in Root or Widgets highlights
+the same command. Press Enter to make the request. This is a one-time
+opt-in. A stock request sends the saved symbol to Yahoo Finance.
 The crypto action requests USD rates from Coinbase with CoinGecko as a
 fallback for the supported set of coins. The result uses the same local
 `cache/stock.json` or `cache/crypto.json` as the cashtag panel. A started
@@ -46,7 +55,21 @@ editing a symbol, for unsupported symbols, for hidden slots and during
 another widget refresh. A late result for the previous symbol cannot
 replace the current widget's label.
 
-Clipboard opens history without displaying its contents on Root.
+## Latest Clip
+
+The card opens history and starts with its contents hidden. In a live
+profile with Latest Clip visible, select the newest history entry. Choose
+**Root preview…**, check the exact proposed text, then choose **Show on
+Root for 1 minute**. The preview never follows subsequent copies. Images
+show dimensions. Links, code, colors and text outside the short phrase
+filter display generic labels. Review even a short phrase for private
+information before sharing it.
+
+The preview is kept in memory. Use **Remove from Root** in Clipboard to
+end it early. Hiding Latest Clip or disabling history also clears it.
+A change to the first history entry clears it when the panel observes
+the change. Edits outside the app can take until the next history reload
+or the one-minute timeout. The widget never polls the system clipboard.
 
 ## Next Meeting
 

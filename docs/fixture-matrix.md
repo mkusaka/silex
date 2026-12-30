@@ -99,3 +99,22 @@ The Silex renderer
 cannot hot-reload Switchblade's Metal include files via `--shader-dir`.
 Daemon owners may enable saved clipboard inspection with `--allow-private`.
 Screen captures remain restricted to synthetic scenes.
+
+## Developer shader preview
+
+Launch `silex --demo --shader-dir examples/shaders` with a trusted local
+directory. The WGSL pipeline concatenates the type declarations in
+`ui_types.wgsl`, the panel function in `shaders.wgsl` and a fullscreen
+entry point. The function receives normalized coordinates and returns
+premultiplied RGBA. The included example draws a narrow top stripe.
+This pass overlays the launcher. It does not replace the built-in egui
+text or material shaders.
+
+The desktop checks the file pair every 100 ms. A background worker builds
+the replacement. A failed load keeps the last successful pipeline.
+`ctl --socket PATH reload-shaders` requests a fresh compilation even when
+the files have unchanged timestamps. The socket cannot select another
+directory. Status reports the number of successful compilations in
+`shader_reload_gen`. Each regular UTF-8 file must be nonempty and at most
+512 KiB. Use `--demo --shader-dir examples/shaders screenshot OUTPUT.png`
+to compile once for a capture. Invalid sources fail the capture.

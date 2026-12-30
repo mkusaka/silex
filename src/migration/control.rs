@@ -119,6 +119,7 @@ fn load(path: &Path, format: &str) -> Res<(String, Vec<Value>)> {
         "unexpected text after closing quote" if table => {
             "Malformed CSV: unexpected character after closing quote"
         }
+        super::INVALID_XML_FLAG => super::INVALID_XML_FLAG,
         "tab indentation in YAML" => "Invalid Espanso YAML: tab indentation is not supported",
         "expected matches in Espanso export" => "No top-level matches: list found in Espanso YAML",
         "expected Espanso list" => "Invalid Espanso YAML: expected a list under matches:",

@@ -49,18 +49,7 @@ fn screens(mut monitors: Vec<Rect>, work: Option<Rect>) -> Vec<Rect> {
             return vec![area];
         }
         for m in &mut monitors {
-            let x = m.x.max(area.x);
-            let y = m.y.max(area.y);
-            let width = (m.x + m.w).min(area.x + area.w) - x;
-            let height = (m.y + m.h).min(area.y + area.h) - y;
-            if width > 0 && height > 0 {
-                *m = Rect {
-                    x,
-                    y,
-                    w: width,
-                    h: height,
-                }
-            }
+            *m = m.intersection_or_self(area);
         }
     }
     monitors

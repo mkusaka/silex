@@ -165,6 +165,32 @@ queries += ['rgb(100% 0% 0%)', 'rgba(17,34,51,0.5)', 'hsl(360 100% 50%)', 'hwb(9
  'round(3.5)', 'exp(1)', '2pi', 'sin(pi/2)', '-2^2', '2^-2', '5 mod 2', 'min(2,3)',
  'pow(2,3)', '0x10 + 0x20', '1_000+2', '2 ** 3', '5%2', '2^0.5', '1,234+56',
  '10 is what % of 40', '25% on 120', '15% tip on 80', '9 / 0', '1 / 7']
+# Compare entire lists, including fallbacks for expressions the reference rejects.
+queries += [
+    f"{value} {conversion}"
+    for value in ("-0.005", "99999.99", "1.23456789", "0.0000001", "9007199254740993")
+    for conversion in ("km to mi", "f to c", "kg to lbs", "usd to eur", "rad to deg",
+                       "ml to gal", "to hex", "to bin", "to oct", "% of 50")
+]
+queries += [
+    f"{left}{operator}{right}"
+    for left, right in (("123.4", "-20%"), ("9007199254740991", "3"), ("0.1", "0.2"),
+                        ("10", "(5%)"), ("2", "-2^2"), ("12.125", "5%"), ("0.5", "50%"))
+    for operator in ("+", "-", "/", "*", " mod ", "^")
+]
+queries += [
+    f"{function}({argument})"
+    for function in ("sin", "cos", "tan", "log", "ln", "sqrt", "round", "exp", "abs")
+    for argument in ("1.5", "-1.5", "180", "0", "pi", "0.0000001")
+]
+queries += [
+    "2.5 to decimal", "1/3 in dec", "-0.5 to dec", "9007199254740993  in hex",
+    "9,007,199,254,740,993 in hex", "0x20000000000001  in dec",
+    "- 0x20_0000_0000_0001 to decimal", "18_446_744_073_709_551_615 in hex",
+    "(2^53) to dec", "1,23 in hex", "1,2345 in hex", "0x10000000000000000 to dec",
+    "18446744073709551616 to decimal", "2024-1", "2024/01", "2024/1", "2024-02+1",
+    "2024-02.5", "2024-13-01", "1000-10%",
+]
 queries = list(dict.fromkeys(queries))
 
 

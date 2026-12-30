@@ -69,3 +69,18 @@ files and unsupported formats.
 Demo mode uses six synthetic arithmetic, currency, crypto and unit examples
 and keeps changes in memory. No demo action copies or pastes into the
 desktop. Reload in Actions restores the examples.
+
+### Decimal output and calendar boundaries
+
+A differential probe found that decimal output was following the integer
+restriction used by binary, octal and hexadecimal output. The decimal case
+now formats the evaluated value, including fractions. An exact integer
+literal takes precedence, preserving every bit even with thousands separators
+or whitespace after a sign. For example, converting 9,007,199,254,740,993
+to hex yields `0x20000000000001`. Passing through a double loses the last bit.
+
+The pinned launcher treats `2024-1` as subtraction and reserves `2024/01`
+for date handling. A percent or a decimal point following the month can
+instead indicate arithmetic. The calculator suite passed all 383 vectors
+in isolation, including 20 new cases. The differential runner repeats
+these queries at the CLI boundary to check which result wins.

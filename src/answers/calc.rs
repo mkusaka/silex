@@ -81,9 +81,9 @@ impl<'a> Parser<'a> {
         if let Some((tail, radix)) = base(self.rest) {
             let n = tail
                 .bytes()
-                .take_while(|b| (*b as char).is_digit(radix))
+                .take_while(|b| *b == b'_' || (*b as char).is_digit(radix))
                 .count();
-            let v = u64::from_str_radix(&tail[..n], radix).ok()?;
+            let v = magnitude(&tail[..n], radix)?;
             self.rest = &tail[n..];
             return finite(v as f64);
         }
@@ -286,13 +286,51 @@ fn eval(s: &str, bare: bool) -> Option<Value> {
     let value = parser.expr(0, 0, false)?;
     (parser.rest.is_empty() && (bare || parser.ops > 0)).then_some(value)
 }
+// Keep all 64 bits until the output base is known. Separators do not
+// change the magnitude, but a comma must introduce exactly three digits.
+fn magnitude(input: &str, radix: u32) -> Option<u64> {
+    let mut value = None;
+    for (i, byte) in input.bytes().enumerate() {
+        match byte {
+            b'_' if radix != 10 || value.is_some() => continue,
+            b',' if radix == 10 && value.is_some() => {
+                let tail = &input.as_bytes()[i + 1..];
+                if tail
+                    .iter()
+                    .take(4)
+                    .take_while(|b| b.is_ascii_digit())
+                    .count()
+                    != 3
+                {
+                    return None;
+                }
+                continue;
+            }
+            _ => {
+                let digit = char::from(byte).to_digit(radix)?;
+                value = Some(
+                    value
+                        .unwrap_or(0u64)
+                        .checked_mul(u64::from(radix))?
+                        .checked_add(u64::from(digit))?,
+                );
+            }
+        }
+    }
+    value
+}
+
 fn radix_answer(s: &str, radix: &str) -> Option<String> {
-    let digits = s.strip_prefix(['-', '+']).unwrap_or(s);
+    let s = s.trim();
+    let digits = s.strip_prefix(['-', '+']).unwrap_or(s).trim_start();
     let (num, b) = base(digits).unwrap_or((digits, 10));
-    let (neg, v) = if let Ok(v) = u64::from_str_radix(num, b) {
+    let (neg, v) = if let Some(v) = magnitude(num, b) {
         (s.starts_with('-'), v)
     } else {
         let x = eval(s, true)?.0;
+        if matches!(radix, "dec" | "decimal") {
+            return Some(display(x));
+        }
         if x.fract() != 0. || x.abs() >= 9_007_199_254_740_992. {
             return None;
         }
@@ -350,6 +388,42 @@ fn percent(s: &str) -> Option<String> {
     None
 }
 
+fn date_like(input: &str) -> bool {
+    let bytes = input.as_bytes();
+    for (i, part) in bytes.windows(7).enumerate() {
+        if part[4] != b'-' && !(bytes.len() == 7 && part[4] == b'/') {
+            continue;
+        }
+        if i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || matches!(bytes[i - 1], b'.' | b'_')) {
+            continue;
+        }
+        if bytes
+            .get(i + 7)
+            .is_some_and(|b| b.is_ascii_digit() || matches!(b, b'%' | b'.'))
+        {
+            continue;
+        }
+        if part[..4].iter().all(u8::is_ascii_digit)
+            && matches!(&part[5..], [b'0', b'1'..=b'9'] | [b'1', b'0'..=b'2'])
+        {
+            return true;
+        }
+    }
+    // Even invalid dates with a day are reserved for the calendar parser.
+    let Some((year, rest)) = input.split_once('-') else {
+        return false;
+    };
+    let Some((month, day)) = rest.split_once('-') else {
+        return false;
+    };
+    year.len() == 4
+        && (1..=2).contains(&month.len())
+        && (1..=2).contains(&day.len())
+        && [year, month, day]
+            .iter()
+            .all(|s| s.bytes().all(|b| b.is_ascii_digit()))
+}
+
 pub(super) fn calculate(query: &str) -> Option<String> {
     if query
         .as_bytes()
@@ -365,14 +439,8 @@ pub(super) fn calculate(query: &str) -> Option<String> {
         .replace('÷', "/")
         .replace('π', "pi")
         .replace('τ', "tau");
-    if let Some((year, rest)) = s.split_once('-')
-        && year.len() == 4
-        && year.bytes().all(|c| c.is_ascii_digit())
-    {
-        let month = rest.split(['-', ' ']).next()?;
-        if month.parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)) {
-            return None;
-        }
+    if date_like(&s) {
+        return None;
     }
     if let Some((a, b)) = s.rsplit_once(" in ").or_else(|| s.rsplit_once(" to "))
         && let Some(ans) = radix_answer(a, b)

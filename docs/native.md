@@ -81,7 +81,12 @@ controls. The volume strip reports Fixed for devices with no adjustable
 percentage. Dragging previews the value and applies it on release. A click
 on the speaker toggles mute. Left and Right change volume in five-point
 steps. Hold Ctrl (Command on macOS) when the filter has text. Linux
-omits PulseAudio monitor sources. The separate volume buttons call the
+uses the same PulseAudio inventory for device selection and cycling.
+Both paths skip monitor sources and endpoints with every port reported
+unavailable, while retaining the active device and suspended devices.
+An input-only or output-only setup can still list the working direction.
+If there is no known default, select a device explicitly before cycling.
+The separate volume buttons call the
 same media controls as the launcher commands.
 
 The macOS audio adapter requires a [SwitchAudioSource](https://github.com/deweller/switchaudio-osx)

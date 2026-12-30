@@ -10,6 +10,80 @@ const SAMPLES: [&str; 4] = [
 ];
 const STEPS: usize = if cfg!(target_os = "macos") { 4 } else { 3 };
 
+#[derive(Default)]
+pub(super) struct Walk {
+    mounted: bool,
+    editing: bool,
+    sample: bool,
+    query: String,
+    evaluated: Option<String>,
+    cached: (String, String, String),
+    elapsed: u128,
+}
+
+impl Walk {
+    fn chip(&mut self, index: usize) {
+        self.sample = true;
+        self.query = SAMPLES[index].into();
+    }
+
+    fn evaluate(&mut self) {
+        if self.evaluated.as_deref() == Some(&self.query) {
+            return;
+        }
+        let start = std::time::Instant::now();
+        self.cached = answer(&self.query);
+        self.elapsed = start.elapsed().as_millis();
+        self.evaluated = Some(self.query.clone());
+    }
+
+    fn prepare(&mut self, ui: &egui::Ui, id: egui::Id) {
+        if !self.editing && self.query.is_empty() {
+            self.chip(0);
+        }
+        self.editing = true;
+        ui.memory_mut(|m| m.request_focus(id));
+        let mut end = false;
+        ui.input_mut(|i| {
+            if self.sample
+                && (i.consume_key(egui::Modifiers::NONE, Key::ArrowLeft)
+                    || i.consume_key(egui::Modifiers::NONE, Key::ArrowRight))
+            {
+                self.sample = false;
+                end = true;
+            }
+            let clear = i.consume_key(egui::Modifiers::COMMAND, Key::Backspace)
+                || self.sample
+                    && (i.consume_key(egui::Modifiers::NONE, Key::Backspace)
+                        || i.events.iter().any(|e| {
+                            matches!(
+                                e,
+                                egui::Event::Text(_)
+                                    | egui::Event::Paste(_)
+                                    | egui::Event::Ime(egui::ImeEvent::Commit(_))
+                            )
+                        }));
+            if clear {
+                self.sample = false;
+                self.query.clear();
+                end = true;
+            }
+        });
+        if end {
+            self.caret(ui, id);
+        }
+    }
+
+    fn caret(&self, ui: &egui::Ui, id: egui::Id) {
+        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        let end = egui::text::CCursor::new(self.query.chars().count());
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(end)));
+        egui::TextEdit::store_state(ui.ctx(), id, state);
+    }
+}
+
 fn answer(q: &str) -> (String, String, String) {
     if let Some((kind, title, detail, _)) = silex::answers::row(q) {
         let label = match kind {
@@ -23,25 +97,36 @@ fn answer(q: &str) -> (String, String, String) {
             .take(2)
             .collect::<Vec<_>>()
             .join("  ·  ");
-        return (label.into(), title, short);
+        return (
+            label.into(),
+            title,
+            if kind == "calculator" {
+                q.trim().into()
+            } else {
+                short
+            },
+        );
     }
     if !q.trim().is_empty() {
         if let Some(row) = silex::devtools::row(q.trim()) {
             return ("Developer".into(), row.title, row.detail);
         }
         let rows = silex::emoji::search(q, 6);
-        if let Some((name, _)) = rows.first() {
+        if !rows.is_empty() {
             return (
                 "Emoji".into(),
                 rows.iter()
                     .map(|(_, e)| e.as_str())
                     .collect::<Vec<_>>()
                     .join("  "),
-                name.clone(),
+                rows.iter()
+                    .map(|(name, _)| name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" · "),
             );
         }
         return (
-            "Search".into(),
+            String::new(),
             "No instant answer".into(),
             "Try math, a date, a unit, or a feeling".into(),
         );
@@ -64,11 +149,34 @@ fn change(app: &mut silex::Launcher, key: &str, value: &str) -> Result<(), Strin
 }
 
 impl Panel {
+    pub(super) fn sync_tour(&mut self, ctx: &egui::Context) {
+        let active = self.app.mode == "tour";
+        if self.tour_state.mounted == active {
+            return;
+        }
+        self.tour_state = Walk {
+            mounted: active,
+            ..Default::default()
+        };
+        if !self.app.demo {
+            let level = if active {
+                egui::WindowLevel::Normal
+            } else {
+                egui::WindowLevel::AlwaysOnTop
+            };
+            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
+        }
+    }
+
     fn tour_page(&mut self, index: usize) {
+        let completed = self.lesson + 1 == STEPS;
         self.notice.clear();
         self.lesson = index;
         if self.lesson >= STEPS {
             self.finish_tour();
+            if completed && self.notice.is_empty() {
+                self.notice = "All set".into();
+            }
         }
     }
 
@@ -90,7 +198,18 @@ impl Panel {
         let current = self.lesson;
         let final_step = current + 1 == STEPS;
         let typing = current == 1;
+        if !typing {
+            self.tour_state.editing = false;
+        }
         let outer = ui.max_rect().expand(8.);
+        // Register the background before buttons so the controls win overlaps.
+        if ui
+            .interact(ui.max_rect(), ui.id().with("tour-drag"), Sense::drag())
+            .drag_started()
+            && !self.app.demo
+        {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
         let scale = (outer.width() / 750.)
             .min(outer.height() / 460.)
             .clamp(0.45, 2.);
@@ -148,16 +267,23 @@ impl Panel {
             }
         });
         // A faceted flint mark, drawn without depending on an icon font.
-        let tip = point(223., 188.);
-        let end = point(159., 256.);
-        let mid = point(177., 201.);
-        let low = point(203., 230.);
-        let edge = point(167., 229.);
+        let stage = rect(12., 52., 360., 364.);
+        p.rect_stroke(
+            stage,
+            18.,
+            Stroke::new(0.5_f32, ink.gamma_multiply(0.08)),
+            egui::StrokeKind::Inside,
+        );
+        let tip = point(223., 200.);
+        let end = point(159., 268.);
+        let mid = point(177., 213.);
+        let low = point(203., 242.);
+        let edge = point(167., 241.);
         let shape = |v| p.add(egui::Shape::convex_polygon(v, dim, Stroke::NONE));
-        shape(vec![tip, mid, point(194., 219.)]);
-        shape(vec![tip, point(197., 222.), low]);
-        shape(vec![edge, point(175., 205.), point(191., 221.), end]);
-        shape(vec![end, point(194., 224.), low]);
+        shape(vec![tip, mid, point(194., 231.)]);
+        shape(vec![tip, point(197., 234.), low]);
+        shape(vec![edge, point(175., 217.), point(191., 233.), end]);
+        shape(vec![end, point(194., 236.), low]);
         let base = 375. - (STEPS - 1) as f32 * 8.;
         for i in 0..STEPS {
             let x = base + 16. * i as f32;
@@ -231,14 +357,48 @@ impl Panel {
                 } else {
                     "Ctrl+Space"
                 };
+                let current_spec = self
+                    .app
+                    .options
+                    .get("summon_hotkey")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("auto")
+                    .to_ascii_lowercase()
+                    .replace("opt+", "alt+");
                 for (i, spec) in [first, "Alt+Space"].into_iter().enumerate() {
-                    if ui
-                        .put(
-                            rect(396., 205. + 46. * i as f32, 315., 40.),
-                            egui::Button::new(spec),
-                        )
-                        .clicked()
-                    {
+                    let chosen = current_spec == spec.to_ascii_lowercase()
+                        || (current_spec == "auto" && i == 1);
+                    let y = 208. + 56. * i as f32;
+                    let row = rect(384., y, 354., 50.);
+                    let response = ui.interact(row, ui.id().with(("summon", i)), Sense::click());
+                    if chosen || response.hovered() {
+                        p.rect_filled(
+                            row,
+                            8.,
+                            if chosen {
+                                fill
+                            } else {
+                                fill.gamma_multiply(0.8)
+                            },
+                        );
+                    }
+                    label(396., y + 16., spec, 14., ink);
+                    label(
+                        396.,
+                        y + 34.,
+                        if i == 0 {
+                            "Alternative launcher shortcut"
+                        } else {
+                            "Alongside other launchers"
+                        },
+                        12.,
+                        dim,
+                    );
+                    if chosen {
+                        center(722., y + 25., "✓", 14., ink);
+                    }
+                    let key = if i == 0 { Key::ArrowUp } else { Key::ArrowDown };
+                    if response.clicked() || ui.input(|i| i.key_pressed(key)) {
                         self.notice = change(&mut self.app, "summon_hotkey", spec).map_or_else(
                             |e| e,
                             |_| {
@@ -254,18 +414,8 @@ impl Panel {
             }
         } else if typing {
             let id = ui.id().with("tour-input");
-            let mut query = ui
-                .data_mut(|d| d.get_temp::<String>(id))
-                .unwrap_or_else(|| SAMPLES[0].into());
-            if SAMPLES.contains(&query.as_str())
-                && ui.input(|i| {
-                    i.events
-                        .iter()
-                        .any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_)))
-                })
-            {
-                query.clear();
-            }
+            let walk = &mut self.tour_state;
+            walk.prepare(ui, id);
             let input_rect = rect(396., 172., 335., 40.);
             p.rect_filled(input_rect, 8, fill);
             p.circle_stroke(
@@ -279,7 +429,7 @@ impl Panel {
             );
             let response = ui.put(
                 rect(431., 177., 294., 30.),
-                egui::TextEdit::singleline(&mut query)
+                egui::TextEdit::singleline(&mut walk.query)
                     .id(id)
                     .frame(false)
                     .hint_text("Type anything…")
@@ -287,49 +437,50 @@ impl Panel {
                     .font(FontId::proportional(16. * scale)),
             );
             response.request_focus();
+            if response.changed() || response.clicked() {
+                walk.sample = false;
+            }
+            let (mut x, mut y) = (396., 222.);
             for (i, sample) in SAMPLES.into_iter().enumerate() {
-                let x = if i % 2 == 0 { 396. } else { 522. };
-                let y = 222. + 32. * (i / 2) as f32;
-                let r = rect(x, y, if i % 2 == 0 { 120. } else { 87. }, 26.);
+                let w = (p
+                    .layout_no_wrap(sample.into(), FontId::proportional(12. * scale), ink)
+                    .size()
+                    .x
+                    / scale
+                    + 22.)
+                    .ceil();
+                if x + w > 731. {
+                    x = 396.;
+                    y += 32.;
+                }
+                let r = rect(x, y, w, 26.);
                 let chip = ui.interact(r, id.with(i), Sense::click());
                 if chip.clicked() {
-                    query = sample.into();
-                    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
-                        let end = egui::text::CCursor::new(query.chars().count());
-                        state
-                            .cursor
-                            .set_char_range(Some(egui::text::CCursorRange::one(end)));
-                        egui::TextEdit::store_state(ui.ctx(), id, state);
-                    }
+                    walk.chip(i);
+                    walk.caret(ui, id);
                     ui.ctx().request_repaint();
                 }
                 p.rect_filled(
                     r,
                     13,
-                    if query == sample || chip.hovered() {
+                    if walk.query == sample || chip.hovered() {
                         active
                     } else {
                         fill
                     },
                 );
-                center(
-                    x + r.width() / outer.width() * 375.,
-                    y + 13.,
-                    sample,
-                    12.,
-                    ink,
-                );
+                center(x + w / 2., y + 13., sample, 12., ink);
+                x += w + 6.;
             }
-            let start = std::time::Instant::now();
-            let (category, result, detail) = answer(&query);
-            let elapsed = start.elapsed().as_millis();
-            ui.data_mut(|d| d.insert_temp(id, query));
+            walk.evaluate();
+            let (category, result, detail) = &walk.cached;
+            let elapsed = walk.elapsed;
             p.line_segment(
                 [point(396., 294.), point(731., 294.)],
                 Stroke::new(1. * scale, fill),
             );
             if !category.is_empty() {
-                label(396., 315., &category, 11., dim);
+                label(396., 315., category, 11., dim);
                 let latency = if elapsed == 0 {
                     "< 1 ms".into()
                 } else {
@@ -347,6 +498,8 @@ impl Panel {
                     FontId::proportional(11. * scale),
                     dim,
                 );
+            }
+            if !result.is_empty() {
                 let area = p.with_clip_rect(rect(396., 324., 335., 61.));
                 area.text(
                     point(396., 342.),
@@ -512,7 +665,19 @@ impl Panel {
         if current > 0 {
             let x = if final_step { 567. } else { 596. };
             label(x - 45., 438., "Back", 12., dim);
-            center(x, 438., if typing { "Ctrl  [" } else { "←" }, 12., dim);
+            center(
+                x,
+                438.,
+                if typing && cfg!(target_os = "macos") {
+                    "Cmd  ["
+                } else if typing {
+                    "Ctrl  ["
+                } else {
+                    "←"
+                },
+                12.,
+                dim,
+            );
             if ui
                 .interact(
                     rect(x - 51., 422., 80., 33.),

@@ -37,7 +37,11 @@ fn run(
             .with_icon(crate::shell_prefs::startup_icon(&app))
             .with_inner_size([750., 460.])
             .with_min_inner_size([400., 280.])
-            .with_always_on_top()
+            .with_window_level(if app.mode == "tour" {
+                egui::WindowLevel::Normal
+            } else {
+                egui::WindowLevel::AlwaysOnTop
+            })
             .with_transparent(true)
             .with_decorations(false),
         centered: true,
@@ -129,6 +133,7 @@ struct Panel {
     quotes: crate::quote_panel::Quotes,
     services: crate::services_panel::ServicesPanel,
     lesson: usize,
+    tour_state: tour::Walk,
     calc_history: crate::calc_history::CalcHistory,
     imports: crate::import_panel::ImportPanel,
     processes: crate::processes::Processes,
@@ -181,6 +186,7 @@ impl Panel {
             quotes: Default::default(),
             services: Default::default(),
             lesson,
+            tour_state: Default::default(),
             calc_history: Default::default(),
             imports: Default::default(),
             processes: Default::default(),
@@ -445,6 +451,7 @@ impl Panel {
         }
     }
     fn draw(&mut self, ctx: &egui::Context) {
+        self.sync_tour(ctx);
         #[cfg(feature = "hotkeys")]
         if let Some(key) = &self.shortcut
             && key.observe(

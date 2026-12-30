@@ -1,6 +1,8 @@
 //! Enumerate on demand. Device identities never come from a free-form query.
 #[path = "devices/core_audio.rs"]
 mod core_audio;
+#[path = "devices/pulse.rs"]
+mod pulse;
 use super::{Result, apply, cmd, osascript, powershell, read};
 use serde_json::Value;
 use std::{env::consts::OS, process::Command};
@@ -201,6 +203,9 @@ impl Device {
         apply(self.command(OS)?)
     }
 }
+pub(super) fn cycle_linux(input: bool) -> Result<String> {
+    apply(pulse::next(input, read)?)
+}
 pub(super) fn cycle_macos(input: bool) -> Result<String> {
     apply(core_audio::next(if input {
         Kind::Input
@@ -225,10 +230,10 @@ pub fn volume(value: u8) -> Result<String> {
 fn linux_audio(snapshot: &mut Snapshot, rows: Vec<Value>, kind: Kind, default: &str) {
     for device in rows {
         let id = device["name"].as_str().unwrap_or_default();
-        if !valid(id) || id.ends_with(".monitor") {
+        let active = default.trim_end() == id;
+        if !pulse::is_available(&device, kind, active) {
             continue;
         }
-        let active = default.trim_end() == id;
         if active {
             if kind == Kind::Input {
                 snapshot.microphone_muted = device["mute"].as_bool()
@@ -237,7 +242,7 @@ fn linux_audio(snapshot: &mut Snapshot, rows: Vec<Value>, kind: Kind, default: &
                 snapshot.volume = device["volume"].as_object().and_then(|channels| {
                     channels
                         .values()
-                        .filter_map(|c| number(&c["value_percent"]))
+                        .filter_map(|c| pulse::volume(&c["value_percent"]))
                         .max()
                 });
             }
@@ -291,20 +296,7 @@ fn windows_audio(snapshot: &mut Snapshot, json: &str) -> Result<()> {
 fn audio(os: &str) -> Result<Snapshot> {
     let mut snapshot = Snapshot::default();
     match os {
-        "linux" => {
-            for (kind, list, default) in [
-                (Kind::Output, "sinks", "get-default-sink"),
-                (Kind::Input, "sources", "get-default-source"),
-            ] {
-                let devices = read(cmd("pactl", &["-f", "json", "list", list]))?;
-                linux_audio(
-                    &mut snapshot,
-                    array(&devices)?,
-                    kind,
-                    &read(cmd("pactl", &[default]))?,
-                );
-            }
-        }
+        "linux" => return pulse::inventory(read),
         "macos" => {
             let settings = read(osascript(
                 "set s to get volume settings\nreturn {output volume of s, output muted of s, input volume of s}",

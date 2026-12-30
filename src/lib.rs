@@ -87,6 +87,7 @@ pub struct Launcher {
     pub options: serde_json::Map<String, serde_json::Value>,
     rows: Vec<Row>,
     index: Index,
+    awaiting_catalog: bool,
     pub mode: String,
 }
 fn now() -> i64 {
@@ -135,7 +136,15 @@ impl Launcher {
     pub fn new(home: PathBuf, demo: bool) -> Self {
         Self::with_roots(home, demo, &[])
     }
+    /// Bare launches may present Welcome before consulting any installed apps,
+    /// scripts, plugins or indexed files. Explicit commands always build their catalog.
+    pub fn interactive(home: PathBuf) -> Self {
+        Self::start(home, false, &[], true)
+    }
     pub fn with_roots(home: PathBuf, demo: bool, roots: &[String]) -> Self {
+        Self::start(home, demo, roots, false)
+    }
+    fn start(home: PathBuf, demo: bool, roots: &[String], interactive: bool) -> Self {
         let config = home.join("config");
         let profile = if demo {
             Profile::default()
@@ -157,8 +166,27 @@ impl Launcher {
             profile,
             rows: vec![],
             index: Index::default(),
+            awaiting_catalog: false,
             mode: "root".into(),
         };
+        if interactive {
+            let fresh = settings::fresh_install(&s);
+            if cfg!(windows) || (cfg!(target_os = "macos") && fresh) {
+                s.options.entry("menu_bar_icon").or_insert(true.into());
+            }
+            if fresh {
+                s.mode = "tour".into();
+                s.awaiting_catalog = true;
+                return s;
+            }
+        }
+        s.populate(roots);
+        s
+    }
+    fn populate(&mut self, roots: &[String]) {
+        let s = self;
+        let config = s.home.join("config");
+        let demo = s.demo;
         let apps = if demo {
             [
                 "Notes",
@@ -378,7 +406,6 @@ impl Launcher {
                 s.add("quicklink", &title, &kw, Action::Open(template), &kw);
             }
         }
-        s
     }
     /// Extend an isolated benchmark catalog without walking a real filesystem.
     pub fn seed_benchmark_files(&mut self, files: impl IntoIterator<Item = String>) {
@@ -461,6 +488,10 @@ impl Launcher {
                 | "calculator"
         ) {
             return Err("unsupported mode".into());
+        }
+        if self.awaiting_catalog && mode != "tour" {
+            self.awaiting_catalog = false;
+            self.populate(&[]);
         }
         self.mode = mode.into();
         Ok(())
@@ -705,4 +736,25 @@ impl Launcher {
                 e.to_string()
             })
     }
+}
+
+#[test]
+fn bare_start_defers_catalog_until_leaving_welcome() {
+    let path = std::env::temp_dir().join(format!("silex-tour-catalog-{}", std::process::id()));
+    std::fs::create_dir(&path).unwrap();
+    let mut app = Launcher::interactive(path.clone());
+    assert_eq!(app.mode, "tour");
+    assert!(app.awaiting_catalog && app.rows.is_empty() && app.index.0.is_empty());
+    assert!(app.set_mode("not-a-mode").is_err());
+    app.set_mode("tour").unwrap();
+    assert!(app.rows.is_empty());
+    // Populate from the synthetic catalog so this test never inspects the desktop.
+    app.demo = true;
+    app.set_mode("root").unwrap();
+    let count = app.rows.len();
+    assert!(count > 0 && !app.awaiting_catalog);
+    app.set_mode("tour").unwrap();
+    app.set_mode("root").unwrap();
+    assert_eq!(app.rows.len(), count);
+    std::fs::remove_dir_all(path).unwrap();
 }

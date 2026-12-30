@@ -507,26 +507,18 @@ mod platform {
     }
 }
 
+#[cfg(any(windows, test))]
+mod windows;
+
 #[cfg(windows)]
 mod platform {
     use super::*;
     pub(super) fn monitor() -> Result<Value, String> {
-        let script = r#"[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
-$os=Get-CimInstance Win32_OperatingSystem
-$cpu=(Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
-$usage=@{}
-Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction SilentlyContinue | Where-Object { $_.IDProcess -gt 0 } | ForEach-Object { $usage[[int]$_.IDProcess]=$_.PercentProcessorTime }
-$p=@(Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 64 | ForEach-Object { @{pid=$_.Id;name=$_.ProcessName;rss_bytes=$_.WorkingSet64;cpu_percent=$usage[$_.Id]} })
-$drive=[IO.DriveInfo]::new($env:SystemDrive)
-$bat=Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
-$status=switch($bat.BatteryStatus){1 {'Discharging'} 3 {'Full'} 6 {'Charging'} default {'Connected'}}
-@{disk_total_bytes=$drive.TotalSize;disk_free_bytes=$drive.AvailableFreeSpace;battery_percent=$bat.EstimatedChargeRemaining;battery_status=$status;cpu_percent=$cpu;memory_total_bytes=1024L*$os.TotalVisibleMemorySize;memory_used_bytes=1024L*($os.TotalVisibleMemorySize-$os.FreePhysicalMemory);processes=$p} | ConvertTo-Json -Depth 4 -Compress"#;
         let text = read_command(
             "powershell.exe",
-            &["-NoProfile", "-NonInteractive", "-Command", script],
+            &["-NoProfile", "-NonInteractive", "-Command", windows::SCRIPT],
         )?;
-        serde_json::from_str(text.trim_start_matches('\u{feff}'))
-            .map_err(|_| "invalid system counters".into())
+        windows::parse(&text)
     }
 }
 

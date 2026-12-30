@@ -276,6 +276,10 @@ fn run() -> Result<(), String> {
         return desktop::capture::render_with(panel, query, std::path::Path::new(path), &start)
             .map_err(|e| e.to_string());
     }
+    #[cfg(feature = "desktop")]
+    if bare_launch {
+        return desktop::show(Launcher::interactive(home), String::new());
+    }
     let mut app = Launcher::with_roots(home, demo, &start.roots);
     start.apply(&mut app)?;
     #[cfg(feature = "desktop")]
@@ -309,9 +313,6 @@ fn run() -> Result<(), String> {
         None => {
             #[cfg(feature = "desktop")]
             {
-                if bare_launch && silex::settings::fresh_install(&app) {
-                    app.set_mode("tour")?;
-                }
                 desktop::show(app, start.query)
             }
             #[cfg(not(feature = "desktop"))]

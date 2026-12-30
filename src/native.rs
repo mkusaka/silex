@@ -478,21 +478,7 @@ fn cycle(os: &str, key: &str) -> Result<String> {
     let input = key == "audio-next-input";
     match os {
         "windows" => apply(windows(key)?),
-        "linux" => {
-            let (kind, get, set) = if input {
-                ("sources", "get-default-source", "set-default-source")
-            } else {
-                ("sinks", "get-default-sink", "set-default-sink")
-            };
-            let list = read(cmd("pactl", &["list", "short", kind]))?;
-            let current = read(cmd("pactl", &[get]))?;
-            let devices: Vec<_> = list
-                .lines()
-                .filter_map(|l| l.split('\t').nth(1))
-                .filter(|name| !name.ends_with(".monitor"))
-                .collect();
-            apply(cmd("pactl", &[set, next_device(&devices, current.trim())?]))
-        }
+        "linux" => devices::cycle_linux(input),
         "macos" => devices::cycle_macos(input),
         _ => Err(UNAVAILABLE.into()),
     }

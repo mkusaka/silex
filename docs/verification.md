@@ -275,3 +275,24 @@ tests, including the opt-in reference run. The separate explanation
 comparison checked 126 application receipts across 25 queries. The
 standalone navigation tests covered primary action selection and bounded
 movement without opening a desktop.
+
+### Window, editor and guest follow-up
+
+An earlier [macOS job](https://github.com/mkusaka/silex/actions/runs/52760250193/job/163298893852)
+passed 453 library tests and 496 desktop tests. Two desktop cases failed.
+The editor passed a bare newline as a text event. The multiline control
+ignored it. Tab also scheduled a second focus change before the editor
+could handle traversal. The layout review allowed Return to dismiss the
+pending review. These results precede the fixes below.
+
+| Scope | Result | Limit |
+| --- | --- | --- |
+| Template editor through `df8896d7` | All three focused tests passed in an isolated egui runner, including consecutive Tab presses and modified Return in Unicode text. | OS settings in an egui context do not exercise a hardware keyboard or native IME. |
+| Paste Deck | 40 focused tests passed, including image preview, typed queues, rich clipboard transfers and cancellation. | Native adapter calls were disabled. External OCR and the separate color parser were excluded. |
+| Window review at `107f6ded` | The regression checks Return and modified Return, preservation of the pending plan, and rejection of a later summon. | Requires a rerun of the full desktop job. |
+| Rust timer guest at `bbe00aec` | 17 SDK unit tests and 30 standalone host tests passed with compiled guests and pinned upstream fixtures. | This predates the no-init adapter and subsequent suspension and paste receipt changes. |
+| Desktop contacts | Initial isolated run passed 24 of 25 tests. The cursor moved but the next text input missed the search field. | The focus fix at `797e2b21` requires another run. The JavaScript mock accepted one matching card and rejected duplicate and changed records. |
+| Paired rendering | Four protocol tests passed, including exact partition of the Contacts frame at the card edges. | Region accounting does not establish visual parity. |
+
+The desktop checks above used isolated Ohm builds linked with mold. They
+supplement the integrated CI runs. They do not certify a later checkout.

@@ -6,8 +6,8 @@ normal panel code through egui tessellation and rejects missing meshes,
 non-finite clip rectangles and invalid vertex coordinates. No window,
 network request or persistent profile is needed.
 
-The following observations compare the pinned v0.1.3 Linux release and
-a Silex debug build on the same machine. The frame counts define the
+The following historical observations compare the pinned v0.1.3 Linux release and
+a Silex debug build before the pin spring change on the same machine. The frame counts define the
 observation windows. They are independent of the time measured for the
 last visible change. A settled transition must also reach its expected
 destination. The synthetic drag presses and moves the pointer, then
@@ -30,6 +30,31 @@ The final growth response still takes longer to settle than the reference. Switc
 text coordinates, selection geometry and clipping. Silex checks mesh
 validity and motion direction but does not yet reproduce those geometry
 checks. Compare movement and timing separately from GPU frame pacing.
+
+## Pinned rows in screenshots
+
+The reference Linux event loop in `libs/gui2/linux/shell_linux.c` applies
+the pin shortcut before opening the action menu. A Silex pin capture first
+lays out the unmodified list, sends the same primary-P shortcut as the
+desktop, then optionally opens the menu. The selected row follows its key.
+The launcher appends a new pin and rejects calculated answers without
+writing a profile. The Linux event loop defaults to 16 post-action ticks.
+Use `--headless-ticks` to override that count. Static scenes retain two
+preparation frames by default.
+
+```sh
+silex --demo --synthetic-catalog --headless-render pin.png --headless-downs 3 --headless-pin --headless-ticks 8
+silex --demo --synthetic-catalog --headless-render snap.png --headless-downs 3 --headless-pin --headless-ticks 8 --reduced-motion
+```
+
+The first capture samples the pin glide. The second snaps to the destination.
+The standard response is a critically damped 240 ms spring sampled on a
+half-point grid. Headers follow their sections and fade when they appear
+or disappear. The selected row and its shortcut label move together above
+the list. A clipped shadow and edge approximate the raised card. The pointer
+still tracks directly with reduced motion enabled. The capture smoke suite
+checks that pin motion, reduced motion and the post-pin menu produce
+distinct frames and that no demo profile is written.
 
 ## Confetti
 

@@ -171,7 +171,7 @@ fn frame(
 fn audit(name: &str, verbose: bool) -> Result<(), String> {
     let ctx = egui::Context::default();
     super::fonts::configure(&ctx);
-    let mut p = Panel::new(Launcher::new(Default::default(), true));
+    let mut p = Panel::new(Launcher::demo_catalog(Default::default(), true));
     let pins = name.starts_with("pin_");
     let mut key = String::new();
     if pins {

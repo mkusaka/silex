@@ -1,4 +1,5 @@
 //! Render the real panel into an offscreen GPU texture without a desktop session.
+mod sequence;
 use super::{Launcher, Panel, egui};
 use eframe::{
     egui_wgpu::{Renderer, ScreenDescriptor},
@@ -33,6 +34,11 @@ pub fn render_with(
     if app.options.get("appearance").is_some_and(|v| v == "light") {
         ctx.set_visuals(egui::Visuals::light());
     }
+    let reduced =
+        start.reduced || app.options.get("_reduced_motion").and_then(|v| v.as_bool()) == Some(true);
+    if reduced {
+        ctx.style_mut(|style| style.animation_time = 0.);
+    }
     let preview = app
         .options
         .get("_shader_dir")
@@ -43,14 +49,6 @@ pub fn render_with(
     panel.query = query;
     panel.refresh();
     panel.selected = start.downs.min(panel.rows.len().saturating_sub(1));
-    if start.pin
-        && let Some(row) = panel.rows.get(panel.selected)
-    {
-        let key = row.key.clone();
-        let pin = !panel.app.profile.pins().contains(&key);
-        panel.app.pin(&key, pin)?;
-        panel.refresh();
-    }
     panel.actions = start.actions;
     if let Some(scene) = silex::dev_session::Scene::current(&panel.app) {
         panel.restore_view(&scene.view);
@@ -67,7 +65,8 @@ pub fn render_with(
         panel.actions = panel.app.options["_card"] == "alias-deleted";
     }
     let mut jobs = Vec::new();
-    let ticks = start.ticks.unwrap_or(2).max(2);
+    let sequence = sequence::Sequence::prepare(&mut panel, start.pin, start.ticks);
+    let ticks = sequence.frames;
     let setup_us = begin.elapsed().as_micros();
     let mut cpu = Vec::new();
     let mut upload_bytes = 0_u64;
@@ -92,6 +91,7 @@ pub fn render_with(
             .unwrap()
             .native_pixels_per_point = Some(2.);
         input.modifiers.command = start.command;
+        sequence.advance(frame_id, &mut panel, &mut input);
         let frame = ctx.run(input, |c| {
             panel.draw(c);
             if let Some(pipeline) = &preview {
@@ -99,7 +99,7 @@ pub fn render_with(
             }
             crate::preferences::draw_card(c, &panel.app);
             if let Some(ms) = start.confetti {
-                super::studio::paint_at(c, ms as f32 / 1000., start.seed, start.reduced, format);
+                super::studio::paint_at(c, ms as f32 / 1000., start.seed, reduced, format);
             }
         });
         if trace

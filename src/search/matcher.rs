@@ -56,6 +56,56 @@ fn word_starts(raw: &[u8]) -> u64 {
     bits
 }
 
+// The ASCII presence mask uses the low 41 bits. Pack possible word
+// initials and adjacent byte pairs into the remaining bits, including
+// non-ASCII bytes. Collisions only cause extra full matcher calls.
+pub(super) fn initial(byte: u8) -> u64 {
+    1 << (41 + byte % 11)
+}
+fn adjacent(bytes: &[u8]) -> u64 {
+    1 << (52 + (u16::from(bytes[0]) * 31 + u16::from(bytes[1])) % 12)
+}
+fn hints(raw: &[u8], starts: u64) -> u64 {
+    let mut boundaries = starts | 1;
+    let mut bits = 0;
+    while boundaries != 0 {
+        let i = boundaries.trailing_zeros() as usize;
+        if let Some(&byte) = raw.get(i) {
+            bits |= initial(byte);
+        }
+        boundaries &= boundaries - 1;
+    }
+    raw.windows(2)
+        .fold(bits, |bits, pair| bits | adjacent(pair))
+}
+
+/// A one-byte interior hit scores below the single-term floor. Longer
+/// terms need either every contiguous pair or an eligible first byte.
+/// A transposition can put the second query byte at the start instead.
+#[derive(Clone, Copy)]
+pub(super) struct Probe {
+    anchors: u64,
+    pairs: u64,
+}
+impl Probe {
+    pub(super) fn new(term: &str) -> Self {
+        let bytes = term.as_bytes();
+        let mut anchors = initial(bytes[0]);
+        if bytes.len() >= 5 {
+            anchors |= initial(bytes[1]);
+        }
+        let pairs = if bytes.len() == 1 {
+            u64::MAX
+        } else {
+            bytes.windows(2).fold(0, |bits, pair| bits | adjacent(pair))
+        };
+        Self { anchors, pairs }
+    }
+    pub(super) fn possible(self, mask: u64) -> bool {
+        mask & self.anchors != 0 || mask & self.pairs == self.pairs
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Field {
     pub(super) lower: String,
@@ -72,7 +122,7 @@ impl Field {
             lower.as_bytes()
         });
         Self {
-            mask: super::files::mask(&lower),
+            mask: super::files::mask(&lower) | hints(lower.as_bytes(), starts),
             lower,
             starts,
         }

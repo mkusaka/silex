@@ -1,5 +1,6 @@
 //! One worker per active command. Closing the panel disconnects both channels.
 mod demo;
+mod detail;
 mod inline;
 mod pack;
 pub use inline::RootPlugins;
@@ -574,19 +575,24 @@ impl PluginPanel {
                         }
                     });
                 }
-                for key in ["title", "value", "detail", "error"] {
-                    if let Some(v) = meta[key].as_str().filter(|s| !s.is_empty()) {
-                        ui.label(v);
+                if self.view["view"] == "detail" {
+                    detail::document(ui, meta);
+                } else {
+                    for key in ["title", "value", "error"] {
+                        if let Some(v) = meta[key].as_str().filter(|s| !s.is_empty()) {
+                            ui.label(v);
+                        }
                     }
-                }
-                if meta["loading"] == true {
-                    ui.spinner();
-                }
-                for pair in meta["attributes"].as_array().into_iter().flatten() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.strong(field(pair, "label"));
-                        ui.label(field(pair, "value"));
-                    });
+                    detail::markdown(ui, field(meta, "detail"));
+                    if meta["loading"] == true {
+                        ui.spinner();
+                    }
+                    for pair in meta["attributes"].as_array().into_iter().flatten() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong(field(pair, "label"));
+                            ui.label(field(pair, "value"));
+                        });
+                    }
                 }
                 let rows: Vec<_> = self.view["items"]
                     .as_array()
@@ -619,12 +625,9 @@ impl PluginPanel {
                             }
                             section = name;
                             let id = field(row, "id");
-                            let label = ["title", "subtitle", "accessory"]
-                                .map(|k| field(row, k))
-                                .join("\n");
-                            if columns[0]
-                                .selectable_label(self.selected == id, label.trim())
+                            if detail::item(&mut columns[0], row, self.selected == id, false)
                                 .clicked()
+                                && !id.is_empty()
                             {
                                 self.selected = id.into();
                                 next = Some(Message::Select(id.into()));
@@ -633,11 +636,7 @@ impl PluginPanel {
                         if let Some(row) = rows.iter().find(|row| field(row, "id") == self.selected)
                         {
                             let detail = &mut columns[1];
-                            detail.add(
-                                egui::Label::new(field(row, "detail"))
-                                    .wrap()
-                                    .selectable(true),
-                            );
+                            detail::split(detail, row);
                             action = actions(detail, row, &self.selected, enter).or(action.take());
                         }
                     });
@@ -645,7 +644,7 @@ impl PluginPanel {
                 }
                 let grid = self.view["view"] == "grid";
                 let columns = if grid {
-                    meta["columns"].as_u64().unwrap_or(5) as usize
+                    meta["columns"].as_u64().unwrap_or(5).clamp(2, 8) as usize
                 } else {
                     1
                 };
@@ -659,12 +658,7 @@ impl PluginPanel {
                     ui.columns(columns, |uis| {
                         for (row, ui) in chunk.iter().zip(uis) {
                             let id = field(row, "id");
-                            let label = ["title", "subtitle", "accessory"]
-                                .map(|key| field(row, key))
-                                .join(if grid { "\n" } else { "  " });
-                            if ui
-                                .selectable_label(self.selected == id, label.trim())
-                                .clicked()
+                            if detail::item(ui, row, self.selected == id, grid).clicked()
                                 && !id.is_empty()
                             {
                                 self.selected = id.into();
@@ -674,7 +668,7 @@ impl PluginPanel {
                     });
                     if let Some(row) = chunk.iter().find(|row| field(row, "id") == self.selected) {
                         if let Some(detail) = row["detail"].as_str() {
-                            ui.label(detail);
+                            detail::markdown(ui, detail);
                         }
                         action = actions(ui, row, &self.selected, enter).or(action.take());
                     }

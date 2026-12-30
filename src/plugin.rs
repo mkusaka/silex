@@ -1208,6 +1208,35 @@ fn read_items(d: &mut Decoder<'_>, items: &mut Vec<Json>, sections: bool) -> Was
                 }
                 "i" if !sections => item["id"] = json!(identifier(d)?),
                 "a" if !sections => item["actions"] = json!(actions(d)?),
+                "ic" if !sections => {
+                    // The ABI identifies built-in symbols. Never resolve paths or image URLs.
+                    let name = d.str().map_err(|_| invalid())?;
+                    if name.len() <= 64
+                        && include_str!("extensions/icons.txt")
+                            .lines()
+                            .any(|s| s == name)
+                    {
+                        item["icon"] = json!(name);
+                    }
+                }
+                "tn" if !sections => {
+                    let name = d.str().map_err(|_| invalid())?;
+                    if name.len() <= 32 {
+                        let tint = name.trim().to_ascii_lowercase();
+                        let mapped = match tint.as_str() {
+                            "orange" | "yellow" => "amber",
+                            "violet" => "purple",
+                            "cyan" => "teal",
+                            "grey" | "mono" => "gray",
+                            "accent" | "green" | "amber" | "red" | "blue" | "purple" | "teal"
+                            | "gray" => &tint,
+                            _ => "",
+                        };
+                        if !mapped.is_empty() {
+                            item["tint"] = json!(mapped);
+                        }
+                    }
+                }
                 k @ ("t" | "s" | "cp" | "ac" | "md") if !sections => {
                     let name = match k {
                         "t" => "title",
@@ -2195,6 +2224,27 @@ mode="no-view"
         assert_eq!(store.request(21, commit, &mut budget), Err("io"));
         assert_eq!(fs::read(&path).unwrap(), b"corrupt");
         fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn icon_tiles_accept_catalog_names_and_discard_external_references() {
+        let mut items = vec![];
+        let bytes =
+            b"\x83\xa2\x62ic\x66number\x62tn\x68 VIOLET \xa2\x62ic\x68a/b.file\x62tn\x67unknown";
+        // Include a URL and a known, case-insensitive tint on a separate item.
+        let mut encoded = bytes.to_vec();
+        encoded.extend_from_slice(b"\xa2\x62ic\x69https://x\x62tn\x64CYAN");
+        read_items(&mut Decoder::new(&encoded), &mut items, false).unwrap();
+        assert_eq!(
+            items,
+            vec![
+                json!({"icon":"number","tint":"purple"}),
+                json!({}),
+                json!({"tint":"teal"})
+            ]
+        );
+        let bad = b"\x81\xa1\x62ic\x01";
+        assert!(read_items(&mut Decoder::new(bad), &mut items, false).is_err());
     }
 
     #[test]

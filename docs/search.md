@@ -73,3 +73,58 @@ every numeric component and highlight mask. The comparison excludes
 header timing, total catalog sizes, subtitle paths and non-application
 rows. Inline and fallback rows in Silex are still marked unranked.
 Keep real reports private because they include the query and display titles.
+
+## Rejecting impossible matches before reading the full record
+
+The low 41 bits of a folded field's mask retain the existing presence
+test. Eleven high bits summarize possible initial bytes at word starts
+and position zero. The last twelve bits summarize adjacent byte pairs.
+For a single term, an accepted match must have at least one of these
+properties.
+
+- Every adjacent query pair occurs in the field. This covers every
+  contiguous match, including UTF-8 substrings.
+- Its first byte is an eligible initial. Acronyms and anchored fuzzy
+  subsequences require this. A one-byte interior match scores below
+  the threshold and therefore only initials can qualify.
+- For a possible swap of the first two bytes, the second byte is an
+  eligible initial instead.
+
+Bit collisions only cost additional matcher calls. Aliases, secondary
+fields, multi-term queries, the typo fallback and path-only matches
+keep their separate eligibility rules. The file index stores each
+pair of 64-bit filters together in a contiguous vector. Replacements
+and swap removal update it alongside the full entries. The fuzzy
+candidate budget still applies to the original eligible rows.
+
+The regression test sets all hint bits on a second catalog and compares
+full ordered rank keys across both indexes. A separate local check
+compared 7,944 ordered result lists before and after the change, using
+331 distinct queries, four limits, two profiles, an application and
+command catalog, and both file scopes. All matched, including the number
+of fuzzy file rows examined. The five live reference queries also passed.
+
+### Paired Linux measurements
+
+A trial with per-record hints alone produced mixed results at 100,000
+entries. Separating the compact file filters reduced the amount of data
+needed for rejection. The final comparison used five alternating pairs
+of the original and revised implementation, the unchanged
+`tests/latency.rs` workload, isolated search modules, Ohm with optimization
+level 3, one codegen unit and mold. Both executables returned a checksum
+of 2,240 for every workload. Values below are medians of the five
+per-run percentiles in milliseconds.
+
+| Catalog | Size | p50 before | p50 after | p95 before | p95 after | p99 before | p99 after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Apps | 10,000 | 0.193 | 0.132 | 1.023 | 0.419 | 1.498 | 0.647 |
+| Files | 10,000 | 0.065 | 0.061 | 0.284 | 0.129 | 0.742 | 0.290 |
+| Apps | 100,000 | 2.182 | 2.131 | 7.817 | 6.430 | 10.126 | 13.487 |
+| Files | 100,000 | 2.348 | 1.191 | 14.169 | 5.589 | 43.751 | 6.502 |
+
+Both 10,000-entry p99 medians were under 1 ms. Both 100,000-entry
+p99 medians exceeded 5 ms and the application p99 increased in this
+run. The machine was shared and timings varied substantially between
+runs. These measurements exclude index construction, including the
+additional work to compute hints. Tail latency on dedicated hardware
+and the million-entry workload remain open.

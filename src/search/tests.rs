@@ -677,3 +677,127 @@ mod file_oracle {
         assert!(saw_fuzzy);
     }
 }
+
+#[test]
+fn single_term_rejections_preserve_rank_keys_and_fallbacks() {
+    // Setting the high bits makes every probe pass while leaving the
+    // existing byte-presence and typo checks unchanged.
+    let mut profile = Profile::default();
+    let mut items = Vec::new();
+    let names = [
+        "Editor",
+        "EastDock",
+        "Split-Key",
+        "Document",
+        "東京",
+        "İmage",
+        "語学東京",
+        "京東",
+        "βeta",
+        "smoke/Test",
+        "foo.bar",
+        "🇯🇵",
+        "🔎 search",
+        "A123e",
+        "Workbench",
+        "Ångström",
+        "adjacent",
+        "ΜΟΣΧΑ",
+        "e_D",
+        "π",
+        "助け",
+    ];
+    for (i, name) in names.iter().enumerate() {
+        let mut item = Item::new(format!("app:{i}"), name);
+        if i == 6 {
+            item.keywords.push(Field::new("keyword"));
+        }
+        if i == 7 {
+            item.alternatives.push(Field::new("alternate"));
+        }
+        if i == 8 {
+            profile.set_alias(&item.id, "shortcut").unwrap();
+        }
+        if i == 2 {
+            profile.hide(&item.id, true);
+        }
+        items.push(item);
+    }
+    items.push(Item::new("app:long", &format!("{}東京", "x".repeat(72))));
+    let filtered = Index(items);
+    let mut reference = Index(filtered.0.clone());
+    for item in &mut reference.0 {
+        item.title.mask |= u64::MAX << 41;
+    }
+    let mut queries = vec![
+        "e",
+        "edtr",
+        "deitor",
+        "adjaecnt",
+        "editoz",
+        "ed",
+        "editor 9",
+        "absent",
+        "語",
+        "東京",
+        "東京語",
+        "金",
+        "π",
+        "京",
+        "keyword",
+        "alternate",
+        "shortcut",
+        "s",
+        "sh",
+        "S",
+        "smt",
+        "smok",
+        "e_d",
+        "ot",
+        "β",
+        "ǰ",
+        "🔎",
+        "🇯🇵",
+        "🇯",
+        "ö",
+        "ΟΣ",
+        "М",
+        "İ",
+        "ang",
+    ];
+    for name in names {
+        for (i, _) in name.char_indices() {
+            queries.extend([&name[..i], &name[i..]]);
+        }
+    }
+    for q in queries {
+        for limit in [1, 10, usize::MAX] {
+            let ordered =
+                |index: &Index| index.ranked(q, &profile, 0, limit, None, |i, key| (i, key));
+            assert_eq!(ordered(&filtered), ordered(&reference), "{q} / {limit}");
+        }
+    }
+}
+
+#[test]
+fn compact_file_filters_follow_replacements_and_swap_removal() {
+    let profile = Profile::default();
+    let mut index = FileIndex::default();
+    index.insert("one/alpha.txt", 1);
+    index.insert("two/東京.txt", 7);
+    index.insert("three/editor.txt", 2);
+    assert!(index.remove("one/alpha.txt"));
+    assert!(!index.remove("one/alpha.txt"));
+    index.insert("three/editor.txt", 9);
+    index.insert("four/editor.txt", 1);
+    assert_eq!(
+        index.search("e", true, 0, 4, &profile).paths,
+        ["four/editor.txt", "three/editor.txt"]
+    );
+    assert_eq!(
+        index.search("東", true, 0, 4, &profile).paths,
+        ["two/東京.txt"]
+    );
+    assert!(index.search("alpha", true, 0, 4, &profile).paths.is_empty());
+    assert_eq!(index.paths().count(), 3);
+}

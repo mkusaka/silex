@@ -14,7 +14,7 @@ pub struct Item {
     pub alternatives: Vec<Field>,
     pub running: bool,
     pub icon: bool,
-    file: Option<Box<files::Entry>>,
+    file: Option<Box<files::Indexed>>,
 }
 
 impl Item {
@@ -22,7 +22,7 @@ impl Item {
         let id = id.into();
         let file = id.strip_prefix("file:").and_then(|path| {
             let depth = path.split(['/', '\\']).count().saturating_sub(1) as u32;
-            files::Entry::new(path, depth).map(Box::new)
+            files::Indexed::new(path, depth).map(Box::new)
         });
         Self {
             id,
@@ -170,6 +170,7 @@ impl Index {
                 .take(limit)
                 .collect();
         }
+        let probe = (terms.len() == 1).then(|| matcher::Probe::new(terms[0]));
         let mut include_files = false;
         for (i, item) in self.0.iter().enumerate() {
             if !in_scope(item) {
@@ -205,7 +206,8 @@ impl Index {
             // Every exact, fuzzy and swap match needs every ASCII byte.
             // Alias and secondary fields may supply missing bytes.
             if alias.is_none()
-                && item.title.mask & required != required
+                && (item.title.mask & required != required
+                    || probe.is_some_and(|p| !p.possible(item.title.mask)))
                 && item.keywords.is_empty()
                 && item.alternatives.is_empty()
             {
@@ -252,8 +254,11 @@ impl Index {
         }
         if include_files {
             let (files, _) = files::file_hits(
-                self.0.len(),
-                |i| self.0[i].file.as_deref(),
+                self.0
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, item)| item.file.as_deref().map(|f| (i, f.filter))),
+                |i| self.0[i].file.as_deref().map(|f| &f.entry),
                 &q,
                 kind == Some("file"),
                 hits.len(),

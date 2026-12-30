@@ -34,12 +34,24 @@ pub(super) struct Entry {
     id: String,
     path: String,
     depth: u32,
-    path_mask: u64,
+}
+
+// Keep the compact scan data together. Most queries never need the
+// path string, name or profile lookups for a rejected entry.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Filter {
+    mask: u64,
     pairs: u64,
 }
 
+#[derive(Debug, Clone)]
+pub(super) struct Indexed {
+    pub filter: Filter,
+    pub entry: Entry,
+}
 #[derive(Default, Debug)]
 pub struct FileIndex {
+    filters: Vec<Filter>,
     entries: Vec<Entry>,
     positions: HashMap<String, usize>,
 }
@@ -103,13 +115,15 @@ fn bounded<T: Ord>(heap: &mut BinaryHeap<T>, value: T, limit: usize) {
 
 impl FileIndex {
     pub fn insert(&mut self, path: &str, depth: u32) {
-        let Some(entry) = Entry::new(path, depth) else {
+        let Some(Indexed { entry, filter }) = Indexed::new(path, depth) else {
             return;
         };
         if let Some(&i) = self.positions.get(path) {
+            self.filters[i] = filter;
             self.entries[i] = entry
         } else {
             self.positions.insert(path.into(), self.entries.len());
+            self.filters.push(filter);
             self.entries.push(entry);
         }
     }
@@ -118,6 +132,7 @@ impl FileIndex {
         let Some(i) = self.positions.remove(path) else {
             return false;
         };
+        self.filters.swap_remove(i);
         self.entries.swap_remove(i);
         if let Some(moved) = self.entries.get(i) {
             self.positions.insert(moved.id[5..].into(), i);
@@ -200,7 +215,7 @@ impl FileIndex {
         p: &Profile,
     ) -> FileResults<'_> {
         let (hits, fuzzy_rows) = file_hits(
-            self.entries.len(),
+            self.filters.iter().copied().enumerate(),
             |i| self.entries.get(i),
             query,
             files_scope,
@@ -217,7 +232,7 @@ impl FileIndex {
 }
 
 pub(super) fn file_hits<'a>(
-    count: usize,
+    filters: impl Iterator<Item = (usize, Filter)>,
     get: impl Fn(usize) -> Option<&'a Entry>,
     query: &str,
     files_scope: bool,
@@ -233,6 +248,7 @@ pub(super) fn file_hits<'a>(
     let single = terms.len() == 1;
     let allow_path =
         !single || terms[0].0.len() >= if files_scope { 3 } else { 4 } || q.contains(['/', '\\']);
+    let probe = (single && !allow_path).then(|| super::matcher::Probe::new(terms[0].0));
     let floor = terms.iter().map(|(t, _)| 210 * t.len() as i64).sum::<i64>();
     let all = terms.iter().fold(0, |bits, (_, m)| bits | m);
     let required_pairs = terms.iter().fold(0, |bits, (t, _)| bits | pairs(t));
@@ -243,14 +259,26 @@ pub(super) fn file_hits<'a>(
     } else {
         3usize.saturating_sub(catalog_hits)
     };
-    for i in 0..count {
-        let Some(e) = get(i) else { continue };
-        if e.path_mask & all != all || p.hidden.contains(&e.id) {
+    let initials = terms
+        .iter()
+        .filter(|(t, _)| t.len() >= 2)
+        .fold(0, |bits, (t, _)| {
+            bits | super::matcher::initial(t.as_bytes()[0])
+        });
+    for (i, filter) in filters {
+        if filter.mask & all != all || probe.is_some_and(|p| !p.possible(filter.mask)) {
             continue;
         }
-        if e.pairs & required_pairs == required_pairs
-            && let Some(score) = e.score(&terms, false, allow_path, floor)
-        {
+        let contiguous = filter.pairs & required_pairs == required_pairs;
+        let fuzzy = hits.len() < threshold && filter.mask & initials != 0;
+        if !contiguous && !fuzzy {
+            continue;
+        }
+        let Some(e) = get(i) else { continue };
+        if p.hidden.contains(&e.id) {
+            continue;
+        }
+        if contiguous && let Some(score) = e.score(&terms, false, allow_path, floor) {
             bounded(&mut hits, (Reverse(score), i), limit);
         }
         if hits.len() < threshold
@@ -275,7 +303,7 @@ pub(super) fn file_hits<'a>(
     }
     (hits.into_sorted_vec(), fuzzy_rows)
 }
-impl Entry {
+impl Indexed {
     pub(super) fn new(path: &str, depth: u32) -> Option<Self> {
         let name = Field::new(path.rsplit(['/', '\\']).next().unwrap_or_default());
         if name.lower.is_empty() || name.lower.ends_with(".app") {
@@ -283,16 +311,22 @@ impl Entry {
         }
         let id = format!("file:{path}");
         let lower = path.to_lowercase();
-        Some(Self {
-            depth,
-            id,
-            path_mask: mask(&lower),
+        let filter = Filter {
+            mask: mask(&lower) | (name.mask & (u64::MAX << 41)),
             pairs: pairs(&lower) | pairs(&name.lower),
-            name,
-            path: lower,
+        };
+        Some(Self {
+            filter,
+            entry: Entry {
+                depth,
+                id,
+                name,
+                path: lower,
+            },
         })
     }
-
+}
+impl Entry {
     fn score(
         &self,
         terms: &[(&str, u64)],

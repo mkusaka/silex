@@ -275,6 +275,7 @@ pub struct Inspector {
     pub back: bool,
     pub processes: bool,
     actions: bool,
+    monitor_menu: dashboard::Menu,
     monitor: Job,
     storage: Job,
     last_sample: Option<Instant>,

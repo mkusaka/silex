@@ -5,6 +5,7 @@ mod linux;
 mod menu;
 mod review;
 mod search;
+use crate::desktop::navigation::{Page, Step};
 use eframe::egui;
 use serde_json::{Value, json};
 use std::{
@@ -145,6 +146,8 @@ pub struct Processes {
     updated: Option<Instant>,
     menu: bool,
     menu_row: usize,
+    menu_filter: String,
+    reveal_selection: bool,
     review: Option<review::Review>,
     notice: Option<String>,
 }
@@ -265,9 +268,9 @@ impl Processes {
         if let Some(filter) = navigation {
             self.filter = filter;
             self.selected = None;
-            self.menu = false;
+            self.set_menu(false);
             self.review = None;
-            self.menu_row = 0;
+            self.reveal_selection = true;
             self.notice = None;
         } else if let Some(Value::String(q)) = fixture {
             self.filter = q;
@@ -325,6 +328,29 @@ impl Processes {
                 _ => None,
             })
         });
+        let copy = menu::take_copy_pid(&ctx);
+        let (refresh, actions, sort) = ctx.input_mut(|i| {
+            let cmd = egui::Modifiers::COMMAND;
+            (
+                i.consume_key(cmd, Key::R),
+                i.consume_key(cmd, Key::K),
+                i.modifiers.is_none() && i.consume_key(egui::Modifiers::NONE, Key::Tab),
+            )
+        });
+        let refresh = refresh && self.refresh_visible();
+        if refresh || copy {
+            self.set_menu(false);
+        } else if actions {
+            self.set_menu(!self.menu);
+        }
+        if refresh {
+            self.refresh(&ctx);
+        }
+        let step = if self.menu {
+            None
+        } else {
+            Step::filtered_list(&ctx, !self.filter.is_empty())
+        };
         let filter = ui.put(
             rect(48., 14., 676., 31.),
             egui::TextEdit::singleline(&mut self.filter)
@@ -344,23 +370,7 @@ impl Processes {
         if !self.menu {
             filter.request_focus();
         }
-        let (up, down, refresh, sort, actions, copy) = ctx.input(|i| {
-            (
-                i.key_pressed(Key::ArrowUp),
-                i.key_pressed(Key::ArrowDown),
-                i.modifiers.command && i.key_pressed(Key::R),
-                i.key_pressed(Key::Tab),
-                i.modifiers.command && i.key_pressed(Key::K),
-                i.modifiers.command && i.modifiers.shift && i.key_pressed(Key::C),
-            )
-        });
-        if refresh {
-            self.refresh(&ctx);
-        }
-        if actions {
-            self.menu_row = 0;
-            self.menu = !self.menu;
-        }
+        let enter = enter.filter(|_| !(refresh || actions || copy || sort || filter.changed()));
         if filter.changed() {
             self.notice = None;
             self.selected = None;
@@ -427,6 +437,7 @@ impl Processes {
             self.ascending = false;
             self.selected = None;
             ids = self.visible();
+            self.reveal_selection = true;
         }
         let quit = can_review && action(554., "Quit", &["Enter"], 61.) && !self.menu;
         let modifier = if cfg!(target_os = "macos") {
@@ -435,8 +446,7 @@ impl Processes {
             "Ctrl"
         };
         if action(619., "Actions", &[modifier, "K"], 115.) {
-            self.menu_row = 0;
-            self.menu = !self.menu;
+            self.set_menu(!self.menu);
         }
         layout::cpu(&painter, point(26., 438.), 0.8 * scale, dim);
         painter.text(
@@ -479,14 +489,11 @@ impl Processes {
             .iter()
             .position(|&i| Some(self.rows[i].pid) == self.selected)
             .unwrap_or_default();
-        let (up, down) = (up && !self.menu, down && !self.menu);
-        if up {
-            cursor = cursor.saturating_sub(1);
-        }
-        if down {
-            cursor = (cursor + 1).min(ids.len().saturating_sub(1));
+        if let Some(step) = step {
+            cursor = Page::fixed(cursor.saturating_sub(9), 10).advance(step, cursor, ids.len());
         }
         self.selected = ids.get(cursor).map(|&i| self.rows[i].pid);
+        let reveal = std::mem::take(&mut self.reveal_selection);
         if copy && let Some(pid) = self.selected {
             self.copy(&ctx, pid.to_string());
         }
@@ -534,7 +541,7 @@ impl Processes {
                                 self.selected = Some(row.pid);
                             }
                             let active = Some(row.pid) == self.selected;
-                            if active && (up || down || filter.changed()) {
+                            if active && (step.is_some() || filter.changed() || reveal) {
                                 response.scroll_to_me(None);
                             }
                             if !ui.is_rect_visible(r) {
@@ -647,7 +654,7 @@ impl Processes {
             },
         );
         if self.menu {
-            self.actions(&ctx, rect(614., 424., 123., 28.), enter.is_some());
+            self.actions(&ctx, rect(614., 424., 123., 28.), enter);
         } else if let Some(force) = double_click.or(enter).or(quit.then_some(false)) {
             self.request(force);
         }

@@ -1,4 +1,6 @@
 //! Bounded sample history, normalized against a common scale for both transfer directions.
+mod actions;
+pub(super) use actions::Menu;
 mod readings;
 use super::{AMBER, BLUE, Color32, Inspector, MINT, Sample, Value, egui};
 use egui::{Align2, FontId, Key, Pos2, Rect, Stroke, pos2, vec2};
@@ -189,6 +191,7 @@ impl Inspector {
         let key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, k));
         if clicked(actions, "monitor-menu") || key(Key::K) {
             self.actions = !self.actions;
+            self.monitor_menu = Menu::default();
         }
         if clicked(processes, "monitor-processes") || key(Key::O) {
             self.actions = false;
@@ -206,32 +209,24 @@ impl Inspector {
                 .order(egui::Order::Foreground)
                 .show(ui.ctx(), |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.set_width(194.);
-                        if ui.button("Open Processes").clicked() {
-                            self.processes = true;
-                            self.actions = false;
-                        }
-                        if ready && ui.button(format!("Copy Summary  {shortcut}+C")).clicked() {
-                            copy = true;
-                        }
-                        if ui.button(format!("Refresh  {shortcut}+R")).clicked() {
-                            refresh = true;
-                        }
-                        if !self.demo
-                            && ui
-                                .button(if self.paused {
-                                    "Resume sampling"
-                                } else {
-                                    "Pause sampling"
-                                })
-                                .clicked()
+                        ui.set_width(216.);
+                        if let Some(action) =
+                            self.monitor_menu
+                                .show(ui, ready, self.demo, self.paused, shortcut)
                         {
-                            self.paused = !self.paused;
-                            if !self.paused {
-                                self.history.clear();
-                                self.last_sample = None;
-                            }
                             self.actions = false;
+                            match action {
+                                actions::Action::Processes => self.processes = true,
+                                actions::Action::Copy => copy = true,
+                                actions::Action::Refresh => refresh = true,
+                                actions::Action::Pause => {
+                                    self.paused = !self.paused;
+                                    if !self.paused {
+                                        self.history.clear();
+                                        self.last_sample = None;
+                                    }
+                                }
+                            }
                         }
                     });
                 });

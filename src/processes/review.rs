@@ -52,7 +52,8 @@ impl Processes {
         if self.review.take().is_some() {
             return true;
         }
-        if std::mem::take(&mut self.menu) {
+        if self.menu {
+            self.set_menu(!self.menu_filter.is_empty());
             return true;
         }
         if !self.filter.is_empty() {
@@ -264,6 +265,9 @@ mod tests {
         step(&ctx, &mut state, Key::K, Modifiers::COMMAND);
         step(&ctx, &mut state, Key::ArrowDown, Modifiers::NONE);
         assert_eq!(state.menu_row, 1);
+        for _ in 0..3 {
+            step(&ctx, &mut state, Key::ArrowDown, Modifiers::NONE);
+        }
         assert_eq!(state.selected, Some(4821));
         step(&ctx, &mut state, Key::Enter, Modifiers::NONE);
         assert!(!state.menu && state.review.is_none());

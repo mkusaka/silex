@@ -39,6 +39,12 @@ indicates an entry or time limit. The CLI omits cleanup identities.
 
 The Monitor samples while its view is displayed. CPU, memory and network charts retain up to 60 samples. CPU uses a peak scale with 25 percent headroom, bounded between 25 and 100 percent. Network directions share a peak scale with 12.5 percent headroom. Memory uses binary steps, disk and transfer rates use decimal steps. If battery information is absent, the disk meter expands across the view. Use Ctrl+K for actions including Pause and Ctrl+O to open Processes. On macOS use Command instead of Ctrl.
 
+Use the Actions filter to narrow the menu, then select with the arrow
+keys and press Enter. Selection follows the action as readings change.
+If Copy Summary disappears while selected, the replacement row requires
+another keypress. Changing the filter and pressing Enter in the same
+frame never activates a previously hidden action.
+
 Hover over memory, disk or battery readings for totals or battery detail.
 The dashboard supplies the same descriptions to egui accessibility clients.
 A missing reading interrupts its chart. A change in installed memory starts
@@ -114,7 +120,7 @@ with disposable data on the relevant OS.
 
 The desktop Processes panel takes a separate sample of up to 256 high-resident-memory entries. Monitor and CLI snapshots keep the 64-row cap. Invalid process IDs, PID 1 and malformed names are excluded from the interactive list. Ctrl+R starts one background sample and keeps the last successful result visible while waiting. Refresh is manual. The elapsed time describes the last successful sample.
 
-Use arrow keys to move, Ctrl+K to open actions and Enter to choose an action. Escape cancels a review, closes the menu or clears the filter before leaving the panel. Copy a PID with Ctrl+Shift+C. The menu also supports name copying and sorting by PID. With an empty filter, Tab toggles CPU and memory ranking and the menu can reverse the order. CPU ties use descending memory then ascending PID. Missing CPU values sort last in both directions. Hover a row for its share of system memory.
+Use arrow keys to move, Ctrl+K to open actions and Enter to choose an action. Type in Actions to filter the commands without changing the selected process. Escape cancels a review or clears the action search, then closes the menu, then clears the process filter before leaving the panel. Copy a PID with Ctrl+Shift+C. The menu also supports name copying and sorting by PID. With an empty filter, Tab toggles CPU and memory ranking and the menu can reverse the order. CPU ties use descending memory then ascending PID. Missing CPU values sort last in both directions. Hover a row for its share of system memory.
 
 Process titles include the listening port when available. The list caps each title at 220 points and reserves 198 points at the right for the PID, CPU and memory. Narrow rows hide command text first. Demo labels reproduce the six public v0.1.3 command strings without resolving the paths. Live rows use a CPU symbol and never request a command line for display. The footer offers a sort shortcut for multiple unfiltered rows and a Quit review when available. PID copying remains in Actions.
 
@@ -122,7 +128,7 @@ Each space-separated search term must match a name substring, PID prefix or demo
 
 Linux derives each process percentage from changes in user plus system ticks over the same interval as aggregate CPU. A process consuming one full logical processor reports about 100%, so multiple busy threads can exceed 100%. A changed start time, decreased counters, a CPU-count change, or a missing task yields no percentage. macOS uses process percentages from ps. Windows joins formatted process performance counters to working sets by PID and can omit unavailable readings. These OS sample windows differ.
 
-The demo uses six fixed rows with synthetic command labels. Try `port 5173`, `:30` or `kill python http`. Port queries prefer an exact match over a prefix. Copy actions including Copy cURL show a preview and leave the clipboard alone. Confirming a demo quit only removes the row until refresh.
+The demo uses six fixed rows with synthetic command labels. Try `port 5173`, `:30` or `kill python http`. Port queries prefer an exact match over a prefix. For a matching port, Open localhost and Copy curl come first in Actions. Both are previews in the demo. Neither launches a browser, sends a request nor writes the clipboard. These port actions are absent from live samples. Confirming a demo quit only removes the row until refresh.
 
 ### Reviewing a process
 

@@ -127,6 +127,7 @@ impl Source {
 
 #[derive(Default)]
 pub struct People {
+    navigation_filter: Option<String>,
     pub back: bool,
     opening_contact: Option<Receiver<bool>>,
     meeting_request: Option<bool>,
@@ -197,6 +198,10 @@ fn contact_values(item: &Value) -> Vec<(String, &str)> {
 }
 
 impl People {
+    pub(crate) fn navigation_filter(&mut self, text: String) {
+        self.navigation_filter = Some(text);
+    }
+
     pub fn started_in_schedule(&self) -> bool {
         self.resume.is_some()
     }
@@ -537,6 +542,7 @@ impl People {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
+        let navigation = self.navigation_filter.take();
         let contacts = app.mode == "contacts";
         let first = self.mode != app.mode || self.demo != app.demo;
         if first {
@@ -598,13 +604,20 @@ impl People {
         } else {
             Kind::Schedule
         };
+        let navigated = navigation.is_some();
+        if let Some(filter) = navigation {
+            self.query = filter;
+            self.selected = 0;
+            self.actions = false;
+            self.focus = true;
+        }
         let changed = self.source.show(ui, kind, app.demo);
         if app.mode == "schedule" {
-            self.schedule(ui, app, first || changed);
+            self.schedule(ui, app, first || changed || navigated);
             return;
         }
         if contacts {
-            self.contacts_panel(ui, app, first || changed);
+            self.contacts_panel(ui, app, first || changed || navigated);
             return;
         }
         let mut refresh = first || changed;

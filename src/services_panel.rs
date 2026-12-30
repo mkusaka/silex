@@ -202,7 +202,39 @@ impl ServicesPanel {
         self.movie = None;
         self.last_frame = None;
     }
+    /// Link destinations prepare editors, never requests or conversations.
+    pub(crate) fn navigation_query(&mut self, app: &Launcher, query: String) {
+        if !matches!(app.mode.as_str(), "dictionary" | "ai") {
+            return;
+        }
+        self.initialize(app);
+        if app.mode == "ai" {
+            self.selection = false;
+            self.attachment = Default::default();
+            self.history.clear();
+            self.query = query;
+        } else {
+            self.query = query.chars().take(96).collect();
+            self.tab = services::dictionary_query(&self.query).0;
+            self.recent.clear();
+            self.cached_edit();
+        }
+    }
+
     fn enter(&mut self, app: &Launcher, ctx: &egui::Context) {
+        self.initialize(app);
+        if !self.demo {
+            match self.mode.as_str() {
+                "dictionary" => {
+                    ctx.memory_mut(|m| m.request_focus(egui::Id::new(DICTIONARY_INPUT)))
+                }
+                "gif" => self.scan(ctx, app),
+                _ => (),
+            }
+        }
+    }
+
+    fn initialize(&mut self, app: &Launcher) {
         *self = Self {
             mode: app.mode.clone(),
             providers: [true; 3],
@@ -238,12 +270,10 @@ impl ServicesPanel {
                     .and_then(serde_json::Value::as_u64)
                     .unwrap_or(0)
                     .min(2) as usize;
-                if !self.demo {
-                    ctx.memory_mut(|m| m.request_focus(egui::Id::new(DICTIONARY_INPUT)));
-                    return;
+                if self.demo {
+                    self.query = "ephemeral".into();
+                    self.remember(dictionary::sample());
                 }
-                self.query = "ephemeral".into();
-                self.remember(dictionary::sample());
             }
             "gif" if self.demo => {
                 let card = app
@@ -284,7 +314,6 @@ impl ServicesPanel {
                 }
                 .into();
             }
-            "gif" => self.scan(ctx, app),
             _ => (),
         }
     }
@@ -762,6 +791,36 @@ impl ServicesPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn navigation_stages_a_fresh_unsent_prompt_or_an_idle_dictionary_input() {
+        let mut app = Launcher::new(Default::default(), true);
+        let mut panel = ServicesPanel::default();
+        let ctx = egui::Context::default();
+        app.set_mode("ai").unwrap();
+        panel.enter(&app, &ctx);
+        let cancel = Cancel::default();
+        panel.task = Some(Task {
+            prompt: Some("old".into()),
+            cancel: cancel.clone(),
+            incoming: mpsc::channel().1,
+        });
+        for (mode, query) in [("ai", "Please review this"), ("dictionary", "syn Harbor")] {
+            app.set_mode(mode).unwrap();
+            panel.navigation_query(&app, query.into());
+            assert!(cancel.load(Ordering::Relaxed));
+            assert!(panel.task.is_none() && panel.dictionary.is_none());
+            for _ in 0..2 {
+                let _ = ctx.run(Default::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
+                });
+                assert_eq!(panel.query, query);
+                assert!(panel.history.is_empty() && panel.task.is_none());
+                assert!(!panel.selection && !panel.attachment.reviewing());
+            }
+        }
+        assert_eq!(panel.tab, 1);
+    }
+
     #[test]
     fn demos_are_offline_and_do_not_keep_content_across_views() {
         let mut app = Launcher::new(Default::default(), true);

@@ -80,6 +80,17 @@ Session commands accept `inspect --mode MODE`, `mode MODE --reveal`,
 `logs [--limit N] [--clear]`. Use `open silex://mode/emoji` to resolve a
 navigation link. A standalone invocation creates a fresh session. Use
 `ctl --socket PATH` to read prior log entries or reveal an existing panel.
+The `open`, `open_url` and `open-url` operations accept exactly one
+navigation URL. The reply contains only `outcome`, `mode` and `visible`.
+It reports session visibility. A desktop connected to that session
+reveals its panel, applies any query to the editor and selects a requested
+settings tab. In a headless session, visibility is logical state only.
+For example, `silex://search?q=c++` preserves both plus signs. A query
+never presses Enter or executes a command. Clipboard links through this
+control path and command URLs are rejected. A failed request leaves the
+previous mode and visibility intact. The separate offline JSON interface
+continues to reject URL operations.
+
 An empty inspection mode in a socket request selects the current view.
 For a socket log request, a limit of zero selects the default 50 entries.
 The named CLI rejects a missing mode value, invalid log count or repeated

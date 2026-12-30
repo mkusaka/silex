@@ -67,13 +67,19 @@ impl Bridge {
                 self.session.visible = visible;
             }
             let before = panel.app.mode.clone();
-            let result = self.session.execute(&mut panel.app, &args);
-            if result.is_ok() {
-                if before != panel.app.mode {
+            let result = self.session.execute_with_navigation(&mut panel.app, &args);
+            let result = result.map(|(value, navigation)| {
+                if navigation.is_some() || before != panel.app.mode {
                     panel.clear_script_preview();
                     panel.query.clear();
                 }
-                if before != panel.app.mode
+                let opened = navigation.is_some();
+                if let Some(query) = navigation {
+                    panel.apply_navigation_query(query);
+                    if panel.app.mode == "settings" {
+                        panel.preferences.redirect_settings(&mut panel.app);
+                    }
+                } else if before != panel.app.mode
                     || matches!(
                         args[0].as_str(),
                         "run"
@@ -110,7 +116,8 @@ impl Bridge {
                         scene.view.height as f32,
                     )));
                 }
-                if matches!(args[0].as_str(), "show" | "hide" | "toggle")
+                if opened
+                    || matches!(args[0].as_str(), "show" | "hide" | "toggle")
                     || args.last().is_some_and(|v| v == "true")
                         && matches!(args[0].as_str(), "mode" | "run" | "toast")
                 {
@@ -122,7 +129,8 @@ impl Bridge {
                     self.expires = Some(Instant::now() + ttl);
                     ctx.request_repaint_after(ttl);
                 }
-            }
+                value
+            });
             let _ = reply.send(result);
         }
     }
@@ -195,4 +203,42 @@ fn demo_scene_drives_the_panel_and_clears_when_leaving() {
     send(vec!["mode".into(), "root".into()], &mut panel);
     assert!(silex::dev_session::Scene::current(&panel.app).is_none());
     assert!(panel.query.is_empty());
+}
+
+#[test]
+fn navigation_reveals_and_refilters_the_live_panel_without_dispatching_a_result() {
+    let (tx, queue) = mpsc::sync_channel(1);
+    let mut bridge = Bridge {
+        queue,
+        session: Session::default(),
+        expires: None,
+    };
+    let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+    let ctx = egui::Context::default();
+    let mut send = |url: &str, panel: &mut Panel| {
+        let (reply, rx) = mpsc::sync_channel(1);
+        tx.send(Request(vec!["open_url".into(), url.into()], reply))
+            .unwrap();
+        bridge.poll(&ctx, panel);
+        rx.recv().unwrap()
+    };
+    crate::hotkeys::set_visible(&ctx, false);
+    assert!(send("silex://command/restart", &mut panel).is_err());
+    assert_eq!(crate::hotkeys::visibility(&ctx), Some(false));
+    panel.actions = true;
+    let receipt = send("silex://search?q=2+2", &mut panel).unwrap();
+    assert_eq!(
+        receipt,
+        serde_json::json!({"outcome":"opened","mode":"root","visible":true})
+    );
+    assert_eq!(crate::hotkeys::visibility(&ctx), Some(true));
+    assert_eq!(panel.query, "2+2");
+    assert!(!panel.actions);
+    send("silex://search?q=Calculator", &mut panel).unwrap();
+    assert_eq!(panel.app.mode, "root");
+    assert_eq!(panel.query, "Calculator");
+    send("silex://mode/settings?tab=appearance", &mut panel).unwrap();
+    assert_eq!(panel.app.mode, "settings");
+    assert!(panel.query.is_empty());
+    assert!(!panel.app.options.contains_key("_settings_tab"));
 }

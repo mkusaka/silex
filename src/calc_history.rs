@@ -200,6 +200,13 @@ pub struct CalcHistory {
 }
 
 impl CalcHistory {
+    pub(crate) fn navigation_filter(&mut self, text: String) {
+        self.filter = text;
+        self.selected = 0;
+        self.actions = false;
+        self.confirm = false;
+    }
+
     fn reload(&mut self, app: &Launcher) {
         self.demo = Some(app.demo);
         self.confirm = false;

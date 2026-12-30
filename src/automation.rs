@@ -28,10 +28,22 @@ pub fn pin_panel(app: &mut Launcher, mode: &str) -> bool {
 }
 impl Session {
     pub fn execute(&mut self, app: &mut Launcher, args: &[String]) -> Result<Value, String> {
+        self.execute_with_navigation(app, args)
+            .map(|(value, _)| value)
+    }
+
+    /// The desktop consumes the optional query synchronously. Neither the
+    /// transport envelope nor the session log retains the requested text.
+    pub fn execute_with_navigation(
+        &mut self,
+        app: &mut Launcher,
+        args: &[String],
+    ) -> Result<(Value, Option<String>), String> {
         let cmd = args.first().ok_or("missing command")?.as_str();
         let previous = app.mode.clone();
-        let result = self.apply(app, args).map(|mut value| {
-            if cmd != "dev.set" && previous != app.mode {
+        let mut navigation = None;
+        let result = self.apply(app, args, &mut navigation).map(|mut value| {
+            if cmd != "dev.set" && (previous != app.mode || navigation.is_some()) {
                 app.options.remove("_dev_view");
                 app.options.remove("_dev_script");
                 app.options.remove("_dev_actions");
@@ -73,9 +85,14 @@ impl Session {
                 if result.is_ok() { label } else { "request" }
             ));
         }
-        result
+        result.map(|value| (value, navigation))
     }
-    fn apply(&mut self, app: &mut Launcher, args: &[String]) -> Result<Value, String> {
+    fn apply(
+        &mut self,
+        app: &mut Launcher,
+        args: &[String],
+        navigation: &mut Option<String>,
+    ) -> Result<Value, String> {
         let cmd = args[0].as_str();
         let a = &args[1..];
         let allow = app.demo || self.socket_policy == Some(true);
@@ -101,6 +118,12 @@ impl Session {
             return Err(gate.into());
         }
         match cmd {
+            "open" | "open-url" | "open_url" => {
+                let (receipt, query) = crate::control::open_url(app, a)?;
+                self.visible = true;
+                *navigation = Some(query);
+                Ok(receipt)
+            }
             "reload-shaders" | "reload_shaders" if self.socket_policy.is_some() => {
                 let dir = app
                     .options

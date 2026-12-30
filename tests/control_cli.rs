@@ -657,3 +657,28 @@ fn invalid_control_syntax_exits_before_transport_and_omits_input_values() {
         false
     );
 }
+
+#[test]
+fn link_control_returns_only_the_navigation_receipt_and_requires_one_url() {
+    let home = Home::new();
+    for (verb, target, mode) in [
+        ("open", "silex://search?q=20%25%20off%20150", "root"),
+        ("open-url", "switchblade://mode/emoji/", "emoji"),
+        ("open_url", "silex://mode/settings?tab=hotkeys", "settings"),
+    ] {
+        let reply = home.call(&["--demo", verb, target]);
+        assert_eq!(
+            reply["data"],
+            json!({"outcome":"opened", "mode":mode, "visible":true})
+        );
+    }
+    for args in [
+        &["--demo", "open_url"][..],
+        &["--demo", "open-url", "silex://search", "silex://mode/emoji"],
+        &["--demo", "open_url", "silex://command/restart"],
+        &["--demo", "open_url", "silex://mode/clipboard"],
+    ] {
+        assert_eq!(home.call(args)["ok"], false);
+    }
+    assert_eq!(fs::read_dir(&home.0).unwrap().count(), 0);
+}

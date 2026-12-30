@@ -308,6 +308,11 @@ impl Preferences {
             self.nav.select_tab(self.nav.tab);
             return true;
         }
+        self.show_overview();
+        true
+    }
+
+    fn show_overview(&mut self) {
         self.page = Page::Overview;
         let _ = self.nav.summon.take();
         self.nav.selected_binding = None;
@@ -321,8 +326,19 @@ impl Preferences {
         self.nav.entry.clear();
         self.nav.draft = Value::Null;
         self.shortcut = None;
-        true
     }
+
+    pub(crate) fn redirect_settings(&mut self, app: &mut Launcher) {
+        // A navigation request must not confirm or reuse an old draft.
+        self.leave_settings();
+        self.recording = false;
+        self.editing_alias = false;
+        self.bindings.cancel_recording();
+        self.show_overview();
+        self.nav.select_tab(self.nav.tab);
+        self.init_settings(app);
+    }
+
     fn edit(&mut self, app: &Launcher, key: &str) {
         self.nav.key = key.to_owned();
         self.nav.draft = current(app, key);
@@ -332,18 +348,18 @@ impl Preferences {
         self.message.clear();
     }
     pub(super) fn init_settings(&mut self, app: &mut Launcher) {
+        if let Some(key) = app.options.remove("_settings_tab")
+            && let Some(tab) = SETTINGS_TABS.iter().position(|slug| key == *slug)
+            && supported(tab)
+        {
+            self.nav.select_tab(tab);
+        }
         if self.nav.loaded {
             return;
         }
         self.nav.loaded = true;
         self.bindings.open(app, "");
         self.nav.focus = true;
-        if let Some(key) = app.options.remove("_settings_tab")
-            && let Some(tab) = SETTINGS_TABS.iter().position(|slug| key == *slug)
-            && supported(tab)
-        {
-            self.nav.tab = tab;
-        }
         if !app.demo {
             return;
         }
@@ -1304,6 +1320,28 @@ fn hyperkey_uses_platform_key_names() {
 mod navigation_tests {
     use super::*;
     use egui::{Context, Event, Key, Modifiers, RawInput};
+
+    #[test]
+    fn navigation_changes_the_tab_even_after_initialization_and_closes_reviews() {
+        let mut panel = Preferences::default();
+        let mut app = Launcher::new(Default::default(), true);
+        panel.init_settings(&mut app);
+        panel.nav.needle = "stale filter".to_owned();
+        panel.nav.row = 5;
+        panel.nav.presets = Some(1);
+        panel.confirm = true;
+        panel.page = Page::Shortcut;
+        panel.recording = true;
+        app.options
+            .insert("_settings_tab".into(), "clipboard".into());
+        panel.redirect_settings(&mut app);
+        assert!(panel.page == Page::Overview);
+        assert!(!panel.confirm && !panel.recording && panel.nav.presets.is_none());
+        assert_eq!(panel.nav.tab, 4);
+        assert_eq!(panel.nav.row, 0);
+        assert!(panel.nav.needle.is_empty() && panel.nav.focus);
+        assert!(!app.options.contains_key("_settings_tab"));
+    }
 
     #[test]
     fn leaving_settings_discards_presets_and_stale_removal_targets() {

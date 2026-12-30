@@ -132,6 +132,7 @@ fn demo() -> Value {
 
 #[derive(Default)]
 pub struct Processes {
+    navigation_filter: Option<String>,
     demo: Option<bool>,
     pending: Option<Receiver<Result<Value, String>>>,
     rows: Vec<Row>,
@@ -149,6 +150,10 @@ pub struct Processes {
 }
 
 impl Processes {
+    pub(crate) fn navigation_filter(&mut self, text: String) {
+        self.navigation_filter = Some(text);
+    }
+
     fn refresh(&mut self, ctx: &egui::Context) {
         if self.pending.is_some() {
             return;
@@ -242,6 +247,7 @@ impl Processes {
         ids
     }
     pub fn show(&mut self, ui: &mut egui::Ui, app: &mut silex::Launcher) {
+        let navigation = self.navigation_filter.take();
         use egui::{Align2, Color32, FontId, Key, Sense, Stroke, vec2};
         let first = self.demo != Some(app.demo);
         if first {
@@ -250,6 +256,12 @@ impl Processes {
                 ..Default::default()
             };
             self.refresh(ui.ctx());
+        }
+        if let Some(filter) = navigation {
+            self.filter = filter;
+            self.selected = None;
+            self.menu = false;
+            self.review = None;
         }
         if app.demo
             && let Some(Value::String(q)) = app.options.remove("_process_query")

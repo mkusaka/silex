@@ -298,7 +298,7 @@ impl Forecast {
         }
         Some(view)
     }
-    pub fn show(&mut self, ui: &mut egui::Ui, app: &silex::Launcher) {
+    fn load_profile(&mut self, app: &silex::Launcher) {
         if app.demo && !self.demo {
             let arg = app
                 .options
@@ -339,6 +339,24 @@ impl Forecast {
                 ..Default::default()
             };
         }
+    }
+
+    pub(crate) fn navigation_query(&mut self, app: &silex::Launcher, query: String) {
+        self.load_profile(app);
+        // A draft is never the saved city. Drop stale receivers and widget
+        // refresh consent before painting it, even if the names coincide.
+        *self = Self {
+            city: query.chars().take(128).collect(),
+            demo: app.demo,
+            home: self.home.take(),
+            imperial: self.imperial,
+            editing: true,
+            ..Default::default()
+        };
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, app: &silex::Launcher) {
+        self.load_profile(app);
         self.draw(ui, app.demo)
     }
     fn draw(&mut self, ui: &mut egui::Ui, is_demo: bool) {
@@ -799,6 +817,31 @@ fn render(ui: &mut egui::Ui, data: &Value, current_city: bool) -> Option<usize> 
     }
     chosen
 }
+#[test]
+fn navigation_city_is_a_draft_without_saved_coordinates_or_refresh() {
+    let app = silex::Launcher::new(Default::default(), true);
+    let mut view = Forecast {
+        demo: true,
+        imperial: true,
+        saved: true,
+        widget_refresh: true,
+        pending: Some(mpsc::channel().1),
+        searching: Some(mpsc::channel().1),
+        data: Some(json!({"name":"Old"})),
+        ..Default::default()
+    };
+    view.navigation_query(&app, "東京".into());
+    view.load_profile(&app);
+    assert_eq!(view.city, "東京");
+    assert!(view.editing && view.imperial);
+    assert!(!view.saved && !view.widget_refresh);
+    assert!(view.pending.is_none() && view.searching.is_none());
+    assert!(view.data.is_none() && view.selected.is_none());
+    assert!(view.last_request.is_none());
+    view.navigation_query(&app, "海".repeat(140));
+    assert_eq!(view.city.chars().count(), 128);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

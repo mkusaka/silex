@@ -12,6 +12,7 @@ use std::path::Path;
 type Entry = (String, String, String);
 #[derive(Default)]
 pub struct Editor {
+    navigation_filter: Option<String>,
     mode: String,
     demo: bool,
     card: String,
@@ -64,6 +65,10 @@ fn list(config: &Path, mode: &str, demo: bool) -> Result<Vec<Entry>, String> {
     serde_json::from_str(&data).map_err(|_| "Invalid collection".into())
 }
 impl Editor {
+    pub(crate) fn navigation_filter(&mut self, text: String) {
+        self.navigation_filter = Some(text);
+    }
+
     pub(crate) fn edit_result(
         &mut self,
         app: &mut Launcher,
@@ -444,6 +449,7 @@ impl Editor {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
+        let navigation = self.navigation_filter.take();
         let fixture = app
             .options
             .get("_card")
@@ -455,6 +461,12 @@ impl Editor {
                 || (app.demo && self.card != fixture))
         {
             self.load(app);
+        }
+        if let Some(filter) = navigation {
+            self.filter = filter;
+            self.first = 0;
+            self.selected = 0;
+            self.actions = false;
         }
         // The capture driver hands the query off once. Never restore a
         // cleared search on repaint or carry it into another collection.

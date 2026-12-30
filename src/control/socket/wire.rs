@@ -252,6 +252,48 @@ mod tests {
         }
     }
     #[test]
+    fn navigate_without_echoing_the_query_or_leaking_search_rows() {
+        let mut session = crate::automation::Session {
+            socket_policy: Some(false),
+            ..Default::default()
+        };
+        let mut app = crate::Launcher::new(Default::default(), true);
+        for op in ["open", "open_url", "open-url"] {
+            let line = json!({"op":op, "url":"silex://mode/calc-history?q=c++"}).to_string();
+            let args = decode(&line).unwrap();
+            let (receipt, query) = session.execute_with_navigation(&mut app, &args).unwrap();
+            assert_eq!(
+                receipt,
+                json!({"outcome":"opened","mode":"calc-history","visible":true})
+            );
+            assert_eq!(query.as_deref(), Some("c++"));
+            assert!(session.visible);
+            assert_eq!(app.mode, "history");
+        }
+        assert!(session.log.iter().all(|line| !line.contains("c++")));
+        let link = decode(r#"["open_url","silex://mode/settings?tab=APPEARANCE"]"#).unwrap();
+        session.execute(&mut app, &link).unwrap();
+        assert_eq!(app.options["_settings_tab"], "appearance");
+        session.visible = false;
+        for raw in [
+            r#"["open_url"]"#,
+            r#"["open-url","silex://search","silex://mode/emoji"]"#,
+            r#"["open","silex://command/restart"]"#,
+            r#"{"op":"open","url":"silex://mode/clipboard"}"#,
+            r#"{"op":"open_url","url":"silex://search?q=%ff"}"#,
+        ] {
+            assert!(session.execute(&mut app, &decode(raw).unwrap()).is_err());
+            assert!(!session.visible);
+            assert_eq!(app.mode, "settings");
+            assert_eq!(app.options["_settings_tab"], "appearance");
+        }
+        session
+            .execute(&mut app, &["open_url".into(), "silex://search".into()])
+            .unwrap();
+        assert!(!app.options.contains_key("_settings_tab"));
+    }
+
+    #[test]
     fn reject_non_protocol_input() {
         for value in [
             json!("show"),

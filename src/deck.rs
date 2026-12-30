@@ -174,6 +174,16 @@ impl Deck {
         };
         self.filter();
     }
+    /// Search the stored collection only. Opening a filter never samples the
+    /// system clipboard or activates a match.
+    pub(crate) fn navigation_query(&mut self, app: &Launcher, query: String) {
+        self.load(app);
+        self.query = query;
+        self.selected = None;
+        self.filter();
+        self.menu.restore_focus = true;
+    }
+
     pub fn restore(&mut self, app: &Launcher, s: &silex::dev_session::Snapshot) {
         self.load(app);
         self.query = s.query.clone();
@@ -835,6 +845,25 @@ impl Deck {
             self.run(ui.ctx(), app, a);
         }
     }
+}
+
+#[test]
+fn navigation_filters_local_history_without_pasting_or_clearing_queue() {
+    let app = Launcher::new(Default::default(), true);
+    let mut deck = Deck::default();
+    deck.load(&app);
+    assert!(!deck.history.items.is_empty());
+    deck.queue.push(0);
+    deck.confirm_clear = true;
+    deck.actions = true;
+    deck.category = 1;
+    deck.navigation_query(&app, "unmatched-demo-search-6bc812".into());
+    assert_eq!(deck.query, "unmatched-demo-search-6bc812");
+    assert_eq!(deck.category, 0);
+    assert!(deck.visible.is_empty() && deck.selected.is_none());
+    assert_eq!(deck.queue, [0]);
+    assert!(!deck.preview && !deck.awaiting_paste && !deck.confirm_clear && !deck.actions);
+    assert!(deck.links.pending.is_none() && deck.links.confirming.is_none());
 }
 
 #[cfg(test)]

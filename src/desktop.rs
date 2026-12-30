@@ -127,8 +127,11 @@ fn run(
                 }
                 p.bridge = Some(bridge::Bridge::start(&cc.egui_ctx, transport, visible));
             }
-            p.query = query;
-            p.refresh();
+            if query.is_empty() {
+                p.refresh();
+            } else {
+                p.apply_navigation_query(query);
+            }
             if let Some(session) = session {
                 p.start_session(session);
             }
@@ -157,6 +160,7 @@ struct Panel {
     studio: studio::Studio,
     script: Option<script_ui::ScriptUi>,
     bridge: Option<bridge::Bridge>,
+    navigation_pending: bool,
     native: native_ui::NativeUi,
     browser: crate::browser_panel::BrowserPanel,
     inspection: Option<Vec<(String, String)>>,
@@ -252,6 +256,7 @@ impl Panel {
             studio,
             script: None,
             bridge: None,
+            navigation_pending: false,
             native: Default::default(),
             browser: Default::default(),
             inspection: None,
@@ -290,6 +295,25 @@ impl Panel {
             shortcut: None,
         }
     }
+    /// Populate the active editor without synthesizing keyboard or submit events.
+    fn apply_navigation_query(&mut self, query: String) {
+        self.navigation_pending = true;
+        self.query.clear();
+        match self.app.mode.as_str() {
+            "ai" | "dictionary" => self.services.navigation_query(&self.app, query),
+            "translate" => self.translator.navigation_query(&self.app, query),
+            "weather" => self.forecast.navigation_query(&self.app, query),
+            "clipboard" => self.deck.navigation_query(&self.app, query),
+            "snippets" | "quicklinks" => self.editor.navigation_filter(query),
+            "tabs" | "windows" | "menus" => self.browser.navigation_filter(query),
+            "processes" => self.processes.navigation_filter(query),
+            "history" => self.calc_history.navigation_filter(query),
+            "contacts" | "schedule" => self.people.navigation_filter(query),
+            _ => self.query = query,
+        }
+        self.refresh();
+    }
+
     fn refresh(&mut self) {
         if self.app.mode != "settings" {
             self.preferences.leave_settings();
@@ -1581,6 +1605,13 @@ impl eframe::App for Panel {
         if let Some(mut bridge) = self.bridge.take() {
             bridge.poll(ctx, self);
             self.bridge = Some(bridge);
+        }
+        // A key or pointer event sent to the previous view must not activate
+        // a draft that arrived in the same frame from a navigation link.
+        if std::mem::take(&mut self.navigation_pending) {
+            self.screen_share.sync(ctx, &self.app);
+            ctx.request_repaint();
+            return;
         }
         if let Some(mode) = self.shell.poll(ctx, &mut self.app)
             && self.app.set_mode(mode).is_ok()

@@ -243,6 +243,12 @@ mod tests {
         prefs.startup.reviewing = true;
         prefs.leave_settings();
         assert!(!prefs.startup.reviewing);
+        prefs.startup.reviewing = true;
+        let mut app = Launcher::new(Default::default(), true);
+        app.options
+            .insert("_settings_tab".into(), "appearance".into());
+        prefs.redirect_settings(&mut app);
+        assert!(!prefs.startup.reviewing);
         assert!(check(Some(Status::Off)).is_err());
     }
 

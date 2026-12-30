@@ -52,6 +52,7 @@ enum Outcome {
 
 #[derive(Default)]
 pub struct BrowserPanel {
+    navigation_filter: Option<String>,
     mode: String,
     demo: bool,
     items: Vec<Item>,
@@ -71,6 +72,10 @@ pub struct BrowserPanel {
 }
 
 impl BrowserPanel {
+    pub(crate) fn navigation_filter(&mut self, text: String) {
+        self.navigation_filter = Some(text);
+    }
+
     #[cfg(all(target_os = "macos", feature = "hotkeys"))]
     pub(crate) fn set_window_origin(&mut self, origin: Option<(u64, u32, String)>) {
         self.window_origin = origin;
@@ -190,6 +195,7 @@ impl BrowserPanel {
         });
     }
     pub fn show(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
+        let navigation = self.navigation_filter.take();
         if self.mode != app.mode || self.demo != app.demo {
             *self = Self {
                 mode: app.mode.clone(),
@@ -226,6 +232,12 @@ impl BrowserPanel {
                 self.focus = !self.layouts.visible;
                 return;
             }
+        }
+        if let Some(filter) = navigation {
+            self.search = filter;
+            self.selected = 0;
+            self.confirm = None;
+            self.focus = true;
         }
         if self.demo
             && let Some(serde_json::Value::String(q)) = app.options.remove("_browser_query")

@@ -128,6 +128,41 @@ fn query(args: &[String], default: usize) -> (String, usize) {
     }
 }
 
+/// Return only a navigation receipt to the caller. The separate query is
+/// consumed by the live desktop and never becomes a result list or a log entry.
+pub(crate) fn open_url(app: &mut Launcher, args: &[String]) -> Result<(Value, String), String> {
+    let [url] = args else {
+        return Err("expected exactly one navigation link".into());
+    };
+    let target = crate::links::navigation(url)?;
+    if target.mode == "clipboard" {
+        return Err("private view requires desktop".into());
+    }
+    if target.settings_tab.as_deref() == Some("permissions")
+        && !cfg!(any(target_os = "macos", windows))
+    {
+        return Err("settings tab unavailable on this platform".into());
+    }
+    app.set_mode(&target.mode)?;
+    if let Some(tab) = target.settings_tab {
+        app.options.insert("_settings_tab".into(), tab.into());
+    } else {
+        app.options.remove("_settings_tab");
+    }
+    let mode = match target.mode.as_str() {
+        "history" => "calc-history",
+        "menus" => "menu_items",
+        "ai" => "chat",
+        "shell" => "studio3d",
+        "tour" => "onboarding",
+        other => other,
+    };
+    Ok((
+        json!({"outcome":"opened", "mode":mode, "visible":true}),
+        target.query,
+    ))
+}
+
 pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
     let (cmd, rest) = args.split_first().ok_or("expected a command")?;
     match cmd.as_str() {
@@ -145,14 +180,7 @@ pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
                 .map(crate::Row::wire)
                 .collect(),
         )),
-        "open-url" | "open_url" => {
-            let (mode, query) = crate::links::parse(rest.first().ok_or("expected link")?)?;
-            if mode == "clipboard" {
-                return Err("private view requires desktop".into());
-            }
-            app.set_mode(&mode)?;
-            dispatch(app, &["search".into(), query])
-        }
+        "open" | "open-url" | "open_url" => open_url(app, rest).map(|(receipt, _)| receipt),
         _ if typed(cmd, rest) => {
             let report = configuration(&app.home.join("config"), app.demo, cmd, rest)?;
             if report["changed"] == true {

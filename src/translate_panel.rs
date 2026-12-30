@@ -136,6 +136,20 @@ impl Default for TranslatePanel {
 }
 
 impl TranslatePanel {
+    /// Navigation supplies text only. Keep the language preferences, while
+    /// cancelling any reply that belongs to an older input.
+    pub(crate) fn navigation_query(&mut self, app: &silex::Launcher, query: String) {
+        self.stop = Stop::default();
+        self.pending = None;
+        self.result = None;
+        if app.demo {
+            self.demo_editing = true;
+            self.demo_input = query;
+        } else {
+            self.input = query;
+        }
+    }
+
     fn restore(&mut self, path: &std::path::Path) {
         use std::io::Read;
         let mut raw = String::new();
@@ -685,6 +699,26 @@ fn picker(ui: &mut egui::Ui, label: &str, selected: &mut usize, first: usize) {
                 ui.selectable_value(selected, index, *name);
             }
         });
+}
+
+#[test]
+fn navigation_prefills_translation_without_sending_or_saving_it() {
+    let mut app = silex::Launcher::new(Default::default(), true);
+    app.set_mode("translate").unwrap();
+    let mut view = TranslatePanel::default();
+    let old = view.stop.0.clone();
+    view.result = Some(Err("old reply".into()));
+    view.navigation_query(&app, "こんにちは\nWorld".into());
+    assert!(old.load(Ordering::Relaxed));
+    assert!(view.demo_editing);
+    assert_eq!(view.demo_input, "こんにちは\nWorld");
+    assert!(view.pending.is_none() && view.result.is_none());
+    app.demo = false;
+    let prefs = view.record();
+    view.navigation_query(&app, "an unsent draft".into());
+    assert_eq!(view.input, "an unsent draft");
+    assert_eq!(view.record(), prefs);
+    assert!(view.pending.is_none() && view.result.is_none());
 }
 
 #[cfg(test)]

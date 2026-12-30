@@ -74,8 +74,9 @@ impl Panel {
         panel: &'static str,
         key: String,
     ) {
-        let mut devices = super::devices::Devices::open(panel, ctx, self.app.demo);
+        let mut devices = self.native.demo_snapshots.open(panel, ctx, self.app.demo);
         devices.request_command(ctx, key);
+        self.native.demo_snapshots.remember(&devices);
         self.native.devices = Some(devices);
         ctx.request_repaint();
     }

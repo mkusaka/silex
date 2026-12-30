@@ -1,5 +1,5 @@
 //! Mouse and keyboard use the same commands and connection review.
-use super::{Device, Devices, Kind, Task, egui, favorites};
+use super::{Device, Devices, Kind, Step, Task, egui, favorites};
 
 enum Choice {
     Run(Task),
@@ -78,7 +78,9 @@ impl Devices {
             choices.push(("Open Bluetooth Settings", Choice::Run(Task::Settings)));
         }
         choices.push(("Refresh Devices", Choice::Run(Task::Refresh)));
-        if !self.demo && !settings_first {
+        if !settings_first && self.key == "bluetooth" {
+            choices.push(("Open Bluetooth Settings", Choice::Run(Task::Settings)));
+        } else if self.key == "audio" && !self.demo {
             choices.push(("System Settings", Choice::Run(Task::Settings)));
         }
         choices
@@ -88,20 +90,22 @@ impl Devices {
         &mut self,
         ui: &mut egui::Ui,
         pins: &[String],
+        step: Option<Step>,
         action: &mut Option<Task>,
         to_bluetooth: &mut bool,
     ) {
-        let choices = self.choices(pins);
-        let (up, down, enter, both) = ui.input(|i| {
-            (
-                i.key_pressed(egui::Key::ArrowUp),
-                i.key_pressed(egui::Key::ArrowDown),
-                i.key_pressed(egui::Key::Enter),
-                i.modifiers.shift,
-            )
-        });
-        self.menu_row = (self.menu_row.saturating_sub(usize::from(up)) + usize::from(down))
-            .min(choices.len() - 1);
+        let mut choices = self.choices(pins);
+        let needle = self.menu_filter.trim().to_ascii_lowercase();
+        choices.retain(|(label, _)| label.to_ascii_lowercase().contains(&needle));
+        if choices.is_empty() {
+            ui.weak("No matching actions");
+            return;
+        }
+        let (enter, both) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.modifiers.shift));
+        self.menu_row = self.menu_row.min(choices.len() - 1);
+        if let Some(step) = step {
+            self.menu_row = step.apply(self.menu_row, choices.len(), 6);
+        }
         let mut selected = None;
         egui::ScrollArea::vertical()
             .id_salt("device-actions")
@@ -109,7 +113,7 @@ impl Devices {
                 for (index, (title, choice)) in choices.into_iter().enumerate() {
                     let highlighted = index == self.menu_row;
                     let row = ui.selectable_label(highlighted, title);
-                    if highlighted && (up || down) {
+                    if highlighted && step.is_some() {
                         row.scroll_to_me(None);
                     }
                     let shortcut = if both {
@@ -123,7 +127,7 @@ impl Devices {
                 }
             });
         if let Some(choice) = selected {
-            self.actions = false;
+            self.close_actions();
             match choice {
                 Choice::Run(task) => *action = Some(task),
                 Choice::Pin(key, add) => self.pin = Some((key, add)),

@@ -267,8 +267,11 @@ The Linux helper tests use simulated program starts. egui input tests exercise t
 
 ## Device actions and audio favorites
 
-Open **Actions** with Ctrl+K or Command+K, move with Up or Down and
-press Enter. The selected device stays visible after a refresh or a
+Open **Actions** with Ctrl+K or Command+K. Type to filter actions, move
+with Up or Down and press Enter. Escape returns to the same device query
+and selection. Left and Right edit the action filter without changing volume.
+Both device lists support Home, End, Page Up and Page Down. On Windows a
+nonempty query keeps plain Home and End for text editing. The selected device stays visible after a refresh or a
 connection change. Each Bluetooth connection action opens the same review
 as activation in the list. While a connection change is pending, the row
 shows progress. The panel reports the state returned by the next snapshot
@@ -282,6 +285,13 @@ through currently available favorites in device order, independently per
 direction. When no favorite is available for a direction, the existing
 system cycle command applies. Standalone system commands have no profile
 context and always use that system cycle.
+
+In demo mode, refresh and reopening preserve simulated defaults, volume,
+mute and connection status for this launcher only. The Bluetooth settings
+action displays its destination without starting a program. Returning to a
+device through a Root command checks its current simulated state and still
+requires a separate connection review. Filters, selections and confirmations
+are reset on reopening. No live snapshot is stored in this demo cache.
 
 The open panel updates the corresponding root command list on successful
 refreshes, including switch results. Outstanding older search discoveries

@@ -24,6 +24,7 @@ pub(super) struct NativeUi {
     discovery: discovery::Discovery,
     camera: Option<camera::Camera>,
     devices: Option<devices::Devices>,
+    demo_snapshots: devices::DemoSnapshots,
     review: Option<uninstall::Review>,
     lifecycle: Option<(native::application::Operation, String, String)>,
     pending: Option<&'static str>,
@@ -47,6 +48,12 @@ impl NativeUi {
     }
 }
 impl NativeUi {
+    #[cfg(feature = "capture")]
+    pub(super) fn device_actions_open(&self) -> bool {
+        self.devices
+            .as_ref()
+            .is_some_and(devices::Devices::actions_open)
+    }
     #[cfg(feature = "capture")]
     pub(super) fn camera_actions_open(&self) -> bool {
         self.camera.as_ref().is_some_and(camera::Camera::menu_open)
@@ -100,7 +107,7 @@ impl Panel {
             return;
         }
         if matches!(key, "audio" | "bluetooth") {
-            self.native.devices = Some(devices::Devices::open(key, ctx, self.app.demo));
+            self.native.devices = Some(self.native.demo_snapshots.open(key, ctx, self.app.demo));
             ctx.request_repaint();
             return;
         }
@@ -253,7 +260,13 @@ impl Panel {
             return true;
         }
         if let Some(devices) = &mut self.native.devices {
+            let before = devices.key;
             let close = devices.show(ctx, escape, self.app.profile.pins());
+            if before != devices.key {
+                // Bluetooth entered from the Audio panel.
+                self.native.demo_snapshots.restore(devices);
+            }
+            self.native.demo_snapshots.remember(devices);
             if devices.sync_catalog(&mut self.app) {
                 // Discard a pre-panel discovery that may still hold older defaults.
                 self.native.discovery = discovery::Discovery::default();

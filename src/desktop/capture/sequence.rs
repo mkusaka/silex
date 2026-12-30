@@ -154,6 +154,7 @@ impl Sequence {
                 }));
         } else if (panel.actions
             || panel.native.camera_actions_open()
+            || panel.native.device_actions_open()
             || (panel.app.mode == "dictionary" && panel.services.dictionary_actions_open()))
             && frame > after_pin
             && let Some(ch) = self.filter.get(frame - after_pin - 1)
@@ -261,6 +262,38 @@ mod tests {
                 }
             }
             assert!(panel.query.is_empty());
+        }
+    }
+
+    #[test]
+    fn device_overlays_type_into_the_action_filter_after_the_device_query() {
+        for (mode, filter, expected) in [
+            ("audio", "volume up", "Volume Up   +5%"),
+            ("bluetooth", "settings", "Open Bluetooth Settings"),
+        ] {
+            let mut app = Launcher::demo_catalog(Default::default(), true);
+            app.options.insert("_overlay".into(), mode.into());
+            let mut panel = Panel::new(app);
+            panel.query = "air".into();
+            panel.actions = true;
+            panel.actions_query = filter.into();
+            let sequence = Sequence::prepare(&mut panel, 0, false, Some(0), false);
+            let ctx = egui::Context::default();
+            for frame in 0..sequence.frames {
+                let output = ctx.run(sequence.input(frame, &panel, false), |ctx| panel.draw(ctx));
+                if frame + 1 == sequence.frames {
+                    assert!(panel.native.device_actions_open());
+                    let visible = |label: &str| {
+                        output.shapes.iter().any(|shape| {
+                            matches!(
+                        &shape.shape,egui::Shape::Text(text) if text.galley.text()==label)
+                        })
+                    };
+                    assert!(visible(expected), "{mode}");
+                    assert!(!visible("Refresh Devices"));
+                    assert!(panel.query.is_empty());
+                }
+            }
         }
     }
 

@@ -250,6 +250,7 @@ impl ServicesPanel {
     }
 
     fn dictionary_choices(&self) -> Vec<(Action, &'static str)> {
+        use Action::*;
         let mut choices = vec![];
         if self.related().is_some() {
             choices.extend([

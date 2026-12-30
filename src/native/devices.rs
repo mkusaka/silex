@@ -37,7 +37,7 @@ pub struct Device {
     bus: &'static str,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Snapshot {
     pub devices: Vec<Device>,
     pub volume: Option<u8>,

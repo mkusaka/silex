@@ -123,6 +123,19 @@ fn visibility_transitions_are_once_only_and_clear_pending_edits() {
     panel.busy = false;
     assert!(panel.sync_visibility(&ctx, true));
     assert!(rx.try_recv().is_err());
+
+    panel.busy = true;
+    assert!(!panel.sync_visibility(&ctx, false));
+    assert!(!panel.sync_visibility(&ctx, true));
+    assert!(rx.try_recv().is_err());
+    panel.busy = false;
+    panel.view = serde_json::json!({"view":"detail","text":"late reply"});
+    assert!(!panel.sync_visibility(&ctx, true));
+    assert!(panel.view.is_null());
+    assert!(matches!(rx.try_recv(), Ok(Message::Suspend)));
+    panel.busy = false;
+    assert!(panel.sync_visibility(&ctx, true));
+    assert!(matches!(rx.try_recv(), Ok(Message::Resume)));
 }
 
 #[test]

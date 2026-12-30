@@ -82,6 +82,7 @@ pub struct PluginPanel {
     permission: Option<(plugin::Storage, bool)>,
     busy: bool,
     suspended: bool,
+    suspend_pending: bool,
     wake: Option<std::time::Instant>,
     error: String,
     key: String,
@@ -431,9 +432,15 @@ impl PluginPanel {
     fn sync_visibility(&mut self, ctx: &egui::Context, visible: bool) -> bool {
         if self.worker.is_none() {
             self.suspended = false;
+            self.suspend_pending = false;
             return visible;
         }
-        if !visible {
+        // A hide during a long request must survive a quick reopen. Discard
+        // any late frame before the guest processes Suspend and then Resume.
+        if !visible && !self.suspended {
+            self.suspend_pending = true;
+        }
+        if !visible || self.suspend_pending || self.suspended {
             self.clipboard.clear();
             self.paste_receipt = None;
             self.paste_notice.clear();
@@ -443,18 +450,17 @@ impl PluginPanel {
             self.reset_pending = false;
             self.view = Value::Null;
         }
-        if visible == self.suspended && !self.busy {
-            self.submit(
-                ctx,
-                if visible {
-                    Message::Resume
-                } else {
-                    Message::Suspend
-                },
-            );
-            if self.busy {
-                self.suspended = !visible;
+        if self.suspend_pending {
+            if !self.busy {
+                self.submit(ctx, Message::Suspend);
+                self.suspended = self.busy;
+                self.suspend_pending = false;
             }
+            return false;
+        }
+        if visible && self.suspended && !self.busy {
+            self.submit(ctx, Message::Resume);
+            self.suspended = false;
         }
         visible && !self.suspended
     }

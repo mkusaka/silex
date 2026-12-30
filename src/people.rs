@@ -1,5 +1,6 @@
 //! Calendar, meeting and contact panels. Creating an event requires explicit activation.
 mod appointment;
+mod contacts;
 mod preview;
 mod schedule;
 pub(crate) mod upcoming;
@@ -601,14 +602,13 @@ impl People {
             self.schedule(ui, app, first || changed);
             return;
         }
-        let joining = app.mode == "join-meeting";
+        if contacts {
+            self.contacts_panel(ui, app, first || changed);
+            return;
+        }
         let mut refresh = first || changed;
         ui.horizontal(|ui| {
-            ui.heading(if contacts {
-                "Contacts"
-            } else {
-                "Join Next Meeting"
-            });
+            ui.heading("Join Next Meeting");
             if app.demo {
                 ui.weak("Demo");
             }
@@ -616,42 +616,23 @@ impl People {
                 refresh |= ui.button("Refresh").clicked();
                 ui.weak(if self.source.loaded.is_some() {
                     "Snapshot"
-                } else if contacts {
-                    "contacts.vcf"
                 } else {
                     "calendar.ics"
                 });
             });
         });
-        ui.add_space(6.);
-        if !joining {
-            let search = ui.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("Search name, email or phone"),
-            );
-            if self.focus {
-                search.request_focus();
-                self.focus = false;
-            }
-            refresh |= search.changed();
-        }
         if refresh {
             self.refresh(app);
         }
         if !self.notice.is_empty() {
             ui.weak(&self.notice);
         }
-        if joining && self.rows.len() > 1 {
+        if self.rows.len() > 1 {
             ui.label("Meetings overlap · Choose one to join");
         }
         ui.separator();
         if self.rows.is_empty() {
-            ui.weak(if joining {
-                "No upcoming meetings with a link"
-            } else {
-                "No matches"
-            });
+            ui.weak("No upcoming meetings with a link");
             return;
         }
         let accent = Color32::from_rgb(155, 220, 204);
@@ -660,83 +641,44 @@ impl People {
             for i in range {
                 let item = &self.rows[i];
                 ui.push_id(i, |ui| {
-                    if contacts {
-                        let name = field(item, "name");
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(if name.is_empty() { "Contact" } else { name })
-                                        .strong()
-                                        .color(accent),
-                                )
-                                .truncate(),
-                            );
-                            if !app.demo {
-                                ui.menu_button("Copy", |ui| {
-                                    for (label, value) in contact_values(item) {
-                                        if ui.button(format!("{label} · {value}")).clicked() {
-                                            ui.ctx().copy_text(value.to_owned());
-                                            ui.close();
-                                        }
-                                    }
-                                });
-                            }
-                        });
+                    let title = field(item, "title");
+                    ui.horizontal(|ui| {
                         ui.label(
-                            [field(item, "organization"), field(item, "title")]
-                                .into_iter()
-                                .filter(|v| !v.is_empty())
-                                .collect::<Vec<_>>()
-                                .join(" · "),
+                            RichText::new(if title.is_empty() {
+                                "Untitled event"
+                            } else {
+                                title
+                            })
+                            .strong()
+                            .color(accent),
                         );
-                        let details = ["emails", "phones", "addresses"]
-                            .into_iter()
-                            .filter_map(|k| item[k].as_array())
-                            .flatten()
-                            .filter_map(Value::as_str)
-                            .collect::<Vec<_>>()
-                            .join("   ");
-                        ui.add(egui::Label::new(details).truncate());
-                    } else {
-                        let title = field(item, "title");
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(if title.is_empty() {
-                                    "Untitled event"
-                                } else {
-                                    title
-                                })
-                                .strong()
-                                .color(accent),
-                            );
-                            if item["ongoing"] == true {
-                                ui.weak("Now");
-                            }
-                            let provider = field(&item["meeting"], "provider");
-                            if !provider.is_empty() {
-                                let url = target(item, app.demo);
-                                if ui
-                                    .add_enabled(
-                                        url.is_some(),
-                                        egui::Button::new(format!("Join {provider}")),
-                                    )
-                                    .clicked()
-                                {
-                                    open = url;
-                                }
-                            }
-                        });
-                        let start = field(item, "start");
-                        if item["all_day"] == true {
-                            ui.label(format!(
-                                "{} · All day",
-                                start.split_whitespace().next().unwrap_or_default()
-                            ));
-                        } else {
-                            ui.label(format!("{start} – {}", field(item, "end")));
+                        if item["ongoing"] == true {
+                            ui.weak("Now");
                         }
-                        ui.add(egui::Label::new(field(item, "location")).truncate());
+                        let provider = field(&item["meeting"], "provider");
+                        if !provider.is_empty() {
+                            let url = target(item, app.demo);
+                            if ui
+                                .add_enabled(
+                                    url.is_some(),
+                                    egui::Button::new(format!("Join {provider}")),
+                                )
+                                .clicked()
+                            {
+                                open = url;
+                            }
+                        }
+                    });
+                    let start = field(item, "start");
+                    if item["all_day"] == true {
+                        ui.label(format!(
+                            "{} · All day",
+                            start.split_whitespace().next().unwrap_or_default()
+                        ));
+                    } else {
+                        ui.label(format!("{start} – {}", field(item, "end")));
                     }
+                    ui.add(egui::Label::new(field(item, "location")).truncate());
                     ui.separator();
                 });
             }
@@ -810,7 +752,7 @@ mod tests {
             let _ = context.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| people.show(ui, &app));
             });
-            assert_eq!(people.rows.len(), if mode == "schedule" { 5 } else { 2 });
+            assert_eq!(people.rows.len(), if mode == "schedule" { 5 } else { 6 });
         }
         app.mode = "join-meeting".into();
         people.refresh(&app);

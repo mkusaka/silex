@@ -10,6 +10,28 @@ silex schedule 2027-01-01
 silex contacts example --file sample.vcf
 ```
 
+## Browse contacts
+
+Use Up and Down to select a card. A new search selects the first match.
+The list shows the job title and organization, falling back to an email or
+phone when that line duplicates the display name. The detail pane preserves
+multiple values and their labels. A birthday without a year stays yearless.
+Only visible rows are painted.
+
+Outside demo mode, **Copy** lists individual values. **Actions** offers
+Compose Email (Command-E on macOS, Ctrl-E elsewhere) for the first email
+address. On macOS it also offers Messages (Command-M) and FaceTime calls,
+preferring the first phone number. These commands pass the selected
+recipient to the system handler. No account or external program is needed
+for the link construction tests. Command-R or Ctrl-R refreshes the view of
+the current source. Use the snapshot controls to read native changes.
+
+The desktop demo follows the six synthetic records in Switchblade v0.1.3
+and preserves their original order. Two dates follow the demo clock. The
+CLI keeps its two fixed demo records. Real snapshots are sorted by name.
+The desktop does not import photo blobs or native record identifiers, so
+jumping to a specific record in the system address book is still unavailable.
+
 ## Read a snapshot in the desktop
 
 Open Contacts, Schedule or Join Next Meeting. Use **Choose export…**, enter

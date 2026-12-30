@@ -197,7 +197,26 @@ fn contact(c: &Card, q: &[String]) -> Option<Value> {
             .filter(|(name, _, value)| {
                 name == field && (field != "ADR" || value.split(';').any(|s| !s.trim().is_empty()))
             })
-            .map(|(_, params, _)| params.strip_prefix("label:").unwrap_or_default())
+            .map(|(_, params, _)| {
+                params
+                    .strip_prefix("label:")
+                    .or_else(|| {
+                        params
+                            .split(';')
+                            .find_map(|p| p.strip_prefix("TYPE="))
+                            .and_then(|v| {
+                                v.split(',').find_map(|t| match t {
+                                    "WORK" => Some("work"),
+                                    "HOME" => Some("home"),
+                                    "CELL" | "MOBILE" => Some("mobile"),
+                                    "MAIN" => Some("main"),
+                                    "SUPPORT" => Some("support"),
+                                    _ => None,
+                                })
+                            })
+                    })
+                    .unwrap_or_default()
+            })
             .collect();
         if labels.iter().any(|s| !s.is_empty()) {
             item["labels"][key] = json!(labels);
@@ -477,18 +496,63 @@ pub fn desktop_demo(args: &[String], now: NaiveDateTime) -> Result<Value, String
     demo_records(args, now, false)
 }
 
-fn demo_records(
-    args: &[String],
-    now: NaiveDateTime,
-    include_birthday: bool,
-) -> Result<Value, String> {
+fn demo_records(args: &[String], now: NaiveDateTime, cli_fixture: bool) -> Result<Value, String> {
     let (verb, rest) = args.split_first().ok_or("missing command")?;
     let text = match verb.as_str() {
+        "contacts" if !cli_fixture => {
+            let today = now.format("1992-%m-%d");
+            let soon = now.checked_add_signed(chrono::Duration::days(3)).ok_or("date out of range")?;
+            let soon = soon.format("--%m-%d");
+            format!("BEGIN:VCARD
+FN:Ada Example
+ORG:Analytical Engines
+TITLE:Principal Engineer
+BDAY:{today}
+EMAIL;TYPE=home:ada@example.com
+EMAIL;TYPE=work:ada.work@example.org
+TEL;TYPE=mobile:+1 (555) 010-0100
+TEL;TYPE=work:+1 (555) 010-0101
+ADR;TYPE=home:;;100 Difference Way;San Francisco;CA 94107;;
+END:VCARD
+BEGIN:VCARD
+FN:Grace Sample
+ORG:Example Labs
+TITLE:Compiler Architect
+BDAY:{soon}
+EMAIL;TYPE=home:grace@example.com
+TEL;TYPE=mobile:+1 (555) 010-0112
+END:VCARD
+BEGIN:VCARD
+FN:Alan Placeholder
+ORG:Bletchley Institute
+TITLE:Research Fellow
+BDAY:1988-06-23
+EMAIL;TYPE=work:alan@example.org
+TEL;TYPE=mobile:+1 (555) 010-0124
+ADR;TYPE=work:;;42 Enigma Ave;Cambridge;MA 02139;;
+END:VCARD
+BEGIN:VCARD
+FN:Margaret Mock
+ORG:Apollo Systems
+TITLE:Director of Flight Software
+EMAIL;TYPE=work:margaret@example.com
+END:VCARD
+BEGIN:VCARD
+FN:Claude Synthetic
+ORG:Information Theory
+TEL;TYPE=mobile:+1 (555) 010-0148
+END:VCARD
+BEGIN:VCARD
+ORG:Example Hardware Co.
+EMAIL;TYPE=support:support@example.com
+TEL;TYPE=main:+1 (555) 010-0199
+END:VCARD")
+        }
         "contacts" => "BEGIN:VCARD\nFN:Alex Example\nORG:Example Studio\nEMAIL:alex@example.org\nTEL:+1-202-555-0100\nEND:VCARD\nBEGIN:VCARD\nFN:Jo Sample\nTITLE:Designer\nEMAIL:jo@example.org\nEND:VCARD".to_owned(),
         "schedule" => {
             let today=now.date().format("%Y%m%d");
             let tomorrow=now.date().succ_opt().ok_or("date out of range")?.format("%Y%m%d");
-            let birthday= if include_birthday {
+            let birthday= if cli_fixture {
                 format!("BEGIN:VEVENT\nSUMMARY:Ada’s Birthday (34)\nCATEGORIES:Birthdays\nDTSTART;VALUE=DATE:{today}\nEND:VEVENT\n")
             } else { String::new() };
             let offset=|mins| (now+chrono::Duration::minutes(mins)).format("%Y%m%dT%H%M%S").to_string();
@@ -530,8 +594,18 @@ END:VCALENDAR")
         },
         _=>return Err("expected schedule or contacts".into())
     };
-    let terms = rest.iter().map(String::as_str).collect::<Vec<_>>();
-    render(&text, verb, &terms, now)
+    let args_ref = rest.iter().map(String::as_str).collect::<Vec<_>>();
+    // The native demo keeps the source order. Real snapshots and the CLI
+    // retain the alphabetic ordering used by render_cards.
+    if verb == "contacts" && !cli_fixture {
+        let query = terms(&rest.join(" "));
+        let rows = cards(&text, "VCARD")?
+            .iter()
+            .filter_map(|card| contact(card, &query))
+            .collect::<Vec<_>>();
+        return Ok(json!({"contacts":rows}));
+    }
+    render(&text, verb, &args_ref, now)
 }
 
 /// Select the most recent ongoing meeting, or the first upcoming time slot.
@@ -975,6 +1049,23 @@ mod tests {
             .unwrap()
     }
     const ICS: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Folded mee\r\n ting\r\nDTSTART:20260102T094500\r\nDTEND:20260102T103000\r\nDESCRIPTION:Call https://meet.google.com/example\\nOther notes\r\nBEGIN:VALARM\r\nDESCRIPTION:Reminder\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:All day\r\nDTSTART;VALUE=DATE:20260103\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:Yesterday\r\nDTSTART:20260101T230000\r\nDTEND:20260102T000000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSTATUS:CANCELLED\r\nDTSTART:20260102T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    #[test]
+    fn desktop_contact_examples_have_labels_and_relative_birthdays() {
+        let clock = NaiveDate::from_ymd_opt(2026, 12, 30)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+        let data = desktop_demo(&["contacts".into()], clock).unwrap();
+        let rows = data["contacts"].as_array().unwrap();
+        assert_eq!(rows.len(), 6);
+        assert_eq!(rows[0]["birthday"], "1992-12-30");
+        assert_eq!(rows[1]["birthday"], "--01-02");
+        assert_eq!(rows[0]["labels"]["phones"], json!(["mobile", "work"]));
+        assert_eq!(rows[5]["name"], "Example Hardware Co.");
+        let hits = desktop_demo(&["contacts".into(), "0100124".into()], clock).unwrap();
+        assert_eq!(hits["contacts"][0]["name"], "Alan Placeholder");
+    }
+
     #[test]
     fn desktop_schedule_rolls_across_midnight_without_changing_cli_fixture() {
         let at = now().date().and_hms_opt(23, 30, 0).unwrap();

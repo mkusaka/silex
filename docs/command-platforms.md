@@ -127,19 +127,22 @@ without claiming the device, permissions or operating system were tested.
 
 ## Gaps and scope
 
-The pinned inventory has 79 All, 26 MacAndWindows and six MacOnly actions.
-These labels describe 295 action and OS combinations. The table records a
-route on each of those combinations. Some routes cover only part of the
-reference behavior. The additional Applications and Calculator commands in
-[the demo inventory](coverage.md) have no upstream action in this list.
+The 111 main actions comprise 79 All, 26 MacAndWindows and six MacOnly
+entries, covering 295 action and OS combinations. The two synthetic
+MacAndWindows quit rows add four more combinations. This is a source
+inventory. A route can open a settings panel, require another application,
+or support only part of the upstream operation. Applications and Calculator
+in [the demo inventory](coverage.md) have no upstream action in this list.
 
 **Linux** has twelve unavailable routes. Browser tabs, saving the active page,
 application menus, ejecting all disks, hiding other apps, restarting the
 foreground app, quitting all apps, quitting all except the foreground app,
 dismissing notifications, a tray icon, Dock visibility and
 Spotlight repair have no Linux adapter. Window listing requires X11.
-Positioning also supports sway and Hyprland. The global shortcut and focus
-restore path depends on X11. History recording and timed paste have no Linux
+Positioning also supports sway and Hyprland. Native shortcut registration
+and focus restoration require X11. A compositor binding for `silex --show`
+can request visibility without supplying the previous X11 window identity.
+History recording and timed paste have no Linux
 adapter. Files and plain text can still be copied explicitly.
 
 **Windows** has no Dock, Spotlight repair or dismiss-notifications adapter.
@@ -153,12 +156,35 @@ Notification dismissal prefers Accessibility actions and close-button roles, wit
 calendar and contact readers use app automation. Storage and import use
 explicit local paths.
 
-[Process control](system.md#reviewing-a-process) requires Linux pidfds. Other platforms support inspection.
-An active shortcut listener applies summon and item shortcut changes on save. Without a listener, registration waits for the next launch. Glass preferences control tint and opacity, with compositor-dependent
-results. Check for Updates displays the current build and offers a link to releases. See [native actions](native.md),
-[window handling](windows.md), [clipboard](clipboard.md), [OCR](vision.md),
-[calendar and contacts](agenda.md) and [desktop settings](settings.md) for
-the separate permission, helper and file requirements.
+[Process control](system.md#reviewing-a-process) requires Linux pidfds.
+Other platforms support inspection. Glass tint and opacity depend on the
+compositor. Check for Updates reports the build and links to releases.
+See [native actions](native.md), [window handling](windows.md),
+[clipboard](clipboard.md), [OCR](vision.md) and [calendar and contacts](agenda.md)
+for permission, helper and file requirements.
+
+## Shortcut and focus requirements
+
+The [preset command](../src/hotkeys/summon/presets.rs) needs an active
+listener. It cannot displace another application's shortcut or disable
+Spotlight. The separate macOS Spotlight repair action requires an
+explicit click. Welcome saves the next startup preference. The shortcut
+editor attempts immediate registration with an active listener.
+The [Windows key mapping](settings.md#recording-and-key-names) explains
+why a native Ctrl label uses the portable Command bit.
+
+[Item registration](../src/hotkeys/summon/items.rs) covers eligible
+applications, launcher views and supported macOS device commands.
+Registration can fail independently for each item. Recording temporarily
+releases item bindings while keeping the summon key. Startup and Settings
+edits request registrations. A separately edited profile is not watched.
+
+On Windows and macOS, operations such as Hide Other Apps and Restart
+Frontmost App require a valid [summon origin](../src/hotkeys/summon.rs).
+Opening the panel via a tray command or an item shortcut does not supply
+that identity. Focus loss can invalidate it before the action is confirmed.
+Use the [isolated native checks](settings.md#isolated-native-shortcut-checks)
+to verify registration and focus without invoking those operations.
 
 ## Maintaining the review
 

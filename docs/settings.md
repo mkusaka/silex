@@ -19,7 +19,12 @@ proposal. Demo presets affect memory only.
 
 In **Search → Applications** or **Search → Commands**, type a name or alias, then use the arrow keys or click a row. Save an alias with Enter or **Save alias**. The item editor also lets you clear the alias, pin the item first, unpin it, change its visibility, or reset its learned usage. Hidden items remain visible here so you can restore them. If the Preferences command itself is hidden, run `silex settings unhide command:settings` while the launcher is closed.
 
-**Hotkeys → Shortcut** registers the requested shortcut immediately when the desktop has an active shortcut manager. It keeps the old shortcut until both registration and saving succeed. Without an active manager, Save persists the choice for the next launch. Restore default clears both the typed override and the older text binding, so subsequent launches follow system availability. Ranking clears all learned preferences after confirmation. Item edits update the live session immediately. Demo edits affect only memory, and the Shortcut tab is disabled in demo mode.
+Use **Hotkeys → Shortcut** for the launcher and **Hotkeys → Item shortcuts**
+for individual targets. The [global shortcut](#global-shortcut) and
+[item shortcuts](#per-item-global-shortcuts) sections describe live
+registration and what happens when a key is unavailable. Demo edits
+stay in memory. The summon editor is disabled in demo mode. Ranking
+clears learned preferences only after confirmation.
 
 **Search → Aliases** sorts saved aliases by name. Use Up or Down to select
 a row, Enter to edit it and Backspace to remove it. Escape cancels an edit.
@@ -104,28 +109,37 @@ silex settings hotkey Ctrl+Shift+K
 silex settings hotkey default
 ```
 
-The desktop, shortcut editor and `settings hotkey` command use an active
-typed `summon_hotkey` override first. If one exists, saving a shortcut or
-restoring the default updates that override and preserves the old shortcut
-file. Without an override they use `config/hotkey.txt`. The one-off
-`--hotkey` option takes precedence over saved settings. The editor and CLI
-report the requested chord. An active OS registration can differ if the
-requested chord is taken.
+At startup an explicit `--hotkey` chord takes precedence for that run.
+`--hotkey auto` uses the saved preference. A concrete typed
+`summon_hotkey` takes precedence over `config/hotkey.txt`. The editor and
+`settings hotkey` update that typed value when present, otherwise the text
+file. **Restore default** and `silex settings hotkey default` clear both
+sources so future launches can follow system availability. Merely resetting
+the typed setting can expose an older text binding.
 
-| Platform | Automatic choice | Fallback |
+The editor and `settings hotkey` report the requested chord. Startup can
+fall back to another key. The following defaults apply when neither
+source contains a shortcut.
+
+| Platform | Automatic choice | If unavailable |
 | --- | --- | --- |
-| Windows | Alt+Space | Ctrl+Space |
-| macOS | Command+Space when Spotlight does not own it | Option+Space |
-| Linux | Ctrl+Alt+Space | Bind `silex --show` in the compositor |
+| Windows | Alt+Space | Try Ctrl+Space |
+| macOS | Command+Space if Spotlight does not own it, otherwise Option+Space | Try Option+Space if it was not the first choice |
+| Linux | Ctrl+Alt+Space via X11 | Configure the compositor to run `silex --show` manually |
 
 macOS reads only symbolic hotkey 64 for Spotlight. If the preference is
 missing or unreadable, Silex assumes Spotlight owns Command+Space.
-Startup never changes system preferences. A custom shortcut is tried
-before automatic alternatives. An explicit Alt+Space or Option+Space
-choice never escalates to Command+Space or Ctrl+Space. A one-off
-`--hotkey Cmd+Space` explicitly requests that registration even if
-Spotlight appears active. In the absence of a saved choice Welcome
-shows the actual registered chord on macOS and Windows.
+Startup never changes system preferences. Windows and macOS try custom
+chords before automatic alternatives. An explicit Alt+Space or Option+Space
+choice has no fallback. With Spotlight active, a saved Command+Space
+preference yields Option+Space. A one-off `--hotkey Cmd+Space` still
+requests registration. **Restore Spotlight ⌘Space** is a separate action.
+
+On macOS and Windows, Welcome saves a choice for the next launch. It
+highlights the typed preference when present, otherwise the matching
+active preset. A custom active key may match neither row. **Save shortcut**
+in Settings instead attempts an immediate change when a listener is active.
+Saving from a separate CLI process does not reconfigure a running listener.
 
 The **Switch Summon Hotkey** command changes the current binding
 immediately on macOS (Command+Space and Option+Space) and Windows
@@ -133,47 +147,36 @@ immediately on macOS (Command+Space and Option+Space) and Windows
 Silex reserves the next key before saving the preference, then redirects
 the listener and releases the previous key. An occupied shortcut, an
 item binding conflict or a failed save keeps the existing key active.
-The command never rewrites Spotlight settings. Linux uses the custom
-shortcut editor instead. Demo mode never registers or saves a shortcut.
+If releasing the previous key fails, Silex reports it and stops routing
+that key. The command leaves Spotlight preferences intact. Linux uses the
+custom shortcut editor instead. Without a listener, the editor saves for
+the next launch. A demo never registers shortcuts.
 
-Use **Hotkeys → Shortcut → Record** to capture a summon key, or
-**Hotkeys → Item shortcuts → Record** for an item. Press Escape to
-cancel recording without leaving the page. Enter stops recording,
-or confirms a pending transfer when Replace is displayed. Bare Backspace
-removes a saved item binding. In the summon recorder it stages the default
-and leaves the saved shortcut unchanged until Save. The recorder handles
-translated copy, cut and paste shortcuts before drawing the filter and
-never uses the pasted text as a binding or filter value. The summon editor includes
-Alt+Space and Ctrl+Space presets, plus Super+Space outside Windows.
-Recording and choosing presets change a draft. Silex leaves Spotlight
-preferences untouched.
-Choose **Save shortcut** or **Assign shortcut** to persist it. An active
-shortcut listener reconciles item bindings on save. Transferring a chord
-changes the target without registering the same key twice. A failed OS
-registration leaves the saved item visible in Settings with an error and
-no active binding. Without a listener the next launch retries registration.
+### Recording and key names
 
-While either shortcut recorder is listening, Silex temporarily releases
-item bindings so a chord that is already assigned can reach the recorder.
-The summon shortcut stays registered. After input, the listener waits
-for key release before restoring the current assignments. Canceling,
-leaving Settings, hiding the panel or losing focus ends recording. If
-another app claims a key during recording, Silex reports the conflict and
-keeps the assignment for a future retry.
+Use **Hotkeys → Shortcut → Record** for the launcher or **Hotkeys → Item
+shortcuts → Record** for an item. Press Escape to cancel or Enter to stop.
+An unmodified Backspace removes a saved item assignment immediately.
+In the summon recorder it stages a reset until **Save shortcut**.
+A new chord is a draft until **Save shortcut** or **Assign shortcut**.
+Enter confirms a pending transfer when **Replace** is displayed.
+
+Both recorders temporarily release item bindings. The summon shortcut
+stays registered. Silex waits for the recorded key to be released before
+restoring assignments. Leaving Settings, hiding the panel or losing focus
+ends recording. The recorder tracks translated Copy, Cut and Paste events
+by key alone. It consumes repeats and releases so a recorded paste chord
+does not also open Clipboard. The window backend can still receive paste
+data from the OS.
 
 The Hotkeys tab lists saved item shortcuts. Click an available item or
 press Enter to start recording. The recorder shows held modifiers as
 you type. Space activates the selected settings row when the filter
 is empty and separates search terms once you start typing.
 
-Click the × on a saved
-binding, or select its row and press Ctrl+Backspace (Cmd+Backspace
-on macOS) to remove it. The filter stays in place. A concurrent change
-to the saved bindings cancels removal. The listener drops pending events
-from the previous assignment and releases removed shortcuts immediately.
-A failed release stays inactive and is retried on the next edit or exit.
-Each item press rechecks its saved target before activation. External edits
-are not watched and need a restart to register new keys.
+Click the × on a saved binding or select its row and press Ctrl+Backspace
+(Cmd+Backspace on macOS) to remove it. The filter stays in place.
+A concurrent change to saved bindings cancels removal.
 
 The main settings search and
 the item shortcut filter match all entered terms across the displayed title,
@@ -181,26 +184,36 @@ shortcut, item type and saved alias. Unavailable applications show their
 filename without parent directories. Other missing targets hide the internal
 identifier.
 
-The recorder and `ctl config set summon_hotkey` accept a primary modifier
-with a letter, digit, US punctuation, Space, Return, Backspace, Delete,
-an arrow, Home, End, Page Up or Page Down. F1 through F20 can be used
-alone or with Shift. A modified shortcut may also include Shift.
-Reserved single-Command combinations are refused. The standalone text
-field and `settings hotkey` retain older syntax such as modified Tab,
-Escape and F21 through F24.
+The recorder accepts a primary modifier with a letter, digit, US
+punctuation, Space, Return, Backspace, Delete, an arrow, Home, End,
+Page Up or Page Down. F1 through F20 work alone or with Shift.
+The recorder rejects reserved single-Command combinations. The text
+field, `settings hotkey` and compatibility fallback in the typed registry
+also accept older syntax such as modified Tab, Escape and F21 through F24.
 
-Saved portable modifiers use `ctrl+opt+cmd+shift` order. `hyper` expands
-to Control, Option and Command, independently of Shift. Windows maps
-physical Ctrl to portable Command and Win to portable Control. The
-[profile migration guide](profile-migration.md) explains how imported
-hardware codes are resolved without registering them.
+The typed registry stores portable modifiers in `ctrl+opt+cmd+shift`
+order. Hyper expands to Control, Option and Command independently of
+Shift. Windows translates these names at the boundary.
+
+| Physical Windows key | Windows `--hotkey` input | Settings text field or `settings hotkey` | Typed `summon_hotkey` |
+| --- | --- | --- | --- |
+| Ctrl+Space | `Ctrl+Space` or `Cmd+Space` | `Ctrl+Space` | `cmd+space` |
+| Win+Space | `Win+Space` or `Super+Space` | `Super+Space` | `ctrl+space` |
+| Alt+Space | `Alt+Space` | `Alt+Space` | `opt+space` |
+
+Use explicit `Ctrl` and `Super` in the native text field. Its legacy
+`Cmd` alias means Super. The Windows Welcome row labeled **Ctrl+Space**
+stores `cmd+space`. A saved native key already went through translation,
+so startup tries the resulting key directly. The OS can reserve any of
+these examples. See [profile migration](profile-migration.md) for hardware
+key conversion without registration.
 
 ## Per-item global shortcuts
 
 Choose **Hotkeys → Item shortcuts**. Select a visible application or a
 command that opens a launcher view. Type a chord such as `Ctrl+Shift+V`
 or click **Record** and press the chord with the editor focused.
-Only **Assign shortcut** saves it. If another item owns the chord, review
+Choose **Assign shortcut**. If another item owns the chord, review
 the owner, then choose **Replace** to transfer it. Use **Remove shortcut**
 to clear an assignment, including one for a missing application.
 
@@ -220,19 +233,49 @@ order, rejects duplicate modifiers, reserves the summon chord and rejects
 common system shortcuts. Scripts, media controls, external URLs and
 destructive commands cannot be assigned from this editor.
 
-At launch and after a successful edit, the desktop requests available
-assignments from the global shortcut manager. Reassignment keeps the
-existing OS registration and changes the target. Events queued before
-the edit cannot activate the new owner. A busy system binding, an unavailable summon listener
-or the `SILEX_NO_HOTKEY` environment variable can prevent registration.
-Before dispatch, Silex checks the saved chord and resolves its current
-catalog entry again. A hidden or removed target cannot run. Holding a key
-produces one action until release. Demo edits stay in memory.
+An active listener requests available assignments at launch and on
+successful item edits. Transferring an active chord changes its target
+without grabbing the key again. Events queued before the transfer cannot
+activate the new owner. Silex rechecks the saved chord and current catalog
+entry at dispatch. A removed or hidden target cannot run.
 
-Tests simulate recorder and assignment events, transfer and removal,
-stale edits, visibility changes and held keys. They never register a
-shortcut with a host OS. Platform registration and focus behavior still
-need interactive checks.
+Registration can fail if the system owns a key, the summon listener is
+unavailable or `SILEX_NO_HOTKEY` is set. A failed live registration leaves
+the assignment saved but inactive. A failed release stops routing the old
+key. Later reconciliation retries cleanup before reusing that key. External
+changes are not watched. Restart to request any newly added external
+bindings.
+
+### Isolated native shortcut checks
+
+The automated tests simulate registration, conflicts, edits, held keys
+and stale events. Use a disposable graphical VM or test account for OS
+verification. A separate profile alone cannot isolate desktop-wide keys.
+
+1. Disable host clipboard sharing and personal account sync. Use a fresh
+   `SILEX_HOME` in the guest and one default desktop build. Leave
+   `SILEX_NO_HOTKEY` unset. Demo and headless sessions cannot test native
+   registration. Use a blank scratch editor to check focus.
+2. Choose two unused chords that the guest receives. Avoid changing system
+   shortcuts or granting additional permissions. Save a summon chord,
+   summon from the editor and dismiss. Check that a held press toggles
+   once and a second press works after release.
+3. Assign the other chord to Calculator. Record that chord for Emoji and
+   cancel. Verify Calculator still opens. Repeat with **Replace** and check
+   that only Emoji opens. Remove the assignment and verify the chord no
+   longer opens a panel.
+4. Repeat cancellation via Escape, focus loss and leaving Settings. In
+   a guest with synthetic clipboard text, record the primary modifier
+   plus Shift+V. Releasing V must leave the editor open without inserting
+   the text or opening Clipboard. Cancel the draft.
+5. Check an occupied shortcut only with a harmless test application in
+   the guest. A rejected summon change must leave the prior key working.
+   Restart the guest launcher and compare the requested and active keys.
+   Exit and check that the temporary keys are available again.
+
+Record OS version, display server, build revision, test case and observed
+outcome. Mark keys intercepted by the hypervisor as unverified. Keep
+profiles, paths, device names and clipboard contents out of reports.
 
 ## Reset learned ranking
 

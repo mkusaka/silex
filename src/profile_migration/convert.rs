@@ -138,34 +138,37 @@ impl Settings {
         Ok(())
     }
     pub fn glass(&mut self, raw: &str) -> Result<()> {
-        let mut recognized = false;
-        for line in raw.lines().filter(|s| !s.is_empty() && !s.starts_with('#')) {
-            let (key, value) = line.split_once('\t').ok_or("Invalid glass preference")?;
-            match key {
-                "preset" => {
-                    recognized = true;
-                    let preset = match value {
-                        "0" => "custom",
-                        "12" | "13" | "14" | "15" => "dusk",
-                        _ => crate::settings::glass::preset(value).ok_or("Invalid glass preset")?,
+        // GlassConfig.decode_tsv splits on LF and accepts exactly two columns.
+        // The numeric field is raw (even a trailing CR matters), while the
+        // backdrop is trimmed and case insensitive. CLI preset aliases do not
+        // apply to saved files.
+        for line in raw
+            .split('\n')
+            .filter(|s| !s.is_empty() && !s.starts_with('#'))
+        {
+            let mut columns = line.split('\t');
+            match (columns.next(), columns.next(), columns.next()) {
+                (Some("preset"), Some(value), None) => {
+                    let preset = match value.parse::<u64>() {
+                        Ok(id @ 1..=11) => crate::settings::glass::preset(&id.to_string())
+                            .ok_or("Missing saved glass preset")?,
+                        Ok(12..=15) => "dusk",
+                        _ => "custom",
                     };
                     self.values.insert("glass.preset".into(), json!(preset));
                 }
-                "backdrop" => {
-                    recognized = true;
+                (Some("backdrop"), Some(value), None) => {
                     let normalized = value.trim().to_ascii_lowercase();
                     let backdrop = match normalized.as_str() {
-                        "blur" => "acrylic",
-                        "off" => "none",
-                        other => other,
+                        "blur" | "acrylic" => "acrylic",
+                        "off" | "none" => "none",
+                        "mica" | "tabbed" => &normalized,
+                        _ => "auto",
                     };
                     self.set("glass.backdrop", json!(backdrop))?;
                 }
                 _ => self.inert += 1,
             }
-        }
-        if !recognized {
-            return Err("Unrecognized glass preferences".into());
         }
         Ok(())
     }

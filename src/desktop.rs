@@ -793,6 +793,7 @@ impl Panel {
             self.translator = Default::default();
         }
         self.sync_latest_clip(ctx);
+        self.glass_keys(ctx);
         if self.app.mode != "clipboard" {
             self.deck.leave(&self.app);
         }

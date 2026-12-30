@@ -885,7 +885,7 @@ mod tests {
         let (dir, source, dst) = fixture();
         let args = vec![source.to_string_lossy().into_owned(), "--apply".into()];
         assert!(cli(&source, &args).is_err());
-        fs::write(source.join("config/glass.tsv"), "preset\t999\n").unwrap();
+        fs::write(source.join("config/glass.tsv"), b"preset\t\xff\n").unwrap();
         assert!(cli(&dst, &args).is_err());
         assert!(!dst.exists());
         assert!(validate("share/translator.tsv", "v1\ten\tja\nbad").is_err());
@@ -996,6 +996,47 @@ mod tests {
         assert!(cli(&dst, &args).unwrap_err().contains("Shortcut conflict"));
         assert!(!dst.join(JOURNAL).exists() && !dst.join(TYPED).exists());
         assert_eq!(fs::read_to_string(dst.join(hotkeys::ITEMS)).unwrap(), items);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn glass_files_parse_numeric_ids_before_aliases_and_keep_unrecognized_rows() {
+        let (dir, source, dst) = fixture();
+        let file = "config/glass.tsv";
+        let args = vec![source.to_string_lossy().into_owned(), "--apply".into()];
+        for (raw, preset, backdrop) in [
+            ("preset\t999\nbackdrop\tinvalid\n", "custom", "auto"),
+            ("preset\t010\nbackdrop\t MiCa \n", "mist", "mica"),
+            ("preset\t+11\nbackdrop\tOFF\n", "solid", "none"),
+            ("preset\t10\r\nbackdrop\tblur\r\n", "custom", "acrylic"),
+            ("preset\tsolid\nbackdrop\ttabbed\n", "custom", "tabbed"),
+            (
+                "preset\t2\npreset\t10\textra\nbackdrop\toff\nbackdrop\t\n",
+                "obsidian",
+                "auto",
+            ),
+            (
+                "broken\nfill_r\t100\nbackdrop\tmica\textra\n",
+                "dusk",
+                "auto",
+            ),
+        ] {
+            fs::write(source.join(file), raw).unwrap();
+            cli(&dst, &args).unwrap();
+            for (key, expected) in [("glass.preset", preset), ("glass.backdrop", backdrop)] {
+                let row = crate::settings::registry::command(
+                    &dst.join("config"),
+                    false,
+                    "get",
+                    &[key.into()],
+                )
+                .unwrap();
+                assert_eq!(row["value"], expected);
+            }
+            assert_eq!(fs::read_to_string(dst.join(file)).unwrap(), raw);
+            cli(&dst, &["--rollback".into()]).unwrap();
+            assert!(!dst.join(file).exists());
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 

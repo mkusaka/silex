@@ -134,9 +134,20 @@ extension becomes available.
 | W, CO | Preserve first-run and contacts markers in the TSV. An existing profile suppresses the first-run tour. CO does not grant contacts access. |
 
 Glass ID 0 uses the active fill. IDs 4–9 select custom slots 1–6.
-IDs 12–15 are retired and resolve to Dusk. The public preset list still
-contains only the five built-ins. The desktop reads RGB and opacity with
-a minimum alpha of 128/255. Extra compositor coefficients stay in the
+IDs 12–15 are retired and resolve to Dusk. Saved IDs are unsigned decimal
+integers, with leading zeros or a plus sign allowed. Unknown IDs, preset
+names and malformed values select the active custom fill. Even a trailing
+carriage return makes an ID malformed. Backdrop names ignore case and
+surrounding whitespace. Blur maps to Acrylic, Off to None and unknown
+names to Auto. Only rows with two fields affect these settings. The last
+such row for each key wins. Migration retains the original file byte
+for byte. The public preset list still contains only the five built-ins.
+
+Active custom fills start with RGB (14, 14, 14) and opacity 0.80. Missing
+or malformed channels keep the previous value. Unsigned RGB values above
+255 saturate at 255. The desktop displays a minimum alpha of 128/255.
+The six editable slot files still require complete, valid fill channels
+before import. Extra compositor coefficients stay in the
 TSV. Unsupported shortcuts, markers, other-platform flags and unknown
 rows contribute to `preserved_only`.
 
@@ -169,6 +180,8 @@ those values during import produced 731 matches across 17 profiles and
 43 settings per profile. Seven more profiles exercise incomplete, unknown
 and extended Hyperkey fields. The reader defaults each field independently
 and ignores trailing columns. All 1,032 settings matched in the expanded run.
+Twelve additional glass fixtures exercise malformed fields, duplicate
+keys, aliases, line endings and rollback of the original TSV.
 These checks cover stored preferences. They
 do not exercise desktop registration or native effects.
 

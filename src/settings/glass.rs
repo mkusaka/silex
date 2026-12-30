@@ -60,17 +60,53 @@ impl Fill {
     }
     pub fn load(home: &Path, slot: u8) -> Option<Self> {
         let path = Self::path(home, slot)?;
-        Self::read(&path)
+        Self::decode(&Self::read(&path)?)
     }
     pub fn active(home: &Path) -> Option<Self> {
-        Self::read(&home.join("config/glass.tsv"))
+        let raw = Self::read(&home.join("config/glass.tsv"))?;
+        Some(Self::decode_active(&raw))
     }
-    fn read(path: &Path) -> Option<Self> {
+    // GlassConfig.decode_tsv starts from a complete fill. A malformed channel
+    // keeps the last valid value. Editable slots still use strict decode().
+    fn decode_active(raw: &str) -> Self {
+        let mut fill = Self {
+            tint: [14; 3],
+            alpha: 204,
+        };
+        for line in raw.split('\n') {
+            let Some((key, value)) = line.split_once('\t') else {
+                continue;
+            };
+            if value.contains('\t') {
+                continue;
+            }
+            let channel = match key {
+                "fill_r" => 0,
+                "fill_g" => 1,
+                "fill_b" => 2,
+                "fill_alpha" => {
+                    if let Ok(alpha) = value.trim().parse::<f32>()
+                        && alpha.is_finite()
+                    {
+                        fill.alpha = (alpha.clamp(0., 1.) * 255.).round() as u8;
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            if let Ok(value) = value.trim().parse::<u64>() {
+                fill.tint[channel] = value.min(255) as u8;
+            }
+        }
+        fill
+    }
+    fn read(path: &Path) -> Option<String> {
         let meta = path.symlink_metadata().ok()?;
         if !meta.is_file() || meta.len() > 16384 {
             return None;
         }
-        Self::decode(&std::fs::read_to_string(path).ok()?)
+        let raw = std::fs::read_to_string(path).ok()?;
+        (raw.len() <= 16384 && !raw.contains('\0')).then_some(raw)
     }
     pub fn save(&self, home: &Path, slot: u8) -> Result<(), String> {
         let path = Self::path(home, slot).ok_or("Invalid slot")?;
@@ -138,4 +174,27 @@ fn custom_slots_preserve_unsupported_fields_and_reject_corrupt_data() {
     assert!(fill.save(&root, 1).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "broken");
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn active_fill_retains_previous_channels_without_loosening_slot_validation() {
+    let raw = concat!(
+        "preset\t0\nfill_r\t 300 \r\nfill_g\t24\nfill_g\t-9\n",
+        "fill_b\t200\textra\nunknown\nfill_alpha\t 0.7 \r\nfill_alpha\tNaN\n"
+    );
+    assert_eq!(
+        Fill::decode_active(raw),
+        Fill {
+            tint: [255, 24, 14],
+            alpha: 179
+        }
+    );
+    assert_eq!(
+        Fill::decode_active("preset\t0\n"),
+        Fill {
+            tint: [14; 3],
+            alpha: 204
+        }
+    );
+    assert_eq!(Fill::decode(raw), None);
 }

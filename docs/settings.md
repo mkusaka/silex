@@ -298,6 +298,14 @@ and opacity, then choose **Save to slot**. **Load slot** restores the
 preview. **Save** remains the separate action for the default background.
 Slot controls are disabled in demos.
 
+At the launcher, press Ctrl (Cmd on macOS) with either bracket to
+preview Mist, Dusk, Obsidian, Carbon, Solid and then saved slots in
+numeric order. The sequence wraps and skips empty slots. Ctrl or Cmd
+with Left or Right also cycles when the query is empty. With text in
+the query those arrows still move the caret. In Glass Settings the
+same primary modifier with 1–3 selects Dusk, Obsidian or Carbon and
+4–9 previews custom slots 1–6. These shortcuts do not write files.
+
 Use `--glass custom1` through `--glass custom6` on a live launch.
 The CLI also accepts numeric preset IDs 1 through 11 and legacy aliases
 such as `soft`, `matte`, `airy` and `opaque`. Missing slots fall back

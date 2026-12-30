@@ -8,38 +8,51 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 function Invoke-SilexVisibility {
-    param([object[]]$Items, [string]$Action, [int]$KeepPid, [long]$Before,
+    param([object[]]$Items, [object[]]$Frames, [string]$Action, [int]$KeepPid, [long]$Before,
           [int]$Caller, [int]$Engine, [int]$Desktop, [string]$Account,
-          [hashtable]$Tracked, [scriptblock]$Check, [scriptblock]$Observe, [scriptblock]$Move)
+          [hashtable]$Tracked, [scriptblock]$Check, [scriptblock]$Move)
     $restore = $Action -eq 'restore'
     if (!$restore -and ($Action -ne 'hide' -or $KeepPid -le 0 -or $Before -le 0)) { return '0 0 1' }
     $scope = if ($restore) { 'all' } else { 'others' }
-    $pending = @{}
+    $windows = @{}
+    $handles = @{}
+    foreach ($frame in $Frames) {
+        if ($frame.Window -le 0 -or $frame.Thread -le 0 -or $frame.OwnerPid -le 0) { continue }
+        if ($handles.ContainsKey($frame.Window)) { return '0 0 1' }
+        $handles[$frame.Window] = $true
+        if ($frame.Minimized -ne $restore) { continue }
+        $ownerKey = [int]$frame.OwnerPid
+        if (!$windows.ContainsKey($ownerKey)) { $windows[$ownerKey] = [Collections.Generic.List[object]]::new() }
+        $windows[$ownerKey].Add($frame)
+    }
+    $originRow = $null
     $confirmed = [Collections.Generic.List[string]]::new()
+    $missed = [Collections.Generic.List[long]]::new()
     $selected = @(foreach ($entry in $Items) {
         if (!$restore -and $entry.Id -eq $KeepPid) {
-            if ($entry.Started -gt 0 -and $entry.Started -le $Before) { $entry }
-            continue
+            if ($entry.Started -gt 0 -and $entry.Started -le $Before) {
+                $originRow = $entry
+                $entry
+            }
+        } elseif ($entry.Started -gt 0 -and $windows.ContainsKey($entry.Id)) {
+            $entry
         }
-        $state = & $Observe $entry
-        if (!$state -or $state.Minimized -ne $restore -or $state.Thread -le 0) { continue }
-        $receipt = "$($entry.Id) $($entry.Started) $($entry.Window) $($state.Thread)"
-        if ($restore -and !$Tracked.ContainsKey($receipt)) { continue }
-        $pending[$entry.Id] = $receipt
-        $entry
     })
     $operation = {
         param($candidate)
-        $current = & $Observe $candidate
-        if (!$current -or $current.Minimized -ne $restore) { return $false }
-        $key = "$($candidate.Id) $($candidate.Started) $($candidate.Window) $($current.Thread)"
-        if ($pending[$candidate.Id] -ne $key) { return $false }
-        if (!(& $Move $candidate $restore)) { return $false }
-        $confirmed.Add($key)
+        foreach ($frame in $windows[$candidate.Id]) {
+            $key = "$($candidate.Id) $($candidate.Started) $($frame.Window) $($frame.Thread)"
+            if ($restore -and !$Tracked.ContainsKey($key)) { continue }
+            if (!$restore -and !(& $Check $originRow)) { return $false }
+            if (& $Move $candidate $frame $restore) { $confirmed.Add($key) }
+            else { $missed.Add($frame.Window) }
+        }
         return $true
     }
     $summary = Invoke-SilexQuitPlan -Rows $selected -Scope $scope -Keep $KeepPid -Launcher $Caller -HostId $Engine -Session $Desktop -Owner $Account -IsLive $Check -Request $operation
-    $summary
+    $counts = $summary.Split(' ')
+    $failures = [int]$counts[2] + $missed.Count
+    "$($confirmed.Count) $($counts[1]) $failures"
     $confirmed
 }
 
@@ -49,28 +62,19 @@ if ($Mode -eq 'restore') {
         if ($line) { $tokens[$line] = $true }
     }
 }
-Add-Type -Name Windows -Namespace Silex -MemberDefinition @'
-[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
-[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-[DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int mode);
-'@
 Invoke-SilexWindowSnapshot {
     param($Rows,$IsLive,$Session,$Owner)
-    $observe = {
-        param($item)
-        $window = [IntPtr]$item.Window
-        [uint32]$ownerId = 0
-        $thread = [Silex.Windows]::GetWindowThreadProcessId($window, [ref]$ownerId)
-        if (!$thread -or $ownerId -ne $item.Id -or ![Silex.Windows]::IsWindowVisible($window)) { return $null }
-        [pscustomobject]@{ Thread=$thread; Minimized=[Silex.Windows]::IsIconic($window) }
-    }
+    $frames = [Silex.AppWindow]::Snapshot()
     $move = {
-        param($item,$show)
-        # SW_SHOWNOACTIVATE or SW_MINIMIZE. Keep the taskbar entry recoverable
-        # even if the launcher exits before receiving the reply.
-        $verb = if ($show) { 4 } else { 6 }
-        [Silex.Windows]::ShowWindowAsync([IntPtr]$item.Window, $verb)
+        param($item,$frame,$show)
+        # A prior minimize can change Process.MainWindowHandle. Revalidate
+        # the retained process separately from each remaining window.
+        $p = $item.Process
+        $p.Refresh()
+        return (!$p.HasExited -and $p.SessionId -eq $item.Session -and
+            $p.StartTime.ToUniversalTime().ToFileTimeUtc() -eq $item.Started -and
+            $p.MainModule.FileName -eq $item.Path -and $frame.OwnerPid -eq $item.Id -and
+            $frame.Apply($show))
     }
-    Invoke-SilexVisibility -Items $Rows -Action $Mode -KeepPid $ExemptPid -Before $Cutoff -Caller $SelfPid -Engine $PID -Desktop $Session -Account $Owner -Tracked $tokens -Check $IsLive -Observe $observe -Move $move
+    Invoke-SilexVisibility -Items $Rows -Frames $frames -Action $Mode -KeepPid $ExemptPid -Before $Cutoff -Caller $SelfPid -Engine $PID -Desktop $Session -Account $Owner -Tracked $tokens -Check $IsLive -Move $move
 }

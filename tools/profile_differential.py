@@ -39,6 +39,21 @@ def cases():
         extra = (f"C\t{i % 4}\nAP\t{i % 3}\nM\t{i % 4}\nMB\t{i % 4}\n"
                  f"R\t{i % 5}\nE\t{i % 2}\nWG\t{i * 8}\n")
         yield f"preset-{i}", raw + extra, glass
+    for i, glass in enumerate((
+        "preset\t999\nbackdrop\tinvalid\n",
+        "preset\t010\nbackdrop\t MiCa \n",
+        "preset\t+11\nbackdrop\tOFF\n",
+        "preset\t10\r\nbackdrop\tblur\r\n",
+        "preset\tsolid\nbackdrop\ttabbed\n",
+        "preset\t 10 \nbackdrop\tACRYLIC\n",
+        "preset\t18446744073709551616\nbackdrop\tNONE\n",
+        "preset\t2\npreset\t10\textra\nbackdrop\toff\nbackdrop\t\n",
+        "preset\t11\npreset\t\nbackdrop\tMiCa\nbackdrop\tBlur\n",
+        "preset\t-1\nbackdrop\tunknown\n",
+        "preset\t00012\nbackdrop\t\n",
+        "broken\nfill_r\t100\nbackdrop\tmica\textra\n",
+    )):
+        yield f"glass-fields-{i}", "", glass
 
 
 def collection_round_trip(reference, candidate):
@@ -224,7 +239,7 @@ def main(reference, candidate):
             config.mkdir(parents=True)
             for key, data in [("overrides", overrides), ("glass", glass)]:
                 if data:
-                    (config / f"{key}.tsv").write_text(data, encoding="utf-8")
+                    (config / f"{key}.tsv").write_bytes(data.encode("utf-8"))
             before = values(reference, source)
             if len(before) != 43 or (name == "all" and before != expected):
                 raise SystemExit("Unexpected reference version or platform")
@@ -233,7 +248,12 @@ def main(reference, candidate):
             changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
             if changed:
                 raise SystemExit(f"{name} differs in {', '.join(changed)}")
+            saved = target / "config/glass.tsv"
+            if glass and saved.read_bytes() != glass.encode("utf-8"):
+                raise SystemExit(f"{name} modified the original glass fields")
             invoke(candidate, target, "migrate-profile", "--rollback")
+            if saved.exists():
+                raise SystemExit(f"{name} left a glass file after rollback")
             count += 1
     print(f"All {count} synthetic migrations matched 43 reference settings each")
 

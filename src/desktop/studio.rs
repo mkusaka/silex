@@ -1,5 +1,6 @@
 //! Presentation preferences and a local dashboard. No system polling on startup.
 mod combos;
+mod glass_keys;
 mod strip;
 use super::{Color32, Panel, egui};
 use serde_json::json;
@@ -14,6 +15,7 @@ pub(super) struct Studio {
     tint: [u8; 3],
     cards: [bool; 4],
     slot: u8,
+    preset: u8,
     burst: Option<f64>,
     message: String,
 }
@@ -26,6 +28,7 @@ impl Default for Studio {
             tint: [15, 15, 16],
             cards: [true; 4],
             slot: 1,
+            preset: 1,
             burst: None,
             message: String::new(),
         }
@@ -49,25 +52,7 @@ impl Studio {
             settings.tint = color;
             settings.cards = widgets;
         }
-        if let Some(preset) = app.options.get("glass.preset").and_then(|v| v.as_str()) {
-            (settings.tint, settings.alpha) = match preset {
-                "mist" => ([44, 52, 64], 195),
-                "obsidian" => ([8, 8, 9], 235),
-                "carbon" => ([30, 31, 32], 248),
-                "solid" => ([0, 0, 0], 255),
-                "custom" if !app.demo => Fill::active(&app.home)
-                    .map_or(([15, 15, 16], 255), |fill| (fill.tint, fill.alpha.max(128))),
-                custom if custom.starts_with("custom") && !app.demo => {
-                    settings.slot = custom[6..].parse().unwrap_or(1);
-                    Fill::load(&app.home, settings.slot)
-                        .map_or(([15, 15, 16], 255), |fill| (fill.tint, fill.alpha.max(128)))
-                }
-                _ => ([15, 15, 16], 255),
-            };
-        }
-        if app.options.get("appearance").is_some_and(|v| v == "light") {
-            settings.tint = [247, 247, 249];
-        }
+        settings.load_preset(app);
         settings
     }
     fn save(&mut self, app: &Launcher) {
@@ -171,10 +156,17 @@ impl Panel {
             ui.heading("Glass Settings");
             ui.label("Launcher background");
             ui.horizontal(|ui| {
-                ui.color_edit_button_srgb(&mut style.tint);
+                if ui.color_edit_button_srgb(&mut style.tint).changed() {
+                    style.preset = 0;
+                }
                 ui.label("Tint");
             });
-            ui.add(egui::Slider::new(&mut style.alpha, 128..=255).text("Opacity"));
+            if ui
+                .add(egui::Slider::new(&mut style.alpha, 128..=255).text("Opacity"))
+                .changed()
+            {
+                style.preset = 0;
+            }
             egui::Frame::new()
                 .fill(style.color())
                 .corner_radius(14.)
@@ -193,6 +185,7 @@ impl Panel {
                     }
                     if ui.button("Load slot").clicked() {
                         if let Some(fill) = Fill::load(&self.app.home, style.slot) {
+                            style.preset = style.slot + 3;
                             style.tint = fill.tint;
                             style.alpha = fill.alpha.max(128);
                             style.message = "Previewing slot".into();
@@ -206,11 +199,18 @@ impl Panel {
                             alpha: style.alpha,
                         }
                         .save(&self.app.home, style.slot)
-                        .map_or_else(|e| e, |()| "Saved slot".into());
+                        .map_or_else(
+                            |e| e,
+                            |()| {
+                                style.preset = style.slot + 3;
+                                "Saved slot".into()
+                            },
+                        );
                     }
                 });
             });
             if ui.button("Restore background").clicked() {
+                style.preset = 1;
                 style.tint = Studio::default().tint;
                 style.alpha = 255;
             }

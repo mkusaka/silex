@@ -32,8 +32,13 @@ On Windows, **Hide All Apps Except Frontmost** keeps the summoned
 application and other instances of its executable visible. It skips
 protected processes, unrelated sessions, other users and already minimized
 windows. The reference hides windows entirely. Silex requests minimization
-of one main window per eligible process so each remains recoverable from
-the taskbar even if Silex quits or loses the reply.
+of eligible top-level windows so each remains recoverable from the
+taskbar even if Silex quits or loses the reply. The owning process must
+have a visible main window and pass the same account and session checks
+as Quit All. Each additional window has its own thread and handle check.
+Untitled windows, child windows, tool palettes, owned windows, standard
+dialogs, shell surfaces and cloaked windows are excluded. This includes
+cloaked windows on other virtual desktops.
 
 **Unhide All Apps** restores only minimized windows that this Silex
 instance asked to minimize, checked against PID, creation time, window

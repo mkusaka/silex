@@ -1,4 +1,4 @@
-//! Remember only main windows this instance asked Windows to minimize.
+//! Remember only top-level windows this instance asked Windows to minimize.
 use super::{Command, Result, execute_bounded, powershell};
 use std::{
     collections::BTreeSet,
@@ -7,6 +7,7 @@ use std::{
 };
 
 const HELPERS: &str = include_str!("quit_windows.ps1");
+const TYPES: &str = include_str!("visibility_windows.cs");
 const SCRIPT: &str = include_str!("visibility_windows.ps1");
 const INVALID: &str = "Invalid window response.";
 const ORIGIN: &str = "Summon from the application to keep visible.";
@@ -36,7 +37,7 @@ pub(super) fn plan(key: &str, origin: Option<(u32, SystemTime)>) -> Result<Comma
     let (_, shared) = HELPERS.split_once("# BEGIN pure policy").ok_or(INVALID)?;
     let (policy, _) = shared.split_once("# END window helpers").ok_or(INVALID)?;
     Ok(powershell(&format!(
-        "{policy}\n& {{\n{SCRIPT}\n}} -Mode {action} -ExemptPid {pid} -SelfPid {host} -Cutoff {cutoff}"
+        "{policy}\nAdd-Type -TypeDefinition @'\n{TYPES}\n'@\n& {{\n{SCRIPT}\n}} -Mode {action} -ExemptPid {pid} -SelfPid {host} -Cutoff {cutoff}"
     )))
 }
 
@@ -139,6 +140,16 @@ mod tests {
             assert_eq!(tracked.len(), 1);
         }
         update(&mut tracked, true, "0 2 0").unwrap();
+        assert!(tracked.is_empty());
+    }
+    #[test]
+    fn two_windows_from_one_process_have_independent_restore_receipts() {
+        let mut tracked = BTreeSet::new();
+        update(&mut tracked, false, "2 0 0\n42 999 104 88\n42 999 204 88").unwrap();
+        assert_eq!(tracked.len(), 2);
+        assert!(update(&mut tracked, true, "1 0 1\n42 999 104 88").is_err());
+        assert_eq!(tracked, BTreeSet::from(["42 999 204 88".to_owned()]));
+        update(&mut tracked, true, "1 0 0\n42 999 204 88").unwrap();
         assert!(tracked.is_empty());
     }
     #[test]

@@ -709,7 +709,7 @@ mod tests {
             fs::read_to_string(f.path.join("config/hotkey.txt"))
                 .unwrap()
                 .trim(),
-            "Ctrl+Alt+Space"
+            settings::default_shortcut()
         );
     }
 }

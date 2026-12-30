@@ -5,12 +5,20 @@ A normal interactive launch opens Welcome when both
 explicit CLI argument bypasses automatic onboarding, as do demo and
 test launches. Completing, skipping or pressing Escape in a live tour
 records the upstream `W` completion marker in the overrides file.
-An interrupted tour can start again on the next fresh launch.
+On a fresh bare launch the application catalog and file index wait until the
+first transition out of Welcome. An interrupted tour can start again on
+the next fresh launch if the profile is still empty. Existing tray choices
+win over startup defaults. A new Mac profile enables the menu bar icon
+and Windows enables the tray unless the user has chosen otherwise.
 
 Run `silex --onboarding` or choose Welcome Tour. Use Enter, Tab,
 the step dots, or Continue to advance. Shift+Tab and Back move to the
 previous page. Left and Right also work outside the editable example.
-Skip and Escape return to the launcher. The demo keeps changes in memory.
+Command+[ and Command+] navigate in either direction. Skip and Escape
+return to the launcher. Completing the last page displays “All set”.
+The live tour stays at the normal window level and supports dragging its
+background. Leaving it restores the floating launcher and discards the
+example editor state. The demo keeps changes in memory.
 
 The first page explains how to bind `silex --show` on Linux. On macOS
 and Windows it offers two summon shortcuts. A change is saved for the next
@@ -18,16 +26,36 @@ launch and does not reassign another application's shortcuts.
 
 The second page evaluates a short query with the local answer, developer
 and emoji engines. Examples cover calendar intervals, percentages,
-multi-word emoji search and hexadecimal conversion. Typing replaces a
-selected example. Evaluating a query never runs a matching command.
-The latency label measures just the answer lookup for the current frame.
+multi-word emoji search and hexadecimal conversion. Evaluating a query never runs a matching command.
+The latency label measures the last lookup. Redrawing the same query
+reuses its answer and latency. Pasting or typing replaces a selected
+example. Backspace clears it and either arrow collapses the selection
+to the end. Command+Backspace clears an edited query.
 
 The macOS-only third page offers a link to Accessibility settings in a
 live session. It never grants access automatically. The last page edits
 the accent, size and default panel with the same validated settings as
 Preferences. Windows and macOS also offer the icon finish. The size
 change updates the live window. Other effects depend on the selected
-view, compositor and platform integration.
+view, compositor and platform integration. On macOS the last page can
+open the import preview. The user must still choose a local export and
+review it before importing. Demo mode disables this link.
+
+## Behavior checked against v0.1.3
+
+The keyboard tests pass actual egui frames through the editor. They
+cover Tab, Shift+Tab, Enter, arrow keys, sample replacement, paste,
+backspace, cached answers, page bounds and cleanup. A focused Skip
+button once handled the same Enter as navigation. Consuming the key
+before painting the buttons prevents this double action.
+
+The original macOS tour polls Accessibility trust and acknowledges a
+grant. Silex opens the relevant settings pane on request and does not
+monitor permission changes. Silex keeps the current shortcut until
+restart and does not change Spotlight ownership or trigger haptic
+feedback in the tour. Its confirmation omits the shortcut to avoid
+advertising a pending choice as active. Native permission prompts,
+window stacking and shortcut conflicts need platform testing.
 
 ## Reproduce the views
 

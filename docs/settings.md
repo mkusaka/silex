@@ -77,7 +77,27 @@ silex settings hotkey default
 The desktop, shortcut editor and `settings hotkey` command use an active
 typed `summon_hotkey` override first. If one exists, saving a shortcut or
 restoring the default updates that override and preserves the old shortcut
-file. Without an override they use `config/hotkey.txt`. The default chord is Ctrl+Alt+Space. Combine Ctrl, Alt, Shift or Super with one letter, digit, Space, Tab, Enter, Escape or F1 through F24. The editor validates syntax. The desktop requires the hotkeys feature and an available OS binding. Platform shortcut registration can still fail if the chord is reserved or in use.
+file. Without an override they use `config/hotkey.txt`. The one-off
+`--hotkey` option takes precedence over saved settings. The editor and CLI
+report the requested chord. An active OS registration can differ if the
+requested chord is taken.
+
+| Platform | Automatic choice | Fallback |
+| --- | --- | --- |
+| Windows | Alt+Space | Ctrl+Space |
+| macOS | Command+Space when Spotlight does not own it | Option+Space |
+| Linux | Ctrl+Alt+Space | Bind `silex --show` in the compositor |
+
+macOS reads only symbolic hotkey 64 for Spotlight. If the preference is
+missing or unreadable, Silex assumes Spotlight owns Command+Space.
+Startup never changes system preferences. A custom shortcut is tried
+before automatic alternatives. An explicit Alt+Space or Option+Space
+choice never escalates to Command+Space or Ctrl+Space. A one-off
+`--hotkey Cmd+Space` explicitly requests that registration even if
+Spotlight appears active. In the absence of a saved choice Welcome
+shows the actual registered chord on macOS and Windows.
+
+Combine Ctrl, Alt, Shift or Super with one letter, digit, Space, Tab, Enter, Escape or F1 through F24. The editor validates syntax. The desktop requires the hotkeys feature and an available OS binding. Platform shortcut registration can still fail if the chord is reserved or in use.
 
 ## Per-item global shortcuts
 

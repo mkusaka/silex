@@ -166,17 +166,64 @@ pub struct Shortcut {
     items: Vec<HotKey>,
     state: Shared,
 }
-fn configured(config: &Path) -> Result<HotKey, String> {
+fn configured(config: &Path) -> Result<Option<HotKey>, String> {
     let spec = if let Some(value) = silex::settings::registry::hotkey(config) {
         value
     } else {
         match std::fs::read_to_string(config.join("hotkey.txt")) {
+            Ok(s) if s.trim().is_empty() => return Ok(None),
             Ok(s) => s,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => "Ctrl+Alt+Space".into(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.to_string()),
         }
     };
-    spec.trim().parse::<HotKey>().map_err(|e| e.to_string())
+    parse(spec.trim()).map(Some)
+}
+
+fn parse(raw: &str) -> Result<HotKey, String> {
+    raw.to_ascii_lowercase()
+        .replace("opt+", "alt+")
+        .parse::<HotKey>()
+        .map_err(|e| e.to_string())
+}
+
+/// Keep explicit preferences intact when another program owns a chord.
+/// On macOS only a one-off CLI override attempts Command+Space while
+/// Spotlight is active. Never change the system binding during startup.
+fn candidates(
+    os: &str,
+    default: &str,
+    requested: Option<HotKey>,
+    cli: bool,
+) -> Result<Vec<HotKey>, String> {
+    let auto = parse(default)?;
+    let alt = parse("Alt+Space")?;
+    let cmd = parse("Super+Space")?;
+    let ctrl = parse("Ctrl+Space")?;
+    let first = match (os, requested) {
+        ("macos", Some(key)) if key == cmd && !cli => auto,
+        ("windows", Some(key)) if key == cmd => ctrl,
+        (_, Some(key)) => key,
+        (_, None) => auto,
+    };
+    let mut keys = vec![first];
+    let mut add = |key| {
+        if !keys.contains(&key) {
+            keys.push(key)
+        }
+    };
+    match os {
+        "windows" if requested != Some(alt) => {
+            add(alt);
+            add(ctrl);
+        }
+        "macos" if first != alt => {
+            add(auto);
+            add(alt);
+        }
+        _ => {}
+    }
+    Ok(keys)
 }
 impl Shortcut {
     pub fn register(
@@ -188,15 +235,17 @@ impl Shortcut {
             return Err("Shortcuts disabled in demo mode".into());
         }
         let config = &app.home.join("config");
-        let key = if let Some(s) = override_spec {
-            s.to_ascii_lowercase()
-                .replace("opt+", "alt+")
-                .replace("cmd+", "super+")
-                .parse::<HotKey>()
-                .map_err(|e| e.to_string())?
-        } else {
-            configured(config)?
+        let cli = override_spec.filter(|s| !s.eq_ignore_ascii_case("auto"));
+        let requested = match cli {
+            Some(spec) => Some(parse(spec)?),
+            None => configured(config)?,
         };
+        let keys = candidates(
+            std::env::consts::OS,
+            silex::settings::default_shortcut(),
+            requested,
+            cli.is_some(),
+        )?;
         let manager = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
         GlobalHotKeyEvent::set_event_handler(Some(|e: GlobalHotKeyEvent| {
             if let Ok(listener) = LISTENER.lock()
@@ -205,7 +254,10 @@ impl Shortcut {
                 let _ = tx.send(e);
             }
         }));
-        manager.register(key).map_err(|e| e.to_string())?;
+        let key = keys
+            .into_iter()
+            .find(|key| manager.register(*key).is_ok())
+            .ok_or("No available launcher shortcut")?;
         let mut dispatch = HashMap::new();
         let mut items = Vec::new();
         if let Ok(saved) = bindings::load(config) {
@@ -250,6 +302,10 @@ impl Shortcut {
             items,
             state,
         })
+    }
+
+    pub fn matches(&self, spec: &str) -> bool {
+        parse(spec).is_ok_and(|key| key == self.key)
     }
 
     /// Resolve at dispatch time. A removal, hide or reassignment disables the old target.
@@ -377,8 +433,43 @@ mod tests {
         .unwrap();
         assert_eq!(
             configured(&config).unwrap(),
-            "Ctrl+Shift+K".parse::<HotKey>().unwrap()
+            Some("Ctrl+Shift+K".parse::<HotKey>().unwrap())
         );
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn startup_uses_platform_fallback_order_without_stealing_spotlight() {
+        let cmd = parse("Cmd+Space").unwrap();
+        let alt = parse("Opt+Space").unwrap();
+        let ctrl = parse("Ctrl+Space").unwrap();
+        let custom = parse("Shift+F5").unwrap();
+        for (os, auto, want, cli, expected) in [
+            ("windows", "Alt+Space", None, false, vec![alt, ctrl]),
+            ("windows", "Alt+Space", Some(ctrl), false, vec![ctrl, alt]),
+            ("windows", "Alt+Space", Some(alt), true, vec![alt]),
+            (
+                "windows",
+                "Alt+Space",
+                Some(custom),
+                false,
+                vec![custom, alt, ctrl],
+            ),
+            ("macos", "Alt+Space", None, false, vec![alt]),
+            ("macos", "Alt+Space", Some(cmd), false, vec![alt]),
+            ("macos", "Alt+Space", Some(cmd), true, vec![cmd, alt]),
+            ("macos", "Super+Space", None, false, vec![cmd, alt]),
+            (
+                "macos",
+                "Super+Space",
+                Some(custom),
+                false,
+                vec![custom, cmd, alt],
+            ),
+            ("macos", "Super+Space", Some(alt), true, vec![alt]),
+            ("linux", "Ctrl+Alt+Space", Some(custom), false, vec![custom]),
+        ] {
+            assert_eq!(candidates(os, auto, want, cli).unwrap(), expected);
+        }
     }
 }

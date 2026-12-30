@@ -8,7 +8,7 @@ mod fonts;
 mod layout;
 pub mod motion;
 mod native_ui;
-mod results;
+pub(crate) mod results;
 mod script_ui;
 pub(crate) mod session;
 mod studio;
@@ -946,8 +946,9 @@ impl Panel {
                     .inner_margin(12),
             )
             .show(ctx, |ui| {
+                ui.add_space(3.);
                 ui.horizontal(|ui| {
-                    ui.add_space(6.);
+                    ui.add_space(4.);
                     if self.app.mode != "root" && results::lens(ui).drag_started() {
                         ctx.send_viewport_cmd(ViewportCommand::StartDrag);
                     }
@@ -1036,22 +1037,23 @@ impl Panel {
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     if self.root_plugins.focused() {
-                                        if ui.button("Run   Enter").clicked() {
+                                        if results::shortcut(ui, "Run", &["Enter"]).clicked() {
                                             self.root_plugins.activate();
                                         }
                                         return;
                                     }
-                                    let chord = if cfg!(target_os = "macos") {
-                                        "Cmd K"
+                                    let modifier = if cfg!(target_os = "macos") {
+                                        "Cmd"
                                     } else {
-                                        "Ctrl K"
+                                        "Ctrl"
                                     };
-                                    if ui.button(format!("Actions   {chord}")).clicked() {
+                                    if results::shortcut(ui, "Actions", &[modifier, "K"]).clicked()
+                                    {
                                         self.actions_query.clear();
                                         self.menu_index = 0;
                                         self.actions = !self.actions;
                                     }
-                                    if ui.button(format!("{action}   Enter")).clicked() {
+                                    if results::shortcut(ui, action, &["Enter"]).clicked() {
                                         activate = true;
                                     }
                                 },
@@ -1150,7 +1152,7 @@ impl Panel {
                         ui.spacing_mut().item_spacing.y = 0.;
                         for (i, row) in self.rows.iter().enumerate() {
                             if pinned > 0 && i == pinned {
-                                ui.add_space(14.);
+                                ui.add_space(15.);
                                 ui.label(
                                     RichText::new("  Suggestions")
                                         .size(13.)
@@ -1169,6 +1171,7 @@ impl Panel {
                                 row,
                                 selected,
                                 types && !held,
+                                self.app.demo,
                                 &self.query,
                                 (i < pinned).then_some(&mut self.motion),
                             );

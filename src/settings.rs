@@ -6,7 +6,8 @@ use crate::{private_dir, save, search::Profile};
 use serde_json::json;
 use std::{fs, io, path::Path};
 
-const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+Space";
+mod summon;
+pub use summon::default_shortcut;
 
 fn read(path: &Path) -> Result<String, String> {
     match fs::read_to_string(path) {
@@ -89,7 +90,7 @@ fn validate_key(id: &str) -> Result<&str, String> {
 /// Use the same portable subset whether the desktop feature is enabled or not.
 fn shortcut(spec: &str) -> Result<String, String> {
     if spec == "default" {
-        return Ok(DEFAULT_SHORTCUT.into());
+        return Ok(default_shortcut().into());
     }
     if spec.len() > 80 || spec.chars().any(char::is_control) {
         return Err("Invalid hotkey".into());
@@ -149,7 +150,7 @@ pub fn cli(args: &[String], home: &Path) -> Result<String, String> {
                 Some(chord) => chord,
                 None => read(&hotkey)?,
             };
-            let value=if spec.is_empty(){DEFAULT_SHORTCUT}else{spec.trim()};
+            let value=if spec.is_empty(){default_shortcut()}else{spec.trim()};
             if args==["hotkey"]{return Ok(json!({"hotkey":value}).to_string())}
             let p=Profile::from_tsv("",&read(&overrides)?);
             Ok(json!({"hotkey":value,"pins":p.pins(),"aliases":p.aliases(),"hidden":p.hidden()}).to_string())
@@ -268,7 +269,7 @@ mod tests {
         let home = Temp::new("view");
         assert_eq!(
             home.run(&[]).unwrap(),
-            json!({"pins":[],"aliases":{},"hidden":[],"hotkey":"Ctrl+Alt+Space"})
+            json!({"pins":[],"aliases":{},"hidden":[],"hotkey":default_shortcut()})
         );
         assert_eq!(home.0.read_dir().unwrap().count(), 0);
     }
@@ -301,7 +302,7 @@ mod tests {
         home.run(&["unpin", b]).unwrap();
         assert_eq!(
             home.run(&[]).unwrap(),
-            json!({"aliases":{},"hidden":[],"pins":[a],"hotkey":"Ctrl+Alt+Space"})
+            json!({"aliases":{},"hidden":[],"pins":[a],"hotkey":default_shortcut()})
         );
         #[cfg(unix)]
         {
@@ -329,7 +330,10 @@ mod tests {
         );
         assert_eq!(registry::hotkey(&config).as_deref(), Some("Ctrl+Shift+F2"));
         home.run(&["hotkey", "default"]).unwrap();
-        assert_eq!(registry::hotkey(&config).as_deref(), Some(DEFAULT_SHORTCUT));
+        assert_eq!(
+            registry::hotkey(&config).as_deref(),
+            Some(default_shortcut())
+        );
         assert_eq!(
             read(&config.join("hotkey.txt")).unwrap().trim(),
             "Shift+Enter"
@@ -353,7 +357,7 @@ mod tests {
         }
         assert_eq!(home.run(&["hotkey"]).unwrap()["hotkey"], "Ctrl+Shift+K");
         home.run(&["hotkey", "default"]).unwrap();
-        assert_eq!(home.run(&["hotkey"]).unwrap()["hotkey"], DEFAULT_SHORTCUT);
+        assert_eq!(home.run(&["hotkey"]).unwrap()["hotkey"], default_shortcut());
     }
 
     #[test]

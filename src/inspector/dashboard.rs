@@ -36,7 +36,14 @@ fn scale(history: &VecDeque<Sample>, channel: usize) -> f32 {
     }
 }
 
-fn plot(p: &egui::Painter, rect: Rect, history: &VecDeque<Sample>, channel: usize, color: Color32) {
+fn plot(
+    p: &egui::Painter,
+    rect: Rect,
+    history: &VecDeque<Sample>,
+    channel: usize,
+    color: Color32,
+    fill: f32,
+) {
     if history.len() < 2 || rect.height() <= 0. {
         return;
     }
@@ -45,10 +52,10 @@ fn plot(p: &egui::Painter, rect: Rect, history: &VecDeque<Sample>, channel: usiz
     let mut line = Vec::new();
     let mut mesh = egui::Mesh::default();
     let mut emit = |point: Pos2| {
-        if channel != 3 {
+        if channel != 3 && fill > 0. {
             let n = mesh.vertices.len() as u32;
             let h = (rect.bottom() - point.y) / rect.height();
-            mesh.colored_vertex(point, color.gamma_multiply(0.24 * h));
+            mesh.colored_vertex(point, color.gamma_multiply(fill * h));
             mesh.colored_vertex(pos2(point.x, rect.bottom()), Color32::TRANSPARENT);
             if n >= 2 {
                 mesh.add_triangle(n - 2, n - 1, n);
@@ -100,8 +107,18 @@ impl Inspector {
         let area = ui.ctx().content_rect();
         let at = |x, y| area.min + vec2(x, y);
         let p = ui.painter().clone();
-        let quiet = Color32::from_gray(164);
-        let ink = Color32::from_gray(235);
+        let dark = ui.visuals().dark_mode;
+        let quiet = Color32::from_gray(if dark { 175 } else { 82 });
+        let ink = Color32::from_gray(if dark { 235 } else { 23 });
+        // The reference software demo draws bare lines. Interactive
+        // monitoring uses theme-dependent fill beneath each primary series.
+        let fill = if self.demo {
+            0.
+        } else if dark {
+            0.24
+        } else {
+            0.18
+        };
         let red = Color32::from_rgb(248, 119, 101);
         let text = |pos, align, s: &str, size, color| {
             p.text(pos, align, s, FontId::proportional(size), color);
@@ -250,7 +267,7 @@ impl Inspector {
             String::new()
         };
         let lower = area.height() - 148.;
-        let chart_top = 76_f32.min((lower - 88.).max(44.));
+        let chart_top = 68_f32.min((lower - 88.).max(44.));
         for (i, (label, value, note, color)) in [
             ("CPU", cpu, "", BLUE),
             (
@@ -280,21 +297,21 @@ impl Inspector {
                 if i == 1 { mem } else { quiet },
             );
             text(
-                at(left, chart_top + 44.),
+                at(left, chart_top + 42.),
                 Align2::LEFT_CENTER,
                 &value,
                 (width / 6.).clamp(15., 28.),
                 ink,
             );
-            let r = Rect::from_min_max(at(left, chart_top + 76.), at(left + width, lower - 40.));
+            let r = Rect::from_min_max(at(left, chart_top + 72.), at(left + width, lower - 36.));
             if r.is_positive() {
                 p.line_segment(
                     [r.left_bottom(), r.right_bottom()],
                     Stroke::new(1_f32, Color32::from_gray(45)),
                 );
-                plot(&p, r, &self.history, i, color);
+                plot(&p, r, &self.history, i, color, fill);
                 if i == 2 {
-                    plot(&p, r, &self.history, 3, quiet);
+                    plot(&p, r, &self.history, 3, quiet, 0.);
                 }
             }
         }
@@ -306,7 +323,7 @@ impl Inspector {
         };
         let level = |x, label: &str, value: &str, ratio: f32, color| {
             text(at(x, lower + 10.), Align2::LEFT_CENTER, label, 14., quiet);
-            text(at(x, lower + 44.), Align2::LEFT_CENTER, value, 28., ink);
+            text(at(x, lower + 42.), Align2::LEFT_CENTER, value, 28., ink);
             let mut r = Rect::from_min_size(at(x, lower + 72.), vec2(width, 4.));
             p.rect_filled(r, 2., Color32::from_gray(45));
             if ratio > 0. {

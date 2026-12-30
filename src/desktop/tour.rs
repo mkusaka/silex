@@ -14,6 +14,7 @@ const STEPS: usize = if cfg!(target_os = "macos") { 4 } else { 3 };
 pub(super) struct Walk {
     mounted: bool,
     editing: bool,
+    field: Option<egui::Id>,
     sample: bool,
     query: String,
     evaluated: Option<String>,
@@ -42,6 +43,7 @@ impl Walk {
             self.chip(0);
         }
         self.editing = true;
+        self.field = Some(id);
         ui.memory_mut(|m| m.request_focus(id));
         let mut end = false;
         ui.input_mut(|i| {
@@ -154,6 +156,9 @@ impl Panel {
         if self.tour_state.mounted == active {
             return;
         }
+        if let Some(id) = self.tour_state.field {
+            ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(id));
+        }
         self.tour_state = Walk {
             mounted: active,
             ..Default::default()
@@ -251,17 +256,18 @@ impl Panel {
             );
         };
         let mut next = None;
-        ui.input(|i| {
-            let cmd = i.modifiers.command;
-            if i.key_pressed(Key::Tab) && i.modifiers.shift
-                || cmd && i.key_pressed(Key::OpenBracket)
-                || !typing && i.key_pressed(Key::ArrowLeft)
+        ui.input_mut(|i| {
+            // Consume navigation before egui can also activate a focused control.
+            let modifiers = i.modifiers;
+            if modifiers.shift && i.consume_key(modifiers, Key::Tab)
+                || modifiers.command && i.consume_key(modifiers, Key::OpenBracket)
+                || !typing && i.consume_key(modifiers, Key::ArrowLeft)
             {
                 next = Some(current.saturating_sub(1));
-            } else if i.key_pressed(Key::Enter)
-                || i.key_pressed(Key::Tab)
-                || cmd && i.key_pressed(Key::CloseBracket)
-                || !typing && i.key_pressed(Key::ArrowRight)
+            } else if i.consume_key(modifiers, Key::Enter)
+                || i.consume_key(modifiers, Key::Tab)
+                || modifiers.command && i.consume_key(modifiers, Key::CloseBracket)
+                || !typing && i.consume_key(modifiers, Key::ArrowRight)
             {
                 next = Some(current + 1);
             }
@@ -368,6 +374,12 @@ impl Panel {
                 for (i, spec) in [first, "Alt+Space"].into_iter().enumerate() {
                     let chosen = current_spec == spec.to_ascii_lowercase()
                         || (current_spec == "auto" && i == 1);
+                    #[cfg(feature = "hotkeys")]
+                    let chosen = if current_spec == "auto" && !self.app.demo {
+                        self.shortcut.as_ref().is_some_and(|key| key.matches(spec))
+                    } else {
+                        chosen
+                    };
                     let y = 208. + 56. * i as f32;
                     let row = rect(384., y, 354., 50.);
                     let response = ui.interact(row, ui.id().with(("summon", i)), Sense::click());
@@ -463,7 +475,7 @@ impl Panel {
                 p.rect_filled(
                     r,
                     13,
-                    if walk.query == sample || chip.hovered() {
+                    if (walk.sample && walk.query == sample) || chip.hovered() {
                         active
                     } else {
                         fill
@@ -627,6 +639,27 @@ impl Panel {
                     }
                 }
             }
+            if cfg!(target_os = "macos") {
+                label(396., 368., "↓  Import from Raycast or Alfred…", 12., dim);
+                if ui
+                    .interact(
+                        rect(393., 356., 217., 24.),
+                        ui.id().with("tour-import"),
+                        Sense::click(),
+                    )
+                    .clicked()
+                {
+                    if self.app.demo {
+                        self.notice = "Import disabled in demo".into();
+                    } else if self.app.set_mode("import").is_ok() {
+                        self.notice.clear();
+                        self.lesson = 0;
+                        self.query.clear();
+                        self.refresh();
+                        return;
+                    }
+                }
+            }
             if let Some((key, value)) = opt {
                 match change(&mut self.app, key, value) {
                     Ok(()) => {
@@ -759,5 +792,91 @@ mod tests {
         panel.tour_page(STEPS);
         assert_eq!(panel.app.mode, "root");
         assert_eq!(panel.lesson, 0);
+    }
+
+    fn frame(panel: &mut Panel, ctx: &egui::Context, events: Vec<egui::Event>) {
+        let modifiers = events
+            .iter()
+            .find_map(|event| match event {
+                egui::Event::Key { modifiers, .. } => Some(*modifiers),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Default::default(), vec2(750., 460.))),
+                modifiers,
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                panel.sync_tour(ctx);
+                if panel.app.mode == "tour" {
+                    egui::CentralPanel::default().show(ctx, |ui| panel.tour(ui));
+                }
+            },
+        );
+    }
+
+    fn key(key: Key, modifiers: egui::Modifiers) -> Vec<egui::Event> {
+        vec![egui::Event::Key {
+            key,
+            physical_key: None,
+            modifiers,
+            pressed: true,
+            repeat: false,
+        }]
+    }
+
+    #[test]
+    fn tour_sample_replacement_caret_and_clear() {
+        use egui::Modifiers as M;
+        let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+        panel.app.set_mode("tour").unwrap();
+        let ctx = egui::Context::default();
+        frame(&mut panel, &ctx, key(Key::ArrowRight, M::NONE));
+        frame(&mut panel, &ctx, vec![]);
+        assert_eq!(panel.tour_state.query, SAMPLES[0]);
+        frame(&mut panel, &ctx, vec![egui::Event::Text("7*6".into())]);
+        assert_eq!(panel.tour_state.cached.1, "42");
+        panel.tour_state.elapsed = 41;
+        frame(&mut panel, &ctx, vec![]);
+        assert_eq!(panel.tour_state.elapsed, 41);
+        frame(&mut panel, &ctx, key(Key::Backspace, M::NONE));
+        assert_eq!(panel.tour_state.query, "7*");
+        panel.tour_state.chip(1);
+        frame(&mut panel, &ctx, key(Key::ArrowLeft, M::NONE));
+        frame(&mut panel, &ctx, vec![egui::Event::Text("!".into())]);
+        assert_eq!(panel.lesson, 1);
+        assert_eq!(panel.tour_state.query, format!("{}!", SAMPLES[1]));
+        frame(&mut panel, &ctx, key(Key::Backspace, M::COMMAND));
+        assert!(panel.tour_state.query.is_empty());
+        panel.tour_state.chip(2);
+        frame(&mut panel, &ctx, key(Key::Backspace, M::NONE));
+        assert!(panel.tour_state.query.is_empty());
+        panel.tour_state.chip(3);
+        frame(&mut panel, &ctx, vec![egui::Event::Paste("2+3".into())]);
+        assert_eq!(panel.tour_state.cached.1, "5");
+    }
+
+    #[test]
+    fn tour_keyboard_navigation_and_reset() {
+        use egui::Modifiers as M;
+        let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+        panel.app.set_mode("tour").unwrap();
+        let ctx = egui::Context::default();
+        frame(&mut panel, &ctx, key(Key::Tab, M::NONE));
+        frame(&mut panel, &ctx, vec![]);
+        let field = panel.tour_state.field.unwrap();
+        frame(&mut panel, &ctx, key(Key::Tab, M::SHIFT));
+        assert_eq!(panel.lesson, 0);
+        for _ in 0..STEPS {
+            frame(&mut panel, &ctx, key(Key::Enter, M::NONE));
+        }
+        assert_eq!(panel.app.mode, "root");
+        assert_eq!(panel.notice, "All set");
+        frame(&mut panel, &ctx, vec![]);
+        assert!(panel.tour_state.evaluated.is_none());
+        assert!(egui::TextEdit::load_state(&ctx, field).is_none());
     }
 }

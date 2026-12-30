@@ -1,4 +1,6 @@
 //! Read-only system counters and bounded storage scans.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+mod telemetry;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -220,22 +222,17 @@ mod platform {
             .checked_add(values.get(4).copied().unwrap_or(0))?;
         Some((total.checked_sub(idle)?, total))
     }
-    fn network(text: &str) -> Option<(u64, u64)> {
-        let mut count = None;
-        for line in text.lines() {
-            let Some((name, body)) = line.split_once(':') else {
-                continue;
-            };
-            if name.trim() == "lo" {
-                continue;
-            }
-            let mut f = body.split_whitespace();
-            let rx = f.next()?.parse::<u64>().ok()?;
-            let tx = f.nth(7)?.parse::<u64>().ok()?;
-            let (r, s) = count.unwrap_or((0u64, 0u64));
-            count = Some((r.checked_add(rx)?, s.checked_add(tx)?));
-        }
-        count
+    fn used_memory(text: &str) -> Option<u64> {
+        let total = memory(text, "MemTotal:")?;
+        let available = memory(text, "MemAvailable:").or_else(|| {
+            let free = memory(text, "MemFree:")?;
+            ["Buffers:", "Cached:", "SReclaimable:"]
+                .iter()
+                .try_fold(free, |sum, key| {
+                    sum.checked_add(memory(text, key).unwrap_or_default())
+                })
+        })?;
+        Some(total.saturating_sub(available))
     }
     fn cpu(a: (u64, u64), b: (u64, u64)) -> Option<f64> {
         let total = b.1.checked_sub(a.1)?;
@@ -320,7 +317,7 @@ mod platform {
                     .count()
             });
             let cpu = raw.as_deref().and_then(ticks);
-            let net = read("/proc/net/dev").and_then(|s| network(&s));
+            let net = read("/proc/net/dev").map(|s| telemetry::linux_network(&s));
             (Instant::now(), cpu, net, cores)
         };
         let rows = process_rows();
@@ -330,8 +327,12 @@ mod platform {
         let (t1, c1, n1, cores_after) = sample();
         let elapsed = t1.duration_since(t0).as_secs_f64();
         let mem = read("/proc/meminfo").ok_or("memory counters unavailable")?;
-        let used =
-            memory(&mem, "MemTotal:").and_then(|v| v.checked_sub(memory(&mem, "MemAvailable:")?));
+        let used = used_memory(&mem);
+        let pressure = telemetry::linux_pressure(
+            read("/proc/pressure/memory").as_deref(),
+            used,
+            memory(&mem, "MemTotal:"),
+        );
         let swap =
             memory(&mem, "SwapTotal:").and_then(|v| v.checked_sub(memory(&mem, "SwapFree:")?));
         let valid = (0.05..=5.).contains(&elapsed);
@@ -350,12 +351,13 @@ mod platform {
                 json!({"name":name,"pid":pid,"rss_bytes":rss,"cpu_percent":load})
             })
             .collect();
-        let net = n0.zip(n1).filter(|_| valid);
-        let rate = |delta: Option<u64>| delta.map(|v| (v as f64 / elapsed).round() as u64);
+        let rates = n0
+            .zip(n1)
+            .and_then(|(a, b)| telemetry::rates(&a, &b, t1.duration_since(t0)));
         Ok(
             json!({"cpu_percent":percent,"memory_total_bytes":memory(&mem,"MemTotal:"),"memory_used_bytes":used,
-            "swap_used_bytes":swap,"rx_bytes_per_sec":rate(net.and_then(|(a,b)|b.0.checked_sub(a.0))),
-            "tx_bytes_per_sec":rate(net.and_then(|(a,b)|b.1.checked_sub(a.1))),"processes":processes}),
+            "pressure":pressure,"swap_used_bytes":swap,"rx_bytes_per_sec":rates.map(|r|r.0),
+            "tx_bytes_per_sec":rates.map(|r|r.1),"processes":processes}),
         )
     }
     #[cfg(test)]
@@ -366,8 +368,15 @@ mod platform {
         assert_eq!(cpu((10, 100), (1, 110)), None);
         assert_eq!(cpu((10, 100), (10, 100)), None);
         assert_eq!(
-            network("lo: 10 0 0 0 0 0 0 0 5\neth0: 23 0 0 0 0 0 0 0 12"),
-            Some((23, 12))
+            telemetry::linux_network("lo: 10 0 0 0 0 0 0 0 5\neth0: 23 0 0 0 0 0 0 0 12")
+                .get("eth0"),
+            Some(&(23, 12))
+        );
+        assert_eq!(
+            used_memory(
+                "MemTotal: 30 kB\nMemFree: 2 kB\nBuffers: 3 kB\nCached: 4 kB\nSReclaimable: 1 kB"
+            ),
+            Some(20480)
         );
         assert_eq!(memory("MemTotal: 20 kB", "MemTotal:"), Some(20480));
     }
@@ -450,60 +459,14 @@ fn read_command(program: &str, args: &[&str]) -> Result<String, String> {
         .map_err(|_| "counter reader failed")?
         .map_err(|e| e.to_string())
 }
+#[cfg(any(target_os = "macos", test))]
+mod mac;
+
 #[cfg(target_os = "macos")]
 mod platform {
     use super::*;
     pub(super) fn monitor() -> Result<Value, String> {
-        let text = read_command("/bin/ps", &["-axo", "pid=,rss=,%cpu=,comm="])?;
-        let mut rows = Vec::new();
-        let mut sum = 0.;
-        for line in text.lines().take(4096) {
-            let mut f = line.split_whitespace();
-            let (Some(pid), Some(rss), Some(percent)) = (
-                f.next().and_then(|s| s.parse::<u32>().ok()),
-                f.next().and_then(|s| s.parse::<u64>().ok()),
-                f.next().and_then(|s| s.parse::<f64>().ok()),
-            ) else {
-                continue;
-            };
-            let command = f.collect::<Vec<_>>().join(" ");
-            let name = Path::new(&command)
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy();
-            sum += percent;
-            rows.push((rss,json!({"pid":pid,"name":name,"rss_bytes":rss.saturating_mul(1024),"cpu_percent":percent})));
-        }
-        rows.sort_unstable_by_key(|v| std::cmp::Reverse(v.0));
-        let sys = |key: &str| {
-            read_command("/usr/sbin/sysctl", &["-n", key])
-                .ok()?
-                .trim()
-                .parse::<u64>()
-                .ok()
-        };
-        let total = sys("hw.memsize");
-        let percent = sys("hw.logicalcpu")
-            .filter(|n| *n > 0)
-            .map(|n| (sum / n as f64).clamp(0., 100.));
-        let used = read_command("/usr/bin/vm_stat", &[]).ok().and_then(|s| {
-            let page = s
-                .lines()
-                .next()?
-                .split_whitespace()
-                .find_map(|s| s.parse::<u64>().ok())?;
-            let free = s
-                .lines()
-                .find_map(|line| line.strip_prefix("Pages free:"))?
-                .trim()
-                .trim_end_matches('.')
-                .parse::<u64>()
-                .ok()?;
-            total?.checked_sub(free.checked_mul(page)?)
-        });
-        Ok(
-            json!({"cpu_percent":percent,"memory_total_bytes":total,"memory_used_bytes":used,"processes":rows.into_iter().take(64).map(|(_,row)|row).collect::<Vec<_>>()}),
-        )
+        mac::snapshot(read_command)
     }
 }
 

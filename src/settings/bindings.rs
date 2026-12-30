@@ -1,5 +1,5 @@
 //! Explicit per-item bindings. No shell text, launch target or alias is stored.
-use super::{DEFAULT_SHORTCUT, edit, read, registry, shortcut, validate_key};
+use super::{default_shortcut, edit, read, registry, shortcut, validate_key};
 use crate::{Action, Launcher, Row};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -87,7 +87,7 @@ fn summon(config: &Path) -> Result<String, String> {
     }
     let legacy = read(&config.join("hotkey.txt"))?;
     Ok(if legacy.trim().is_empty() {
-        DEFAULT_SHORTCUT.to_owned()
+        default_shortcut().to_owned()
     } else {
         legacy.trim().to_owned()
     })
@@ -160,15 +160,15 @@ mod tests {
             "Ctrl+Ctrl+V",
             "Alt+Ctrl+Space",
         ] {
-            assert!(update(&mut map, a, Some(bad), None, DEFAULT_SHORTCUT).is_err());
+            assert!(update(&mut map, a, Some(bad), None, "Ctrl+Alt+Space").is_err());
         }
-        update(&mut map, a, Some("shift+control+v"), None, DEFAULT_SHORTCUT).unwrap();
+        update(&mut map, a, Some("shift+control+v"), None, "Ctrl+Alt+Space").unwrap();
         assert_eq!(map[a], "Ctrl+Shift+V");
         for stale in [None, Some("command:weather")] {
-            assert!(update(&mut map, b, Some("Ctrl+Shift+V"), stale, DEFAULT_SHORTCUT).is_err());
+            assert!(update(&mut map, b, Some("Ctrl+Shift+V"), stale, "Ctrl+Alt+Space").is_err());
             assert!(map.contains_key(a));
         }
-        update(&mut map, b, Some("Ctrl+Shift+V"), Some(a), DEFAULT_SHORTCUT).unwrap();
+        update(&mut map, b, Some("Ctrl+Shift+V"), Some(a), "Ctrl+Alt+Space").unwrap();
         assert!(!map.contains_key(a));
         assert_eq!(map[b], "Ctrl+Shift+V");
     }

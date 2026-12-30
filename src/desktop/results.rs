@@ -13,6 +13,89 @@ pub(super) fn lens(ui: &mut egui::Ui) -> egui::Response {
         .line_segment([center + vec2(5., 5.), center + vec2(11., 11.)], stroke);
     response
 }
+/// Keyboard hints and their labels behave as one button, including the gaps.
+pub(crate) fn shortcut(ui: &mut egui::Ui, title: &str, keys: &[&str]) -> egui::Response {
+    let ink = ui.visuals().text_color();
+    let legend = ui
+        .painter()
+        .layout_no_wrap(title.into(), FontId::proportional(13.), ink);
+    let width = |s: &str| {
+        if s != "Enter" && s.chars().count() > 1 {
+            30.
+        } else {
+            19.
+        }
+    };
+    let w = legend.size().x + keys.iter().map(|s| width(s) + 3.).sum::<f32>() + 11.;
+    let (rect, r) = ui.allocate_exact_size(vec2(w, 30.), egui::Sense::click());
+    let p = ui.painter();
+    if r.hovered() || r.has_focus() {
+        p.rect_filled(rect, 5., ui.visuals().widgets.hovered.bg_fill);
+    }
+    p.galley(
+        rect.left_center() + vec2(4., -legend.size().y / 2.),
+        legend,
+        ink,
+    );
+    let mut x = rect.right() - 3.;
+    for k in keys.iter().rev() {
+        let w = width(k);
+        let chip =
+            egui::Rect::from_center_size(egui::pos2(x - w / 2., rect.center().y), vec2(w, 19.));
+        p.rect_filled(chip, 4., ink.gamma_multiply(0.17));
+        if *k == "Enter" {
+            let c = chip.center();
+            let stroke = Stroke::new(1.2_f32, ink);
+            p.line_segment([c + vec2(5., -4.), c + vec2(5., 1.)], stroke);
+            p.line_segment([c + vec2(5., 1.), c + vec2(-5., 1.)], stroke);
+            for y in [-2., 4.] {
+                p.line_segment([c + vec2(-2., y), c + vec2(-5., 1.)], stroke);
+            }
+        } else {
+            p.text(
+                chip.center(),
+                Align2::CENTER_CENTER,
+                *k,
+                FontId::proportional(11.),
+                ink,
+            );
+        }
+        x -= w + 3.;
+    }
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
+    r
+}
+
+fn demo_badge(p: &egui::Painter, c: Pos2, name: &str) {
+    let base = match name {
+        "Terminal" => Color32::from_rgb(32, 36, 48),
+        "Notes" | "Calendar" => Color32::from_rgb(236, 154, 31),
+        "Activity Monitor" => Color32::from_rgb(213, 87, 35),
+        "Calculator" | "Preview" => Color32::from_rgb(216, 52, 111),
+        _ => Color32::from_rgb(46, 103, 210),
+    };
+    let tile = egui::Rect::from_center_size(c, vec2(28., 28.));
+    p.rect_filled(tile, 7., base);
+    p.rect_stroke(
+        tile,
+        7.,
+        Stroke::new(1_f32, Color32::from_white_alpha(48)),
+        egui::StrokeKind::Inside,
+    );
+    let symbol = if name == "Terminal" {
+        '>'
+    } else {
+        name.chars().next().unwrap_or('?')
+    };
+    p.text(
+        c,
+        Align2::CENTER_CENTER,
+        symbol,
+        FontId::proportional(15.),
+        Color32::WHITE,
+    );
+}
+
 fn badge(p: &egui::Painter, c: Pos2, row: &Row) {
     if row.kind == "app" {
         let tile = egui::Rect::from_center_size(c, vec2(24., 24.));
@@ -147,6 +230,7 @@ pub(super) fn row(
     row: &Row,
     selected: bool,
     types: bool,
+    demo: bool,
     query: &str,
     motion: Option<&mut super::motion::State>,
 ) -> egui::Response {
@@ -260,7 +344,11 @@ pub(super) fn row(
             SUB,
         );
     } else {
-        badge(p, left + vec2(20., 0.), row);
+        if demo && row.kind == "app" {
+            demo_badge(p, left + vec2(20., 0.), &row.title);
+        } else {
+            badge(p, left + vec2(20., 0.), row);
+        }
         p.with_clip_rect(clip).text(
             left + vec2(42., 0.),
             Align2::LEFT_CENTER,

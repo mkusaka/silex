@@ -23,6 +23,12 @@ fn entries(key: &str, raw: Value) -> Result<Value, String> {
             ));
         }
     };
+    // Decode the complete array before validating any individual member.
+    if items.iter().any(|item| !item.is_string()) {
+        return Err(format!(
+            "invalid value for {key}: every list element must be a string"
+        ));
+    }
     let mut values = Vec::<String>::new();
     for item in items {
         let item = item
@@ -81,6 +87,11 @@ fn entries(key: &str, raw: Value) -> Result<Value, String> {
             {
                 item.to_owned()
             }
+            "extensions.disabled" => {
+                return Err(format!(
+                    "invalid value for {key}: '{item}' must start with 'ext:' and contain no spaces"
+                ));
+            }
             _ => return Err(format!("invalid value for {key}")),
         };
         if !values.contains(&normalized) {
@@ -98,10 +109,8 @@ fn entries(key: &str, raw: Value) -> Result<Value, String> {
     Ok(json!(values))
 }
 fn normalize(key: &str, value: Value) -> Result<Value, String> {
-    let spec = registry::specs()
-        .iter()
-        .find(|row| row["key"] == key)
-        .ok_or("unknown setting")?;
+    let key = key.trim();
+    let spec = registry::writable_spec(key)?;
     let text = value.as_str().unwrap_or_default().trim();
     let lower = text.to_ascii_lowercase();
     match spec["type"].as_str() {
@@ -131,14 +140,82 @@ fn normalize(key: &str, value: Value) -> Result<Value, String> {
                 .map(Value::from)
                 .ok_or_else(|| format!("invalid value for {key}: expected an integer from 0 to 64"))
         }
-        Some("enum") if key == "clipboard.max_items" && value.is_u64() => {
-            Ok(json!(value.to_string()))
+        Some("enum") => {
+            let allowed = spec["allowed"].as_array().ok_or("missing enum values")?;
+            let choices = || {
+                allowed
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let raw = match &value {
+                Value::String(_) => text.to_lowercase(),
+                Value::Number(n)
+                    if key == "clipboard.max_items"
+                        && n.as_f64().is_some_and(|v| {
+                            (0.0..=u32::MAX as f64).contains(&v) && v.fract() == 0.0
+                        }) =>
+                {
+                    (n.as_f64().unwrap_or_default() as u32).to_string()
+                }
+                Value::Number(n) => {
+                    return Err(format!(
+                        "invalid value for {key}: '{n}' (allowed: {})",
+                        choices()
+                    ));
+                }
+                _ => {
+                    return Err(format!(
+                        "invalid value for {key}: expected one of {}",
+                        choices()
+                    ));
+                }
+            };
+            if allowed
+                .iter()
+                .any(|entry| entry.as_str() == Some(raw.as_str()))
+            {
+                Ok(Value::String(raw))
+            } else {
+                Err(format!(
+                    "invalid value for {key}: '{raw}' (allowed: {})",
+                    choices()
+                ))
+            }
         }
-        Some("enum") => Ok(json!(lower)),
+        Some("string") if key == "default_currency" => {
+            let code = value.as_str().ok_or("invalid value for default_currency: expected a 3-letter ISO fiat currency code")?.trim().to_ascii_uppercase();
+            if code.len() != 3
+                || !code.bytes().all(|b| b.is_ascii_uppercase())
+                || matches!(code.as_str(), "XXX" | "XTS")
+            {
+                return Err("invalid value for default_currency: expected a 3-letter ISO fiat currency code (for example USD, EUR, PLN)".into());
+            }
+            Ok(json!(code))
+        }
+        Some("string") if key == "summon_hotkey" => {
+            let raw=value.as_str().ok_or("invalid value for summon_hotkey: expected auto or a shortcut chord (e.g. cmd+space, opt+space, ctrl+space, cmd+shift+space)")?;
+            if raw.contains(['\n', '\r', '\t']) {
+                return Err(
+                    "invalid value for summon_hotkey: must not contain control whitespace".into(),
+                );
+            }
+            crate::settings::chord::slug(text,cfg!(windows)).map(Value::String).map_err(|_| format!("invalid value for summon_hotkey: '{raw}' (expected auto, cmd+space, opt+space, ctrl+space, or a valid chord like cmd+shift+space)"))
+        }
         Some("string") if value.is_string() => match key {
             "opencode.url" => {
                 let endpoint = text.trim_end_matches('/');
-                crate::services::Provider::opencode(endpoint.into(), String::new())?;
+                if endpoint.split_once("://").is_some_and(|(_, rest)| {
+                    rest.split(['/', '?', '#'])
+                        .next()
+                        .is_some_and(|host| host.contains('@'))
+                }) {
+                    return Err("invalid value for opencode.url: credentials in URL are rejected; use 'switchblade ctl opencode-password' to set or clear the OpenCode server password".into());
+                }
+                crate::services::Provider::opencode(endpoint.into(), String::new()).map_err(
+                    |_| "invalid value for opencode.url: expected http:// or https:// host",
+                )?;
                 Ok(json!(endpoint))
             }
             "opencode.ai_model" => {
@@ -149,7 +226,6 @@ fn normalize(key: &str, value: Value) -> Result<Value, String> {
                 }
                 Ok(json!(text))
             }
-            "summon_hotkey" => Ok(json!(crate::settings::chord::slug(text, cfg!(windows))?)),
             _ => Ok(json!(text)),
         },
         _ => Ok(value),

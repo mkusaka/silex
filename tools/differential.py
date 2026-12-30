@@ -420,10 +420,33 @@ def configuration(binary, root):
     ]
     cases.extend(("set", key, value) for key, value in settings)
     cases.extend([("list", "--json"), ("reset", "--all"), ("list", "--json")])
+    # Keep the profile synthetic. Compare successful writes, rejected inputs
+    # and subsequent reads in the same session across both implementations.
+    fixture = Path(__file__).resolve().parents[1] / "tests/fixtures/profile/expected.json"
+    excluded = {"opencode.password_set", "launch_at_login", "auto_updates",
+                "snippets.auto_expand", "cmd_tab_switcher", "hyperkey.enabled",
+                "clipboard.enabled", "meeting_notifications"}
+    for key, value in json.loads(fixture.read_text(encoding="utf-8")).items():
+        if key in excluded:
+            continue
+        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        cases.extend(("set", key, raw) for raw in (text, "invalid-value", ""))
+        cases.append(("reset", key))
+    for key in ("extensions.disabled", "clipboard.ignored_apps", "clipboard.ignored_patterns", "search.fallbacks"):
+        cases.extend(("set", key, raw) for raw in ('["a", 1]', "a,,b", "A,A", "[]", "[abc", '[""]'))
+    cases.extend([
+        ("get", "UNKNOWN"), ("get", " ACCENT "), ("get", " accent "), ("get", ""),
+        ("reset", ""), ("reset", "unknown"), ("reset", "all"), ("get", "opencode.password_set"),
+        ("reset", "opencode.password_set"), ("set", "opencode.password_set", "true"),
+        ("set", "opencode.password_set", "bad"), ("set", "unknown", "true"),
+        ("get", "opencode.password"), ("get", "opencode_password"), ("reset", "opencode_password"),
+        ("set", "default_currency", "xxx"), ("set", "default_currency", "xts"),
+        ("list", "--json"), ("reset", "--all"), ("list", "--json"),
+    ])
     results = []
     for args in cases:
         run = subprocess.run([binary, "ctl", "config", *args], env=env, capture_output=True, timeout=15)
-        results.append(json.loads(run.stdout))
+        results.append((run.returncode, json.loads(run.stdout)))
     return results
 
 with tempfile.TemporaryDirectory() as tmp:

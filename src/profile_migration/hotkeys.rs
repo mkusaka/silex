@@ -266,6 +266,20 @@ impl Import {
 mod tests {
     use super::*;
     #[test]
+    fn native_summon_key_does_not_change_the_stored_command_space_slug() {
+        for (windows, native) in [(true, "Ctrl+Space"), (false, "Super+Space")] {
+            let decoded = portable("cmd+space", windows).unwrap();
+            assert_eq!(decoded, native);
+            let slug = chord::slug(&decoded, windows).unwrap();
+            assert_eq!(slug, "cmd+space");
+            assert_eq!(
+                registry::validate("summon_hotkey", json!(slug)).unwrap(),
+                "cmd+space"
+            );
+        }
+    }
+
+    #[test]
     fn portable_names_and_numeric_chords_match_on_each_platform() {
         for (windows, expected) in [(true, "Ctrl+Shift+V"), (false, "Shift+Super+V")] {
             let raw = hardware("3", "9", windows).unwrap().unwrap();

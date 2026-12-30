@@ -15,6 +15,44 @@ fn spec(key: &str) -> Result<&'static Value, String> {
         .find(|s| s["key"] == key)
         .ok_or_else(|| "unknown setting".into())
 }
+const PASSWORD_HINT: &str =
+    "use 'switchblade ctl opencode-password' to set or clear the OpenCode server password";
+
+fn requested_spec(raw: &str) -> Result<&'static Value, String> {
+    let key = raw.trim();
+    match key {
+        "" => return Err("key is required".into()),
+        "opencode.password" | "opencode_password" => {
+            return Err(format!(
+                "opencode.password is not exposed via config; {PASSWORD_HINT}"
+            ));
+        }
+        _ => {}
+    }
+    spec(key).map_err(|_| {
+        // Echo ordinary setting names, without disclosing a path, URL or
+        // multiline value accidentally passed in the key position.
+        let label = if key.len() <= 128
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b" ._-".contains(&b))
+        {
+            key
+        } else {
+            "<invalid>"
+        };
+        format!("unknown config key: {label} (run 'switchblade ctl config list' to see valid keys)")
+    })
+}
+
+pub(crate) fn writable_spec(raw: &str) -> Result<&'static Value, String> {
+    let row = requested_spec(raw)?;
+    if row["read_only"] == true {
+        return Err(format!("{} is read-only; {PASSWORD_HINT}", raw.trim()));
+    }
+    Ok(row)
+}
+
 fn decode(raw: &str) -> Result<Values, String> {
     if raw.trim().is_empty() {
         return Ok(Values::new());
@@ -155,26 +193,55 @@ fn current(s: &Value, m: &Values) -> Value {
 }
 pub fn command(config: &Path, demo: bool, op: &str, args: &[String]) -> Result<Value, String> {
     if matches!(op, "list" | "get") {
+        let selected = match (op, args) {
+            ("list", []) => None,
+            ("get", [key]) => Some(requested_spec(key)?),
+            _ => return Err("expected list or get KEY".into()),
+        };
         let map = if demo {
             Values::new()
         } else {
             overrides(config)?
         };
-        return match (op, args) {
-            ("list", []) => Ok(Value::Array(
-                specs().iter().map(|s| current(s, &map)).collect(),
-            )),
-            ("get", [key]) => Ok(current(spec(key)?, &map)),
-            _ => Err("expected list or get KEY".into()),
-        };
+        return Ok(match selected {
+            Some(row) => current(row, &map),
+            None => Value::Array(specs().iter().map(|s| current(s, &map)).collect()),
+        });
     }
     if demo {
         return Err("profile writes disabled in demo".into());
     }
+    // Reject bad keys before acquiring a write lock or creating a profile.
+    let change = match (op, args) {
+        ("reset", [k]) if k == "--all" => None,
+        ("reset", [k]) if k.trim().is_empty() => {
+            return Err("specify a config 'key' or pass 'all: true'".into());
+        }
+        ("reset", [k]) => {
+            let row = writable_spec(k)?;
+            Some((k.trim(), row, row["default"].clone()))
+        }
+        ("set" | "set-json", [k, raw]) => {
+            let row = writable_spec(k)?;
+            let value = if op == "set-json" {
+                serde_json::from_str(raw).map_err(|_| "invalid setting")?
+            } else {
+                Value::String(raw.clone())
+            };
+            Some((k.trim(), row, validate(k.trim(), value)?))
+        }
+        _ => return Err("expected set KEY VALUE or reset KEY|--all".into()),
+    };
     let mut report = Value::Null;
     edit(&path(config), |raw| {
         let mut m = decode(raw)?;
-        if op == "reset" && args == ["--all"] {
+        if let Some((key, s, value)) = change {
+            let previous = m.remove(key).unwrap_or_else(|| s["default"].clone());
+            if value != s["default"] {
+                m.insert(key.to_owned(), value.clone());
+            }
+            report = json!({"key":key,"previous":previous,"value":value,"changed":previous!=value});
+        } else {
             let mut changed: Vec<_> = specs()
                 .iter()
                 .filter_map(|s| s["key"].as_str())
@@ -184,22 +251,6 @@ pub fn command(config: &Path, demo: bool, op: &str, args: &[String]) -> Result<V
             changed.sort_by_key(|key| key.starts_with("glass."));
             report = json!({"reset":"all","changed":!changed.is_empty(),"changed_keys":changed,"preserved":["pins","aliases","hotkeys","hidden","launch_at_login","opencode.password_set"]});
             m.retain(|k, _| k == "launch_at_login");
-        } else {
-            let (key, value) = match (op, args) {
-                ("reset", [k]) => (k, validate(k, spec(k)?["default"].clone())?),
-                ("set", [k, v]) => (k, validate(k, Value::String(v.clone()))?),
-                ("set-json", [k, v]) => (
-                    k,
-                    validate(k, serde_json::from_str(v).map_err(|_| "invalid setting")?)?,
-                ),
-                _ => return Err("expected set KEY VALUE or reset KEY|--all".into()),
-            };
-            let s = spec(key)?;
-            let previous = m.remove(key).unwrap_or_else(|| s["default"].clone());
-            if value != s["default"] {
-                m.insert(key.clone(), value.clone());
-            }
-            report = json!({"key":key,"previous":previous,"value":value,"changed":previous!=value});
         }
         serde_json::to_string_pretty(&m).map_err(|e| e.to_string())
     })?;
@@ -268,4 +319,48 @@ fn registry_defaults_and_bounds() {
     ] {
         assert!(validate(key, v).is_err());
     }
+}
+
+#[test]
+fn offline_key_errors_precede_any_profile_io() {
+    let root = std::env::temp_dir().join(format!("silex-keys-{}", getrandom::u64().unwrap()));
+    let invoke = |op: &str, args: &[&str]| {
+        command(
+            &root,
+            false,
+            op,
+            &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(invoke("get", &["  "]).unwrap_err(), "key is required");
+    assert_eq!(
+        invoke("reset", &[""]).unwrap_err(),
+        "specify a config 'key' or pass 'all: true'"
+    );
+    for op in ["get", "reset"] {
+        assert_eq!(
+            invoke(op, &["  UNKNOWN "]).unwrap_err(),
+            "unknown config key: UNKNOWN (run 'switchblade ctl config list' to see valid keys)"
+        );
+        for key in ["opencode.password", "opencode_password"] {
+            assert_eq!(
+                invoke(op, &[key]).unwrap_err(),
+                format!("opencode.password is not exposed via config; {PASSWORD_HINT}")
+            );
+        }
+        assert!(
+            !invoke(op, &["private/marker"])
+                .unwrap_err()
+                .contains("private")
+        );
+    }
+    let key = "opencode.password_set";
+    let readonly = format!("{key} is read-only; {PASSWORD_HINT}");
+    assert_eq!(invoke("reset", &[key]).unwrap_err(), readonly);
+    assert_eq!(invoke("set", &[key, "invalid"]).unwrap_err(), readonly);
+    assert_eq!(invoke("set-json", &[key, "{"]).unwrap_err(), readonly);
+    assert_eq!(invoke("get", &[key]).unwrap()["read_only"], true);
+    assert_eq!(invoke("get", &[" accent "]).unwrap()["key"], "accent");
+    assert_eq!(invoke("list", &[]).unwrap().as_array().unwrap().len(), 43);
+    assert!(!root.exists());
 }

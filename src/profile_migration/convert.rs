@@ -111,7 +111,15 @@ impl Settings {
                 }
                 ("clipboard.ignored_patterns", item, 64, 128)
             }
-            "XE" => ("extensions.disabled", value.to_owned(), 1024, 1024),
+            "XE" if value.starts_with("ext:") && value.len() > 4 => {
+                ("extensions.disabled", value.to_owned(), 1024, 1024)
+            }
+            "XE" => {
+                // Unscoped IDs are accepted by the local settings editor, but
+                // Switchblade ignores them in saved extension switch rows.
+                self.inert += 1;
+                return Ok(());
+            }
             _ => ("search.fallbacks", value.trim().to_owned(), 1024, 1024),
         };
         let list = self
@@ -285,7 +293,7 @@ impl Settings {
                 self.set(key, json!(choice))?;
                 continue;
             }
-            let field = unescape(if matches!(tag, "Z" | "DC") {
+            let field = unescape(if matches!(tag, "Z" | "DC" | "XE") {
                 preferences::field(raw)
             } else {
                 raw
@@ -505,5 +513,24 @@ fn native_command_ranking_ids_survive_migration_without_execution() {
     assert_eq!(
         usage("U\tcmd:audio_mute\t99\nA\tcmd:quit\tcmd:audio_mute\t100\n"),
         "U\tcommand:toggle-mute\t99\nA\tcmd:quit\tcommand:toggle-mute\t100\n"
+    );
+}
+
+#[test]
+fn unscoped_extension_switches_stay_inert() {
+    let mut settings = Settings::default();
+    let input = "# switchblade-overrides v2\nXE\tcustom\nXE\text:\nXE\t ext:other\n";
+    assert_eq!(settings.overrides(input, None).unwrap(), input);
+    assert_eq!(settings.inert, 3);
+    assert!(!settings.values.contains_key("extensions.disabled"));
+    settings
+        .overrides(
+            "XE\text:one\tignored\nXE\text:two/look\nXE\text:one\n",
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        settings.values["extensions.disabled"],
+        json!(["ext:one", "ext:two/look"])
     );
 }

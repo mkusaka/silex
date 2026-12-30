@@ -129,7 +129,7 @@ extension becomes available.
 | V, CS, FS, IS, DC, LP, R, M, MB, E | Translate clipboard and search policy, currency and numeric limits. Built-in sensitive-source filtering remains active. |
 | I, J | Trim and deduplicate exclusions. Lowercase app names. Strip tab and newline escapes from patterns. Reject oversized lists instead of silently dropping exclusions. |
 | F, L, T, G, GM, FB | Translate panel mode, motion, type labels, autocomplete, GIF mode and ordered unique fallbacks. An explicit empty FB disables fallbacks. |
-| XE | Retain disabled extension IDs. Either a whole pack or one exact command can be disabled. |
+| XE | Retain disabled extension IDs with a nonempty `ext:` prefix and target. Unscoped names stay inert in the TSV. Either a whole pack or one exact command can be disabled. |
 | O, AM | Validate endpoints and models offline using the same rules as the client. Remote plain HTTP and credential-bearing URLs fail before publication. |
 | W, CO | Preserve first-run and contacts markers in the TSV. An existing profile suppresses the first-run tour. CO does not grant contacts access. |
 

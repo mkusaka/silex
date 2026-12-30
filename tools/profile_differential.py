@@ -183,6 +183,7 @@ def scalar_cases():
         ("", "small\\tmore", "gbp\\tmore", "VELVET"),
     ]:
         rows = [f"{tag}\t{number}\n" for tag in ("C", "AP", "R", "M", "MB", "E", "WG")]
+        rows.append("XE\tcustom\nXE\text:\nXE\t ext:ignored\nXE\text:example/view\textra\n")
         yield "# switchblade-overrides v2\n" + "".join(rows) + f"Z\t{scale}\nDC\t{code}\nN\t{icon}\n"
 
 

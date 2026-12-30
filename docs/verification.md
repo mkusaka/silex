@@ -196,3 +196,14 @@ page stores every arrival. It does not verify allocator behavior, the heap
 implementation or the quality of a score. Generated tests compare sorted
 prefixes against a full vector sort, including empty pages and repeated
 keys.
+
+### Configuration error paths
+
+The Linux differential suite runs 223 configuration requests. It compares
+exit status and parsed JSON for each request and reads back the profile
+after rejected edits. The first expansion found 38 differences in 164 new
+cases, including enum choices, shortcut errors and the order of array
+validation. A local harness combining the control parser and settings
+registry matched all 223 requests against v0.1.3. The harness bypasses
+top-level argument handling. The workflow reruns these cases against the
+built launcher. All profiles use disposable directories and synthetic values.

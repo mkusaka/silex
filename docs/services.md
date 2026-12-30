@@ -25,7 +25,23 @@ or resolves external content.
 
 At the root, start with `?` and press Tab or click **Ask AI** in the footer to open a draft. The leading question mark overrides dictionary and quicklink keywords. A lone question mark opens an empty draft. This shortcut waits for an explicit send before contacting the provider.
 
-**Send** submits the message and up to eight recent exchanges from the current view to `POST /chat/completions`. The request contains no tools, clipboard data, file attachments or authorization headers. Conversation data lives in memory. Leaving chat clears it unless the OpenCode widget is enabled as described below. Switching provider or endpoint or opening a new chat clears the earlier conversation. Returning from the model selector keeps your draft. Limits are 16 KiB per prompt, 64 KiB of message text per request, and 64 KiB per text reply. Server-side history, logging and billing depend on the selected provider. Use a trusted local service or HTTPS gateway. Avoid sensitive information. Server credentials are unsupported.
+**Send** submits the message and up to eight recent exchanges from the current view to `POST /chat/completions`. The request contains no tools, file attachments or authorization headers. Clipboard text requires explicit input. Conversation data lives in memory. Leaving chat clears it unless the OpenCode widget is enabled as described below. Switching provider or endpoint or opening a new chat clears the earlier conversation. Returning from the model selector keeps your draft. Limits are 16 KiB per prompt, 64 KiB of message text per request, and 64 KiB per text reply. Server-side history, logging and billing depend on the selected provider. Use a trusted local service or HTTPS gateway. Avoid sensitive information. Server credentials are unsupported.
+
+On a new thread with an empty prompt, use **Actions → Attach Clipboard**
+or Ctrl+Shift+C (Cmd+Shift+C on macOS). Paste text into the review screen
+and choose **Attach**. The chip shows the character count. Click it to detach.
+Only **Send** shares the reviewed text with the displayed provider, once,
+in a context block before the question. The combined message must fit within
+16 KiB. The normal shortcut copies the latest answer once a reply exists.
+
+Silex checks the complete paste against the enabled clipboard setting, secret
+markers and ignored text patterns before showing it and again on send. Manual
+paste events do not identify the source app or concealed clipboard types.
+Review the text carefully. The demo does not accept attachments. Cancelling
+the review, starting a new thread or opening model settings clears pending
+text. Retry after a cancelled or failed request requires attaching it again.
+Only the question and answer enter local chat history. Answers may quote the
+input and the service may retain it.
 
 Remote endpoints require HTTPS. Query strings, fragments and embedded credentials are rejected. Local HTTP is limited to localhost and loopback addresses and bypasses configured proxies. Curl configuration and redirects are disabled. The client accepts successful status codes 200, 201, 202 and 204, limits each JSON body to 1 MiB and suppresses provider diagnostics. **Cancel** terminates an ongoing local transfer and discards pending results. It cannot recall data already received by a server.
 

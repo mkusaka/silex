@@ -48,6 +48,7 @@ pub struct ServicesPanel {
     models: Vec<String>,
     history: Vec<(String, String)>,
     selection: bool,
+    attachment: chat::context::Attachment,
     chat_focus: bool,
     chat_actions: bool,
     chat_cursor: usize,
@@ -103,6 +104,9 @@ impl ServicesPanel {
         }
     }
     fn cancel_chat(&mut self) {
+        if self.history.is_empty() {
+            self.attachment = Default::default();
+        }
         if let Some(mut task) = self.task.take()
             && self.query.is_empty()
             && let Some(prompt) = task.prompt.take()
@@ -133,6 +137,7 @@ impl ServicesPanel {
                             .into();
                 } else {
                     self.history.clear();
+                    self.attachment = Default::default();
                     self.selection = false;
                     self.notice = "Requested OpenCode launch. Session retained.".into();
                 }
@@ -143,6 +148,7 @@ impl ServicesPanel {
                 self.history.push((q, a));
                 if self.history.len() > 8 {
                     self.history.remove(0);
+                    self.attachment = Default::default();
                 }
             }
             Ok(Reply::Models(v)) => self.models = v,
@@ -220,6 +226,7 @@ impl ServicesPanel {
                     return;
                 }
                 self.selection = true;
+                self.attachment = chat::context::Attachment::demo();
                 self.history.push((
                     "Why does this crash when the window closes?".into(),
                     chat::SAMPLE.into(),
@@ -305,6 +312,7 @@ impl ServicesPanel {
             self.quick_session = None;
             self.query.clear();
             self.notice.clear();
+            self.attachment.discard_draft();
             self.parked = Some(now);
         }
         self.history.len()
@@ -332,10 +340,15 @@ impl ServicesPanel {
         } else if self.chat_actions {
             self.chat_actions = false;
             self.chat_focus = false;
+        } else if self.attachment.reviewing() {
+            self.attachment.discard_draft();
+            self.notice.clear();
+            self.chat_focus = false;
         } else if self.task.is_some() {
             self.cancel_chat();
             self.notice = "Cancelled".into();
         } else {
+            self.attachment.discard_draft();
             return false;
         }
         true
@@ -359,6 +372,7 @@ impl ServicesPanel {
                         || provider.opencode != self.provider.opencode
                     {
                         self.history.clear();
+                        self.attachment = Default::default();
                         self.quick_session = None;
                         self.notice = "Provider changed. Earlier messages were cleared.".into();
                     }
@@ -522,6 +536,7 @@ impl ServicesPanel {
     pub fn prefill_prompt(&mut self, app: &Launcher, ctx: &egui::Context, prompt: &str) {
         self.enter(app, ctx);
         self.history.clear();
+        self.attachment = Default::default();
         self.selection = false;
         self.query = prompt.trim().to_owned();
         self.chat_focus = true;
@@ -615,10 +630,10 @@ impl ServicesPanel {
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             for (i, label) in ["Definitions", "Thesaurus", "Etymology"].iter().enumerate() {
-                ui.selectable_value(&mut self.tab, i, *label);
+                if ui.selectable_value(&mut self.tab, i, *label).clicked() {self.navigation.reset_scroll = true;}
             }
             if ui.button("Actions").clicked() {
-                self.navigation.menu = Some(0);
+                self.navigation.open();
             }
         });
         let Some(item) = &self.dictionary else { return };
@@ -629,9 +644,11 @@ impl ServicesPanel {
             ui.weak(&item.source);
         });
         let mut follow = None;
-        egui::ScrollArea::vertical()
-            .id_salt((&item.word, self.tab))
-            .show(ui, |ui| {
+        let mut body = egui::ScrollArea::vertical().id_salt((&item.word,self.tab));
+        if std::mem::take(&mut self.navigation.reset_scroll) {
+            body = body.vertical_scroll_offset(0.);
+        }
+        body.show(ui, |ui| {
                 let delta = std::mem::take(&mut self.navigation.scroll);
                 if delta != 0. {
                     ui.scroll_with_delta(egui::vec2(0., delta));

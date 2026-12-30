@@ -1,10 +1,11 @@
 //! Lightweight transcript formatting. Model output remains selectable, inert text.
 use crate::highlight;
+pub(super) mod context;
 mod markdown;
 use super::*;
 use egui::{Align, FontId, Frame, Label, Layout, TextFormat, Ui, vec2};
 
-pub(super) const SAMPLE: &str = "The crash is a use-after-free: `NSWindow` tears down its controller on close, but the repeating `NSTimer` still targets it and calls `-tick:`.\n\n## Fix\n- Invalidate the timer in `windowWillClose:` before the window goes away.\n- Capture `self` weakly in block-based timers so the run loop never retains it.\n```objc\n- (void)windowWillClose:(NSNotification *)note {\n    [self.timer invalidate];\n    self.timer = nil;\n}\n```";
+pub(super) const SAMPLE: &str = "The crash is a **use-after-free**: `NSWindow` tears down its controller on close, but the repeating `NSTimer` still targets it and calls `-tick:`.\n\n## Fix\n\n- Invalidate the timer in `windowWillClose:` before the window goes away.\n- Capture `self` weakly in block-based timers so the run loop never retains it.\n\n```objc\n- (void)windowWillClose:(NSNotification *)note {\n    [self.timer invalidate];\n    self.timer = nil;\n}\n```\n\nRe-run with **Zombies** enabled in Instruments to confirm no messages reach deallocated instances.";
 const FG: Color32 = Color32::from_rgb(223, 225, 228);
 const DIM: Color32 = Color32::from_rgb(174, 181, 190);
 const CARD: Color32 = Color32::from_rgb(33, 34, 35);
@@ -202,15 +203,18 @@ fn answer(ui: &mut Ui, body: &str, demo: bool) {
                         })
                         .show(ui, |ui| {
                             let mut gap = false;
+                            let mut after_heading = false;
                             for line in part.lines() {
-                                if markdown::classify(line).0 == markdown::Line::Gap {
-                                    gap = true;
+                                let kind = markdown::classify(line).0;
+                                if kind == markdown::Line::Gap {
+                                    gap = !after_heading;
                                     continue;
                                 }
                                 if gap {
                                     ui.add_space(10.);
                                     gap = false;
                                 }
+                                after_heading = kind == markdown::Line::Heading;
                                 prose(ui, line);
                             }
                         });
@@ -283,6 +287,13 @@ enum Command {
 }
 
 impl ServicesPanel {
+    fn can_attach(&self) -> bool {
+        self.query.is_empty()
+            && self.history.is_empty()
+            && self.task.is_none()
+            && self.quick_session.is_none()
+    }
+
     fn can_open(&self) -> bool {
         self.task.is_none()
             && if self.demo {
@@ -334,6 +345,15 @@ impl ServicesPanel {
                 "Paste Answer",
             ),
             (answer, Command::Copy, "Copy Answer"),
+            (
+                self.can_attach(),
+                Command::Copy,
+                if self.attachment.label().is_some() {
+                    "Detach Clipboard"
+                } else {
+                    "Attach Clipboard…"
+                },
+            ),
             (true, Command::Switch, "Switch Model"),
             (self.can_open(), Command::Open, "Open in OpenCode"),
             (true, Command::Reset, "New Thread"),
@@ -383,6 +403,11 @@ impl ServicesPanel {
     pub(super) fn chat(&mut self, ui: &mut Ui, app: &mut Launcher) {
         if self.confirm_open {
             self.confirm_handoff(ui);
+            return;
+        }
+        if self.attachment.reviewing() {
+            self.attachment.review(ui, app, &mut self.notice);
+            self.chat_focus = false;
             return;
         }
         let was_open = self.chat_actions;
@@ -437,7 +462,7 @@ impl ServicesPanel {
             self.history.clear();
             self.notice.clear();
             self.query.clear();
-            self.selection = false;
+            self.attachment = Default::default();
             self.chat_focus = false;
         }
         if switch {
@@ -445,7 +470,15 @@ impl ServicesPanel {
             let _ = app.set_mode("ai-model");
             return;
         }
-        if (copy || paste)
+        if copy && self.can_attach() && !reset {
+            self.chat_actions = false;
+            self.chat_focus = false;
+            self.notice = self.attachment.toggle(app).into();
+            if self.attachment.reviewing() {
+                ui.ctx().request_repaint();
+                return;
+            }
+        } else if (copy || paste)
             && let Some((_, answer)) = self.history.last()
         {
             self.chat_actions = false;
@@ -458,8 +491,13 @@ impl ServicesPanel {
                         );
                 } else {
                     ui.ctx().copy_text(answer.clone());
+                    self.notice = "Copied answer".into();
                 }
             }
+        } else if copy && !reset {
+            self.notice = "No answer to copy".into();
+        } else if paste && !self.demo {
+            self.notice = "No answer to paste".into();
         }
         let nav = if self.chat_actions || was_open || self.history.is_empty() {
             None
@@ -506,14 +544,18 @@ impl ServicesPanel {
             let _ = app.set_mode("root");
             return;
         }
-        if self.selection {
+        if let Some(label) = self
+            .attachment
+            .label()
+            .or_else(|| self.selection.then(|| CONTEXT.to_owned()))
+        {
             ui.add_space(5.);
             if ui
                 .horizontal(|ui| {
                     ui.add_space(4.);
                     ui.add(
                         egui::Button::new(
-                            RichText::new(format!("  ≡   {CONTEXT}       ×  "))
+                            RichText::new(format!("  ≡   {label}       ×  "))
                                 .size(12.)
                                 .color(DIM),
                         )
@@ -526,6 +568,7 @@ impl ServicesPanel {
                 .inner
             {
                 self.selection = false;
+                self.attachment.discard_draft();
             }
             ui.add_space(15.);
         }
@@ -533,10 +576,12 @@ impl ServicesPanel {
             ui.colored_label(AMBER, &self.notice);
         }
         if !self.demo {
-            ui.weak(format!(
-                "Send this message and up to eight recent exchanges to {}",
-                self.provider.endpoint
-            ));
+            let scope = if self.attachment.label().is_some() {
+                "Send this message and the attached text"
+            } else {
+                "Send this message and up to eight recent exchanges"
+            };
+            ui.weak(format!("{scope} to {}", self.provider.endpoint));
         }
         let ready = !busy
             && !self.demo
@@ -670,8 +715,10 @@ impl ServicesPanel {
                             .inner_margin(egui::Margin::symmetric(7, 12))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                if self.demo {
-                                    ui.label(RichText::new(CONTEXT).size(14.5).color(DIM));
+                                if index == 0
+                                    && let Some(label) = self.attachment.sent_label()
+                                {
+                                    ui.label(RichText::new(label).size(14.5).color(DIM));
                                     ui.add_space(2.);
                                 }
                                 ui.label(RichText::new(q).size(14.7).color(FG));
@@ -727,14 +774,23 @@ impl ServicesPanel {
                 self.query.clone(),
             );
             self.chat_focus = false;
+            let outbound = match self.attachment.prompt(app, &q) {
+                Ok(text) => text,
+                Err(message) => {
+                    self.notice = message.into();
+                    return;
+                }
+            };
             self.start(ui.ctx(), move |stop| {
-                p.ask_desktop(&h, &q, stop)
+                p.ask_desktop(&h, &outbound, stop)
                     .map(|(answer, session)| Reply::Chat(q, answer, session))
             });
             if let Some(task) = &mut self.task {
                 task.prompt = Some(std::mem::take(&mut self.query));
                 position.latest = true;
                 ui.ctx().request_repaint();
+            } else if self.history.is_empty() {
+                self.attachment = Default::default();
             }
         }
         ui.data_mut(|data| data.insert_temp(id, position));

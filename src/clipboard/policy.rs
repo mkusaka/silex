@@ -55,7 +55,13 @@ impl Policy {
             clip.ocr.as_deref().unwrap_or_default(),
         ]
         .iter()
-        .all(|s| !secret(s) && !self.patterns.iter().any(|p| glob(p, s)))
+        .all(|s| self.permits_text(s))
+    }
+
+    /// Check the full text of a manual paste without recording it.
+    /// Automatic capture must also apply source and concealment exclusions.
+    pub fn permits_text(&self, text: &str) -> bool {
+        self.recording && !secret(text) && !self.patterns.iter().any(|p| glob(p, text))
     }
 }
 

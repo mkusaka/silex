@@ -84,6 +84,22 @@ steps. Hold Ctrl (Command on macOS) when the filter has text. Linux
 omits PulseAudio monitor sources. The separate volume buttons call the
 same media controls as the launcher commands.
 
+The macOS audio adapter requires a [SwitchAudioSource](https://github.com/deweller/switchaudio-osx)
+build with JSON output, numeric device selection and UID fields. Display names
+can collide, and the helper accepts substring matches for UID arguments.
+Each switch therefore resolves the exact UID against a fresh inventory for
+the selected direction and passes its numeric ID with `-i`. It refuses
+disconnected endpoints and ambiguous inventories. Hot-plug events can still
+race the time between reading the inventory and setting the device.
+Matching input and output identities take priority over unique name pairs.
+Duplicate names receive an ordinal for display only. Their underlying
+provider IDs remain in memory.
+
+Adapter tests use synthetic discovery responses. They cover duplicate names,
+renumbering and disconnects, ambiguous IDs, fixed-volume readings, unknown
+Windows endpoint types, and Linux sink routing. They never invoke a device
+provider. Actual switching and permissions require device testing.
+
 **Bluetooth** lists paired devices and shows battery readings when the provider
 returns them. Linux checks up to 32 addresses through BlueZ. On Linux and
 macOS, connect directly or review a disconnect before acting. Windows provides

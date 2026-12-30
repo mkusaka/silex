@@ -1,4 +1,6 @@
 //! Enumerate on demand. Device identities never come from a free-form query.
+#[path = "devices/core_audio.rs"]
+mod core_audio;
 use super::{Result, apply, cmd, osascript, powershell, read};
 use serde_json::Value;
 use std::{env::consts::OS, process::Command};
@@ -28,14 +30,39 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    /// The available providers expose endpoint IDs, not a common hardware
-    /// ID. Pair only an unambiguous name shared by one input and one output.
+    /// An ordinal is cosmetic. Switching remains tied to the device identity.
+    pub fn ordinal(&self, selected: &Device) -> Option<usize> {
+        let mut count = 0;
+        let mut index = None;
+        for d in self
+            .devices
+            .iter()
+            .filter(|d| d.kind == selected.kind && d.label.eq_ignore_ascii_case(&selected.label))
+        {
+            count += 1;
+            if d.same_endpoint(selected) {
+                index = Some(count);
+            }
+        }
+        index.filter(|_| count > 1)
+    }
+    /// Use a unique shared hardware UID where available. Otherwise pair
+    /// only an unambiguous name shared by one input and one output.
     pub fn paired(&self, selected: &Device) -> Option<&Device> {
         let other = match selected.kind {
             Kind::Bluetooth => return None,
             Kind::Output => Kind::Input,
             Kind::Input => Kind::Output,
         };
+        if !selected.id.is_empty() && self.devices.iter().any(|d| d.same_endpoint(selected)) {
+            let mut same = self
+                .devices
+                .iter()
+                .filter(|d| d.kind == other && d.id == selected.id);
+            if let Some(match_id) = same.next() {
+                return same.next().is_none().then_some(match_id);
+            }
+        }
         let key = selected.label.trim().to_lowercase();
         if key.is_empty() {
             return None;
@@ -161,10 +188,7 @@ impl Device {
                     &self.id,
                 ],
             )),
-            "macos" => Ok(cmd(
-                "SwitchAudioSource",
-                &["-t", if input { "input" } else { "output" }, "-s", &self.id],
-            )),
+            "macos" => core_audio::switch(self),
             "windows" => {
                 let mut command = powershell("Set-AudioDevice -ID $env:SILEX_DEVICE_ID");
                 command.env("SILEX_DEVICE_ID", &self.id);
@@ -176,6 +200,13 @@ impl Device {
     pub fn switch(&self) -> Result<String> {
         apply(self.command(OS)?)
     }
+}
+pub(super) fn cycle_macos(input: bool) -> Result<String> {
+    apply(core_audio::next(if input {
+        Kind::Input
+    } else {
+        Kind::Output
+    })?)
 }
 pub fn volume(value: u8) -> Result<String> {
     if value > 100 {
@@ -220,6 +251,43 @@ fn linux_audio(snapshot: &mut Snapshot, rows: Vec<Value>, kind: Kind, default: &
         });
     }
 }
+fn mac_settings(snapshot: &mut Snapshot, settings: &str) {
+    let mut settings = settings.trim().split(',').map(str::trim);
+    snapshot.volume = settings
+        .next()
+        .and_then(|v| v.parse::<u8>().ok())
+        .filter(|v| *v <= 100);
+    snapshot.muted = settings.next().and_then(|v| v.parse().ok());
+    snapshot.microphone_muted = settings
+        .next()
+        .and_then(|v| v.parse::<u8>().ok())
+        .filter(|v| *v <= 100)
+        .map(|v| v == 0);
+}
+fn windows_audio(snapshot: &mut Snapshot, json: &str) -> Result<()> {
+    let data: Value = serde_json::from_str(json).map_err(|_| "Invalid audio response")?;
+    snapshot.volume = number(&data["Volume"]);
+    snapshot.muted = data["Muted"].as_bool();
+    snapshot.microphone_muted = data["Mic"].as_bool();
+    for d in data["Devices"].as_array().ok_or("Invalid audio devices")? {
+        let id = d["ID"].as_str().unwrap_or_default();
+        if !valid(id) {
+            continue;
+        }
+        snapshot.devices.push(Device {
+            id: id.into(),
+            label: d["Name"].as_str().unwrap_or(id).into(),
+            kind: match d["Type"].as_str() {
+                Some("Playback") => Kind::Output,
+                Some("Recording") => Kind::Input,
+                _ => continue,
+            },
+            active: d["Default"] == true,
+            battery: None,
+        });
+    }
+    Ok(())
+}
 fn audio(os: &str) -> Result<Snapshot> {
     let mut snapshot = Snapshot::default();
     match os {
@@ -241,51 +309,18 @@ fn audio(os: &str) -> Result<Snapshot> {
             let settings = read(osascript(
                 "set s to get volume settings\nreturn {output volume of s, output muted of s, input volume of s}",
             ))?;
-            let mut settings = settings.trim().split(',').map(str::trim);
-            snapshot.volume = settings.next().and_then(|v| v.parse().ok());
-            snapshot.muted = settings.next().and_then(|v| v.parse().ok());
-            snapshot.microphone_muted = settings.next().map(|v| v == "0");
-            for (kind, arg) in [(Kind::Output, "output"), (Kind::Input, "input")] {
-                let list = read(cmd("SwitchAudioSource", &["-a", "-t", arg]))?;
-                let current = read(cmd("SwitchAudioSource", &["-c", "-t", arg]))?;
-                for name in list.lines().filter(|name| valid(name)) {
-                    snapshot.devices.push(Device {
-                        id: name.into(),
-                        label: name.into(),
-                        kind,
-                        active: name == current.trim_end(),
-                        battery: None,
-                    });
-                }
+            mac_settings(&mut snapshot, &settings);
+            for kind in [Kind::Output, Kind::Input] {
+                snapshot.devices.extend(core_audio::devices(kind)?);
             }
         }
         "windows" => {
             let json = read(powershell(
                 r#"
-$all = @(Get-AudioDevice -List | Select-Object ID,Name,Type,Default)
+$all = @(Get-AudioDevice -List | Select-Object ID,Name,@{Name="Type";Expression={[string]$_.Type}},Default)
 @{ Devices=$all; Volume=(Get-AudioDevice -PlaybackVolume); Muted=(Get-AudioDevice -PlaybackMute); Mic=(Get-AudioDevice -RecordingMute) } | ConvertTo-Json -Depth 4 -Compress"#,
             ))?;
-            let data: Value = serde_json::from_str(&json).map_err(|_| "Invalid audio response")?;
-            snapshot.volume = number(&data["Volume"]);
-            snapshot.muted = data["Muted"].as_bool();
-            snapshot.microphone_muted = data["Mic"].as_bool();
-            for d in data["Devices"].as_array().ok_or("Invalid audio devices")? {
-                let id = d["ID"].as_str().unwrap_or_default();
-                if !valid(id) {
-                    continue;
-                }
-                snapshot.devices.push(Device {
-                    id: id.into(),
-                    label: d["Name"].as_str().unwrap_or(id).into(),
-                    kind: if d["Type"] == "Playback" {
-                        Kind::Output
-                    } else {
-                        Kind::Input
-                    },
-                    active: d["Default"] == true,
-                    battery: None,
-                });
-            }
+            windows_audio(&mut snapshot, &json)?;
         }
         _ => return Err("No audio provider".into()),
     }
@@ -422,6 +457,52 @@ mod tests {
                 .next()
                 .unwrap(),
             "set-default-sink"
+        );
+    }
+    #[test]
+    fn mac_volume_rejects_fixed_and_out_of_range_controls() {
+        let mut snapshot = Snapshot::default();
+        mac_settings(&mut snapshot, "65, true, 0");
+        assert_eq!(
+            (snapshot.volume, snapshot.muted, snapshot.microphone_muted),
+            (Some(65), Some(true), Some(true))
+        );
+        mac_settings(&mut snapshot, "missing value, false, 101");
+        assert_eq!(
+            (snapshot.volume, snapshot.muted, snapshot.microphone_muted),
+            (None, Some(false), None)
+        );
+    }
+    #[test]
+    fn windows_directions_are_explicit_and_unknown_types_are_ignored() {
+        let mut snapshot = Snapshot::default();
+        windows_audio(
+            &mut snapshot,
+            r#"{"Volume":"61%","Muted":false,"Mic":true,"Devices":[
+            {"ID":"out1","Name":"Headset","Type":"Playback","Default":true},
+            {"ID":"out2","Name":"Headset","Type":"Playback","Default":false},
+            {"ID":"unknown","Name":"Unknown","Type":"Other"},
+            {"ID":"in1","Name":"Headset","Type":"Recording","Default":true}
+        ]}"#,
+        )
+        .unwrap();
+        assert_eq!(snapshot.volume, Some(61));
+        assert_eq!(snapshot.devices.len(), 3);
+        assert_eq!(snapshot.ordinal(&snapshot.devices[1]), Some(2));
+        assert_eq!(snapshot.devices[2].kind, Kind::Input);
+        assert!(snapshot.paired(&snapshot.devices[2]).is_none());
+    }
+    #[test]
+    fn duplicate_linux_descriptions_preserve_routing_ids() {
+        let mut snapshot = Snapshot::default();
+        linux_audio(&mut snapshot,array(r#"[{"name":"sink-01","description":"Studio"},{"name":"sink-02","description":"Studio"}]"#).unwrap(),Kind::Output,"sink-02");
+        let active = &snapshot.devices[1];
+        assert!(active.active);
+        assert_eq!(snapshot.ordinal(active), Some(2));
+        let command = active.command("linux").unwrap();
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["set-default-sink", "sink-02"]
         );
     }
     #[test]

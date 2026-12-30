@@ -493,16 +493,7 @@ fn cycle(os: &str, key: &str) -> Result<String> {
                 .collect();
             apply(cmd("pactl", &[set, next_device(&devices, current.trim())?]))
         }
-        "macos" => {
-            let kind = if input { "input" } else { "output" };
-            let list = read(cmd("SwitchAudioSource", &["-a", "-t", kind]))?;
-            let current = read(cmd("SwitchAudioSource", &["-c", "-t", kind]))?;
-            let devices: Vec<_> = list.lines().filter(|name| !name.is_empty()).collect();
-            apply(cmd(
-                "SwitchAudioSource",
-                &["-t", kind, "-s", next_device(&devices, current.trim_end())?],
-            ))
-        }
+        "macos" => devices::cycle_macos(input),
         _ => Err(UNAVAILABLE.into()),
     }
 }

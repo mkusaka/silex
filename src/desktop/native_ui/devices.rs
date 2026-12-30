@@ -672,6 +672,15 @@ impl Devices {
                                 egui::FontId::proportional(15.),
                                 ink,
                             );
+                            if let Some(index) = self.data.ordinal(d) {
+                                p.with_clip_rect(bounds).text(
+                                    label.right_center() + egui::vec2(4., 0.),
+                                    egui::Align2::LEFT_CENTER,
+                                    index.to_string(),
+                                    egui::FontId::proportional(14.),
+                                    ui.visuals().weak_text_color(),
+                                );
+                            }
                             let right = rect.right_center() - egui::vec2(18., 0.);
                             if d.active && !audio {
                                 p.circle_filled(

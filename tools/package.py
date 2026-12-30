@@ -90,6 +90,7 @@ class Signing:
             if path.suffix == ".app":
                 # Sign the nested Mach-O first so the outer seal records it.
                 run_private([*command, "--options", "runtime", path.parent / LOGIN_HELPER])
+                run_private([*command, "--options", "runtime", path.parent / LINK_BUNDLE])
                 entitlements = path.parent.parent / "entitlements.plist"
                 entitlements.write_bytes(plistlib.dumps(ENTITLEMENTS))
                 command.extend(["--options", "runtime", "--entitlements", entitlements])
@@ -113,6 +114,7 @@ class Signing:
             verify = ["/usr/bin/codesign", "--verify", "--strict", "-R", requirement]
             if path.suffix == ".app":
                 run_private([*verify, path.parent / LOGIN_HELPER])
+                run_private([*verify, path.parent / LINK_BUNDLE])
             run_private([*verify, path])
         elif self.system == "Windows":
             run_private(["signtool.exe", "verify", "/pa", "/all", "/tw", path])
@@ -149,6 +151,10 @@ class Signing:
 
 APP_ICON = "Silex.app/Contents/Resources/Silex.icns"
 LOGIN_HELPER = "Silex.app/Contents/MacOS/silex-login"
+LINK_BUNDLE = "Silex.app/Contents/Helpers/Silex Links.app"
+LINK_HELPER = LINK_BUNDLE + "/Contents/MacOS/silex-links"
+LINK_PLIST = LINK_BUNDLE + "/Contents/Info.plist"
+LINK_RESOURCES = LINK_BUNDLE + "/Contents/_CodeSignature/CodeResources"
 
 
 @lru_cache(maxsize=7)
@@ -194,14 +200,14 @@ def app_icon():
     return block(b"icns", b"".join(block(tag, images[size]) for tag, size in entries))
 
 
-def build_login_helper(output):
+def build_mac_helper(output, name):
     machine = platform.machine()
     if machine not in ("arm64", "x86_64"):
         raise SystemExit("Expected a native macOS release host")
     project = Path(__file__).resolve().parents[1]
-    source = project / "packaging/macos/login.swift"
+    source = project / "packaging/macos" / f"{name}.swift"
     run_private(["/usr/bin/xcrun", "--sdk", "macosx", "swiftc", "-parse-as-library",
-                 "-module-name", "SilexLogin", "-target", f"{machine}-apple-macosx15.0",
+                 "-module-name", f"Silex{name.title()}", "-target", f"{machine}-apple-macosx15.0",
                  "-O", "-file-prefix-map", f"{project}=.", source, "-o", output])
     output.chmod(0o755)
 
@@ -231,7 +237,28 @@ def stage_files(root, binary, version, system):
         (root / APP_ICON).parent.mkdir()
         (root / APP_ICON).write_bytes(app_icon())
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
-        build_login_helper(root / LOGIN_HELPER)
+        build_mac_helper(root / LOGIN_HELPER, "login")
+        # Only the separate receiver handles Apple Events. Keep the primary
+        # executable and SMAppService identity unchanged.
+        (root / LINK_HELPER).parent.mkdir(parents=True)
+        receiver = dict(
+            CFBundleName="Silex Links",
+            CFBundleIdentifier="io.github.mkusaka.silex.links",
+            CFBundleExecutable="silex-links",
+            CFBundlePackageType="APPL",
+            CFBundleInfoDictionaryVersion="6.0",
+            CFBundleShortVersionString=version,
+            CFBundleVersion=version,
+            LSMinimumSystemVersion="15.0",
+            LSUIElement=True,
+            CFBundleURLTypes=[dict(
+                CFBundleURLName="io.github.mkusaka.silex.navigation",
+                CFBundleTypeRole="Viewer",
+                CFBundleURLSchemes=["silex"],
+            )],
+        )
+        (root / LINK_PLIST).write_bytes(plistlib.dumps(receiver))
+        build_mac_helper(root / LINK_HELPER, "links")
     shutil.copyfile(binary, executable)
     executable.chmod(0o755)
     for name in ("README.md", "LICENSE"):
@@ -264,7 +291,7 @@ def write_archive(base, root, executable, system):
             for path in files:
                 member = zipfile.ZipInfo(path.relative_to(root).as_posix())
                 member.create_system = 3  # Unix permissions, including the macOS executable bit.
-                runnable = path == executable or path == root / LOGIN_HELPER
+                runnable = path == executable or path in (root / LOGIN_HELPER, root / LINK_HELPER)
                 member.external_attr = (0o100755 if runnable else 0o100644) << 16
                 member.compress_type = zipfile.ZIP_DEFLATED
                 with path.open("rb") as source, bundle.open(member, "w") as out:

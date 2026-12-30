@@ -41,7 +41,8 @@ def check(system, root):
     binary = install.LAYOUT[system][1]
     targets = [binary, "LICENSE", "README.md", "install.py", "INSTALL.md"]
     if system == "Darwin":
-        targets.extend([install.PLIST, install.RESOURCES, install.APP_ICON, install.LOGIN_HELPER])
+        targets.extend([install.PLIST, install.RESOURCES, install.APP_ICON, install.LOGIN_HELPER,
+                        install.LINK_HELPER, install.LINK_PLIST, install.LINK_RESOURCES])
     for name in targets:
         path = source / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -174,6 +175,12 @@ def check(system, root):
     receipt = target / install.RECEIPT
     data = json.loads(receipt.read_bytes())
     if system == "Darwin":
+        for name in (install.LINK_HELPER, install.LINK_PLIST, install.LINK_RESOURCES):
+            del data["files"][name]
+            (target / name).unlink()
+        for name in ("Contents/MacOS", "Contents/_CodeSignature", "Contents", "."):
+            (target / install.LINK_BUNDLE / name).rmdir()
+        (target / install.LINK_BUNDLE).parent.rmdir()
         del data["files"][install.LOGIN_HELPER]
         (target / install.LOGIN_HELPER).unlink()
         del data["files"][install.APP_ICON]
@@ -189,6 +196,7 @@ def check(system, root):
     require(run("status") == "Verified installation.", "Bad upgrade receipt")
     require((target / "INSTALL.md").is_file(), "Upgrade omitted the new guide")
     if system == "Darwin":
+        require(os.access(target / install.LINK_HELPER, os.X_OK), "Missing URL receiver")
         helper = target / install.LOGIN_HELPER
         require(helper.read_bytes() == b"sample" and os.access(helper, os.X_OK),
                 "Upgrade lost executable login helper")

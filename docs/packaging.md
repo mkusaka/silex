@@ -53,6 +53,29 @@ color. The installer includes the icon in its receipt and accepts upgrades
 from verified older bundles without an icon. The running app can override
 the Dock tile without modifying the signed bundle.
 
+## macOS link receiver
+
+The macOS ZIP and DMG include a separate, optional Launch Services
+receiver built from `packaging/macos/links.swift`. The main app keeps
+its existing launch target and login item identity. Only the receiver
+declares the `silex` scheme. It never claims `switchblade`.
+
+To offer the handler to macOS, install a verified copy of **Silex.app**
+at its intended location first. In Finder, select **Show Package Contents**,
+open **Contents → Helpers** and open **Silex Links.app** once.
+An ordinary launch exits without starting the launcher. The installer
+never sets the default URL handler. Launch Services determines which
+handler is selected and may prompt for confirmation. Test with
+`silex://mode/emoji?q=cat`. Keep the receiver inside the bundle.
+
+The receiver accepts a single URL and passes it as one argument directly
+to the enclosing bundle's launcher after checking both identities and
+the executable paths. The Rust [navigation parser](links.md) validates
+routes and parameters. Each handoff starts a separate process. It does
+not pass URLs through a shell, write them to a file or send them to a
+running session. Avoid sensitive input in links because another process
+may be able to inspect command-line arguments.
+
 ## Workflow scheduling
 
 Package jobs share a concurrency group only when the workflow, ref,
@@ -182,7 +205,9 @@ It checks the installer against the current checkout before running it.
 Installation, upgrade and removal previews run before applying each change.
 The installed script must verify its own receipt. On macOS, the test also
 invokes the installed helper with `status` and accepts only `off`, `on` or
-`approval`. The test never requests a login change. Both the installation
+`approval`. It runs the nested link receiver with `--check` to validate
+the installed paths and synthetic URL arguments. This check starts no
+GUI, changes no login or handler preferences and sends no URLs. The installation
 and the test home exercise paths with spaces. Signed runs verify each new
 payload before executing it.
 
@@ -207,8 +232,8 @@ boundaries, conflicting directories, unknown files, modified receipts,
 missing assets, links when supported and profile retention. The fixtures
 upgrade between distinct payloads, simulate a failed activation, interrupt
 each rename separately and exercise recovery. They also test migration from
-receipts created before the installation guide, Finder icon and login
-helper were bundled. These tests use inert bytes and temporary roots. Only
+receipts created before the installation guide, Finder icon, login
+helper and link receiver were bundled. These tests use inert bytes and temporary roots. Only
 the native archive verification runs the actual launcher.
 
 ## Opt-in local signing
@@ -223,7 +248,7 @@ Review them before sharing anything.
 | Host | Required local material | Signed content |
 | --- | --- | --- |
 | Linux | GnuPG and an unlocked signing key or subkey with its exact 40- or 64-digit fingerprint | Each tar.gz and deb gets a detached ASCII-armored .asc file |
-| macOS | Developer ID Application identity in Keychain with its 40-digit certificate fingerprint | Login helper, enclosing Silex.app, then the resulting DMG |
+| macOS | Developer ID Application identity in Keychain with its 40-digit certificate fingerprint | Login helper, link receiver, enclosing Silex.app, then the resulting DMG |
 | Windows | Windows SDK SignTool on PATH and a current-user Authenticode certificate with its 40-digit thumbprint | silex.exe before ZIP creation |
 
 Windows signing also requires `SILEX_TIMESTAMP_URL`, a trusted HTTPS RFC 3161
@@ -246,7 +271,7 @@ Keep the expected fingerprint independent of the artifact source.
 Signing verifies each output before the staging directory is promoted. The
 second command repeats verification before any packaged code runs. It
 checks the pinned OpenPGP signer on every Linux artifact, the Developer ID
-requirement and pinned leaf on the helper, extracted app and any DMG, or
+requirement and pinned leaf on both helpers, the extracted app and any DMG, or
 Authenticode validity, thumbprint and timestamp on the extracted
 executable. The Windows and macOS ZIP wrappers and their loose README and
 license files have checksum coverage only. No tool uploads, notarizes or
@@ -254,7 +279,7 @@ publishes a release. The unsigned CI jobs exercise missing-identity
 failures without creating credentials.
 
 The macOS bundle declares purposes for camera, Apple events, Bluetooth,
-application removal, Downloads, Desktop and Documents access. Both macOS
+application removal, Downloads, Desktop and Documents access. All three macOS
 executables use the hardened runtime when signed. Only the main app
 receives camera and Apple events entitlements. The preview uses video only.
 Permissions still depend on the OS and any external helper the user

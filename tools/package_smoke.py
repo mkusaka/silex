@@ -20,11 +20,11 @@ from unittest.mock import Mock, patch
 if __package__:
     from . import package
     from .deb_smoke import check_linux_icons
-    from .native_archive import check_bundle_icon, check_login_status, install_cycle
+    from .native_archive import check_bundle_icon, check_link_receiver, check_login_status, install_cycle
 else:
     import package
     from deb_smoke import check_linux_icons
-    from native_archive import check_bundle_icon, check_login_status, install_cycle
+    from native_archive import check_bundle_icon, check_link_receiver, check_login_status, install_cycle
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -65,18 +65,27 @@ def check_mac_helper(stage):
     with patch.object(package, "run_private") as invoke, patch.object(
         platform, "machine", return_value="arm64"
     ):
-        package.build_login_helper(helper)
+        package.build_mac_helper(helper, "login")
         command = invoke.call_args.args[0]
         require(command[:4] == ["/usr/bin/xcrun", "--sdk", "macosx", "swiftc"]
                 and "arm64-apple-macosx15.0" in command and command[-1] == helper
                 and command[-3].is_file(), "Missing login helper source or build target")
+        receiver = root / package.LINK_BUNDLE
+        links = root / package.LINK_HELPER
+        links.parent.mkdir(parents=True)
+        links.write_bytes(b"fixture")
+        package.build_mac_helper(links, "links")
+        command = invoke.call_args.args[0]
+        require(command[-1] == links and command[-3].name == "links.swift"
+                and command[-3].is_file(), "Missing Swift URL receiver")
         invoke.reset_mock()
         with patch.dict(os.environ, SILEX_SIGN_IDENTITY="0" * 40):
             package.Signing("Darwin", signing=True).sign(bundle)
         calls = [call.args[0] for call in invoke.call_args_list]
-        require([args[-1] for args in calls] == [helper, bundle, helper, bundle]
-                and all("--sign" in args and "runtime" in args for args in calls[:2])
-                and all("--verify" in args and "--strict" in args for args in calls[2:]),
+        require([args[-1] for args in calls] == [helper, receiver, bundle] * 2
+                and all("--sign" in args and "runtime" in args for args in calls[:3])
+                and [args[-1] for args in calls if "--entitlements" in args] == [bundle]
+                and all("--verify" in args and "--strict" in args for args in calls[3:]),
                 "Expected inside-out signing and verification")
     with patch.object(subprocess, "run") as run:
         for status, output, valid in ((0, b"on\n", True), (0, b"off\n", True),
@@ -94,6 +103,21 @@ def check_mac_helper(stage):
                 "Packaged login check must only request status")
 
 
+    with patch.object(subprocess, "run") as run:
+        for status, output, valid in ((0, b"ok\n", True), (1, b"ok\n", False),
+                                      (0, b"ok\nok\n", False)):
+            run.return_value = subprocess.CompletedProcess([], status, stdout=output)
+            try:
+                check_link_receiver(root, {})
+            except SystemExit:
+                require(not valid, "Rejected a valid URL receiver check")
+            else:
+                require(valid, "Accepted an invalid URL receiver check")
+        require(run.call_count == 3 and all(call.args[0] == [links, "--check"]
+                                            for call in run.call_args_list),
+                "URL receiver smoke must never send an actual link")
+
+
 def check_signature_barrier(archive, system, version):
     """An unverifiable native ZIP must stop before even the first installer preview."""
     candidate = archive.parent.parent / "rejected.zip"
@@ -101,10 +125,11 @@ def check_signature_barrier(archive, system, version):
     if system == "Darwin":
         # The signed layout adds CodeResources. No signature or credential is created.
         with zipfile.ZipFile(candidate, "a") as bundle:
-            item = zipfile.ZipInfo(package.CODE_RESOURCES)
-            item.create_system = 3
-            item.external_attr = 0o100644 << 16
-            bundle.writestr(item, b"fixture")
+            for name in (package.CODE_RESOURCES, package.LINK_RESOURCES):
+                item = zipfile.ZipInfo(name)
+                item.create_system = 3
+                item.external_attr = 0o100644 << 16
+                bundle.writestr(item, b"fixture")
     signer = Mock()
     signer.verify.side_effect = SystemExit("mock refusal")
     with patch.object(subprocess, "run", side_effect=AssertionError("Ran unverified payload")):
@@ -129,7 +154,7 @@ platform.system = lambda: system
 platform.machine = lambda: "fixture"
 sys.argv = [script, "--archive-only"]
 entry = runpy.run_path(script)["main"]
-entry.__globals__["build_login_helper"] = lambda path: path.write_bytes(b"helper fixture")
+entry.__globals__["build_mac_helper"] = lambda path, name: path.write_bytes(b"helper fixture")
 entry()
 """
     check_mac_helper(stage)
@@ -167,7 +192,13 @@ entry()
                 helper = "Silex.app/Contents/MacOS/silex-login"
                 require(bundle.read(helper) == b"helper fixture" and
                         bundle.getinfo(helper).external_attr >> 16 == 0o100755, "Wrong helper")
-                expected.extend([plist, icon, helper])
+                links = plistlib.loads(bundle.read(package.LINK_PLIST))
+                require("CFBundleURLTypes" not in info and
+                        links["CFBundleURLTypes"][0]["CFBundleURLSchemes"] == ["silex"]
+                        and links["CFBundleExecutable"] == "silex-links"
+                        and bundle.getinfo(package.LINK_HELPER).external_attr >> 16 == 0o100755,
+                        "Unexpected URL receiver identity or executable mode")
+                expected.extend([plist, icon, helper, package.LINK_HELPER, package.LINK_PLIST])
             expected.append(exe)
             require(sorted(bundle.namelist()) == sorted(expected), "Wrong ZIP layout")
             require(bundle.getinfo(exe).external_attr >> 16 == 0o100755, "Wrong ZIP mode")

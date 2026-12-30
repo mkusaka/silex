@@ -20,11 +20,13 @@ import zlib
 if __package__:
     from .install import destination
     from .footprint import environment, measure
-    from .package import APP_ICON, CODE_RESOURCES, LOGIN_HELPER, PRIVACY, Signing
+    from .package import (APP_ICON, CODE_RESOURCES, LINK_HELPER, LINK_PLIST,
+                          LINK_RESOURCES, LOGIN_HELPER, PRIVACY, Signing)
 else:
     from install import destination
     from footprint import environment, measure
-    from package import APP_ICON, CODE_RESOURCES, LOGIN_HELPER, PRIVACY, Signing
+    from package import (APP_ICON, CODE_RESOURCES, LINK_HELPER, LINK_PLIST,
+                          LINK_RESOURCES, LOGIN_HELPER, PRIVACY, Signing)
 
 ROOT = Path(__file__).resolve().parents[1]
 EXECUTABLES = {
@@ -105,9 +107,9 @@ def unpack(archive, root, system, version, *, signed=False):
     exe = EXECUTABLES[system]
     expected = {exe, "README.md", "LICENSE", "install.py", "INSTALL.md"}
     if system == "Darwin":
-        expected.update((PLIST, APP_ICON, LOGIN_HELPER))
+        expected.update((PLIST, APP_ICON, LOGIN_HELPER, LINK_HELPER, LINK_PLIST))
         if signed:
-            expected.add(CODE_RESOURCES)
+            expected.update((CODE_RESOURCES, LINK_RESOURCES))
 
     def copy(name, mode, source):
         require(name in expected, "Unexpected or duplicate archive entry")
@@ -116,7 +118,7 @@ def unpack(archive, root, system, version, *, signed=False):
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("xb") as out:
             shutil.copyfileobj(source, out)
-        if name in (exe, LOGIN_HELPER) and system != "Windows":
+        if name in (exe, LOGIN_HELPER, LINK_HELPER) and system != "Windows":
             require(mode & stat.S_IXUSR, "Missing executable mode")
             path.chmod(0o755)
 
@@ -138,6 +140,17 @@ def unpack(archive, root, system, version, *, signed=False):
         info = plistlib.loads((root / PLIST).read_bytes())
         require(info.get("CFBundleIconFile") == Path(APP_ICON).name, "Wrong macOS icon name")
         check_bundle_icon((root / APP_ICON).read_bytes())
+        links = plistlib.loads((root / LINK_PLIST).read_bytes())
+        require("CFBundleURLTypes" not in info
+                and links.get("CFBundlePackageType") == "APPL"
+                and links.get("CFBundleIdentifier") == "io.github.mkusaka.silex.links"
+                and links.get("CFBundleExecutable") == "silex-links"
+                and links.get("CFBundleVersion") == version
+                and links.get("LSUIElement") is True
+                and links.get("CFBundleURLTypes") == [{
+                    "CFBundleURLName": "io.github.mkusaka.silex.navigation",
+                    "CFBundleURLSchemes": ["silex"], "CFBundleTypeRole": "Viewer",
+                }], "Wrong macOS link receiver metadata")
         require(info.get("CFBundlePackageType") == "APPL"
                 and info.get("CFBundleExecutable") == "silex"
                 and info.get("CFBundleShortVersionString") == version
@@ -210,6 +223,15 @@ def smoke(binary, home, version, *, reinstall=False, upgraded=False):
             "Configuration escaped the selected profile")
 
 
+def check_link_receiver(root, env):
+    result = subprocess.run(
+        [root / LINK_HELPER, "--check"], cwd=root, env=env,
+        stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+    )
+    require(result.returncode == 0 and result.stdout == b"ok\n",
+            "Invalid macOS link receiver")
+
+
 def check_login_status(root, env):
     # Never change the host login item in package verification.
     result = subprocess.run(
@@ -268,6 +290,7 @@ def install_cycle(archive, system, version, signer):
             binary = installed / EXECUTABLES[system]
             if system == "Darwin":
                 check_login_status(installed, env)
+                check_link_receiver(installed, env)
             if not reinstall:
                 report = measure(binary, 3)
             smoke(binary, home, version, reinstall=reinstall)
@@ -280,6 +303,7 @@ def install_cycle(archive, system, version, signer):
                         "Upgrade did not preserve the expected application")
                 if system == "Darwin":
                     check_login_status(installed, env)
+                    check_link_receiver(installed, env)
                 smoke(binary, home, version, upgraded=True)
             invoke(installer, "uninstall")
             require(binary.is_file(), "Uninstall preview removed the executable")

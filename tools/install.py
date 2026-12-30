@@ -18,6 +18,10 @@ LAYOUT = {
     "Windows": ("AppData/Local/Programs/Silex", "silex.exe"),
 }
 LOGIN_HELPER = "Silex.app/Contents/MacOS/silex-login"
+LINK_BUNDLE = "Silex.app/Contents/Helpers/Silex Links.app"
+LINK_HELPER = LINK_BUNDLE + "/Contents/MacOS/silex-links"
+LINK_PLIST = LINK_BUNDLE + "/Contents/Info.plist"
+LINK_RESOURCES = LINK_BUNDLE + "/Contents/_CodeSignature/CodeResources"
 APP_ICON = "Silex.app/Contents/Resources/Silex.icns"
 PLIST = "Silex.app/Contents/Info.plist"
 RESOURCES = "Silex.app/Contents/_CodeSignature/CodeResources"
@@ -75,6 +79,10 @@ def files(root, system, *, installed):
         # An earlier valid receipt can describe a bundle without Resources.
         if not installed or os.path.lexists((root / APP_ICON).parent):
             names.append(APP_ICON)
+        if not installed or os.path.lexists(root / "Silex.app/Contents/Helpers"):
+            names.extend((LINK_HELPER, LINK_PLIST))
+            if os.path.lexists(signatures.parent):
+                names.append(LINK_RESOURCES)
         if os.path.lexists(signatures.parent):
             check(signatures.parent, True, owned=False)
             names.append(RESOURCES)
@@ -121,7 +129,7 @@ def stage(source, target, system, payload):
             with (source / name).open("rb") as src, path.open("xb") as dst:
                 rollback.callback(path.unlink)
                 shutil.copyfileobj(src, dst)
-            path.chmod(0o700 if name in (LAYOUT[system][1], LOGIN_HELPER) else 0o600)
+            path.chmod(0o700 if name in (LAYOUT[system][1], LOGIN_HELPER, LINK_HELPER) else 0o600)
         with (target / RECEIPT).open("xb") as stream:
             rollback.callback((target / RECEIPT).unlink)
             stream.write(receipt)

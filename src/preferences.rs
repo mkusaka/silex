@@ -723,6 +723,31 @@ mod tests {
     }
 
     #[test]
+    fn assistive_click_opens_the_filtered_setting_without_writing() {
+        use egui::accesskit::{Action, ActionRequest, Role, Toggled};
+        let mut f = Fixture::new(true);
+        f.ctx.enable_accesskit();
+        f.frame(vec![]);
+        f.type_text("accent");
+        let tree = f.frame(vec![]).platform_output.accesskit_update.unwrap();
+        let (id, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some("Accent"))
+            .expect("filtered preference");
+        assert_eq!(node.role(), Role::Button);
+        assert_eq!(node.toggled(), Some(Toggled::True));
+        assert!(node.supports_action(Action::Click));
+        f.frame(vec![Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Click,
+            target: *id,
+            data: None,
+        })]);
+        assert!(f.panel.page == Page::Option);
+        assert_eq!(f.path.read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
     fn overview_filters_saved_shortcuts_and_opens_the_matching_item() {
         let mut f = Fixture::new(false);
         let config = f.path.join("config");

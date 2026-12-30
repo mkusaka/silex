@@ -339,9 +339,16 @@ Silex uses one opaque fill for the equivalent legibility adjustment.
 Changing the system setting takes effect on redraw. The saved preset,
 tint and opacity stay unchanged. Demo captures skip the system read.
 
-The custom rows provide egui with the visible title and selection
-state. The desktop build does not enable an AccessKit screen reader
-bridge or announce footer messages.
+The desktop enables eframe's AccessKit bridge. When an accessibility
+client requests the tree, launcher and settings rows expose their displayed
+title, selection state and click action. Result labels use the visible
+first line, without attaching internal keys or action targets. Other
+controls use egui's built-in semantics. CLI-only builds omit the bridge.
+
+Synthetic tests inspect emitted nodes and send a click request to a
+filtered setting. Physical screen reader checks with VoiceOver, Narrator
+and Orca remain outstanding. Custom painted views still need individual
+coverage, including announcements for transient footer messages.
 
 ## Saved glass slots
 

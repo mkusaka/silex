@@ -506,6 +506,36 @@ pub(super) fn fade_list(ui: &egui::Ui, rect: egui::Rect, fill: Color32) {
 }
 
 #[test]
+fn accesskit_exposes_displayed_result_titles_and_selection_only() {
+    use egui::accesskit::{Role, Toggled};
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let result = Row {
+        key: "app:internal-key".into(),
+        title: "Orbit\nprivate metadata".into(),
+        detail: "hidden details".into(),
+        kind: "app",
+        action: silex::Action::Open("private-target".into()),
+    };
+    for selected in [false, true] {
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                row(ui, &result, selected, true, true, "", None);
+            });
+        });
+        let tree = output.platform_output.accesskit_update.unwrap();
+        let node = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some("Orbit"))
+            .expect("visible result");
+        assert_eq!(node.1.role(), Role::Button);
+        assert_eq!(node.1.toggled(), Some(Toggled::from(selected)));
+        assert!(node.1.value().is_none());
+    }
+}
+
+#[test]
 fn dragged_row_and_binding_share_a_clipped_layer_above_results() {
     let ctx = egui::Context::default();
     let row = Row {

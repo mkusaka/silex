@@ -20,11 +20,11 @@ from unittest.mock import Mock, patch
 if __package__:
     from . import package
     from .deb_smoke import check_linux_icons
-    from .native_archive import check_bundle_icon, check_link_receiver, check_login_status, install_cycle
+    from .native_archive import check_bundle_icon, check_handlers, check_login_status, handlers_only, install_cycle
 else:
     import package
     from deb_smoke import check_linux_icons
-    from native_archive import check_bundle_icon, check_link_receiver, check_login_status, install_cycle
+    from native_archive import check_bundle_icon, check_handlers, check_login_status, handlers_only, install_cycle
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -108,14 +108,27 @@ def check_mac_helper(stage):
                                       (0, b"ok\nok\n", False)):
             run.return_value = subprocess.CompletedProcess([], status, stdout=output)
             try:
-                check_link_receiver(root, {})
+                check_handlers(root, {})
             except SystemExit:
                 require(not valid, "Rejected a valid URL receiver check")
             else:
                 require(valid, "Accepted an invalid URL receiver check")
-        require(run.call_count == 3 and all(call.args[0] == [links, "--check"]
-                                            for call in run.call_args_list),
-                "URL receiver smoke must never send an actual link")
+        require([call.args[0] for call in run.call_args_list] ==
+                [[helper, "--check"], [links, "--check"], [helper, "--check"], [helper, "--check"]],
+                "Handler smoke must never send a link or query the login service")
+
+
+def check_handlers_only(archive, version):
+    with patch.object(subprocess, "run") as run:
+        run.return_value = subprocess.CompletedProcess([], 0, stdout=b"ok\n")
+        handlers_only(archive, version, None)
+        require(len(run.call_args_list) == 2, "Unexpected number of handler invocations")
+        for call, helper in zip(run.call_args_list, (package.LOGIN_HELPER, package.LINK_HELPER)):
+            staging = call.kwargs["cwd"]
+            require(call.args[0] == [staging / helper, "--check"]
+                    and call.kwargs["stdin"] == subprocess.DEVNULL
+                    and Path(call.kwargs["env"]["HOME"]) == staging.parent / "test user",
+                    "Handler-only check escaped the synthetic account")
 
 
 def check_signature_barrier(archive, system, version):
@@ -133,6 +146,15 @@ def check_signature_barrier(archive, system, version):
     signer = Mock()
     signer.verify.side_effect = SystemExit("mock refusal")
     with patch.object(subprocess, "run", side_effect=AssertionError("Ran unverified payload")):
+        if system == "Darwin":
+            try:
+                handlers_only(candidate, version, signer)
+            except SystemExit as error:
+                require(str(error) == "mock refusal", "Handler smoke skipped signature check")
+            else:
+                raise SystemExit("Handler smoke accepted an unauthenticated payload")
+            signer.verify.assert_called_once()
+            signer.verify.reset_mock()
         try:
             install_cycle(candidate, system, version, signer)
         except SystemExit as error:
@@ -205,6 +227,8 @@ entry()
             require(bundle.read(exe) == b"placeholder", "Wrong ZIP executable")
         require(Path(f"{archive}.sha256").read_bytes()
                 == f"{digest(archive)}  {archive.name}\n".encode("ascii"), "Wrong ZIP digest")
+        if system == "Darwin":
+            check_handlers_only(archive, version)
         check_signature_barrier(archive, system, version)
         # A signing request must stop before an OS tool is invoked when no
         # identity was supplied. Never create keys or sign placeholder bytes.

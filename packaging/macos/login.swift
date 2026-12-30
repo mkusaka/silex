@@ -56,26 +56,60 @@ private func state(_ service: SMAppService) -> String {
     }
 }
 
+private enum Action: Equatable {
+    case status, register, unregister
+}
+
+// Use the exact observed state to reject stale requests, including a change
+// between the two different states that permit removal.
+private func action(_ args: [String], observed: String) -> Action? {
+    switch args {
+    case ["status"]: return .status
+    case ["enable", "off"] where observed == "off": return .register
+    case ["disable", "on"] where observed == "on": return .unregister
+    case ["disable", "approval"] where observed == "approval": return .unregister
+    default: return nil
+    }
+}
+
+private func checkActions() -> Bool {
+    let invalid: [[String]] = [[], ["enable"], ["status", "on"], ["disable", "off"],
+                               ["enable", "on"], ["enable", "off", "extra"]]
+    for state in ["off", "on", "approval"] {
+        guard action(["status"], observed: state) == .status,
+              action(["enable", "off"], observed: state) == (state == "off" ? .register : nil),
+              action(["disable", "on"], observed: state) == (state == "on" ? .unregister : nil),
+              action(["disable", "approval"], observed: state) == (state == "approval" ? .unregister : nil)
+        else { return false }
+        for args in invalid {
+            if action(args, observed: state) != nil { return false }
+        }
+    }
+    return true
+}
+
 @main
 struct Login {
     static func main() async {
         let args = Array(CommandLine.arguments.dropFirst())
         guard inSilexBundle() else { exit(1) }
+        if args.first == "--check" {
+            guard args.count == 1, checkActions() else { exit(1) }
+            print("ok")
+            return
+        }
         // Register the enclosing application. The helper has no standalone
         // login item identifier or launch agent.
         let service = SMAppService.mainApp
         do {
-            switch args {
-            case ["status"]:
+            guard let requested = action(args, observed: state(service)) else { exit(1) }
+            switch requested {
+            case .status:
                 break
-            case ["enable", "off"]:
-                guard state(service) == "off" else { exit(1) }
+            case .register:
                 try service.register()
-            case ["disable", "on"], ["disable", "approval"]:
-                guard state(service) == args[1] else { exit(1) }
+            case .unregister:
                 try await service.unregister()
-            default:
-                exit(1)
             }
             print(state(service))
         } catch {

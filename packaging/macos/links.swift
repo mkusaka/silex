@@ -41,6 +41,37 @@ private func launcher() -> URL? {
     return target
 }
 
+// Build the same Process for production and smoke checks. Only the live
+// Apple Event delegate calls run().
+private func handoff(_ urls: [URL], to target: URL) -> Process? {
+    guard let args = arguments(for: urls) else { return nil }
+    let child = Process()
+    child.executableURL = target
+    child.arguments = args
+    child.currentDirectoryURL = target.deletingLastPathComponent()
+    child.standardInput = FileHandle.nullDevice
+    child.standardOutput = FileHandle.nullDevice
+    child.standardError = FileHandle.nullDevice
+    return child
+}
+
+private func checkHandoff(_ target: URL) -> Bool {
+    for input in ["silex://mode/emoji?q=c++", "silex://search?q=a%20b%26c",
+                  "silex://mode/cam", "silex://search?q=--background"] {
+        guard let url = URL(string: input), let child = handoff([url], to: target),
+              child.executableURL?.path == target.path,
+              child.currentDirectoryURL?.path == target.deletingLastPathComponent().path,
+              child.arguments == [input], !child.isRunning,
+              handoff([url, url], to: target) == nil else { return false }
+    }
+    for input in ["https://mode/emoji", "switchblade://mode/emoji", "silex://mode/emoji?q=%0A",
+                  "silex://name@mode/emoji", "silex://mode:80/emoji", "silex://mode/emoji#x",
+                  "silex://other/emoji", "silex://search?q=" + String(repeating: "a", count: 4096)] {
+        guard let url = URL(string: input), handoff([url], to: target) == nil else { return false }
+    }
+    return handoff([], to: target) == nil
+}
+
 @MainActor
 private final class Receiver: NSObject, NSApplicationDelegate {
     private var handled = false
@@ -48,14 +79,7 @@ private final class Receiver: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         guard !handled else { return }
         handled = true
-        guard let args = arguments(for: urls), let target = launcher() else { exit(1) }
-        let child = Process()
-        child.executableURL = target
-        child.arguments = args
-        child.currentDirectoryURL = target.deletingLastPathComponent()
-        child.standardInput = FileHandle.nullDevice
-        child.standardOutput = FileHandle.nullDevice
-        child.standardError = FileHandle.nullDevice
+        guard let target = launcher(), let child = handoff(urls, to: target) else { exit(1) }
         do { try child.run() } catch { exit(1) }
         DispatchQueue.main.async { NSApplication.shared.terminate(nil) }
     }
@@ -72,15 +96,11 @@ private final class Receiver: NSObject, NSApplicationDelegate {
 @main
 struct Links {
     @MainActor static func main() {
-        guard launcher() != nil else { exit(1) }
-        if CommandLine.arguments.dropFirst().first == "--check" {
+        guard let target = launcher() else { exit(1) }
+        let args = CommandLine.arguments.dropFirst()
+        if args.first == "--check" {
             // Offline package smoke. Do not start AppKit or spawn a launcher.
-            let url = URL(string: "silex://mode/emoji?q=c++")!
-            guard arguments(for: [url]) == [url.absoluteString],
-                  arguments(for: []) == nil, arguments(for: [url, url]) == nil,
-                  arguments(for: [URL(string: "https://mode/emoji")!]) == nil,
-                  arguments(for: [URL(string: "silex://mode/emoji?q=%0A")!]) == nil
-            else { exit(1) }
+            guard args.count == 1, checkHandoff(target) else { exit(1) }
             print("ok")
             return
         }

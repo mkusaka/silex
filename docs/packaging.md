@@ -193,6 +193,25 @@ Only run it against trusted builds because it executes the archive's binary.
 python3 tools/native_archive.py
 ```
 
+For a focused macOS check of a trusted local ZIP, run the following
+command on the matching architecture.
+
+```sh
+python3 tools/native_archive.py --macos-handlers-only
+```
+
+This mode unpacks the ZIP under a temporary account directory and runs
+only the two packaged Swift helpers with `--check`. The login helper
+tests the production action selector against synthetic registration
+states, stale requests and invalid arguments before acquiring any login
+service. The receiver builds the same process description it uses for
+Apple Events, checks the target, working directory and single argument,
+and rejects malformed, foreign and multiple URLs. It never runs the
+child process. This mode skips the installer, Launch Services, real
+login status, GUI launch and network requests. It does not test real
+Apple Event delivery. Use `--signed` with a signed archive to verify
+the expected publisher before either helper runs.
+
 The script reads the existing `dist` directory. Use `--dist PATH` to select
 another directory. Each tar.gz, ZIP, deb and DMG file must have a matching
 SHA-256 sidecar. Missing or orphaned sidecars, checksum mismatches, links,
@@ -205,9 +224,9 @@ It checks the installer against the current checkout before running it.
 Installation, upgrade and removal previews run before applying each change.
 The installed script must verify its own receipt. On macOS, the test also
 invokes the installed helper with `status` and accepts only `off`, `on` or
-`approval`. It runs the nested link receiver with `--check` to validate
-the installed paths and synthetic URL arguments. This check starts no
-GUI, changes no login or handler preferences and sends no URLs. The installation
+`approval`. The normal archive smoke also runs both synthetic handler
+checks on the installed copy after installation, upgrade and reinstall.
+It changes no login or handler preferences and sends no URLs. The installation
 and the test home exercise paths with spaces. Signed runs verify each new
 payload before executing it.
 

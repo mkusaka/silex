@@ -223,13 +223,27 @@ def smoke(binary, home, version, *, reinstall=False, upgraded=False):
             "Configuration escaped the selected profile")
 
 
-def check_link_receiver(root, env):
-    result = subprocess.run(
-        [root / LINK_HELPER, "--check"], cwd=root, env=env,
-        stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
-    )
-    require(result.returncode == 0 and result.stdout == b"ok\n",
-            "Invalid macOS link receiver")
+def check_handlers(root, env):
+    # Both helpers return before acquiring a live service or application.
+    for helper in (LOGIN_HELPER, LINK_HELPER):
+        result = subprocess.run(
+            [root / helper, "--check"], cwd=root, env=env,
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+        )
+        require(result.returncode == 0 and result.stdout == b"ok\n",
+                f"Invalid macOS handler check for {Path(helper).name}")
+
+
+def handlers_only(archive, version, signer):
+    with tempfile.TemporaryDirectory(prefix="silex handler test ") as tmp:
+        root = Path(tmp)
+        home = root / "test user"
+        home.mkdir()
+        staging = root / "staging"
+        unpack(archive, staging, "Darwin", version, signed=signer is not None)
+        if signer:
+            signer.verify(staging / "Silex.app")
+        check_handlers(staging, environment(home))
 
 
 def check_login_status(root, env):
@@ -290,7 +304,7 @@ def install_cycle(archive, system, version, signer):
             binary = installed / EXECUTABLES[system]
             if system == "Darwin":
                 check_login_status(installed, env)
-                check_link_receiver(installed, env)
+                check_handlers(installed, env)
             if not reinstall:
                 report = measure(binary, 3)
             smoke(binary, home, version, reinstall=reinstall)
@@ -303,7 +317,7 @@ def install_cycle(archive, system, version, signer):
                         "Upgrade did not preserve the expected application")
                 if system == "Darwin":
                     check_login_status(installed, env)
-                    check_link_receiver(installed, env)
+                    check_handlers(installed, env)
                 smoke(binary, home, version, upgraded=True)
             invoke(installer, "uninstall")
             require(binary.is_file(), "Uninstall preview removed the executable")
@@ -318,9 +332,12 @@ def main():
     parser.add_argument("--dist", type=Path)
     parser.add_argument("--signed", action="store_true",
                         help="Require the expected native signer before smoke testing")
+    parser.add_argument("--macos-handlers-only", action="store_true",
+                        help="Check Swift handlers with synthetic inputs only, without installation")
     args = parser.parse_args()
     system = platform.system()
     require(system in EXECUTABLES, "Unsupported host")
+    require(not args.macos_handlers_only or system == "Darwin", "Handler smoke requires macOS")
     with (ROOT / "Cargo.toml").open("rb") as manifest:
         version = tomllib.load(manifest)["package"]["version"]
     signer = Signing(system) if args.signed else None
@@ -338,6 +355,10 @@ def main():
         for artifact in artifacts:
             if artifact != archive:
                 signer.verify(artifact)
+    if args.macos_handlers_only:
+        handlers_only(archive, version, signer)
+        print("Verified macOS login and URL handlers with synthetic inputs")
+        return
     report = install_cycle(archive, system, version, signer)
     print(json.dumps(report, sort_keys=True))
     print(f"Verified {len(artifacts)} checksums, installed, upgraded, reinstalled and removed {archive.name}")

@@ -72,7 +72,10 @@ pub(super) fn route(
                 Key::Enter if active == APP && !m.command => return true,
                 Key::Enter if m.shift || m.alt => {
                     if !link && active == BODY {
-                        *event = Event::Text("\n".into());
+                        // egui deliberately ignores standalone newlines in
+                        // Event::Text. Let the multiline editor handle Return,
+                        // including selection replacement and undo.
+                        *m = egui::Modifiers::NONE;
                         return true;
                     }
                     return false;
@@ -179,6 +182,43 @@ mod tests {
         );
         assert_eq!(panel.confirm, Some(false));
         assert!(panel.back() && panel.draft.is_some());
+    }
+
+    #[test]
+    fn modified_return_only_inserts_lines_in_snippet_content() {
+        use egui::os::OperatingSystem;
+        for os in [
+            OperatingSystem::Mac,
+            OperatingSystem::Windows,
+            OperatingSystem::Nix,
+        ] {
+            let ctx = Context::default();
+            ctx.set_os(os);
+            let mut app = Launcher::new(Default::default(), true);
+            let mut panel = Editor {
+                mode: "snippets".into(),
+                ..Default::default()
+            };
+            panel.begin(Some((";key".into(), "Title".into(), "日本語".into())));
+            frame(&ctx, &mut panel, &mut app, vec![]);
+            for _ in 0..2 {
+                frame(
+                    &ctx,
+                    &mut panel,
+                    &mut app,
+                    press(Key::Enter, Modifiers::ALT),
+                );
+                frame(&ctx, &mut panel, &mut app, press(Key::Tab, Modifiers::NONE));
+            }
+            for modifiers in [Modifiers::ALT, Modifiers::SHIFT] {
+                frame(&ctx, &mut panel, &mut app, press(Key::Enter, modifiers));
+            }
+            let (key, title, body) = panel.draft.as_ref().unwrap();
+            assert_eq!(key, ";key");
+            assert_eq!(title, "Title");
+            assert_eq!(body, "日本語\n\n");
+            assert!(panel.confirm.is_none());
+        }
     }
 
     #[test]

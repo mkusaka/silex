@@ -87,7 +87,7 @@ pub fn canonical(raw: &str) -> Result<String, String> {
     }
     Ok(chord)
 }
-fn decode(raw: &str) -> Result<Bindings, String> {
+fn validated(raw: &str) -> Result<Bindings, String> {
     if raw.trim().is_empty() {
         return Ok(Bindings::new());
     }
@@ -95,24 +95,41 @@ fn decode(raw: &str) -> Result<Bindings, String> {
     if bindings.len() > LIMIT {
         return Err("Too many item shortcuts".into());
     }
-    let mut seen = BTreeSet::new();
     for (key, value) in &mut bindings {
         check_key(key)?;
         *value = canonical(value)?;
-        if !seen.insert(value.clone()) {
-            return Err("Duplicate shortcut".into());
-        }
     }
     Ok(bindings)
 }
-pub fn load(config: &Path) -> Result<Bindings, String> {
+fn duplicates(bindings: &Bindings) -> bool {
+    let mut seen = BTreeSet::new();
+    bindings.values().any(|value| !seen.insert(value))
+}
+fn decode(raw: &str) -> Result<Bindings, String> {
+    let bindings = validated(raw)?;
+    if duplicates(&bindings) {
+        return Err("Duplicate shortcut".into());
+    }
+    Ok(bindings)
+}
+fn snapshot(config: &Path) -> Result<String, String> {
     let path = config.join(FILE);
     if let Ok(meta) = path.metadata()
         && (!meta.is_file() || meta.len() > 1024 * 1024)
     {
         return Err("Invalid item shortcuts file".into());
     }
-    decode(&read(&path)?)
+    read(&path)
+}
+pub fn load(config: &Path) -> Result<Bindings, String> {
+    decode(&snapshot(config)?)
+}
+/// Settings may display duplicate owners for diagnosis. Only load() may feed
+/// registration. The second result marks a read-only, conflicting snapshot.
+pub fn review(config: &Path) -> Result<(Bindings, bool), String> {
+    let saved = validated(&snapshot(config)?)?;
+    let conflicts = duplicates(&saved);
+    Ok((saved, conflicts))
 }
 fn summon(config: &Path) -> Result<String, String> {
     if let Some(key) = registry::hotkey(config) {

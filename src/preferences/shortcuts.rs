@@ -5,6 +5,7 @@ use silex::settings::bindings::{self, Bindings};
 #[derive(Default)]
 pub(super) struct ItemShortcuts {
     saved: Bindings,
+    read_only: bool,
     #[cfg(feature = "hotkeys")]
     active_summon: Option<u32>,
     #[cfg(feature = "hotkeys")]
@@ -45,7 +46,7 @@ impl super::Preferences {
     }
 
     pub(crate) fn apply_item_edits(&mut self, apply: impl FnOnce(&Bindings) -> Result<(), String>) {
-        if !std::mem::take(&mut self.bindings.changed) {
+        if !std::mem::take(&mut self.bindings.changed) || self.bindings.read_only {
             return;
         }
         let result = apply(&self.bindings.saved);
@@ -306,9 +307,13 @@ impl ItemShortcuts {
     pub(super) fn open(&mut self, app: &Launcher, selection: &str) {
         self.filter.clear();
         self.message.clear();
+        self.read_only = false;
         if !app.demo {
-            match bindings::load(&app.home.join("config")) {
-                Ok(saved) => self.saved = saved,
+            match bindings::review(&app.home.join("config")) {
+                Ok((saved, read_only)) => {
+                    self.saved = saved;
+                    self.read_only = read_only;
+                }
                 Err(e) => {
                     self.saved.clear();
                     self.message = e;
@@ -323,7 +328,8 @@ impl ItemShortcuts {
         self.filter.clear();
         self.message.clear();
         self.select(key);
-        self.recording = self.saved.contains_key(key) && bindings::target(app, key).is_some();
+        self.recording =
+            !self.read_only && self.saved.contains_key(key) && bindings::target(app, key).is_some();
     }
     fn select(&mut self, key: &str) {
         self.selected = key.to_owned();
@@ -380,6 +386,9 @@ impl ItemShortcuts {
     fn change(&mut self, app: &Launcher, remove: bool) -> Result<(), String> {
         let key = &self.selected;
         self.recording = false;
+        if self.read_only {
+            return Err("Duplicate shortcuts · review only".into());
+        }
         if !remove && bindings::target(app, key).is_none() {
             return Err("Item unavailable".into());
         }
@@ -435,18 +444,62 @@ impl ItemShortcuts {
         self.change(app, true)
     }
 
+    fn uses_summon(&self, app: &Launcher, binding: &str) -> bool {
+        if app.demo {
+            return binding == "Ctrl+Alt+Space";
+        }
+        #[cfg(feature = "hotkeys")]
+        if let Some(active) = self.active_summon {
+            return binding
+                .parse::<global_hotkey::hotkey::HotKey>()
+                .is_ok_and(|key| key.id() == active);
+        }
+        false
+    }
+
+    pub(super) fn owner(&self, app: &Launcher, chord: Option<&str>) -> Option<String> {
+        let (key, _) = self.saved.iter().find(|(_, binding)| {
+            chord.map_or_else(
+                || self.uses_summon(app, binding),
+                |chord| chord == binding.as_str(),
+            )
+        })?;
+        Some(bindings::target(app, key).map_or_else(|| unavailable(key), |r| r.title.clone()))
+    }
+
     pub(super) fn saved_rows(
         &self,
         app: &Launcher,
         terms: &[&str],
     ) -> Vec<(String, String, String)> {
+        // Resolve owners against the whole assignment list before filtering.
+        let mut owners = std::collections::HashMap::new();
+        for (key, binding) in &self.saved {
+            owners.entry(binding).or_insert_with(Vec::new).push(key);
+        }
         let mut rows = Vec::new();
         for (key, binding) in &self.saved {
             let name =
                 bindings::target(app, key).map_or_else(|| unavailable(key), |r| r.title.clone());
             let alias = app.profile.aliases().get(key).map_or("", String::as_str);
             if terms.is_empty() || matches_filter(&format!("{name} {binding}"), alias, key, terms) {
-                rows.push((key.clone(), name, binding.clone()));
+                let conflict = if self.uses_summon(app, binding) {
+                    Some("Summon Silex".to_owned())
+                } else {
+                    owners[binding]
+                        .iter()
+                        .copied()
+                        .find(|peer| *peer != key)
+                        .map(|peer| {
+                            bindings::target(app, peer)
+                                .map_or_else(|| unavailable(peer), |r| r.title.clone())
+                        })
+                };
+                let label = match conflict {
+                    Some(peer) => format!("{binding} · Conflict with {peer}"),
+                    None => binding.clone(),
+                };
+                rows.push((key.clone(), name, label));
             }
         }
         rows.sort_by_cached_key(|(_, label, _)| label.to_lowercase());
@@ -566,6 +619,10 @@ impl ItemShortcuts {
             }
             let row = bindings::target(app, &self.selected);
             ui.heading(row.map_or("Item unavailable", |r| &r.title));
+            if self.read_only {
+                ui.weak("Duplicate shortcuts · review only. Resolve duplicate chords in item-hotkeys.json and reopen Settings.");
+                return;
+            }
             if self.saved.is_empty() {
                 ui.weak("No custom shortcuts");
             }
@@ -626,6 +683,26 @@ impl ItemShortcuts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filtered_rows_resolve_conflicts_before_hiding_other_owners() {
+        let app = Launcher::new(Default::default(), true);
+        let mut list = ItemShortcuts::default();
+        list.example("hotkeys-conflict");
+        let owner = list.owner(&app, None).unwrap();
+        let emoji = list.saved_rows(&app, &["emoji"]);
+        assert_eq!(emoji.len(), 1);
+        assert_eq!(emoji[0].1, owner);
+        assert!(emoji[0].2.contains("Conflict with Summon Silex"));
+        list.saved.clear();
+        list.saved
+            .insert("app:private-marker/Orbit.app".into(), "F13".into());
+        list.saved.insert("command:clipboard".into(), "F13".into());
+        let rows = list.saved_rows(&app, &["clipboard"]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].2, "F13 · Conflict with Unavailable · Orbit");
+        assert!(list.saved_rows(&app, &["private-marker"]).is_empty());
+    }
 
     #[test]
     fn unavailable_rows_never_search_the_directory_or_internal_id() {

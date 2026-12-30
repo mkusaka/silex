@@ -21,6 +21,7 @@ pub(super) struct Nav {
     reset_scroll: bool,
     selected_binding: Option<String>,
     presets: Option<usize>,
+    preset_target: bool,
     summon: std::sync::OnceLock<Option<SummonOverride>>,
     stepper: super::stepper::Stepper,
 }
@@ -103,6 +104,20 @@ fn current(app: &Launcher, key: &str) -> Value {
 }
 fn choice(key: &str, value: &str, windows: bool) -> String {
     match (key, value) {
+        ("clipboard.retention", "7d") => "7 Days",
+        ("clipboard.retention", "30d") => "30 Days",
+        ("clipboard.retention", "3m") => "3 Months",
+        ("clipboard.retention", "1y") => "1 Year",
+        ("clipboard.retention", "forever") => "Forever",
+        ("clipboard.max_items", "500") => "500",
+        ("clipboard.max_items", "2000") => "2,000",
+        ("clipboard.max_items", "5000") => "5,000",
+        ("clipboard.max_bytes", "512mb") => "512 MB",
+        ("clipboard.max_bytes", "2gb") => "2 GB",
+        ("clipboard.max_bytes", "5gb") => "5 GB",
+        ("clipboard.max_items" | "clipboard.max_bytes", "unlimited") => "Unlimited",
+        ("clipboard.enter_action", "paste") => "Paste to App",
+        ("clipboard.enter_action", "copy") => "Copy",
         ("hyperkey.key", "caps") | ("hyperkey.quick_press", "caps") => "Caps Lock",
         ("hyperkey.key", "rcmd") => {
             if windows {
@@ -139,7 +154,18 @@ fn hyper_header(key: &str, shift: bool, windows: bool) -> String {
 fn summary(key: &str, v: &Value) -> String {
     match v {
         Value::Bool(b) => if *b { "On" } else { "Off" }.to_owned(),
-        Value::String(s) if key.starts_with("hyperkey.") => choice(key, s, cfg!(windows)),
+        Value::String(s)
+            if key.starts_with("hyperkey.")
+                || matches!(
+                    key,
+                    "clipboard.retention"
+                        | "clipboard.max_items"
+                        | "clipboard.max_bytes"
+                        | "clipboard.enter_action"
+                ) =>
+        {
+            choice(key, s, cfg!(windows))
+        }
         Value::String(s) if s.is_empty() => "Default".into(),
         Value::String(s) if key == "opencode.url" && !s.is_empty() => "Configured".into(),
         Value::String(s) => s.chars().take(25).collect(),
@@ -174,6 +200,7 @@ impl Nav {
         self.tab = tab;
         let _ = self.summon.take();
         self.selected_binding = None;
+        self.preset_target = false;
         self.needle.clear();
         self.row = 0;
         self.viewport = navigation::Page::default();
@@ -416,6 +443,7 @@ impl Preferences {
             return;
         }
         self.nav.tab_input(ui.ctx());
+        let open_presets = self.nav.preset_target && presets::toggle(ui);
         // Only a previously displayed binding may claim primary+Backspace.
         // This keeps word deletion available for ordinary settings searches.
         let remove_key = self.nav.selected_binding.take().filter(|_| {
@@ -534,7 +562,9 @@ impl Preferences {
                 || (!term.is_empty()
                     && (label.to_ascii_lowercase().contains(&term)
                         || key.to_ascii_lowercase().contains(&term)
-                        || (key == "Shortcut" && ("summon_hotkey".contains(&term) || "summon hotkey".contains(&term)))))
+                        || (key == "Shortcut"
+                            && ("summon_hotkey".contains(&term)
+                                || "summon hotkey".contains(&term)))))
             {
                 rows.push((key.to_owned(), label, value));
             }
@@ -551,7 +581,20 @@ impl Preferences {
                 if let Some(owner) = self.bindings.owner(app, None) {
                     format!("Conflict with {owner}")
                 } else if cfg!(any(target_os = "macos", windows)) {
-                    summary("summon_hotkey", &current(app, "summon_hotkey"))
+                    self.nav
+                        .summon
+                        .get_or_init(|| SummonOverride::read(app))
+                        .as_ref()
+                        .map(|saved| {
+                            saved
+                                .typed
+                                .as_deref()
+                                .unwrap_or(saved.legacy.trim())
+                                .chars()
+                                .take(25)
+                                .collect()
+                        })
+                        .unwrap_or_else(|| "Auto".into())
                 } else {
                     String::new()
                 }
@@ -598,8 +641,11 @@ impl Preferences {
             .get(self.nav.row)
             .and_then(|(key, _, _)| self.nav.removable(app, self.nav.row, first_binding, key));
         let preset_row = cfg!(any(target_os = "macos", windows))
-            && rows.get(self.nav.row).is_some_and(|(key,_,_)| summon_row(key));
-        if preset_row && !query.changed() && presets::toggle(ui) {
+            && rows
+                .get(self.nav.row)
+                .is_some_and(|(key, _, _)| summon_row(key));
+        self.nav.preset_target = preset_row;
+        if preset_row && !query.changed() && open_presets {
             self.nav.presets = Some(0);
             ui.ctx().request_repaint();
             return;
@@ -732,8 +778,10 @@ impl Preferences {
                         egui::FontId::proportional(13.),
                         ink.unwrap_or_else(|| ui.visuals().text_color()),
                     );
-                    if cfg!(any(target_os = "macos", windows)) && summon_row(key)
-                        && response.secondary_clicked() {
+                    if cfg!(any(target_os = "macos", windows))
+                        && summon_row(key)
+                        && response.secondary_clicked()
+                    {
                         self.nav.row = i;
                         self.nav.selected_binding = self.nav.removable(app, i, first_binding, key);
                         self.nav.presets = Some(0);
@@ -783,30 +831,31 @@ impl Preferences {
                 "Settings"
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.weak(
-                    if preset_row {
-                        match (cfg!(target_os = "macos"), self.nav.selected_binding.is_some()) {
-                            (true, true) => "Reset  Cmd+Backspace      Actions  Cmd+K",
-                            (false, true) => "Reset  Ctrl+Backspace      Actions  Ctrl+K",
-                            (true, false) => "Actions  Cmd+K      Edit  Enter",
-                            (false, false) => "Actions  Ctrl+K      Edit  Enter",
-                        }
-                    } else if self.nav.selected_binding.as_deref().is_some_and(summon_row) {
-                        if cfg!(target_os = "macos") {
-                            "Reset  Cmd+Backspace      Edit  Enter"
-                        } else {
-                            "Reset  Ctrl+Backspace      Edit  Enter"
-                        }
-                    } else if self.nav.selected_binding.is_some() {
-                        if cfg!(target_os = "macos") {
-                            "Remove  Cmd+Backspace      Edit  Enter"
-                        } else {
-                            "Remove  Ctrl+Backspace      Edit  Enter"
-                        }
+                ui.weak(if preset_row {
+                    match (
+                        cfg!(target_os = "macos"),
+                        self.nav.selected_binding.is_some(),
+                    ) {
+                        (true, true) => "Reset  Cmd+Backspace      Actions  Cmd+K",
+                        (false, true) => "Reset  Ctrl+Backspace      Actions  Ctrl+K",
+                        (true, false) => "Actions  Cmd+K      Edit  Enter",
+                        (false, false) => "Actions  Ctrl+K      Edit  Enter",
+                    }
+                } else if self.nav.selected_binding.as_deref().is_some_and(summon_row) {
+                    if cfg!(target_os = "macos") {
+                        "Reset  Cmd+Backspace      Edit  Enter"
                     } else {
-                        self.nav.stepper.hint()
-                    },
-                );
+                        "Reset  Ctrl+Backspace      Edit  Enter"
+                    }
+                } else if self.nav.selected_binding.is_some() {
+                    if cfg!(target_os = "macos") {
+                        "Remove  Cmd+Backspace      Edit  Enter"
+                    } else {
+                        "Remove  Ctrl+Backspace      Edit  Enter"
+                    }
+                } else {
+                    self.nav.stepper.hint()
+                });
             });
         });
         if let Some(key) = action {
@@ -1067,6 +1116,12 @@ impl Preferences {
         if !app.demo && self.nav.key.starts_with("hyperkey.") {
             ui.weak("Settings only · No system keyboard remap is active.");
         }
+        if matches!(
+            self.nav.key.as_str(),
+            "clipboard.retention" | "clipboard.max_items" | "clipboard.max_bytes"
+        ) {
+            ui.weak("Saving or restoring a limit can permanently remove older unpinned clips.");
+        }
         editor(
             ui,
             spec,
@@ -1083,6 +1138,8 @@ impl Preferences {
                     result,
                     if app.demo {
                         "Preview updated"
+                    } else if self.nav.key.starts_with("clipboard.") {
+                        "Saved"
                     } else if self.nav.key.starts_with("hyperkey.") {
                         "Saved · remap inactive"
                     } else {
@@ -1155,6 +1212,23 @@ impl Preferences {
             }
             _ => {}
         }
+    }
+}
+
+#[test]
+fn clipboard_limit_overview_matches_the_editor_and_preserves_wire_values() {
+    for (key, slug, label) in [
+        ("clipboard.retention", "3m", "3 Months"),
+        ("clipboard.retention", "1y", "1 Year"),
+        ("clipboard.max_items", "5000", "5,000"),
+        ("clipboard.max_bytes", "512mb", "512 MB"),
+        ("clipboard.max_bytes", "unlimited", "Unlimited"),
+        ("clipboard.enter_action", "paste", "Paste to App"),
+    ] {
+        assert_eq!(choice(key, slug, false), label);
+        assert_eq!(choice(key, slug, true), label);
+        assert_eq!(summary(key, &json!(slug)), label);
+        assert_eq!(registry::validate(key, json!(slug)).unwrap(), slug);
     }
 }
 

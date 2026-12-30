@@ -1003,6 +1003,61 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_chords_are_reviewable_but_cannot_be_saved_or_registered() {
+        let mut f = Fixture::new(false);
+        let config = f.path.join("config");
+        fs::create_dir_all(&config).unwrap();
+        let file = config.join("item-hotkeys.json");
+        let raw = r#"{"command:clipboard":"Ctrl+Shift+V","command:emoji":"shift+control+v"}"#;
+        fs::write(&file, raw).unwrap();
+        f.frame(Vec::new());
+        let rows = f.panel.bindings.saved_rows(&f.app, &["clipboard"]);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].2.to_lowercase().contains("conflict with emoji"));
+        assert!(settings::bindings::load(&config).is_err());
+        assert!(
+            f.panel
+                .bindings
+                .remove_saved(&f.app, "command:clipboard")
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), raw);
+        fs::write(file, r#"{"command:clipboard":"Ctrl+Ctrl+V"}"#).unwrap();
+        assert!(settings::bindings::review(&config).is_err());
+    }
+
+    #[test]
+    fn summon_alias_opens_actions_and_the_portable_editor_from_the_keyboard() {
+        let mut f = Fixture::new(false);
+        f.frame(vec![]);
+        f.type_text("summon_hotkey");
+        f.frame(vec![]);
+        let key = |key, modifiers| {
+            [true, false]
+                .map(|pressed| Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers,
+                })
+                .into()
+        };
+        f.frame(key(egui::Key::K, egui::Modifiers::COMMAND));
+        if cfg!(any(windows, target_os = "macos")) {
+            f.frame(key(egui::Key::ArrowUp, egui::Modifiers::NONE));
+            f.frame(key(egui::Key::Enter, egui::Modifiers::NONE));
+            assert!(f.panel.page == Page::Option);
+            assert!(f.panel.back());
+            f.frame(vec![]);
+            f.frame(key(egui::Key::K, egui::Modifiers::COMMAND));
+            assert!(f.panel.back());
+        }
+        f.frame(key(egui::Key::Enter, egui::Modifiers::NONE));
+        assert!(f.panel.page == Page::Shortcut);
+    }
+
+    #[test]
     fn filtered_binding_removal_keeps_the_filter_and_checks_saved_state() {
         let mut f = Fixture::new(false);
         let config = f.path.join("config");

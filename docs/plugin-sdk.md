@@ -233,3 +233,16 @@ the guest and its current view. Closing the session drops the receiver.
 The tests drive synthetic receipt channels, inspect the encoded events
 and reject stale replies. Native application support depends on the
 [clipboard adapter](clipboard.md).
+
+### Failure context on a foreground retry
+
+When a foreground guest traps inside `plugin_init`, `plugin_update` or
+`plugin_view`, the next launch from the same panel can inspect
+`Context::last_trap`. The host sends the failing stage (`init`, `update` or
+`view`), fuel consumed by that call and Unix time in milliseconds. A retry
+must match the installation directory, lifecycle generation and build
+fingerprint. This single-use record lives in memory. The guest never receives
+the path, arguments of the previous invocation, raw errors or clipboard data.
+A different foreground launch discards the record. Isolated root panels and
+the CLI have no shared failure history. Host validation errors and normal
+guest return codes do not count as WebAssembly traps.

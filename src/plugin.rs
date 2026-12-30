@@ -1,6 +1,8 @@
 //! Interactive, local Switchblade plugin ABI v1 host.
 //! Clipboard and toast requests are previews. No OS side effects are granted.
 pub mod logs;
+mod trap;
+pub use trap::TrapHistory;
 #[path = "plugin_http.rs"]
 mod network;
 #[path = "plugin_stream.rs"]
@@ -198,7 +200,7 @@ impl Pack {
     }
 
     fn input(&self, command: &str, arg: &str) -> Result<Vec<u8>, String> {
-        self.input_for(command, arg, Environment::default())
+        self.input_for(command, arg, Environment::default(), None)
     }
 
     fn input_for(
@@ -206,6 +208,7 @@ impl Pack {
         command: &str,
         arg: &str,
         environment: Environment,
+        prior: Option<trap::Info>,
     ) -> Result<Vec<u8>, String> {
         let mode = &self
             .commands
@@ -223,7 +226,7 @@ impl Pack {
             .unwrap_or_default()
             .as_millis() as u64;
         let mut e = Encoder::new(Vec::new());
-        e.map(5)
+        e.map(5 + u64::from(prior.is_some()))
             .unwrap()
             .str("tr")
             .unwrap()
@@ -264,6 +267,9 @@ impl Pack {
             .unwrap()
             .u64(0)
             .unwrap();
+        if let Some(info) = prior {
+            info.encode(&mut e);
+        }
         let bytes = e.into_writer();
         if bytes.len() > PAYLOAD {
             return Err("oversized plugin input".into());
@@ -1580,6 +1586,7 @@ impl Event<'_> {
     }
 }
 pub struct Session {
+    invocation: Option<trap::Invocation>,
     log_origin: Option<Origin>,
     store: Store<Host>,
     instance: wasmi::Instance,
@@ -1605,6 +1612,14 @@ impl Drop for Session {
 }
 impl Session {
     fn start(module: &Module, p: &Pack, input: Vec<u8>) -> Wasm<Self> {
+        Self::start_tracked(module, p, input, None)
+    }
+    fn start_tracked(
+        module: &Module,
+        p: &Pack,
+        input: Vec<u8>,
+        invocation: Option<trap::Invocation>,
+    ) -> Wasm<Self> {
         let engine = module.engine();
         let limits = StoreLimitsBuilder::new()
             .memory_size(p.mb * 1024 * 1024)
@@ -1665,7 +1680,12 @@ impl Session {
             store.data_mut().allow = true;
             let handle = instance
                 .get_typed_func::<i32, i64>(&store, "plugin_init")?
-                .call(&mut store, n)?;
+                .call(&mut store, n)
+                .inspect_err(|_| {
+                    if let Some(run) = &invocation {
+                        run.record("init", EVENT, store.get_fuel().ok());
+                    }
+                })?;
             if handle == 0 {
                 return Err(Error::new("plugin init failed"));
             }
@@ -1674,6 +1694,7 @@ impl Session {
         })();
         match result {
             Ok((handle, used)) => Ok(Self {
+                invocation,
                 log_origin: None,
                 store,
                 instance,
@@ -1748,7 +1769,12 @@ impl Session {
             store.set_fuel(EVENT)?;
             let status = instance
                 .get_typed_func::<(i64, i32), i32>(&store, "plugin_update")?
-                .call(&mut store, (handle, len as i32))?;
+                .call(&mut store, (handle, len as i32))
+                .inspect_err(|_| {
+                    if let Some(run) = &self.invocation {
+                        run.record("update", EVENT, store.get_fuel().ok());
+                    }
+                })?;
             if !matches!(status, 0 | 1) {
                 return Err(Error::new("plugin update failed"));
             }
@@ -1768,7 +1794,12 @@ impl Session {
         store.set_fuel(VIEW)?;
         let status = instance
             .get_typed_func::<(i64, i32), i32>(&store, "plugin_view")?
-            .call(&mut store, (handle, 0))?;
+            .call(&mut store, (handle, 0))
+            .inspect_err(|_| {
+                if let Some(run) = &self.invocation {
+                    run.record("view", VIEW, store.get_fuel().ok());
+                }
+            })?;
         if status != 0 {
             return Err(Error::new("plugin view failed"));
         }
@@ -1938,6 +1969,15 @@ impl Session {
         arg: &str,
         environment: Environment,
     ) -> Result<Prepared, String> {
+        Self::prepare_tracked(home, key, arg, environment, None)
+    }
+    pub fn prepare_tracked(
+        home: &Path,
+        key: &str,
+        arg: &str,
+        environment: Environment,
+        history: Option<(TrapHistory, TrapHistory)>,
+    ) -> Result<Prepared, String> {
         if arg.len() > 2048 {
             return Err("Argument too long.".into());
         }
@@ -1977,7 +2017,14 @@ impl Session {
         if p.requests_store {
             p.storage = Some(storage());
         }
-        let input = p.input_for(name, arg, environment)?;
+        let (invocation, prior) = if let Some((previous, next)) = history {
+            let run = trap::Invocation::new(&origin, storage().fingerprint, next);
+            let info = run.previous(previous);
+            (Some(run), info)
+        } else {
+            (None, None)
+        };
+        let input = p.input_for(name, arg, environment, prior)?;
         p.style = p.styles.remove(name).unwrap_or_default();
         let root = p
             .commands
@@ -2006,6 +2053,7 @@ impl Session {
             60
         };
         Ok(Prepared {
+            invocation,
             log_origin: Some(origin),
             module,
             p,
@@ -2016,6 +2064,7 @@ impl Session {
     }
 }
 pub struct Prepared {
+    invocation: Option<trap::Invocation>,
     log_origin: Option<Origin>,
     refresh: u64,
     root: Option<Storage>,
@@ -2055,8 +2104,8 @@ impl Prepared {
         Ok(self)
     }
     pub fn launch(self) -> Result<(Session, Json), String> {
-        let mut state =
-            Session::start(&self.module, &self.p, self.input).map_err(|e| e.to_string())?;
+        let mut state = Session::start_tracked(&self.module, &self.p, self.input, self.invocation)
+            .map_err(|e| e.to_string())?;
         state.log_origin = self.log_origin;
         let mut view = state.step(None).map_err(|e| e.to_string())?;
         if view["view"] == "widget" {

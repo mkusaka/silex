@@ -71,6 +71,7 @@ struct Worker {
 
 #[derive(Default)]
 pub struct PluginPanel {
+    failures: plugin::TrapHistory,
     stories: demo::Stories,
     from_root: bool,
     paste_notice: String,
@@ -241,7 +242,9 @@ impl PluginPanel {
         clipboard: Option<String>,
         root: bool,
     ) {
+        let previous = std::mem::take(&mut self.failures);
         *self = Self::default();
+        let history = (!root).then(|| (previous, self.failures.clone()));
         self.arg = arg.clone();
         self.from_root = root;
         if app.demo {
@@ -271,30 +274,32 @@ impl PluginPanel {
         });
         self.busy = true;
         std::thread::spawn(move || {
-            let (mut session, initial) = match Session::prepare_in(&home, &key, &arg, environment)
-                .and_then(|launch| {
-                    if root {
-                        return launch.isolated_root()?.launch();
+            let (mut session, initial) =
+                match Session::prepare_tracked(&home, &key, &arg, environment, history).and_then(
+                    |launch| {
+                        if root {
+                            return launch.isolated_root()?.launch();
+                        }
+                        if let Some(permission) = launch.root_grant() {
+                            let _ = permissions.send((true, permission));
+                        }
+                        let launch = launch.review_requests();
+                        if let Some(storage) = launch.storage() {
+                            let _ = permissions.send((false, storage));
+                        }
+                        if let Some(text) = clipboard {
+                            launch.with_clipboard(text)?.launch()
+                        } else {
+                            launch.launch()
+                        }
+                    },
+                ) {
+                    Ok(pair) => pair,
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                        return;
                     }
-                    if let Some(permission) = launch.root_grant() {
-                        let _ = permissions.send((true, permission));
-                    }
-                    let launch = launch.review_requests();
-                    if let Some(storage) = launch.storage() {
-                        let _ = permissions.send((false, storage));
-                    }
-                    if let Some(text) = clipboard {
-                        launch.with_clipboard(text)?.launch()
-                    } else {
-                        launch.launch()
-                    }
-                }) {
-                Ok(pair) => pair,
-                Err(e) => {
-                    let _ = tx.send(Err(e));
-                    return;
-                }
-            };
+                };
             let mut initial = initial;
             initial["logs"] = serde_json::json!(session.logs().collect::<Vec<_>>());
             if tx.send(Ok(initial)).is_err() {
@@ -569,6 +574,10 @@ impl PluginPanel {
         }
         if !self.error.is_empty() {
             ui.colored_label(Color32::LIGHT_RED, &self.error);
+            if self.worker.is_none() && !self.from_root && ui.button("Retry command").clicked() {
+                // Retry the original command, never a clipboard grant or a pending effect.
+                self.open_arg(app, &self.key.clone(), self.arg.clone());
+            }
             return;
         }
         if self.busy {

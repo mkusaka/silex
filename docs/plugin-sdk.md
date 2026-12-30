@@ -204,3 +204,17 @@ checks initial denial, grant, persistence across launches, revocation
 and restoration. It verifies that the persisted bytes remain unchanged
 during reads and after revocation. The stream test replays synthetic
 responses without a live HTTP request.
+
+## Paste receipts
+
+The desktop requires a user to choose delayed paste on a complete
+plain-text preview. Only a positive response from the native adapter
+produces a successful PasteDone event. Cancelling, replacing or rejecting
+the request reports denial while the session is active. Copying manually
+never reports a successful paste. The panel waits for the receipt before
+issuing another guest command. Receipt IDs are single-use and scoped to
+the guest and its current view. Closing the session drops the receiver.
+
+The tests drive synthetic receipt channels, inspect the encoded events
+and reject stale replies. Native application support depends on the
+[clipboard adapter](clipboard.md).

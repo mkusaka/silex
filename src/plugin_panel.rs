@@ -23,6 +23,7 @@ use std::{
 
 enum Message {
     Request(u64, String, bool),
+    PasteDone(u64, bool),
     Wake,
     Field(Value),
     Submit(Vec<Value>),
@@ -42,6 +43,7 @@ impl Message {
             Self::Request(..) => unreachable!("handled by worker"),
             Self::Field(row) => Event::Field(row),
             Self::Submit(rows) => Event::Submit(rows),
+            Self::PasteDone(id, done) => Event::PasteDone(*id, *done),
             Self::Wake => Event::Wake,
             Self::Query(q) => Event::Query(q),
             Self::Select(id) => Event::Select(id),
@@ -72,6 +74,7 @@ pub struct PluginPanel {
     stories: demo::Stories,
     from_root: bool,
     paste_notice: String,
+    paste_receipt: Option<(u64, Receiver<()>)>,
     demo_timer: Option<std::time::Instant>,
     pack: Option<pack::PackPanel>,
     worker: Option<Worker>,
@@ -394,6 +397,33 @@ impl PluginPanel {
             }
         }
     }
+    fn poll_paste(&mut self, ctx: &egui::Context) -> bool {
+        let Some((id, receipt)) = &self.paste_receipt else {
+            return false;
+        };
+        if self.busy {
+            return true;
+        }
+        let done = match receipt.try_recv() {
+            Ok(()) => true,
+            Err(TryRecvError::Disconnected) => false,
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(80));
+                return true;
+            }
+        };
+        let id = *id;
+        self.paste_receipt = None;
+        self.paste_notice = if done {
+            "Paste completed."
+        } else {
+            "Paste cancelled or unavailable."
+        }
+        .into();
+        self.submit(ctx, Message::PasteDone(id, done));
+        true
+    }
+
     fn sync_visibility(&mut self, ctx: &egui::Context, visible: bool) -> bool {
         if self.worker.is_none() {
             self.suspended = false;
@@ -401,6 +431,8 @@ impl PluginPanel {
         }
         if !visible {
             self.clipboard.clear();
+            self.paste_receipt = None;
+            self.paste_notice.clear();
             self.confirmation = None;
             self.menu = None;
             self.wake = None;
@@ -436,6 +468,10 @@ impl PluginPanel {
         let visible = crate::hotkeys::visibility(ui.ctx()) != Some(false);
         self.poll(ui);
         if !self.sync_visibility(ui.ctx(), visible) {
+            return;
+        }
+        if self.poll_paste(ui.ctx()) {
+            ui.label(&self.paste_notice);
             return;
         }
         ui.heading("Extensions");
@@ -711,13 +747,20 @@ impl PluginPanel {
                         }
                         if crate::clipboard_os::SUPPORTED
                             && may_paste(p, self.from_root)
+                            && let Some(id) = p["request"].as_u64()
                             && ui.button("Copy and paste in 3 seconds").clicked()
                         {
-                            self.paste_notice =
-                                crate::clipboard_os::paste_back(ui.ctx(), app, text).map_or_else(
-                                    |e| e,
-                                    |()| "Switch to the target window within 3 seconds".into(),
-                                );
+                            match crate::clipboard_os::paste_queued(ui.ctx(), app, text) {
+                                Ok(receipt) => {
+                                    self.paste_receipt = Some((id, receipt));
+                                    self.paste_notice =
+                                        "Switch to the target window within 3 seconds".into();
+                                }
+                                Err(error) => {
+                                    self.paste_notice = error;
+                                    next = Some(Message::PasteDone(id, false));
+                                }
+                            }
                         }
                     });
                 }
@@ -844,6 +887,9 @@ impl PluginPanel {
             });
         if close {
             *self = Self::default();
+            return;
+        }
+        if self.paste_receipt.is_some() {
             return;
         }
         if let Some((text, msg)) = action {

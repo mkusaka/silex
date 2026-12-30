@@ -743,6 +743,7 @@ struct Host {
     output: Vec<u8>,
     reply: Vec<u8>,
     effects: Vec<Json>,
+    paste_id: u64,
     allow: bool,
     copy: bool,
     schemes: Vec<String>,
@@ -1071,6 +1072,10 @@ impl Host {
                     sanitized(raw)
                 };
                 let mut effect = json!({"kind":kind,"text":preview});
+                if op == 12 {
+                    self.paste_id = self.paste_id.checked_add(1).ok_or_else(malformed)?;
+                    effect["request"] = self.paste_id.into();
+                }
                 if op == 12 && !raw.is_empty() && raw == preview {
                     effect["complete"] = Json::Bool(true);
                 }
@@ -1084,7 +1089,7 @@ impl Host {
                         .unwrap()
                         .str("i")
                         .unwrap()
-                        .u64(self.effects.len() as u64)
+                        .u64(self.paste_id)
                         .unwrap();
                 } else {
                     e.map(1).unwrap().str("t").unwrap().str("ok").unwrap();
@@ -1452,6 +1457,7 @@ fn form_entry(e: &mut Encoder<Vec<u8>>, field: &Json) -> Wasm<()> {
 pub enum Event<'a> {
     Http(u64, Option<(u16, &'a [u8])>, bool),
     HttpQuota(u64),
+    PasteDone(u64, bool),
     HttpHead(u64, u16),
     HttpChunk(u64, &'a [u8]),
     HttpFinished(u64, u16),
@@ -1471,6 +1477,29 @@ impl Event<'_> {
     fn payload(&self) -> Wasm<Vec<u8>> {
         let mut e = Encoder::new(Vec::new());
         let fields: &[(&str, &str)] = match self {
+            Self::PasteDone(id, done) => {
+                e.map(if *done { 2 } else { 3 })
+                    .unwrap()
+                    .str("t")
+                    .unwrap()
+                    .str("pdone")
+                    .unwrap()
+                    .str("i")
+                    .unwrap()
+                    .u64(*id)
+                    .unwrap();
+                if !*done {
+                    e.str("err")
+                        .unwrap()
+                        .map(1)
+                        .unwrap()
+                        .str("k")
+                        .unwrap()
+                        .str("denied")
+                        .unwrap();
+                }
+                return Ok(e.into_writer());
+            }
             Self::HttpHead(id, status) => return Ok(network::head(*id, *status)),
             Self::HttpChunk(id, bytes) => return network::chunk(*id, bytes),
             Self::HttpFinished(id, status) => return Ok(network::finished(*id, *status)),
@@ -1576,6 +1605,7 @@ impl Session {
             output: Vec::new(),
             reply: Vec::new(),
             effects: Vec::new(),
+            paste_id: 0,
             allow: false,
             copy: p.copy,
             schemes: p.schemes.clone(),
@@ -1829,6 +1859,14 @@ impl Session {
         }
         if self.suspended != matches!(event, Event::Resume) {
             return Err("Unexpected plugin lifecycle transition.".into());
+        }
+        // Receipts apply only to the current frame and are single use.
+        if let Event::PasteDone(id, _) = &event
+            && !self.store.data().effects.iter().any(|p| {
+                p["kind"] == "paste" && p["complete"] == true && p["request"].as_u64() == Some(*id)
+            })
+        {
+            return Err("Unknown paste receipt.".into());
         }
         let suspending = matches!(event, Event::Suspend);
         if suspending {
@@ -2429,6 +2467,22 @@ mode="no-view"
         assert!(leaving.send(Event::Resume).is_ok());
         assert!(leaving.send(Event::Resume).is_err());
         assert!(leaving.send(Event::Refresh).is_ok());
+        assert_eq!(
+            Event::PasteDone(7, true).payload().unwrap(),
+            b"\xa2\x61t\x65pdone\x61i\x07"
+        );
+        assert_eq!(
+            Event::PasteDone(7, false).payload().unwrap(),
+            b"\xa3\x61t\x65pdone\x61i\x07\x63err\xa1\x61k\x66denied"
+        );
+        leaving
+            .store
+            .data_mut()
+            .effects
+            .push(json!({"kind":"paste","request":7,"complete":true}));
+        assert!(leaving.send(Event::PasteDone(8, true)).is_err());
+        assert!(leaving.send(Event::PasteDone(7, false)).is_ok());
+        assert!(leaving.send(Event::PasteDone(7, true)).is_err());
         leaving.retire();
         assert!(leaving.mem.data(&leaving.store).iter().all(|b| *b == 0));
         assert!(leaving.send(Event::Refresh).is_err());

@@ -124,3 +124,34 @@ fn visibility_transitions_are_once_only_and_clear_pending_edits() {
     assert!(panel.sync_visibility(&ctx, true));
     assert!(rx.try_recv().is_err());
 }
+
+#[test]
+fn paste_completion_requires_the_matching_native_receipt() {
+    let ctx = egui::Context::default();
+    for delivered in [false, true] {
+        let (input, rx) = mpsc::sync_channel(1);
+        let (_, output) = mpsc::sync_channel(1);
+        let (_, grant) = mpsc::sync_channel(2);
+        let (sender, receipt) = mpsc::channel();
+        let mut panel = PluginPanel {
+            worker: Some(Worker {
+                stop: Default::default(),
+                input,
+                output,
+                grant,
+            }),
+            paste_receipt: Some((29, receipt)),
+            ..Default::default()
+        };
+        assert!(panel.poll_paste(&ctx));
+        assert!(rx.try_recv().is_err());
+        if delivered {
+            sender.send(()).unwrap();
+        }
+        drop(sender);
+        assert!(panel.poll_paste(&ctx));
+        assert!(matches!(rx.try_recv(),Ok(Message::PasteDone(29,ok)) if ok==delivered));
+        assert!(!panel.poll_paste(&ctx));
+        assert!(rx.try_recv().is_err());
+    }
+}

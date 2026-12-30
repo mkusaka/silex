@@ -32,7 +32,10 @@ fn pending_id() -> egui::Id {
 pub fn paste_back(ctx: &egui::Context, app: &Launcher, text: &str) -> Result<(), String> {
     if !SUPPORTED
         || app.demo
-        || !matches!(app.mode.as_str(), "clipboard" | "ai" | "snippets" | "emoji")
+        || !matches!(
+            app.mode.as_str(),
+            "clipboard" | "history" | "ai" | "snippets" | "emoji"
+        )
         || app.options.get("clipboard.enabled") == Some(&Value::Bool(false))
         || text.is_empty()
         || text.len() > MAX
@@ -209,7 +212,7 @@ impl Monitor {
             || app.options.get("clipboard.enabled") == Some(&Value::Bool(false))
             || !matches!(
                 app.mode.as_str(),
-                "clipboard" | "ai" | "gif" | "snippets" | "emoji"
+                "clipboard" | "history" | "ai" | "gif" | "snippets" | "emoji"
             )
             || !SUPPORTED
         {

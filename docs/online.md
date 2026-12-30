@@ -20,6 +20,8 @@ The weather command sends the supplied name to [Open-Meteo Geocoding](https://op
 
 **Save offline** in Weather writes the chosen city, units, known coordinates and forecast to private profile files `config/weather.tsv` and `share/weather-cache.tsv`. Opening Weather restores matching snapshots with their age. Changing units or clicking an hour works offline. A failed refresh of the same city retains the last reading. New results replace the files only on explicit save. Location-bearing files require `--history` during migration.
 
+The demo uses four local city samples. Left and Right change the selected hour when the city field is empty. The Actions menu switches between five and seven days, changes units and returns to current conditions. Neither city edits nor unit changes issue network requests.
+
 ## Fiat rates
 
 Refresh downloads the public USD rate table from [ExchangeRate-API](https://www.exchangerate-api.com/). An unavailable or invalid primary response falls back to Frankfurter. It checks the base currency, timestamp and positive finite rates. The cache contains only the filtered table and timestamps, stored atomically as `cache/fiat.json`. Conversions divide the amount by the source rate and multiply by the target rate. The result includes the provider date.

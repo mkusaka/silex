@@ -21,7 +21,7 @@ Neither command modifies processes or files. Cleanup and uninstall are separate 
 
 ## Desktop inspector
 
-The Monitor samples while its view is displayed. CPU, memory and network charts retain up to 60 samples. Network download and upload share a peak scale. Disk usage and battery meters appear when the corresponding counters are available. Select Pause to stop scheduling new work, or enter a process name or ID to filter the current snapshot. Meter colors distinguish CPU and memory. Missing measurements produce a gap in the chart.
+The Monitor samples while its view is displayed. CPU, memory and network charts retain up to 60 samples. CPU uses a peak scale with 25 percent headroom, bounded between 25 and 100 percent. Network directions share a peak scale with 12.5 percent headroom. Memory uses binary steps, disk and transfer rates use decimal steps. If battery information is absent, the disk meter expands across the view. Use Ctrl+K for actions including Pause and Ctrl+O to open Processes. On macOS use Command instead of Ctrl.
 
 Storage waits for an explicit directory and Scan action. The result retains its original directory label even while editing the next path. The inner ring shows each top-level entry as a share of the full measured total. The outer ring divides a directory into its largest children. Unreported shares and very small segments leave gaps. Filter the list without changing the chart denominator. Hover a row to highlight its segment. Select a row or sector with retained children to inspect them, then choose Parent to return. This uses the existing snapshot and never opens a file. Storage labels use decimal GB for large values. Hover for binary units.
 

@@ -416,7 +416,7 @@ impl Panel {
                 ctx.copy_text(s.clone());
                 self.notice = "Copied".into();
                 if !self.app.demo
-                    && row.kind == "calculator"
+                    && matches!(row.kind, "calculator" | "convert")
                     && crate::calc_history::record(&self.app, &self.query, &row).is_err()
                 {
                     self.notice = "Copied, but history could not be saved".into();
@@ -425,6 +425,16 @@ impl Panel {
         }
         if let Err(e) = self.app.remember(&row, &self.query) {
             self.notice = e;
+        }
+    }
+    fn back_within_view(&mut self) -> bool {
+        match self.app.mode.as_str() {
+            "clipboard" => self.deck.back(),
+            "history" => self.calc_history.back(),
+            "storage" => self.inspector.storage_back(),
+            "monitor" => self.inspector.monitor_back(),
+            "weather" => self.forecast.dismiss_menu(),
+            _ => false,
         }
     }
     fn draw(&mut self, ctx: &egui::Context) {
@@ -540,6 +550,9 @@ impl Panel {
             && matches!(self.app.mode.as_str(), "tabs" | "windows" | "menus")
             && self.browser.back()
         {
+            return;
+        }
+        if esc && self.back_within_view() {
             return;
         }
         if esc && self.app.mode == "widgets" && self.studio.widget_back() {
@@ -698,14 +711,37 @@ impl Panel {
                             | "menus"
                             | "tour"
                             | "widgets"
+                            | "weather"
+                            | "monitor"
                     ) && !(self.app.demo
                         && matches!(
                             self.app.mode.as_str(),
-                            "translate" | "dictionary" | "plugin"
+                            "translate" | "dictionary" | "plugin" | "storage"
                         ))
                         && !self.app.options.contains_key("_speed_demo")
-                        && ui.button("Back").clicked()
+                        && (if self.app.mode == "history"
+                            || (self.app.mode == "clipboard" && self.app.demo)
+                        {
+                            let rect = egui::Rect::from_min_size(
+                                ui.ctx().content_rect().min + egui::vec2(8., 6.),
+                                egui::vec2(36., 40.),
+                            );
+                            ui.painter().text(
+                                rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "‹",
+                                egui::FontId::proportional(23.),
+                                ui.visuals().text_color(),
+                            );
+                            ui.interact(rect, ui.id().with("back"), egui::Sense::click())
+                                .clicked()
+                        } else {
+                            ui.button("Back").clicked()
+                        })
                     {
+                        if self.back_within_view() {
+                            return;
+                        }
                         if self.app.mode == "ai-model" && self.services.return_chat(&mut self.app) {
                             return;
                         }
@@ -780,6 +816,10 @@ impl Panel {
                         self.translator.show(ui, &mut self.app);
                     } else if self.app.mode == "weather" {
                         self.forecast.show(ui, &self.app);
+                        if std::mem::take(&mut self.forecast.back) {
+                            let _ = self.app.set_mode("root");
+                            self.refresh();
+                        }
                     } else if self.app.mode == "timers" {
                         self.countdown.show(ui, &mut self.app);
                     } else if matches!(
@@ -800,6 +840,13 @@ impl Panel {
                                 .and_then(|s| s.as_str())
                                 .unwrap_or_default(),
                         );
+                        let processes = std::mem::take(&mut self.inspector.processes);
+                        if std::mem::take(&mut self.inspector.back) || processes {
+                            let _ = self
+                                .app
+                                .set_mode(if processes { "processes" } else { "root" });
+                            self.refresh();
+                        }
                     }
                 });
             return;

@@ -1,4 +1,5 @@
 //! Weather stays offline until the user explicitly requests a forecast.
+mod footer;
 use eframe::egui::{self, Color32};
 use serde_json::{Value, json};
 use silex::online::places::{self, Place, Suggestions};
@@ -10,6 +11,8 @@ const COOL: Color32 = Color32::from_rgb(142, 194, 242);
 
 #[derive(Default)]
 pub struct Forecast {
+    pub back: bool,
+    actions: bool,
     city: String,
     home: Option<std::path::PathBuf>,
     saved: bool,
@@ -114,8 +117,7 @@ fn local_city(city: &str, imperial: bool, index: usize, week: bool) -> Option<Va
     Some(weather)
 }
 fn sky(ui: &egui::Ui) {
-    let mut area = ui.clip_rect();
-    area.min.y = ui.cursor().min.y;
+    let area = ui.ctx().content_rect();
     ui.painter().rect_filled(area, 0., Color32::from_gray(15));
     let mut mesh = egui::Mesh::default();
     for (row, colors) in [
@@ -323,51 +325,33 @@ impl Forecast {
         ui.visuals_mut().weak_text_color = Some(Color32::from_gray(180));
         let busy = !is_demo && (self.pending.is_some() || self.searching.is_some());
         let mut fetch = false;
-        ui.add_enabled_ui(!busy, |ui| {
-            ui.horizontal(|ui| {
-                let width = (ui.available_width() - if is_demo { 90. } else { 315. }).max(120.);
-                let mut placeholder = String::new();
-                let search = ui.add_enabled(
-                    !is_demo,
-                    egui::TextEdit::singleline(if is_demo {
-                        &mut placeholder
-                    } else {
-                        &mut self.city
-                    })
-                    .desired_width(width)
-                    .char_limit(128)
-                    .hint_text(if is_demo && self.editing {
-                        ""
-                    } else {
-                        "Search for a city…"
-                    })
-                    .font(egui::FontId::proportional(17.))
-                    .frame(false),
-                );
-                if is_demo {
-                    crate::desktop::demo_edit::field(
-                        ui,
-                        search.rect,
-                        "weather-search",
-                        &mut self.city,
-                        &mut self.editing,
-                        17.,
-                        false,
-                    );
-                } else if search.changed() {
-                    self.editing = true;
-                    self.selected = None;
-                    self.data = None;
-                    self.saved = false;
-                    self.error = None;
+        if is_demo
+            && !self.actions
+            && self.city.is_empty()
+            && let Some(advance) = ui.input(|i| {
+                if i.key_pressed(egui::Key::ArrowRight) {
+                    Some(true)
+                } else if i.key_pressed(egui::Key::ArrowLeft) {
+                    Some(false)
+                } else {
+                    None
                 }
-                let before = self.imperial;
-                ui.selectable_value(&mut self.imperial, true, "°F");
-                ui.selectable_value(&mut self.imperial, false, "°C");
-                if before != self.imperial {
-                    self.saved = false;
-                }
-                if !is_demo {
+            })
+        {
+            self.hour = if advance {
+                (self.hour + 1).min(7)
+            } else {
+                self.hour.saturating_sub(1)
+            };
+            self.week = false;
+        }
+        ui.add_enabled_ui(!busy, |ui| self.header(ui));
+        if is_demo {
+            self.forecast_actions(ui);
+        }
+        if !is_demo {
+            ui.add_enabled_ui(!busy, |ui| {
+                ui.horizontal(|ui| {
                     if ui
                         .add_enabled(
                             self.city.trim().chars().count() >= 2,
@@ -384,28 +368,10 @@ impl Forecast {
                             egui::Button::new("Get forecast"),
                         )
                         .clicked();
-                }
+                });
             });
-        });
+        }
         if is_demo {
-            if self.city.is_empty()
-                && let Some(advance) = ui.input(|i| {
-                    if i.key_pressed(egui::Key::ArrowRight) {
-                        Some(true)
-                    } else if i.key_pressed(egui::Key::ArrowLeft) {
-                        Some(false)
-                    } else {
-                        None
-                    }
-                })
-            {
-                self.hour = if advance {
-                    (self.hour + 1).min(7)
-                } else {
-                    self.hour.saturating_sub(1)
-                };
-                self.week = false;
-            }
             let Some(data) = local_city(&self.city, self.imperial, self.hour, self.week) else {
                 ui.label("Offline samples · San Francisco, Tokyo, London or Sydney");
                 return;
@@ -514,6 +480,7 @@ impl Forecast {
 }
 fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
     let mut chosen = None;
+    ui.spacing_mut().item_spacing.y = 0.;
     let current = &data["current"];
     let wind = data["wind_unit"].as_str().unwrap_or("");
     let today = &data["daily"][0];
@@ -532,13 +499,13 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
     };
     let temp = measure(&current["temperature"], "°");
     let big = painter.text(
-        head.left_center() + egui::vec2(8., 0.),
+        head.left_center() + egui::vec2(10., 0.),
         egui::Align2::LEFT_CENTER,
         &temp,
-        egui::FontId::proportional(if temp.len() > 4 { 43. } else { 56. }),
+        egui::FontId::proportional(if temp.len() > 4 { 43. } else { 60. }),
         white,
     );
-    let details = big.right_center() + egui::vec2(16., 0.);
+    let details = big.right_center() + egui::vec2(18., 0.);
     let place = ui.painter_at(egui::Rect::from_min_max(
         egui::pos2(details.x, head.top()),
         head.max - egui::vec2(210., 0.),
@@ -585,7 +552,7 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
     {
         let pos = head.right_center() + egui::vec2(-10., (i as f32 - 1.) * 21.);
         text(
-            pos - egui::vec2(190., 0.),
+            pos - egui::vec2(180., 0.),
             egui::Align2::LEFT_CENTER,
             name.into(),
             13.,
@@ -593,7 +560,20 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
         );
         text(pos, egui::Align2::RIGHT_CENTER, val, 14., white);
     }
-    ui.separator();
+    let rule = |ui: &mut egui::Ui, height: f32, y: f32| {
+        let (r, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), height),
+            egui::Sense::hover(),
+        );
+        ui.painter().line_segment(
+            [
+                r.left_top() + egui::vec2(11., y),
+                r.right_top() + egui::vec2(-11., y),
+            ],
+            egui::Stroke::new(1_f32, Color32::from_gray(40)),
+        );
+    };
+    rule(ui, 17., 5.);
     let width = ui.available_width();
     egui::ScrollArea::horizontal()
         .id_salt("hour-strip")
@@ -602,21 +582,22 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
             ui.horizontal(|ui| {
                 for (i, hour) in data["hourly"].as_array().into_iter().flatten().enumerate() {
                     let (rect, hover) = ui.allocate_exact_size(
-                        egui::vec2((width / 8.).max(60.), 79.),
+                        egui::vec2((width / 8.).max(60.), 74.),
                         egui::Sense::click(),
                     );
                     if hover.clicked() {
                         chosen = Some(i);
                     }
+                    let center = rect.center()
+                        + egui::vec2(
+                            (i.min(7) as f32 - 3.5) * (width / 8. - 82.).clamp(0., 10.) / 7.,
+                            0.,
+                        );
+                    let rect = egui::Rect::from_center_size(center, egui::vec2(60., 74.));
                     let p = ui.painter_at(rect);
-                    let center = rect.center();
                     if i == data["selected_hour"].as_u64().unwrap_or(0) as usize || hover.hovered()
                     {
-                        p.rect_filled(
-                            rect.shrink2(egui::vec2(10., 0.)),
-                            10.,
-                            Color32::from_white_alpha(35),
-                        );
+                        p.rect_filled(rect, 10., Color32::from_white_alpha(35));
                     }
                     let n = hour["time"]
                         .as_str()
@@ -653,29 +634,32 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
                 }
             })
         });
-    ui.separator();
+    rule(ui, 22., 12.);
     let days = data["daily"].as_array()?;
+    let count = if data["week"] == true { 7 } else { 5 };
     let low = days
         .iter()
+        .take(count)
         .filter_map(|d| d["min"].as_f64())
         .reduce(f64::min)
         .unwrap_or_default();
     let high = days
         .iter()
+        .take(count)
         .filter_map(|d| d["max"].as_f64())
         .reduce(f64::max)
         .unwrap_or_default();
-    let limit = (ui.available_height() - 25.).max(50.);
+    let limit = (ui.available_height() - 42.).max(45.);
     let row_height = if data["week"] == true {
         (limit / 7. - ui.spacing().item_spacing.y).max(17.)
     } else {
-        28.
+        30.
     };
     egui::ScrollArea::vertical()
         .id_salt("week")
         .max_height(limit)
         .show(ui, |ui| {
-            for (i, d) in days.iter().enumerate() {
+            for (i, d) in days.iter().take(count).enumerate() {
                 let (rect, hover) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), row_height),
                     egui::Sense::hover(),
@@ -690,7 +674,7 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
                     chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
                         .map_or_else(|_| date.into(), |day| day.format("%a").to_string())
                 };
-                let font = egui::FontId::proportional(14.);
+                let font = egui::FontId::proportional(13.);
                 p.text(
                     x(0.016),
                     egui::Align2::LEFT_CENTER,
@@ -698,9 +682,9 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
                     font.clone(),
                     white,
                 );
-                icon(&p, x(0.145), &d["weather_code"], false);
+                icon(&p, x(0.115), &d["weather_code"], false);
                 p.text(
-                    x(0.18),
+                    x(0.14),
                     egui::Align2::LEFT_CENTER,
                     condition(&d["weather_code"]),
                     font.clone(),
@@ -708,7 +692,7 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
                 );
                 if d["rain_percent"].as_u64().is_some_and(|v| v >= 20) {
                     p.text(
-                        x(0.485),
+                        x(0.524),
                         egui::Align2::RIGHT_CENTER,
                         measure(&d["rain_percent"], "%"),
                         font.clone(),
@@ -716,7 +700,7 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
                     );
                 }
                 p.text(
-                    x(0.55),
+                    x(0.594),
                     egui::Align2::RIGHT_CENTER,
                     measure(&d["min"], "°"),
                     font.clone(),
@@ -730,12 +714,12 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
                     white,
                 );
                 p.line_segment(
-                    [x(0.565), x(0.917)],
+                    [x(0.61), x(0.938)],
                     egui::Stroke::new(4.0_f32, Color32::from_gray(60)),
                 );
                 let pos = |v: &Value| {
-                    x(0.565
-                        + 0.352
+                    x(0.61
+                        + 0.328
                             * ((v.as_f64().unwrap_or(low) - low) / (high - low).max(1.))
                                 .clamp(0., 1.) as f32)
                 };
@@ -770,8 +754,6 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
             current["time"].as_str().unwrap_or("").replace('T', "  "),
             data["temperature_unit"].as_str().unwrap_or("")
         ));
-    } else {
-        ui.weak("Weather     ·     Demo");
     }
     chosen
 }
@@ -805,6 +787,34 @@ mod tests {
         let week = selected_demo(false, 0, true);
         assert_eq!(week["temperature_unit"], "°C");
         assert_eq!(week["week"], true);
+    }
+    #[test]
+    fn demo_navigation_has_no_network_side_effects() {
+        let ctx = egui::Context::default();
+        let mut panel = Forecast::default();
+        for (key, modifiers) in [
+            (egui::Key::ArrowRight, egui::Modifiers::NONE),
+            (egui::Key::K, egui::Modifiers::COMMAND),
+        ] {
+            let input = egui::RawInput {
+                modifiers,
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    modifiers,
+                    pressed: true,
+                    repeat: false,
+                }],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.draw(ui, true));
+            });
+        }
+        assert_eq!(panel.hour, 1);
+        assert!(panel.dismiss_menu());
+        assert!(!panel.dismiss_menu());
+        assert!(panel.searching.is_none() && panel.pending.is_none());
     }
     #[test]
     fn demo_city_edits_are_local() {

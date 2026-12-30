@@ -410,6 +410,28 @@ impl Deck {
         }
         self.filter();
     }
+    pub fn back(&mut self) -> bool {
+        if self.media.import || self.media.index.is_some() {
+            self.media = Default::default();
+        } else if self.awaiting_paste {
+            self.awaiting_paste = false;
+        } else if self.confirm.take().is_some() || self.links.confirming.take().is_some() {
+            self.notice.clear();
+        } else if self.preview {
+            if self.prepared.take().is_none() {
+                self.preview = false;
+            }
+        } else if !self.query.is_empty() {
+            self.query.clear();
+            self.filter();
+        } else if self.category != 0 {
+            self.category = 0;
+            self.filter();
+        } else {
+            return false;
+        }
+        true
+    }
     fn filter(&mut self) {
         let now = chrono::Local::now();
         self.visible = self.history.search_with_metadata(

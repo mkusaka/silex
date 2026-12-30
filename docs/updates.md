@@ -45,3 +45,53 @@ after the preceding operation had returned. Relying on descriptor closure
 can extend the lock lifetime when a subprocess inherits a descriptor before
 exec. The guard now explicitly unlocks on drop. A Unix regression test holds
 a duplicate descriptor open and checks immediate reacquisition.
+
+## Signed release metadata
+
+Use a profile from `init-signed` and the publisher's detached proofs for
+both files. The manifest and release file must already exist locally.
+
+```sh
+silex update stage-release PROFILE CHANNEL TARGET MANIFEST MANIFEST_SIG FILE FILE_SIG
+```
+
+The metadata proof covers the original UTF-8 JSON bytes in namespace
+`silex-release-manifest-v1`. The artifact proof uses `silex-update-v1`.
+Both proofs must match the profile's pinned publisher. Silex snapshots
+up to 1 MiB of metadata, verifies the snapshot and parses those same
+bytes. It checks the Silex identity, channel and exact target. The
+copied artifact must match the signed length and digest before selection.
+See [release metadata](release-manifest.md) for the validation rules.
+
+The first successful manifest stage binds the profile to the supplied
+channel (`stable` or `dev`) and target. Silex commits the sequence and
+binding in the same state file as the selected and backup digests.
+A subsequent manifest must advance that sequence, even after recovery
+or rollback. Existing two-field profiles start without a binding.
+A direct `stage-signed` operation preserves the binding and sequence
+but does not require metadata. Use `stage-release` when sequence
+enforcement is required.
+
+A hash of the random profile name supplies a stable rollout cohort
+from 0 through 99. The offline command uses the same decision code as
+the scheduler. A required release bypasses percentage rollout but must
+still advance the sequence. No profile identifier leaves the machine.
+
+## Scheduling decisions
+
+The decision layer accepts an explicit clock and activity samples. The
+first automatic check becomes due after ten seconds. A stable build
+checks hourly and a development build every ten minutes. Failures retry
+after 5, 10, 20, 40 and finally 60 minutes. Six minutes without a result
+terminates a pending operation. Validated metadata survives HTTP 304
+responses when the caller supplied an ETag. Manual mode stops before
+staging. Unattended installation requires a verified candidate, a
+hidden launcher, at least five minutes of idle time and no assertion
+preventing display sleep.
+
+Tests use virtual time and all 100 rollout cohorts. They distinguish
+transient errors from verification failures and check that a refused
+digest stays blocked until a new digest is offered. The Linux signature
+test also checks modified metadata, mismatched channels and sizes,
+replayed releases and failed artifact verification. Local builds do
+not dispatch network checks or replace the running executable.

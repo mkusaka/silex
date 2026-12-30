@@ -1,4 +1,5 @@
 //! Non-blocking local tools. Each view owns at most one in-flight request.
+mod dashboard;
 mod scan;
 use eframe::egui::{self, Color32, RichText};
 use serde_json::{Value, json};
@@ -75,15 +76,6 @@ fn bytes(n: u64) -> String {
     }
     format!("{n} B")
 }
-fn size(value: &Value) -> String {
-    value.as_u64().map_or_else(|| "—".into(), bytes)
-}
-fn rate(value: &Value) -> String {
-    value
-        .as_u64()
-        .map_or_else(|| "—".into(), |v| format!("{}/s", bytes(v)))
-}
-
 fn demo_monitor() -> Value {
     json!({
         "cpu_percent":24.6,"memory_total_bytes":34_359_738_368_u64,"memory_used_bytes":21_260_088_115_u64,
@@ -119,94 +111,6 @@ fn demo_storage() -> Value {
 }
 
 type Sample = [Option<f32>; 4];
-fn spark(ui: &mut egui::Ui, history: &VecDeque<Sample>, index: usize) {
-    let (rect, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 84.), egui::Sense::hover());
-    let painter = ui.painter_at(rect);
-    let bounds = rect.shrink(3.);
-    painter.line_segment(
-        [bounds.left_bottom(), bounds.right_bottom()],
-        egui::Stroke::new(1.0_f32, Color32::from_gray(66)),
-    );
-    let peak = if index == 2 {
-        history
-            .iter()
-            .flat_map(|p| [p[2], p[3]])
-            .flatten()
-            .fold(1.0_f32, f32::max)
-    } else {
-        1.
-    };
-    for channel in index..=if index == 2 { 3 } else { index } {
-        let color = [MINT, BLUE, MINT, AMBER][channel];
-        let mut previous: Option<egui::Pos2> = None;
-        for (i, sample) in history.iter().enumerate() {
-            let Some(value) = sample[channel] else {
-                previous = None;
-                continue;
-            };
-            let x = bounds.right() - (history.len() - i - 1) as f32 * bounds.width() / 59.;
-            let point = egui::pos2(
-                x,
-                bounds.bottom() - (value / peak).clamp(0., 1.) * bounds.height(),
-            );
-            if let Some(from) = previous {
-                if channel != 3 {
-                    painter.add(egui::Shape::convex_polygon(
-                        vec![
-                            from,
-                            point,
-                            egui::pos2(x, bounds.bottom()),
-                            egui::pos2(from.x, bounds.bottom()),
-                        ],
-                        color.gamma_multiply(0.12),
-                        egui::Stroke::NONE,
-                    ));
-                }
-                painter.line_segment([from, point], egui::Stroke::new(1.5_f32, color));
-            }
-            previous = Some(point);
-        }
-        if let Some(point) = previous {
-            painter.circle_filled(point, 2.5, color);
-        }
-    }
-}
-
-fn levels(ui: &mut egui::Ui, data: &Value) {
-    let disk = data["disk_total_bytes"]
-        .as_u64()
-        .zip(data["disk_free_bytes"].as_u64())
-        .filter(|&(t, f)| t > 0 && f <= t);
-    let battery = data["battery_percent"].as_u64().filter(|&v| v <= 100);
-    let count = usize::from(disk.is_some()) + usize::from(battery.is_some());
-    if count == 0 {
-        return;
-    }
-    ui.columns(count, |cols| {
-        if let Some((total, free)) = disk {
-            cols[0].label(format!("Disk    {} free of {}", bytes(free), bytes(total)));
-            cols[0].add(
-                egui::ProgressBar::new((total - free) as f32 / total as f32)
-                    .fill(BLUE)
-                    .desired_height(5.),
-            );
-        }
-        if let Some(pct) = battery {
-            let ui = &mut cols[count - 1];
-            ui.label(format!(
-                "Battery    {pct}%   {}",
-                data["battery_status"].as_str().unwrap_or_default()
-            ));
-            ui.add(
-                egui::ProgressBar::new(pct as f32 / 100.)
-                    .fill(if pct < 20 { AMBER } else { MINT })
-                    .desired_height(5.),
-            );
-        }
-    })
-}
-
 fn storage_size(n: u64) -> String {
     if n >= 100_000_000 {
         format!("{:.1} GB", n as f64 / 1e9)
@@ -354,11 +258,14 @@ fn storage_chart(
 
 #[derive(Default)]
 pub struct Inspector {
+    pub back: bool,
+    pub processes: bool,
+    actions: bool,
     monitor: Job,
     storage: Job,
     last_sample: Option<Instant>,
     paused: bool,
-    filter: String,
+
     history: VecDeque<Sample>,
     demo: bool,
     fixture: String,
@@ -516,23 +423,6 @@ impl Inspector {
         if self.monitor.poll() {
             self.remember()
         }
-        ui.horizontal(|ui| {
-            ui.heading("System Monitor");
-            if self.demo {
-                ui.weak("Demo");
-            } else if ui
-                .small_button(if self.paused { "Resume" } else { "Pause" })
-                .clicked()
-            {
-                self.paused = !self.paused;
-                if !self.paused {
-                    self.last_sample = None
-                }
-            }
-            if self.monitor.pending.is_some() {
-                ui.spinner();
-            }
-        });
         if !self.demo && !self.paused {
             let delay = self
                 .last_sample
@@ -544,80 +434,14 @@ impl Inspector {
             ui.ctx()
                 .request_repaint_after(if delay.is_zero() { INTERVAL } else { delay });
         }
-        if let Some(e) = &self.monitor.error {
-            ui.colored_label(AMBER, e);
+        self.dashboard(ui);
+    }
+    pub fn storage_back(&mut self) -> bool {
+        if !self.storage_filter.is_empty() {
+            self.storage_filter.clear();
+            return true;
         }
-        let Some(data) = &self.monitor.data else {
-            return;
-        };
-        let cpu = data["cpu_percent"]
-            .as_f64()
-            .map_or_else(|| "—".into(), |v| format!("{v:.1}%"));
-        if data["pressure"] == "Critical" {
-            ui.colored_label(AMBER, "Critical memory pressure");
-        }
-        ui.add_space(8.);
-        ui.columns(3, |cols| {
-            let stats = [
-                ("CPU", cpu, "Utilization".into()),
-                (
-                    "Memory",
-                    size(&data["memory_used_bytes"]),
-                    format!("of {}", size(&data["memory_total_bytes"])),
-                ),
-                (
-                    "Network",
-                    format!("↓ {}", rate(&data["rx_bytes_per_sec"])),
-                    format!("↑ {}", rate(&data["tx_bytes_per_sec"])),
-                ),
-            ];
-            for (i, (name, value, note)) in stats.into_iter().enumerate() {
-                let ui = &mut cols[i];
-                ui.weak(name);
-                ui.label(RichText::new(value).size(21.).color(Color32::WHITE));
-                ui.weak(note);
-                spark(ui, &self.history, i);
-            }
-        });
-        ui.add_space(10.);
-        levels(ui, data);
-        ui.add_space(10.);
-        ui.add_space(4.);
-        ui.add(
-            egui::TextEdit::singleline(&mut self.filter)
-                .hint_text("Filter processes by name or PID")
-                .desired_width(f32::INFINITY),
-        );
-        let needle = self.filter.trim().to_lowercase();
-        egui::ScrollArea::vertical()
-            .id_salt("processes")
-            .show(ui, |ui| {
-                egui::Grid::new("process-table")
-                    .min_col_width(105.)
-                    .striped(true)
-                    .spacing([18., 6.])
-                    .show(ui, |ui| {
-                        for label in ["PID", "Resident memory", "Process"] {
-                            ui.weak(label);
-                        }
-                        ui.end_row();
-                        for process in data["processes"].as_array().into_iter().flatten() {
-                            let pid = process["pid"].as_u64().unwrap_or_default().to_string();
-                            let name = process["name"].as_str().unwrap_or("Unknown");
-                            if !needle.is_empty()
-                                && !pid.contains(&needle)
-                                && !name.to_lowercase().contains(&needle)
-                            {
-                                continue;
-                            }
-                            ui.monospace(pid);
-                            ui.monospace(size(&process["rss_bytes"]));
-                            ui.add(egui::Label::new(name).truncate())
-                                .on_hover_text(name);
-                            ui.end_row()
-                        }
-                    });
-            });
+        self.expanded.take().is_some()
     }
     fn storage(&mut self, ui: &mut egui::Ui) {
         let now = ui.input(|input| input.time);

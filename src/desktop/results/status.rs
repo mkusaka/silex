@@ -13,6 +13,7 @@ struct Snapshot {
 
 fn announce(ctx: &egui::Context, focused: Option<&Row>, running: impl FnOnce(&Row) -> bool) {
     let id = egui::Id::new("silex-running-status");
+    let focused = focused.filter(|_| ctx.input(|i| i.focused));
     let frame = ctx.cumulative_frame_nr();
     let prior = ctx.data(|data| data.get_temp::<Snapshot>(id));
     // A discard and second layout of one frame must produce the same tree.
@@ -53,6 +54,7 @@ impl Panel {
     pub(in crate::desktop) fn announce_running(&self, ctx: &egui::Context) {
         let focused = self.rows.get(self.selected).filter(|_| {
             self.app.mode == "root"
+                && crate::hotkeys::visibility(ctx) != Some(false)
                 && !self.actions
                 && self.inspection.is_none()
                 && !self.widget_focused()
@@ -78,6 +80,24 @@ fn focused_running_transitions_are_announced_once_without_targets() {
         announce(ctx, Some(&row), |_| panic!("no client"))
     });
     ctx.enable_accesskit();
+    let background = ctx.run(
+        egui::RawInput {
+            focused: false,
+            ..Default::default()
+        },
+        |ctx| {
+            announce(ctx, Some(&row), |_| panic!("background catalog scan"));
+        },
+    );
+    assert!(
+        background
+            .platform_output
+            .accesskit_update
+            .unwrap()
+            .nodes
+            .iter()
+            .all(|(_, node)| node.label().is_none())
+    );
     let paint = |focused: bool, running: bool| {
         let output = ctx.run(Default::default(), |ctx| {
             announce(ctx, focused.then_some(&row), |_| running)

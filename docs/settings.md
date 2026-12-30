@@ -404,9 +404,11 @@ controls use egui's built-in semantics. CLI-only builds omit the bridge.
 
 Result and settings actions are bound to the item and its list position.
 A late accessibility click cannot activate a replacement after a filter
-or ordering change. The focused app also gets a polite status announcement
-when its catalog entry changes to running or stops running. An open
-action menu, inspector or focused widget suspends these announcements.
+or ordering change. A focus request selects the row without opening it.
+Typing returns to the search field. The focused app also gets a polite
+status announcement when its catalog entry changes to running or stops
+running. An open action menu, inspector, focused widget or a hidden
+or unfocused window suspends these announcements.
 The catalog supplies the state, so a change may wait for a refresh.
 
 Synthetic tests cover duplicate labels, stale actions, filtered settings

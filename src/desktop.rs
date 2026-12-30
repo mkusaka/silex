@@ -1158,6 +1158,12 @@ impl Panel {
                     if self.app.mode != "root" {
                         ui.label(RichText::new(&self.app.mode).color(accent));
                     }
+                    let keep_row = !self.actions
+                        && crate::preferences::contrast::keep_row_focus(
+                            ctx,
+                            ui.next_auto_id(),
+                            step.is_some(),
+                        );
                     let field = egui::TextEdit::singleline(&mut self.query)
                         .font(egui::FontId::proportional(19.))
                         .frame(false)
@@ -1168,7 +1174,7 @@ impl Panel {
                         .desired_width(f32::INFINITY)
                         .show(ui);
                     let response = field.response;
-                    if !self.actions {
+                    if !self.actions && !keep_row {
                         response.request_focus();
                     }
                     self.search_view.edit(&response, &self.query);
@@ -1440,6 +1446,12 @@ impl Panel {
                                 animate_list.then_some((&mut self.motion, i < pinned)),
                             );
                             let response = &row_view.response;
+                            if !self.actions
+                                && crate::preferences::contrast::requested_focus(response)
+                            {
+                                self.root_plugins.reset_selection();
+                                self.selected = i;
+                            }
                             self.result_page.row(i, response.rect, ui.clip_rect());
                             if !held && let Some(chord) = chord {
                                 results::binding(ui, &row_view, chord);

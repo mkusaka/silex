@@ -51,6 +51,58 @@ pub(crate) fn ink(ctx: &Context) -> Option<Color32> {
     ctx.data(|data| data.get_temp(id()))
 }
 
+fn focused_row_id() -> Id {
+    Id::new("silex-assistive-row")
+}
+
+/// Egui grants a screen reader's Focus action during widget registration.
+/// Track it separately from a click: focusing an item never opens it.
+pub(crate) fn requested_focus(response: &egui::Response) -> bool {
+    if !response.has_focus()
+        || !response.ctx.input(|input| {
+            input.has_accesskit_action_request(response.id, egui::accesskit::Action::Focus)
+        })
+    {
+        return false;
+    }
+    response
+        .ctx
+        .data_mut(|data| data.insert_temp(focused_row_id(), response.id));
+    response.scroll_to_me(None);
+    response.ctx.request_repaint();
+    true
+}
+
+/// Leave a requested row focused across redraws, but transfer focus back
+/// before the text edit runs so that the first typed character isn't lost.
+pub(crate) fn keep_row_focus(ctx: &Context, search: Id, navigated: bool) -> bool {
+    let Some(row) = ctx.data(|data| data.get_temp::<Id>(focused_row_id())) else {
+        return false;
+    };
+    if !ctx.memory(|memory| memory.has_focus(row)) {
+        ctx.data_mut(|data| data.remove::<Id>(focused_row_id()));
+        return false;
+    }
+    let resume = navigated
+        || ctx.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key { pressed: true, .. }
+                        | egui::Event::Text(_)
+                        | egui::Event::Ime(_)
+                        | egui::Event::Paste(_)
+                        | egui::Event::PointerButton { pressed: true, .. }
+                )
+            })
+        });
+    if resume {
+        ctx.data_mut(|data| data.remove::<Id>(focused_row_id()));
+        ctx.memory_mut(|memory| memory.request_focus(search));
+    }
+    !resume
+}
+
 /// Preserve the layout of allocate_exact_size and bind assistive clicks to
 /// both slot and item. A stale click must never activate a replacement row.
 pub(crate) fn item(

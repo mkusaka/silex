@@ -355,7 +355,10 @@ impl Preferences {
                 })
         });
         let id = ui.id().with("settings-filter");
-        if std::mem::take(&mut self.nav.focus) || !ui.memory(|memory| memory.has_focus(id)) {
+        let focus = std::mem::take(&mut self.nav.focus);
+        if !super::contrast::keep_row_focus(ui.ctx(), id, focus)
+            && (focus || !ui.memory(|memory| memory.has_focus(id)))
+        {
             ui.memory_mut(|m| m.request_focus(id));
         }
         // Space activates a row only on an empty search. Paste and IME
@@ -543,6 +546,11 @@ impl Preferences {
                     let size = egui::vec2(ui.available_width(), 36.);
                     let (rect, response) =
                         super::contrast::item(ui, size, (key, label), egui::Sense::click());
+                    if super::contrast::requested_focus(&response) {
+                        self.nav.row = i;
+                        self.nav.stepper.select(key);
+                        self.nav.selected_binding = (i >= first_binding).then(|| key.clone());
+                    }
                     let selected = i == self.nav.row;
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(

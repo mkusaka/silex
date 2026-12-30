@@ -748,6 +748,53 @@ mod tests {
     }
 
     #[test]
+    fn assistive_focus_keeps_the_row_active_until_typing_resumes() {
+        use egui::accesskit::{Action, ActionRequest, Toggled};
+        let mut f = Fixture::new(true);
+        f.ctx.enable_accesskit();
+        f.type_text("clipboard.");
+        let tree = f.frame(vec![]).platform_output.accesskit_update.unwrap();
+        let (id, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some("Retention"))
+            .unwrap();
+        assert!(node.supports_action(Action::Focus));
+        f.frame(vec![Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Focus,
+            target: *id,
+            data: None,
+        })]);
+        let settled = f.frame(vec![]).platform_output.accesskit_update.unwrap();
+        assert_eq!(settled.focus, *id);
+        assert!(
+            settled
+                .nodes
+                .iter()
+                .any(|(target, n)| target == id && n.toggled() == Some(Toggled::True))
+        );
+        assert!(f.panel.page == Page::Overview);
+        let typed = f
+            .frame(vec![Event::Text("ignored_apps".into())])
+            .platform_output
+            .accesskit_update
+            .unwrap();
+        assert_ne!(typed.focus, *id);
+        assert!(
+            typed
+                .nodes
+                .iter()
+                .any(|(_, n)| n.label() == Some("Ignored Apps"))
+        );
+        assert!(
+            !typed
+                .nodes
+                .iter()
+                .any(|(_, n)| n.label() == Some("Retention"))
+        );
+    }
+
+    #[test]
     fn stale_assistive_action_cannot_open_replacement_setting() {
         use egui::accesskit::{Action, ActionRequest};
         let mut f = Fixture::new(true);

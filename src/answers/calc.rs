@@ -347,31 +347,30 @@ fn radix_answer(s: &str, radix: &str) -> Option<String> {
 }
 
 fn percent(s: &str) -> Option<String> {
-    let normalized = s
-        .split_ascii_whitespace()
-        .map(|w| match w {
-            "percentage" | "percent" => "%",
-            _ => w,
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    for sep in [" is what % of ", " as % of ", " as a % of "] {
-        if let Some((a, b)) = normalized.split_once(sep) {
+    let normalized = s.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
+    // Percent words belong to the question itself. Replacing them inside
+    // operands would silently turn unrecognized prose into a numeric delta.
+    let is_percent = |word: &str| matches!(word, "%" | "percent" | "percentage");
+    for sep in [" is what ", " as ", " as a "] {
+        if let Some((a, rest)) = normalized.split_once(sep)
+            && let Some((word, b)) = rest.split_once(" of ")
+            && is_percent(word)
+        {
             return Some(format!(
                 "{}%",
                 display(finite(eval(a, true)?.0 / eval(b, true)?.0 * 100.)?.0)
             ));
         }
     }
-    for prefix in ["% change from ", "% increase from ", "% decrease from "] {
-        if let Some((a, b)) = normalized
-            .strip_prefix(prefix)
-            .and_then(|r| r.split_once(" to "))
-        {
-            let x = eval(a, true)?.0;
-            let p = finite((eval(b, true)?.0 - x) / x.abs() * 100.)?.0;
-            return Some(format!("{}{}%", if p > 0. { "+" } else { "" }, display(p)));
-        }
+    if let Some((word, rest)) = normalized.split_once(' ')
+        && is_percent(word)
+        && let Some((verb, change)) = rest.split_once(" from ")
+        && matches!(verb, "change" | "increase" | "decrease")
+        && let Some((a, b)) = change.split_once(" to ")
+    {
+        let x = eval(a, true)?.0;
+        let p = finite((eval(b, true)?.0 - x) / x.abs() * 100.)?.0;
+        return Some(format!("{}{}%", if p > 0. { "+" } else { "" }, display(p)));
     }
     for (prefix, sign) in [("increase ", 1.), ("decrease ", -1.)] {
         if let Some((a, b)) = normalized

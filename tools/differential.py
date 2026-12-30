@@ -190,6 +190,8 @@ queries += [
     "(2^53) to dec", "1,23 in hex", "1,2345 in hex", "0x10000000000000000 to dec",
     "18446744073709551616 to decimal", "2024-1", "2024/01", "2024/1", "2024-02+1",
     "2024-02.5", "2024-13-01", "1000-10%",
+    "increase 150 by 10 percent", "decrease 150 by 10 percent", "percent change from 1 to 10 percent",
+    "25 is what percent of 200", "25 as a percentage of 200", "percent increase from 80 to 100",
 ]
 queries = list(dict.fromkeys(queries))
 

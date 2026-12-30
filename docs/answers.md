@@ -84,3 +84,10 @@ for date handling. A percent or a decimal point following the month can
 instead indicate arithmetic. The calculator suite passed all 383 vectors
 in isolation, including 20 new cases. The differential runner repeats
 these queries at the CLI boundary to check which result wins.
+
+A second pass compared 231 arithmetic, percentage, scale and radix inputs
+through the answer module against the pinned launcher's first result.
+Three queries incorrectly accepted the word `percent` inside operands,
+including `increase 150 by 10 percent`. That word is now recognized
+only within the question grammar. The rerun matched all 231 answer
+decisions and fields. The calculator table now contains 386 cases.

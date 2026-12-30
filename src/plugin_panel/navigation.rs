@@ -40,6 +40,46 @@ fn can_navigate(ui: &egui::Ui, search: egui::Id) -> bool {
         })
 }
 
+/// Refresh a running foreground command without reloading its module.
+pub(super) fn refresh(ui: &egui::Ui) -> bool {
+    if !ui.is_enabled()
+        || egui::Popup::is_any_open(ui.ctx())
+        || ui.data(|d| {
+            d.get_temp::<bool>(egui::Id::new("silex-ime-preedit"))
+                .unwrap_or(false)
+        })
+    {
+        return false;
+    }
+    ui.input_mut(|input| {
+        if !input.focused
+            || input
+                .events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Ime(_)))
+        {
+            return false;
+        }
+        let mut refresh = false;
+        input.events.retain(|event| {
+            if let egui::Event::Key {
+                key: egui::Key::R,
+                modifiers,
+                pressed: true,
+                repeat,
+                ..
+            } = event
+                && modifiers.matches_exact(egui::Modifiers::COMMAND)
+            {
+                refresh |= !*repeat;
+                return false;
+            }
+            true
+        });
+        refresh
+    })
+}
+
 pub(super) fn complete(
     ui: &egui::Ui,
     search: egui::Id,
@@ -311,6 +351,38 @@ mod tests {
                     assert_eq!(ui.input(|i| i.key_pressed(pressed)), delta == 0.0);
                 });
             });
+        }
+    }
+
+    #[test]
+    fn refresh_requires_a_fresh_command_r_outside_ime() {
+        use egui::Modifiers;
+        for (mods, composing, expected) in [
+            (Modifiers::COMMAND, false, true),
+            (Modifiers::COMMAND, true, false),
+            (Modifiers::COMMAND | Modifiers::SHIFT, false, false),
+            (Modifiers::NONE, false, false),
+        ] {
+            let ctx = egui::Context::default();
+            for repeat in [false, true] {
+                let mut input = egui::RawInput::default();
+                input.events.push(egui::Event::Key {
+                    key: egui::Key::R,
+                    modifiers: mods,
+                    pressed: true,
+                    repeat,
+                    physical_key: None,
+                });
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.data_mut(|d| {
+                            d.insert_temp(egui::Id::new("silex-ime-preedit"), composing)
+                        });
+                        assert_eq!(refresh(ui), expected && !repeat);
+                        assert!(!refresh(ui));
+                    });
+                });
+            }
         }
     }
 }

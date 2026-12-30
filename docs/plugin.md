@@ -123,6 +123,9 @@ identifies a recorded trap or an interrupted running session. Only fixed
 messages cross the worker channel, keeping engine diagnostics and local
 paths out of the error panel.
 
+In a running foreground command, Ctrl+R (Cmd+R on macOS) sends a user
+refresh event to the active instance.
+
 When a failed foreground command offers **Retry command**, a fresh Return
 or Ctrl+R (Cmd+R on macOS) restarts that command without restoring clipboard
 input. A held key or the input that brought up the error cannot retry it.

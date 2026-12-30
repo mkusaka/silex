@@ -441,6 +441,7 @@ impl PluginPanel {
             }
             return;
         }
+        let was_busy = self.busy;
         let retry_ready = std::mem::take(&mut self.retry_ready);
         let visible = crate::hotkeys::visibility(ui.ctx()) != Some(false);
         self.poll(ui);
@@ -629,6 +630,15 @@ impl PluginPanel {
             }
             return;
         }
+        if !was_busy
+            && !self.busy
+            && self.worker.is_some()
+            && !self.from_root
+            && navigation::refresh(ui)
+        {
+            self.submit(ui.ctx(), Message::Refresh);
+            return;
+        }
         if self.view["metadata"]["clipboard_input"] == true {
             let share=ui.collapsing("Provide clipboard input",|ui|{
                 ui.label("Only text you enter here is supplied to this plugin. Avoid sharing sensitive information.");
@@ -780,13 +790,7 @@ impl PluginPanel {
                     });
                 }
                 if self.view["view"] == "detail" {
-                    if detail_delta != 0.0 {
-                        ui.scroll_with_delta_animation(
-                            egui::vec2(0.0, detail_delta),
-                            egui::style::ScrollAnimation::none(),
-                        );
-                    }
-                    detail::document(ui, meta);
+                    detail::document(ui, meta, detail_delta);
                 } else {
                     for key in ["title", "value", "error"] {
                         if let Some(v) = meta[key].as_str().filter(|s| !s.is_empty()) {

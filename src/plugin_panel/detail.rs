@@ -2,7 +2,7 @@
 //! else, including HTML and image syntax, is inert selectable text.
 use super::{Value, field};
 use eframe::egui::{
-    self, Align, Align2, Color32, FontId, Key, Modifiers, Rect, Sense, Stroke, StrokeKind, Ui, vec2,
+    self, Align, Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, Ui, vec2,
 };
 
 fn heading(s: &str) -> Option<&str> {
@@ -50,25 +50,7 @@ fn attributes(ui: &mut Ui, meta: &Value) {
     }
 }
 
-fn scroll_lines(ui: &Ui) -> i32 {
-    ui.input_mut(|i| {
-        for (key, mods, lines) in [
-            (Key::PageUp, Modifiers::NONE, 8),
-            (Key::PageDown, Modifiers::NONE, -8),
-            (Key::ArrowUp, Modifiers::SHIFT, 8),
-            (Key::ArrowDown, Modifiers::SHIFT, -8),
-            (Key::ArrowUp, Modifiers::NONE, 1),
-            (Key::ArrowDown, Modifiers::NONE, -1),
-        ] {
-            if i.consume_key(mods, key) {
-                return lines;
-            }
-        }
-        0
-    })
-}
-
-pub(super) fn document(ui: &mut Ui, meta: &Value) {
+pub(super) fn document(ui: &mut Ui, meta: &Value, delta: f32) {
     let title = field(meta, "title");
     if !title.is_empty() {
         ui.heading(title);
@@ -88,13 +70,13 @@ pub(super) fn document(ui: &mut Ui, meta: &Value) {
     let body = |ui: &mut Ui| {
         egui::ScrollArea::vertical()
             .id_salt(("plugin-document", title))
+            .animated(false)
             .max_height(344.)
             .auto_shrink([false, true])
             .stick_to_bottom(meta["pin_bottom"] == true)
             .show(ui, |ui| {
-                let lines = scroll_lines(ui);
-                if lines != 0 {
-                    ui.scroll_with_delta(vec2(0., 18. * lines as f32));
+                if delta != 0.0 {
+                    ui.scroll_with_delta(vec2(0., delta));
                 }
                 markdown(ui, text);
             });
@@ -323,7 +305,7 @@ mod tests {
             };
             let output=ctx.run(input,|ctx|{
                 egui::CentralPanel::default().show(ctx,|ui|{
-                    document(ui,&meta);
+                    document(ui,&meta,0.0);
                     for (n,icon) in ["number","newspaper","arrow.triangle.branch","file:blocked"].into_iter().enumerate(){
                         let row=json!({"icon":icon,"title":"Record","subtitle":"Example","accessory":"Preview","tint":"amber"});
                         let response=item(ui,&row,n==0,n%2==1);
@@ -338,29 +320,44 @@ mod tests {
     }
 
     #[test]
-    fn detail_arrow_step_and_page_shortcuts() {
+    fn keyboard_scrolling_moves_the_document_not_the_surrounding_panel() {
+        use egui::{Key, Modifiers};
         let ctx = egui::Context::default();
-        for (key, modifiers, lines) in [
-            (Key::ArrowDown, Modifiers::NONE, -1),
-            (Key::ArrowUp, Modifiers::NONE, 1),
-            (Key::ArrowUp, Modifiers::SHIFT, 8),
-            (Key::PageDown, Modifiers::NONE, -8),
-            (Key::Enter, Modifiers::NONE, 0),
+        let meta = serde_json::json!({"title":"Article","detail":"Line\n".repeat(100)});
+        for (key, mods, expected) in [
+            (Key::PageDown, Modifiers::NONE, 144.0),
+            (Key::ArrowDown, Modifiers::NONE, 162.0),
+            (Key::ArrowUp, Modifiers::SHIFT, 18.0),
+            (Key::ArrowUp, Modifiers::NONE, 0.0),
         ] {
-            let input = egui::RawInput {
-                events: vec![egui::Event::Key {
-                    key,
-                    physical_key: None,
-                    modifiers,
-                    pressed: true,
-                    repeat: false,
-                }],
+            let mut input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Default::default(), vec2(420., 750.))),
                 ..Default::default()
             };
+            for pressed in [true, false] {
+                input.events.push(egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    modifiers: mods,
+                    pressed,
+                    repeat: false,
+                });
+            }
             let _ = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    assert_eq!(scroll_lines(ui), lines);
-                    assert_eq!(scroll_lines(ui), 0);
+                    let delta =
+                        super::super::navigation::detail_delta(ui, ui.make_persistent_id("query"));
+                    let outer = egui::ScrollArea::vertical()
+                        .max_height(500.)
+                        .show(ui, |ui| {
+                            let id = ui
+                                .make_persistent_id(egui::Id::new(("plugin-document", "Article")));
+                            document(ui, &meta, delta);
+                            ui.add_space(700.);
+                            egui::scroll_area::State::load(ctx, id).unwrap().offset.y
+                        });
+                    assert_eq!(outer.inner, expected);
+                    assert_eq!(outer.state.offset.y, 0.0);
                 });
             });
         }

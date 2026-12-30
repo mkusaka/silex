@@ -4,7 +4,6 @@ mod flood;
 mod glass_keys;
 mod strip;
 use super::{Color32, Panel, egui};
-use serde_json::json;
 use silex::{Launcher, settings::glass::Fill};
 use std::time::Duration;
 
@@ -14,9 +13,11 @@ pub(super) struct Studio {
     strip: strip::Strip,
     alpha: u8,
     tint: [u8; 3],
+    under_light: Option<[u8; 3]>,
     cards: [bool; 4],
     slot: u8,
     preset: u8,
+    applied: [String; 3],
     burst: Option<(f64, u64, bool)>,
     message: String,
 }
@@ -27,9 +28,11 @@ impl Default for Studio {
             strip: Default::default(),
             alpha: 255,
             tint: [15, 15, 16],
+            under_light: None,
             cards: [true; 4],
             slot: 1,
             preset: 1,
+            applied: Default::default(),
             burst: None,
             message: String::new(),
         }
@@ -54,24 +57,39 @@ impl Studio {
             settings.cards = widgets;
         }
         settings.load_preset(app);
+        settings.applied = Self::presentation(app).map(str::to_owned);
         settings
     }
-    fn save(&mut self, app: &Launcher) {
+    fn save(&mut self, app: &mut Launcher) {
+        use silex::settings::{glass, registry};
         if app.demo {
             self.message = "Preview only".into();
             return;
         }
-        let config = app.home.join("config");
-        let body = json!([self.alpha, self.tint, self.cards]).to_string();
-        self.message = if silex::private_dir(&config)
-            .and_then(|_| silex::save(&config.join("studio.json"), &body))
-            .is_ok()
-        {
-            "Saved"
+        let name = glass::preset(&self.preset.to_string());
+        let result = if let Some(name) = name {
+            registry::save_glass_preset(&app.home, name)
         } else {
-            "Could not save preferences"
+            registry::save_studio_fill(
+                &app.home,
+                Fill {
+                    alpha: self.alpha,
+                    tint: self.under_light.unwrap_or(self.tint),
+                },
+                self.cards,
+            )
+        };
+        if let Err(error) = result {
+            self.message = error;
+            return;
         }
-        .into();
+        if let Some(name) = name {
+            app.options.insert("glass.preset".into(), name.into());
+        } else {
+            app.options.remove("glass.preset");
+        }
+        self.applied = Self::presentation(app).map(str::to_owned);
+        self.message = "Saved".into();
     }
     pub(super) fn color(&self) -> Color32 {
         let [r, g, b] = self.tint;
@@ -166,6 +184,7 @@ impl Panel {
             ui.label("Launcher background");
             ui.horizontal(|ui| {
                 if ui.color_edit_button_srgb(&mut style.tint).changed() {
+                    style.under_light = None;
                     style.preset = 0;
                 }
                 ui.label("Tint");
@@ -194,6 +213,7 @@ impl Panel {
                     }
                     if ui.button("Load slot").clicked() {
                         if let Some(fill) = Fill::load(&self.app.home, style.slot) {
+                            style.under_light = None;
                             style.preset = style.slot + 3;
                             style.tint = fill.tint;
                             style.alpha = fill.alpha.max(128);
@@ -204,7 +224,7 @@ impl Panel {
                     }
                     if ui.button("Save to slot").clicked() {
                         style.message = Fill {
-                            tint: style.tint,
+                            tint: style.under_light.unwrap_or(style.tint),
                             alpha: style.alpha,
                         }
                         .save(&self.app.home, style.slot)
@@ -219,6 +239,7 @@ impl Panel {
                 });
             });
             if ui.button("Restore background").clicked() {
+                style.under_light = None;
                 style.preset = 1;
                 style.tint = Studio::default().tint;
                 style.alpha = 255;
@@ -229,7 +250,7 @@ impl Panel {
         }
         ui.horizontal_wrapped(|ui| {
             if ui.button("Save").clicked() {
-                style.save(&self.app);
+                style.save(&mut self.app);
             }
             ui.weak(&style.message);
         });
@@ -237,9 +258,9 @@ impl Panel {
 }
 #[test]
 fn demo_never_loads_studio_preferences() {
-    let a = Launcher::new(Default::default(), true);
+    let mut a = Launcher::new(Default::default(), true);
     let mut view = Studio::load(&a);
-    view.save(&a);
+    view.save(&mut a);
     assert_eq!(view.message, "Preview only");
     assert_eq!(view.color(), Color32::from_rgb(15, 15, 16));
 }

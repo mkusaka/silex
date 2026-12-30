@@ -20,10 +20,10 @@ fn read(path: &Path) -> Result<String, String> {
     }
 }
 
-fn edit(
+fn with_settings_lock<T>(
     path: &Path,
-    change: impl FnOnce(&str) -> Result<String, String>,
-) -> Result<String, String> {
+    action: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
     let dir = path.parent().ok_or("Missing profile directory")?;
     private_dir(dir).map_err(|e| e.to_string())?;
     let lock = fs::OpenOptions::new()
@@ -34,13 +34,22 @@ fn edit(
         .open(dir.join("settings.lock"))
         .map_err(|e| e.to_string())?;
     lock.lock().map_err(|e| e.to_string())?;
-    let old = read(path)?;
-    let updated = change(&old)?;
-    let changed = updated != old;
-    if changed {
-        save(path, &updated).map_err(|e| e.to_string())?
-    }
-    Ok(json!({"ok":true,"changed":changed}).to_string())
+    action()
+}
+
+fn edit(
+    path: &Path,
+    change: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<String, String> {
+    with_settings_lock(path, || {
+        let old = read(path)?;
+        let updated = change(&old)?;
+        let changed = updated != old;
+        if changed {
+            save(path, &updated).map_err(|e| e.to_string())?
+        }
+        Ok(json!({"ok":true,"changed":changed}).to_string())
+    })
 }
 
 /// Inspect the two upstream first-run signals without opening personal data.

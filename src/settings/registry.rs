@@ -78,6 +78,64 @@ fn path(config: &Path) -> std::path::PathBuf {
 pub fn overrides(config: &Path) -> Result<Values, String> {
     decode(&read(&path(config))?)
 }
+/// Desktop selection can reference an existing slot. Do not extend the
+/// public set-json enum or accept migration aliases as user slot names.
+pub fn save_glass_preset(home: &Path, name: &str) -> Result<(), String> {
+    if super::glass::preset(name) != Some(name) {
+        return Err("Unknown glass preset".into());
+    }
+    let config = home.join("config");
+    edit(&path(&config), |raw| {
+        let mut values = decode(raw)?;
+        if let Some(slot) = name.strip_prefix("custom")
+            && slot
+                .parse::<u8>()
+                .ok()
+                .and_then(|id| super::glass::Fill::load(home, id))
+                .is_none()
+        {
+            return Err("Saved glass slot unavailable".into());
+        }
+        // Dusk can be explicitly selected over a legacy studio.json tint.
+        values.insert("glass.preset".into(), json!(name));
+        serde_json::to_string_pretty(&values).map_err(|e| e.to_string())
+    })?;
+    Ok(())
+}
+
+/// A free-form Studio edit replaces the active named preset. Preserve the
+/// previous tint if committing the matching registry update fails.
+pub fn save_studio_fill(
+    home: &Path,
+    fill: super::glass::Fill,
+    cards: [bool; 4],
+) -> Result<(), String> {
+    let config = home.join("config");
+    let settings = path(&config);
+    let studio = config.join("studio.json");
+    super::with_settings_lock(&settings, || {
+        let mut values = decode(&read(&settings)?)?;
+        let named = values.remove("glass.preset").is_some();
+        let updated = serde_json::to_string_pretty(&values).map_err(|e| e.to_string())?;
+        let previous = match studio.symlink_metadata() {
+            Ok(meta) if meta.is_file() && meta.len() <= 16384 => Some(read(&studio)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            _ => return Err("Invalid studio settings".into()),
+        };
+        crate::save(&studio, &json!([fill.alpha, fill.tint, cards]).to_string())
+            .map_err(|_| "Could not save studio settings")?;
+        if named && crate::save(&settings, &updated).is_err() {
+            match previous {
+                Some(old) => crate::save(&studio, &old),
+                None => std::fs::remove_file(&studio),
+            }
+            .map_err(|_| "Could not restore previous studio settings")?;
+            return Err("Could not clear active preset".into());
+        }
+        Ok(())
+    })
+}
+
 /// Pin both fields under the same settings lock so a model never crosses servers.
 pub(crate) fn save_opencode(config: &Path, url: &str, model: &str) -> Result<(), String> {
     edit(&path(config), |raw| {
@@ -363,4 +421,64 @@ fn offline_key_errors_precede_any_profile_io() {
     assert_eq!(invoke("get", &[" accent "]).unwrap()["key"], "accent");
     assert_eq!(invoke("list", &[]).unwrap().as_array().unwrap().len(), 43);
     assert!(!root.exists());
+}
+
+#[test]
+fn desktop_glass_selection_preserves_config_and_the_public_enum() {
+    let root = std::env::temp_dir().join(format!(
+        "silex-glass-registry-{}-{}",
+        std::process::id(),
+        getrandom::u64().unwrap()
+    ));
+    let config = root.join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    super::glass::Fill {
+        tint: [10, 20, 30],
+        alpha: 222,
+    }
+    .save(&root, 4)
+    .unwrap();
+    command(&config, false, "set", &["accent".into(), "copper".into()]).unwrap();
+    save_glass_preset(&root, "custom4").unwrap();
+    for missing in ["custom", "4", "custom2", "custom7", "custom04", "CUSTOM4"] {
+        assert!(save_glass_preset(&root, missing).is_err());
+    }
+    assert!(
+        command(
+            &config,
+            false,
+            "set",
+            &["glass.preset".into(), "custom4".into()]
+        )
+        .is_err()
+    );
+    command(&config, false, "set", &["appearance".into(), "dark".into()]).unwrap();
+    let values = overrides(&config).unwrap();
+    assert_eq!(values["accent"], "copper");
+    assert_eq!(values["appearance"], "dark");
+    assert_eq!(values["glass.preset"], "custom4");
+    save_glass_preset(&root, "dusk").unwrap();
+    assert_eq!(overrides(&config).unwrap()["glass.preset"], "dusk");
+    let studio = config.join("studio.json");
+    let old = "[200,[1,2,3],[false,true,true,true]]";
+    std::fs::write(&studio, old).unwrap();
+    let temp = path(&config).with_extension(format!("{}.tmp", std::process::id()));
+    std::fs::write(&temp, "simulate a busy writer").unwrap();
+    let fill = super::glass::Fill {
+        alpha: 222,
+        tint: [2, 4, 6],
+    };
+    assert!(save_studio_fill(&root, fill, [true; 4]).is_err());
+    assert_eq!(std::fs::read_to_string(&studio).unwrap(), old);
+    assert_eq!(overrides(&config).unwrap()["glass.preset"], "dusk");
+    std::fs::remove_file(temp).unwrap();
+    save_studio_fill(&root, fill, [true; 4]).unwrap();
+    let values = overrides(&config).unwrap();
+    assert!(!values.contains_key("glass.preset"));
+    assert_eq!(values["appearance"], "dark");
+    assert_eq!(
+        std::fs::read_to_string(&studio).unwrap(),
+        "[222,[2,4,6],[true,true,true,true]]"
+    );
+    std::fs::remove_dir_all(root).unwrap();
 }

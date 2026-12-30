@@ -66,6 +66,47 @@ fn choose(
 }
 
 impl Studio {
+    pub(super) fn presentation(app: &Launcher) -> [&str; 3] {
+        ["glass.preset", "appearance", "ui_scale"].map(|key| {
+            app.options
+                .get(key)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+        })
+    }
+
+    fn sync_preferences(&mut self, app: &Launcher, ctx: &egui::Context) {
+        let values = Self::presentation(app);
+        if self.applied.each_ref().map(String::as_str) == values {
+            return;
+        }
+        if self.applied[2] != values[2] {
+            ctx.set_zoom_factor(match values[2] {
+                "small" => 0.9,
+                "large" => 1.1,
+                "xlarge" => 1.25,
+                _ => 1.,
+            });
+        }
+        if self.applied[1] != values[1] {
+            ctx.set_theme(match values[1] {
+                "light" => egui::ThemePreference::Light,
+                "dark" => egui::ThemePreference::Dark,
+                _ => egui::ThemePreference::System,
+            });
+        }
+        if self.applied[0] != values[0] {
+            if values[0].is_empty() {
+                self.pick(app, Select::Number(1));
+            }
+            self.load_preset(app);
+        } else if self.applied[1] != values[1] {
+            self.apply_theme(app);
+        }
+        self.applied = values.map(str::to_owned);
+        ctx.request_repaint();
+    }
+
     pub(super) fn load_preset(&mut self, app: &Launcher) {
         self.preset = BUILTINS
             .iter()
@@ -96,10 +137,14 @@ impl Studio {
     }
     fn apply_theme(&mut self, app: &Launcher) {
         if app.options.get("appearance").is_some_and(|v| v == "light") {
+            self.under_light.get_or_insert(self.tint);
             self.tint = [247, 247, 249];
+        } else if let Some(tint) = self.under_light.take() {
+            self.tint = tint;
         }
     }
     fn preview(&mut self, id: u8, fill: Fill) {
+        self.under_light = None;
         self.preset = id;
         self.tint = fill.tint;
         self.alpha = fill.alpha.max(128);
@@ -125,6 +170,7 @@ impl Studio {
 
 impl Panel {
     pub(in crate::desktop) fn glass_keys(&mut self, ctx: &egui::Context) {
+        self.studio.sync_preferences(&self.app, ctx);
         let settings = self.app.mode == "glass";
         if self.actions
             || !settings
@@ -211,6 +257,46 @@ mod tests {
         assert_eq!(
             shortcut(Key::Num9, cmd, true, true),
             Some(Select::Number(9))
+        );
+    }
+
+    #[test]
+    fn changing_settings_updates_only_the_changed_presentation_values() {
+        let mut app = Launcher::new(Default::default(), true);
+        let mut studio = Studio::load(&app);
+        let ctx = egui::Context::default();
+        app.options.insert("glass.preset".into(), "carbon".into());
+        studio.sync_preferences(&app, &ctx);
+        assert_eq!(studio.preset, 3);
+        assert!(studio.pick(&app, Select::Step(true)));
+        app.options.insert("ui_scale".into(), "large".into());
+        studio.sync_preferences(&app, &ctx);
+        assert_eq!(studio.preset, 11);
+        app.options.remove("glass.preset");
+        studio.sync_preferences(&app, &ctx);
+        assert_eq!(studio.preset, 1);
+    }
+
+    #[test]
+    fn appearance_round_trip_keeps_freeform_tints() {
+        let mut app = Launcher::new(Default::default(), true);
+        let mut studio = Studio::load(&app);
+        let ctx = egui::Context::default();
+        studio.preview(
+            0,
+            Fill {
+                tint: [99, 35, 22],
+                alpha: 155,
+            },
+        );
+        app.options.insert("appearance".into(), "light".into());
+        studio.sync_preferences(&app, &ctx);
+        assert_eq!(studio.tint, [247, 247, 249]);
+        app.options.insert("appearance".into(), "dark".into());
+        studio.sync_preferences(&app, &ctx);
+        assert_eq!(
+            (studio.preset, studio.tint, studio.alpha),
+            (0, [99, 35, 22], 155)
         );
     }
 

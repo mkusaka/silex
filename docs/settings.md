@@ -7,8 +7,9 @@ Open **Preferences** from the launcher. Use Tab and Shift+Tab to cycle through t
 When the footer shows **Change**, use Left and Right to cycle presets
 without leaving the filter. The choices wrap in either direction. Shift
 and modified arrows keep their text editing behavior. Window gaps cycle
-through 0, 4, 8, 12, 16 and 24 points. The glass row cycles the built-in
-presets. Use the Glass editor for custom slots.
+through 0, 4, 8, 12, 16 and 24 points. The glass row on macOS and Windows cycles built-in
+presets followed by readable saved slots. The command-line config enum
+continues to accept built-in names only.
 
 Arrows save ordinary presets immediately. The reference also applies
 clipboard limits immediately, which can permanently prune history.
@@ -333,7 +334,10 @@ The retention settings apply on read and during locked updates.
 Glass Settings supports six local slots. Select a number, set the tint
 and opacity, then choose **Save to slot**. **Load slot** restores the
 preview. **Save** remains the separate action for the default background.
-Slot controls are disabled in demos.
+Slot controls are disabled in demos. Saving a named background retains
+its preset or slot identity. Saving a free-form tint clears the previous
+preset override so the new color survives restart. If updating that
+override fails, Silex attempts to restore the previous tint.
 
 At the launcher, press Ctrl (Cmd on macOS) with either bracket to
 preview Mist, Dusk, Obsidian, Carbon, Solid and then saved slots in

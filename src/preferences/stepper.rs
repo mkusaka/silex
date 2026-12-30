@@ -36,6 +36,10 @@ fn next(key: &str, value: &Value, forward: bool) -> Option<Value> {
     } else {
         specs(key)?["allowed"].as_array()?
     };
+    next_in(key, value, forward, options)
+}
+
+fn next_in(key: &str, value: &Value, forward: bool, options: &[Value]) -> Option<Value> {
     let n = options.len();
     if n == 0 {
         return None;
@@ -106,6 +110,23 @@ impl Stepper {
         false
     }
 
+    pub(super) fn step_saved(
+        &mut self,
+        current: &Value,
+        forward: bool,
+        app: &super::Launcher,
+    ) -> Option<Value> {
+        if self.selected != "glass.preset" || app.demo {
+            return self.step(current, forward, app.demo);
+        }
+        let mut values = specs("glass.preset")?["allowed"].as_array()?.clone();
+        for slot in 1..=6 {
+            if silex::settings::glass::Fill::load(&app.home, slot).is_some() {
+                values.push(json!(format!("custom{slot}")));
+            }
+        }
+        next_in("glass.preset", current, forward, &values)
+    }
     pub(super) fn step(&mut self, current: &Value, forward: bool, demo: bool) -> Option<Value> {
         let key = self.selected.as_str();
         let value = next(key, self.pending.as_ref().unwrap_or(current), forward)?;
@@ -181,6 +202,39 @@ mod tests {
         assert!(!cycles("glass.backdrop", false));
         assert!(!cycles("app_icon", true));
         assert!(!cycles("hyperkey.key", true));
+    }
+
+    #[test]
+    fn saved_slots_wrap_in_numeric_order_and_demo_never_includes_them() {
+        let root =
+            std::env::temp_dir().join(format!("silex-step-slots-{}", getrandom::u64().unwrap()));
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        let mut app = super::super::Launcher::new(root.clone(), true);
+        let fill = silex::settings::glass::Fill {
+            alpha: 222,
+            tint: [4, 5, 6],
+        };
+        for slot in [2, 5] {
+            fill.save(&root, slot).unwrap();
+        }
+        let mut stepper = Stepper::default();
+        stepper.select("glass.preset");
+        assert_eq!(
+            stepper.step_saved(&json!("solid"), true, &app),
+            Some(json!("mist"))
+        );
+        app.demo = false;
+        for pair in ["solid", "custom2", "custom5", "mist"].windows(2) {
+            assert_eq!(
+                stepper.step_saved(&json!(pair[0]), true, &app),
+                Some(json!(pair[1]))
+            );
+            assert_eq!(
+                stepper.step_saved(&json!(pair[1]), false, &app),
+                Some(json!(pair[0]))
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

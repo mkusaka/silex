@@ -499,7 +499,9 @@ impl Preferences {
                 let selected = if let Some(forward) = horizontal {
                     self.message.clear();
                     entered = false;
-                    self.nav.stepper.step(&current(app, key), forward, app.demo)
+                    self.nav
+                        .stepper
+                        .step_saved(&current(app, key), forward, app)
                 } else if enter && self.nav.stepper.pending().is_some() {
                     entered = false;
                     self.nav.stepper.confirm()
@@ -834,6 +836,18 @@ impl Preferences {
     fn store(&mut self, app: &mut Launcher, reset: bool) -> Result<(), String> {
         let key = &self.nav.key;
         let spec = specs(key).ok_or("Unknown setting")?;
+        if key == "glass.preset" && !app.demo {
+            let name = if reset {
+                "dusk"
+            } else {
+                self.nav.draft.as_str().ok_or("Unknown glass preset")?
+            };
+            registry::save_glass_preset(&app.home, name)?;
+            let value = json!(name);
+            app.options.insert(key.clone(), value.clone());
+            self.nav.draft = value;
+            return Ok(());
+        }
         let mut value = registry::validate(
             key,
             if reset {

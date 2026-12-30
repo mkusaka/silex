@@ -15,7 +15,8 @@ use std::{
     fs::{self, File, OpenOptions},
     io::Read,
     path::Path,
-    time::{SystemTime, UNIX_EPOCH},
+    sync::OnceLock,
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use wasmi::{
     Caller, Config, Engine, Error, ExternType, Linker, Memory, Module, Store, StoreLimits,
@@ -204,7 +205,7 @@ impl Pack {
         })
     }
 
-    fn input(&self, command: &str, arg: &str) -> Result<Vec<u8>, String> {
+    fn input(&self, command: &str, arg: &str) -> Result<Init, String> {
         self.input_for(command, arg, Environment::default(), None, None)
     }
 
@@ -215,7 +216,7 @@ impl Pack {
         environment: Environment,
         prior: Option<trap::Info>,
         selection: Option<&str>,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Init, String> {
         let mode = &self
             .commands
             .iter()
@@ -227,10 +228,7 @@ impl Pack {
             "widget" => "widget",
             _ => "cmd",
         };
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
+        let clock = TurnClock::sample();
         let mut e = Encoder::new(Vec::new());
         let selection = selection.filter(|s| !s.is_empty());
         if selection.is_some() && (!self.selection || trigger != "cmd") {
@@ -269,14 +267,7 @@ impl Pack {
             .str("env")
             .unwrap();
         environment.encode(&mut e);
-        e.str("now")
-            .unwrap()
-            .u64(now)
-            .unwrap()
-            .str("mono")
-            .unwrap()
-            .u64(0)
-            .unwrap();
+        clock.encode(&mut e);
         if let Some(text) = selection {
             e.str("sel").unwrap().str(text).unwrap();
         }
@@ -287,7 +278,7 @@ impl Pack {
         if bytes.len() > PAYLOAD {
             return Err("oversized plugin input".into());
         }
-        Ok(bytes)
+        Ok(Init { bytes, clock })
     }
 }
 
@@ -694,12 +685,51 @@ struct Schedule {
     last_id: u64,
     resume: Option<u64>,
 }
+struct Init {
+    bytes: Vec<u8>,
+    clock: TurnClock,
+}
+
+/// Timer deadlines and ClockNow use the exact timestamps delivered to the guest.
+/// A single monotonic origin also keeps values ordered across command reloads.
+#[derive(Clone, Copy)]
+struct TurnClock {
+    wall_ms: u64,
+    mono_ms: u64,
+}
+
 fn wall_clock() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
 }
+
+fn monotonic_ms() -> u64 {
+    static ORIGIN: OnceLock<Instant> = OnceLock::new();
+    ORIGIN.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+impl TurnClock {
+    fn sample() -> Self {
+        Self {
+            wall_ms: wall_clock(),
+            mono_ms: monotonic_ms(),
+        }
+    }
+
+    fn encode(self, e: &mut Encoder<Vec<u8>>) {
+        e.str("now")
+            .unwrap()
+            .u64(self.wall_ms)
+            .unwrap()
+            .str("mono")
+            .unwrap()
+            .u64(self.mono_ms)
+            .unwrap();
+    }
+}
+
 impl Schedule {
     fn schedule(&mut self, now: u64, ms: u32, repeat: bool) -> Option<u64> {
         if self.timers.len() >= 64 {
@@ -724,7 +754,8 @@ impl Schedule {
             .min()
             .map(|n| n.saturating_sub(now))
     }
-    fn due(&mut self, now: u64) -> Option<Vec<u8>> {
+    fn due(&mut self, clock: TurnClock) -> Option<Vec<u8>> {
+        let now = clock.mono_ms;
         let index = self
             .timers
             .iter()
@@ -750,16 +781,9 @@ impl Schedule {
                 .str("i")
                 .unwrap()
                 .u64(t.id)
-                .unwrap()
-                .str("now")
-                .unwrap()
-                .u64(wall_clock())
-                .unwrap()
-                .str("mono")
-                .unwrap()
-                .u64(now)
-                .unwrap()
-                .str("dt")
+                .unwrap();
+            clock.encode(&mut e);
+            e.str("dt")
                 .unwrap()
                 .u64(now.saturating_sub(t.previous).min(1000))
                 .unwrap();
@@ -775,7 +799,7 @@ impl Schedule {
 
 struct Host {
     queue: network::Queue,
-    started: std::time::Instant,
+    clock: TurnClock,
     schedule: Schedule,
     logs: std::collections::VecDeque<logs::Entry>,
     storage: Option<Storage>,
@@ -968,11 +992,10 @@ impl Host {
                     let id = id.ok_or_else(malformed)?;
                     self.schedule.timers.retain(|t| t.id != id);
                     e.map(1).unwrap().str("t").unwrap().str("ok").unwrap();
-                } else if let Some(id) = self.schedule.schedule(
-                    self.started.elapsed().as_millis() as u64,
-                    ms.ok_or_else(malformed)?,
-                    op == 51,
-                ) {
+                } else if let Some(id) =
+                    self.schedule
+                        .schedule(self.clock.mono_ms, ms.ok_or_else(malformed)?, op == 51)
+                {
                     e.map(2)
                         .unwrap()
                         .str("t")
@@ -1001,20 +1024,8 @@ impl Host {
                 }
             }
             60 => {
-                e.map(3)
-                    .unwrap()
-                    .str("t")
-                    .unwrap()
-                    .str("clk")
-                    .unwrap()
-                    .str("now")
-                    .unwrap()
-                    .u64(wall_clock())
-                    .unwrap()
-                    .str("mono")
-                    .unwrap()
-                    .u64(self.started.elapsed().as_millis() as u64)
-                    .unwrap();
+                e.map(3).unwrap().str("t").unwrap().str("clk").unwrap();
+                self.clock.encode(&mut e);
             }
             62 => {
                 e.map(2)
@@ -1029,8 +1040,7 @@ impl Host {
                     .unwrap();
             }
             63 => {
-                self.schedule.resume =
-                    Some((self.started.elapsed().as_millis() as u64).saturating_add(16));
+                self.schedule.resume = Some(self.clock.mono_ms.saturating_add(16));
                 e.map(1).unwrap().str("t").unwrap().str("ok").unwrap();
             }
             70 => {
@@ -1339,13 +1349,18 @@ fn actions(d: &mut Decoder<'_>) -> Wasm<Vec<Json>> {
         for _ in 0..pairs(d)? {
             match d.str().map_err(|_| invalid())? {
                 "i" => a["id"] = json!(identifier(d)?),
+                "ic" => {
+                    if let Some(name) = style::icon(d.str().map_err(|_| invalid())?) {
+                        a["icon"] = json!(name);
+                    }
+                }
                 k @ ("t" | "sc" | "cf") => {
                     let key = match k {
                         "t" => "title",
                         "sc" => "shortcut",
                         _ => "confirm",
                     };
-                    a[key] = json!(sanitized(d.str().map_err(|_| invalid())?));
+                    a[key] = json!(clean_text(d.str().map_err(|_| invalid())?, k == "cf"));
                 }
                 "d" => a["destructive"] = json!(d.bool().map_err(|_| invalid())?),
                 _ => skip(d)?,
@@ -1652,15 +1667,19 @@ impl Drop for Session {
     }
 }
 impl Session {
-    fn start(module: &Module, p: &Pack, input: Vec<u8>) -> Wasm<Self> {
+    fn start(module: &Module, p: &Pack, input: Init) -> Wasm<Self> {
         Self::start_tracked(module, p, input, None)
     }
     fn start_tracked(
         module: &Module,
         p: &Pack,
-        input: Vec<u8>,
+        input: Init,
         invocation: Option<trap::Invocation>,
     ) -> Wasm<Self> {
+        let Init {
+            bytes: input,
+            clock,
+        } = input;
         let engine = module.engine();
         let limits = StoreLimitsBuilder::new()
             .memory_size(p.mb * 1024 * 1024)
@@ -1675,7 +1694,7 @@ impl Session {
         queue.review = p.review;
         let host = Host {
             queue,
-            started: std::time::Instant::now(),
+            clock,
             schedule: Schedule::default(),
             logs: Default::default(),
             limits,
@@ -1756,6 +1775,8 @@ impl Session {
     }
     fn step(&mut self, event: Option<Event<'_>>) -> Wasm<Json> {
         let mut store = &mut self.store;
+        let clock = TurnClock::sample();
+        store.data_mut().clock = clock;
         let instance = self.instance;
         let handle = self.handle;
         let used = self.used;
@@ -1791,10 +1812,7 @@ impl Session {
                     .ok_or_else(|| Error::new("unknown HTTP request"))?;
                 Some(ev.payload()?)
             }
-            Some(Event::Wake) => {
-                let now = store.data().started.elapsed().as_millis() as u64;
-                store.data_mut().schedule.due(now)
-            }
+            Some(Event::Wake) => store.data_mut().schedule.due(clock),
             Some(ev) => Some(ev.payload()?),
             None => None,
         };
@@ -1862,11 +1880,7 @@ impl Session {
         if store.data().clipboard.is_some() {
             metadata["clipboard_input"] = json!(true);
         }
-        if let Some(ms) = store
-            .data()
-            .schedule
-            .wait(store.data().started.elapsed().as_millis() as u64)
-        {
+        if let Some(ms) = store.data().schedule.wait(monotonic_ms()) {
             metadata["wake_ms"] = json!(ms);
         }
         let mut widget_icon = None;
@@ -2117,7 +2131,7 @@ pub struct Prepared {
     root: Option<Storage>,
     module: Module,
     p: Pack,
-    input: Vec<u8>,
+    input: Init,
 }
 impl Prepared {
     pub fn root_grant(&self) -> Option<Storage> {
@@ -2161,7 +2175,7 @@ impl Prepared {
         Ok((state, view))
     }
 }
-fn execute(module: &Module, p: &Pack, input: Vec<u8>, query: Option<&str>) -> Wasm<Json> {
+fn execute(module: &Module, p: &Pack, input: Init, query: Option<&str>) -> Wasm<Json> {
     Session::start(module, p, input)?.step(query.map(Event::Query))
 }
 
@@ -2365,7 +2379,7 @@ pub(crate) fn validate_manifest(raw: &str) -> Result<(), String> {
 
 /// Only the explicit local CLI path supplies this reader. Never sample a
 /// platform clipboard or pass a system selection to a root provider.
-fn selection_input(p: &Pack, name: &str, arg: &str, reader: impl Read) -> Result<Vec<u8>, String> {
+fn selection_input(p: &Pack, name: &str, arg: &str, reader: impl Read) -> Result<Init, String> {
     if !p.selection
         || !p
             .commands
@@ -2451,7 +2465,9 @@ mode="no-view"
         pack = Pack::parse(&SAMPLE.replace("notify=true", "notify=true\nselection=true")).unwrap();
         assert!(selection_input(&pack, "missing", "", &mut source).is_err());
         assert_eq!(source.position(), 0);
-        let frame = selection_input(&pack, "show", "arg", &mut source).unwrap();
+        let frame = selection_input(&pack, "show", "arg", &mut source)
+            .unwrap()
+            .bytes;
         let mut d = Decoder::new(&frame);
         let mut found = false;
         for _ in 0..d.map().unwrap().unwrap() {
@@ -2999,17 +3015,94 @@ mode="no-view"
         );
     }
     #[test]
+    fn action_icons_are_local_and_custom_prompts_keep_line_breaks() {
+        let mut e = Encoder::new(Vec::new());
+        e.array(2).unwrap();
+        for name in ["number", "https://example.invalid/icon"] {
+            e.map(4)
+                .unwrap()
+                .str("i")
+                .unwrap()
+                .str("id")
+                .unwrap()
+                .str("t")
+                .unwrap()
+                .str("Plain\nTitle")
+                .unwrap()
+                .str("ic")
+                .unwrap()
+                .str(name)
+                .unwrap()
+                .str("cf")
+                .unwrap()
+                .str("Confirm?\nSecond line\u{202e}")
+                .unwrap();
+        }
+        let rows = actions(&mut Decoder::new(&e.into_writer())).unwrap();
+        assert_eq!(rows[0]["icon"], "number");
+        assert_eq!(rows[0]["title"], "PlainTitle");
+        assert_eq!(rows[0]["confirm"], "Confirm?\nSecond line");
+        assert!(rows[1].get("icon").is_none());
+    }
+
+    #[test]
+    fn init_clock_and_timer_share_a_turn_timestamp() {
+        fn timestamps(bytes: &[u8]) -> (u64, u64) {
+            let mut d = Decoder::new(bytes);
+            let mut now = None;
+            let mut mono = None;
+            for _ in 0..d.map().unwrap().unwrap() {
+                match d.str().unwrap() {
+                    "now" => now = Some(d.u64().unwrap()),
+                    "mono" => mono = Some(d.u64().unwrap()),
+                    _ => d.skip().unwrap(),
+                }
+            }
+            (now.unwrap(), mono.unwrap())
+        }
+        let pack = Pack::parse(SAMPLE).unwrap();
+        let module = Module::new(&engine(), GUEST).unwrap();
+        let init = pack.input("show", "").unwrap();
+        let first = timestamps(&init.bytes);
+        let mut guest = Session::start(&module, &pack, init).unwrap();
+        let host = guest.store.data_mut();
+        host.allow = true;
+        host.dispatch(60, b"", 0).unwrap();
+        assert_eq!(timestamps(&host.reply), first);
+        host.clock = TurnClock {
+            wall_ms: 9000,
+            mono_ms: 4200,
+        };
+        host.dispatch(50, b"\xa1\x62ms\x18\x20", 0).unwrap();
+        assert_eq!(host.schedule.wait(4200), Some(32));
+        host.clock = TurnClock {
+            wall_ms: 9001,
+            mono_ms: 4232,
+        };
+        let tick = host.schedule.due(host.clock).unwrap();
+        host.dispatch(60, b"", 0).unwrap();
+        assert_eq!(timestamps(&host.reply), (9001, 4232));
+        assert_eq!(timestamps(&tick), timestamps(&host.reply));
+        let next = pack.input("show", "").unwrap();
+        assert!(timestamps(&next.bytes).1 >= first.1);
+    }
+
+    #[test]
     fn timer_deadlines_yield_and_quota() {
+        let at = |mono_ms| TurnClock {
+            wall_ms: 1000,
+            mono_ms,
+        };
         let mut s = Schedule::default();
         assert_eq!(s.schedule(0, 1, false), Some(1));
         assert_eq!(s.schedule(0, 20, true), Some(2));
         assert_eq!(s.wait(4), Some(12));
-        assert!(s.due(15).is_none());
-        assert!(s.due(16).unwrap().starts_with(b"\xa5\x61t\x64tick"));
-        assert!(s.due(2000).is_some());
-        assert!(s.due(2000).is_none());
+        assert!(s.due(at(15)).is_none());
+        assert!(s.due(at(16)).unwrap().starts_with(b"\xa5\x61t\x64tick"));
+        assert!(s.due(at(2000)).is_some());
+        assert!(s.due(at(2000)).is_none());
         s.resume = Some(2001);
-        assert_eq!(s.due(2001).unwrap(), b"\xa1\x61t\x64cont");
+        assert_eq!(s.due(at(2001)).unwrap(), b"\xa1\x61t\x64cont");
         for _ in 1..64 {
             assert!(s.schedule(0, 1, false).is_some())
         }

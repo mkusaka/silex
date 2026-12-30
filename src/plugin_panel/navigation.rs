@@ -18,10 +18,19 @@ pub(super) fn primary(meta: &Value, row: Option<&Value>) -> Option<(String, Mess
     Some(request(safe(meta)?, ""))
 }
 
+pub(super) fn title(action: &Value) -> &str {
+    let label = field(action, "title");
+    if label.is_empty() {
+        field(action, "id")
+    } else {
+        label
+    }
+}
+
 pub(super) fn request(action: &Value, target: &str) -> (String, Message) {
     let confirm = field(action, "confirm");
     let prompt = if confirm.is_empty() && action["destructive"] == true {
-        format!("Confirm {}?", field(action, "title"))
+        format!("Run '{}'?", title(action))
     } else {
         confirm.into()
     };
@@ -384,5 +393,15 @@ mod tests {
                 });
             }
         }
+    }
+
+    #[test]
+    fn destructive_prompts_fall_back_to_the_id_and_preserve_custom_text() {
+        let mut action = json!({"id":"clear","title":"","destructive":true});
+        assert_eq!(request(&action, "item").0, "Run 'clear'?");
+        action["title"] = "Clear items".into();
+        assert_eq!(request(&action, "item").0, "Run 'Clear items'?");
+        action["confirm"] = "One\nTwo".into();
+        assert_eq!(request(&action, "item").0, "One\nTwo");
     }
 }

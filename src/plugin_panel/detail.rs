@@ -135,14 +135,42 @@ fn tint(name: &str, accent: Color32) -> Color32 {
 
 // No asset loader is involved. Unrecognized symbols get a geometric extension tile.
 pub(super) fn tile(p: &egui::Painter, slot: Rect, row: &Value, accent: Color32) {
+    symbol(
+        p,
+        slot,
+        field(row, "icon"),
+        tint(field(row, "tint"), accent),
+    );
+}
+
+pub(super) fn symbol(p: &egui::Painter, slot: Rect, icon: &str, ink: Color32) {
     let c = slot.center();
-    let ink = tint(field(row, "tint"), accent);
     let stroke = Stroke::new(1.5_f32, ink);
     p.rect_filled(slot, 7., ink.gamma_multiply(0.18));
     let line = |a, b| {
         p.line_segment([c + a, c + b], stroke);
     };
-    match field(row, "icon") {
+    match icon {
+        "arrow.right" => {
+            line(vec2(-7., 0.), vec2(7., 0.));
+            line(vec2(2., -5.), vec2(7., 0.));
+            line(vec2(2., 5.), vec2(7., 0.));
+        }
+        "arrow.clockwise" => {
+            p.circle_stroke(c, 6., stroke);
+            line(vec2(3., -7.), vec2(6., -3.));
+            line(vec2(1., -3.), vec2(6., -3.));
+        }
+        "trash" | "trash.fill" => {
+            p.rect_stroke(
+                Rect::from_center_size(c + vec2(0., 2.), vec2(10., 10.)),
+                1.,
+                stroke,
+                StrokeKind::Inside,
+            );
+            line(vec2(-6., -5.), vec2(6., -5.));
+            line(vec2(-2., -7.), vec2(2., -7.));
+        }
         "arrow.triangle.branch" => {
             line(vec2(-4., -4.), vec2(-4., 5.));
             line(vec2(-4., 2.), vec2(4., -1.));

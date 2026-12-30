@@ -131,7 +131,13 @@ or Ctrl+R (Cmd+R on macOS) restarts that command without restoring clipboard
 input. A held key or the input that brought up the error cannot retry it.
 
 Ctrl+K (Cmd+K on macOS) opens the action menu. It lists the selected
-item's actions first, followed by actions for the whole view. Type to
+item's actions first, followed by actions for the whole view. Guest shortcut
+labels are display hints and do not register key bindings. Action icons
+use the local symbol catalog. Missing or unknown icons use a trash can
+for destructive actions and a right arrow otherwise. Custom confirmation
+prompts retain line breaks. Linux and Windows
+use local modifier names. Windows hides hints with the reserved ⌃ modifier.
+Type to
 filter titles. Escape clears the filter, then dismisses the menu.
 Reload Plugin starts a fresh instance. Reset Plugin Data is available
 only for an approved storage grant and requires confirmation. It uses

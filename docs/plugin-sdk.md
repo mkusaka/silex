@@ -224,7 +224,10 @@ The [timer example](../sdk/examples/timer.rs) starts with a 250 ms
 one-shot timer. Only a Tick with the requested ID starts the repeating
 timer. After two matching ticks it cancels that timer, yields and waits
 for Continue before showing the final result. Elapsed time is measured
-from the host monotonic clock. The guest samples the remaining fuel at
+from the host monotonic clock. Silex uses a process-wide monotonic origin
+shared across guest sessions. Initialization and each update sample the
+wall and monotonic clocks once. Clock reads and timer scheduling in the
+same turn use that snapshot. The guest samples the remaining fuel at
 each transition. It never blocks the event loop to wait for a deadline.
 
 The [host test](../src/plugin/sdk_choices.rs) drives the compiled module

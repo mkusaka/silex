@@ -133,8 +133,8 @@ fn actions(ui: &mut egui::Ui, owner: &Value, target: &str) -> Option<(String, Me
     let mut result = None;
     ui.horizontal_wrapped(|ui| {
         for a in owner["actions"].as_array().into_iter().flatten() {
-            let title = field(a, "title");
-            let shortcut = field(a, "shortcut");
+            let title = navigation::title(a);
+            let shortcut = menu::shortcut(field(a, "shortcut"));
             let label = if shortcut.is_empty() {
                 title.to_owned()
             } else {

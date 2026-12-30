@@ -625,7 +625,7 @@ pub mod timer {
     pub struct Clock {
         /// Unix time in milliseconds. May move backwards.
         pub now_ms: i64,
-        /// Monotonic session time in milliseconds.
+        /// Monotonic host time in milliseconds. The origin is host-defined.
         pub mono_ms: u64,
     }
 

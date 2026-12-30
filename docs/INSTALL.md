@@ -58,6 +58,26 @@ On macOS, keep the entire bundle together. Launch `Silex.app` and leave
 the bundled `silex-login` helper in place. If approval is required, use
 **Open Login Items** to review the request.
 
+## Open launcher links
+
+You can pass a quoted URL directly to the installed executable without
+registering a handler. Try `silex 'silex://mode/emoji?q=cat'` with your
+executable path. To open `silex://` links from another application, use
+the integration supplied by your package.
+
+- On macOS, install the app in its final location. In Finder, choose
+  **Show Package Contents** on **Silex.app**, then open
+  **Contents → Helpers → Silex Links.app** once. It exits automatically.
+  Leave the helper in place. Launch Services chooses the handler.
+- On Windows, select the optional URL protocol task in Windows Setup.
+  The standalone ZIP installer does not register a protocol.
+- On Linux, the Debian and RPM packages install a desktop entry.
+  AppImage users need a desktop environment that integrates AppImages.
+
+Open `silex://mode/emoji?q=cat` to verify the association. A link opens
+a separate panel. It leaves the resident instance's global shortcuts
+alone. The installers do not claim the Switchblade URL scheme.
+
 ## Upgrade, recover or remove
 
 Quit Silex and stop any Silex daemon first. To replace an existing managed

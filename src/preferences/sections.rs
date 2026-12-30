@@ -413,7 +413,7 @@ impl Preferences {
             .unwrap_or(false);
         // Consume list movement before TextEdit so the filter caret and
         // selection survive paging. AccessKit focus was restored above.
-        let step = navigation::Step::settings(ui.ctx(), !self.nav.needle.is_empty());
+        let step = navigation::Step::filtered_list(ui.ctx(), !self.nav.needle.is_empty());
         let query = ui.add(
             egui::TextEdit::singleline(&mut self.nav.needle)
                 .id(id)

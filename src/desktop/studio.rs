@@ -168,12 +168,13 @@ impl Panel {
         };
         match draft {
             Draft::Snippet(text) => {
-                let _ = self.app.set_mode("snippets");
                 self.editor.stage_clipboard_text(&self.app, text);
+                ctx.request_repaint();
+                return;
             }
             Draft::Question(text) => {
                 let _ = self.app.set_mode("ai");
-                self.services.prefill_prompt(&self.app, ctx, &text);
+                self.services.review_clip(&self.app, ctx, text);
             }
         }
         self.query.clear();

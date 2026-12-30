@@ -15,6 +15,22 @@ silex quicklinks expand search 'a+b / café'
 silex quicklinks remove search
 ```
 
+### Collection views
+
+In the desktop Quicklinks list, an exact keyword comes first, followed by
+literal matches in the keyword, name or URL in original order. Snippets
+prefer exact keywords, then shorter keyword prefixes, name matches across
+all terms, and finally the literal phrase in the content. Clear the filter
+to restore source order. Up and Down select rows, Page Up and Page Down
+move by ten rows, and Ctrl+Up or Ctrl+Down (Cmd on macOS) jumps to either
+end. The Actions menu has its own selection.
+
+Editing a snippet selects the title. New Quicklinks start on the keyword,
+and existing links start at the end of the URL. Tab and Shift+Tab cycle
+among the three fields. Enter or Ctrl+S (Cmd+S on macOS) opens save review.
+Use Shift+Enter or Alt+Enter to add a line in snippet content. Confirm the
+save with the button. Clipboard drafts stay in the originating view.
+
 Each list row is a JSON array containing keyword, title and raw template. Expand prints the resolved text or URL. For a Quicklink the first value after the keyword is the query. Additional values take the form `Name=value`. The CLI never opens a browser as part of expansion.
 
 ## Editing a search result

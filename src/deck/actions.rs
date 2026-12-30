@@ -31,7 +31,7 @@ fn question(clip: &super::Clip) -> Option<&str> {
     if raw.trim().is_empty() {
         return None;
     }
-    Some(&raw[..raw.floor_char_boundary(16384)])
+    Some(raw)
 }
 
 impl Deck {
@@ -432,13 +432,13 @@ impl Deck {
                 self.confirm_clear = true;
                 self.confirm = None;
             }
-            Question => {
-                if let Some(context) = question(clip) {
-                    self.draft = Some(Draft::Question(context.to_owned()));
-                } else {
-                    self.notice = "No text to ask about".into();
+            Question => match question(clip) {
+                Some(context) if context.len() > 16_384 => {
+                    self.notice = "Choose a shorter clip. The message limit is 16 KiB.".into();
                 }
-            }
+                Some(context) => self.draft = Some(Draft::Question(context.to_owned())),
+                None => self.notice = "No text to ask about".into(),
+            },
             CopyDetails => {
                 if let Some(value) = self.details(clip) {
                     if app.demo {
@@ -604,7 +604,11 @@ fn contextual_actions_preserve_markup_boundaries_and_use_ocr_instead_of_pixels()
     deck.selected = Some(0);
     deck.history.items[0].text = format!("{}日", "x".repeat(16383));
     deck.run(&ctx, &app, Action::Question);
-    assert!(matches!(deck.draft.take(),Some(Draft::Question(s)) if s.len()==16383));
+    assert!(deck.draft.is_none());
+    assert!(deck.notice.contains("16 KiB"));
+    deck.history.items[0].text = "Short question".into();
+    deck.run(&ctx, &app, Action::Question);
+    assert!(matches!(deck.draft.take(),Some(Draft::Question(s)) if s=="Short question"));
     deck.history.items[0].kind = Kind::Image;
     deck.history.items[0].text = "PNG1:synthetic".into();
     deck.run(&ctx, &app, Action::Question);

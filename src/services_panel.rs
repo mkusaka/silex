@@ -221,8 +221,7 @@ impl ServicesPanel {
                 self.provider.model = "local/sample".into();
                 self.models = vec!["local/sample".into(), "local/editor".into()];
                 if app.options.get("_card").is_some_and(|v| v == "ask-clip") {
-                    self.query = crate::deck::SAMPLE.into();
-                    self.chat_focus = true;
+                    self.attachment = chat::context::Attachment::sample_clip(crate::deck::SAMPLE);
                     return;
                 }
                 self.selection = true;
@@ -533,6 +532,16 @@ impl ServicesPanel {
             });
         }
     }
+    pub(crate) fn review_clip(&mut self, app: &Launcher, ctx: &egui::Context, text: String) {
+        self.prefill_prompt(app, ctx, "");
+        self.chat_focus = false;
+        if app.demo {
+            self.attachment = chat::context::Attachment::sample_clip(&text);
+        } else if let Err(reason) = self.attachment.stage(app, text) {
+            self.notice = reason.into();
+        }
+    }
+
     pub fn prefill_prompt(&mut self, app: &Launcher, ctx: &egui::Context, prompt: &str) {
         self.enter(app, ctx);
         self.history.clear();

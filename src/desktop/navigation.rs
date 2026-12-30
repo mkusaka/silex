@@ -78,7 +78,7 @@ fn filter_edit(event: &egui::Event, editing: bool, windows: bool) -> bool {
 }
 
 impl Step {
-    pub(crate) fn settings(ctx: &egui::Context, editing: bool) -> Option<Self> {
+    pub(crate) fn filtered_list(ctx: &egui::Context, editing: bool) -> Option<Self> {
         let step = read(ctx, false)?;
         if ctx.input(|input| {
             !input.focused
@@ -117,6 +117,14 @@ pub(crate) struct Page {
 }
 
 impl Page {
+    pub(crate) fn fixed(first: usize, count: usize) -> Self {
+        Self {
+            first,
+            count,
+            manual: true,
+        }
+    }
+
     pub(crate) fn begin(&mut self, ctx: &egui::Context) {
         self.first = 0;
         self.count = 0;

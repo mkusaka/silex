@@ -6,6 +6,7 @@ use silex::{Launcher, clipboard::Policy};
 #[derive(Default)]
 pub(in crate::services_panel) struct Attachment {
     reviewing: bool,
+    sample_chars: Option<usize>,
     text: Option<String>,
     sent_label: Option<String>,
 }
@@ -45,7 +46,29 @@ impl Attachment {
             ..Default::default()
         }
     }
+    pub(in crate::services_panel) fn sample_clip(text: &str) -> Self {
+        Self {
+            sample_chars: Some(text.chars().count()),
+            ..Default::default()
+        }
+    }
+
+    pub(in crate::services_panel) fn stage(
+        &mut self,
+        app: &Launcher,
+        text: String,
+    ) -> Result<(), &'static str> {
+        self.text = None;
+        if !allowed(app, &text) {
+            return Err(REFUSED);
+        }
+        self.text = Some(text);
+        self.reviewing = true;
+        Ok(())
+    }
+
     pub(in crate::services_panel) fn discard_draft(&mut self) {
+        self.sample_chars = None;
         self.reviewing = false;
         self.text = None;
     }
@@ -57,7 +80,9 @@ impl Attachment {
     pub(super) fn label(&self) -> Option<String> {
         self.text
             .as_ref()
-            .map(|s| format!("Clipboard · {} chars", s.chars().count()))
+            .map(|s| s.chars().count())
+            .or(self.sample_chars)
+            .map(|count| format!("Clipboard · {count} chars"))
     }
 
     pub(super) fn sent_label(&self) -> Option<&str> {
@@ -65,7 +90,7 @@ impl Attachment {
     }
 
     pub(super) fn toggle(&mut self, app: &Launcher) -> &'static str {
-        if self.text.is_some() || self.reviewing {
+        if self.text.is_some() || self.reviewing || self.sample_chars.is_some() {
             self.discard_draft();
             "Detached clipboard"
         } else if app.demo {
@@ -113,12 +138,7 @@ impl Attachment {
             latest
         });
         if let Some(text) = paste {
-            self.text = allowed(app, &text).then_some(text);
-            *notice = if self.text.is_some() {
-                String::new()
-            } else {
-                REFUSED.into()
-            };
+            *notice = self.stage(app, text).err().unwrap_or_default().into();
         }
         if let Some(text) = &self.text {
             egui::ScrollArea::vertical()
@@ -284,6 +304,28 @@ mod tests {
         panel.demo = true;
         frame(&ctx, &mut panel, &mut app, attach);
         assert!(!panel.attachment.reviewing() && panel.attachment.text.is_none());
+    }
+
+    #[test]
+    fn clip_action_resets_the_thread_and_requires_review_without_prefilling_a_question() {
+        let ctx = Context::default();
+        let mut app = Launcher::new(Default::default(), true);
+        app.mode = "ai".into();
+        let mut panel = ServicesPanel::default();
+        panel.enter(&app, &ctx);
+        panel.review_clip(&app, &ctx, "示例".into());
+        assert!(panel.query.is_empty() && panel.task.is_none() && panel.history.is_empty());
+        assert_eq!(
+            panel.attachment.label().as_deref(),
+            Some("Clipboard · 2 chars")
+        );
+        assert!(panel.attachment.text.is_none() && !panel.attachment.reviewing());
+        let app = fixture();
+        let mut attachment = Attachment::default();
+        attachment.stage(&app, "sample".into()).unwrap();
+        assert!(attachment.reviewing() && attachment.prompt(&app, "test").is_err());
+        assert_eq!(attachment.stage(&app, " ".into()), Err(REFUSED));
+        assert!(attachment.text.is_none());
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! A searchable collection with a live preview and explicit activation.
 use super::*;
+use crate::desktop::navigation::{Page, Step};
 use egui::{Align2, Color32, FontId, Key, Modifiers, Painter, Pos2, Rect, Sense, Stroke, vec2};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -112,7 +113,34 @@ fn token_list(body: &str) -> String {
     }
 }
 
+const ROWS: usize = 10;
+
 impl Editor {
+    fn reveal(&mut self) {
+        self.first = self
+            .first
+            .min(self.selected)
+            .max((self.selected + 1).saturating_sub(ROWS));
+    }
+
+    pub(super) fn reveal_saved(&mut self, entry: &Entry) {
+        if let Some(index) = self.entries.iter().position(|item| {
+            if entry.0.is_empty() {
+                item == entry
+            } else {
+                item.0.to_lowercase() == entry.0.trim().to_lowercase()
+            }
+        }) {
+            self.selected = index;
+            self.reveal();
+        }
+    }
+
+    fn advance(&mut self, step: Step, count: usize) {
+        self.selected = Page::fixed(self.first, ROWS).advance(step, self.selected, count);
+        self.reveal();
+    }
+
     fn perform(
         &mut self,
         action: Action,
@@ -279,8 +307,7 @@ impl Editor {
             return;
         }
         let key = |mods, k| ui.input_mut(|i| i.consume_key(mods, k));
-        let down = key(Modifiers::NONE, Key::ArrowDown);
-        let up = key(Modifiers::NONE, Key::ArrowUp);
+        let step = Step::filtered_list(ui.ctx(), !self.filter.is_empty());
         let mut action = if key(Modifiers::COMMAND, Key::K) {
             Some(Action::Menu)
         } else if key(Modifiers::COMMAND, Key::E) {
@@ -304,7 +331,8 @@ impl Editor {
             "Search snippets..."
         };
         let id = ui.id().with("collection-filter");
-        if self.focus {
+        let keep_row = crate::preferences::contrast::keep_row_focus(ui.ctx(), id, step.is_some());
+        if !keep_row && (self.focus || step.is_some()) {
             ui.memory_mut(|m| m.request_focus(id));
             self.focus = false;
         }
@@ -324,27 +352,12 @@ impl Editor {
             self.actions = false;
             self.notice.clear();
         }
-        let filter = self.filter.to_lowercase();
-        let items: Vec<_> = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter_map(|(i, row)| matches_filter(row, &filter).then_some(i))
-            .collect();
-        let last = items.len().saturating_sub(1);
-        if down && !self.actions {
-            self.selected += 1;
-        }
-        if up && !self.actions {
-            self.selected = self.selected.saturating_sub(1);
-        }
-        self.selected = self.selected.min(last);
-        const ROWS: usize = 10;
-        if (down || up) && !self.actions {
-            self.first = self
-                .first
-                .min(self.selected)
-                .max((self.selected + 1).saturating_sub(ROWS));
+        let items = search::filter(&self.entries, &self.filter, link);
+        self.selected = self.selected.min(items.len().saturating_sub(1));
+        if let Some(step) = step
+            && !self.actions
+        {
+            self.advance(step, items.len());
             self.notice.clear();
         }
         if ui.rect_contains_pointer(rect(10., 60., 316., 360.)) {
@@ -365,7 +378,7 @@ impl Editor {
             let row = &self.entries[i];
             let y = 82. + (n - self.first) as f32 * 36.;
             let r = rect(12., y - 18., 306., 36.);
-            let hit = ui.interact(r, ui.id().with(("item", i)), Sense::click());
+            let hit = ui.interact(r, ui.id().with(("item", i, row)), Sense::click());
             if hit.clicked() || hit.secondary_clicked() {
                 self.selected = n;
                 self.actions = hit.secondary_clicked();
@@ -375,7 +388,13 @@ impl Editor {
             if hit.double_clicked() {
                 action = Some(Action::Edit);
             }
+            if crate::preferences::contrast::requested_focus(&hit) {
+                self.selected = n;
+            }
             let active = n == self.selected;
+            hit.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, &row.1)
+            });
             if active || hit.hovered() {
                 p.rect_filled(r, 9, if active { selection } else { fill });
             }
@@ -629,11 +648,9 @@ impl Editor {
                 .collect();
             let last = options.len() - 1;
             self.menu_index = self.menu_index.min(last);
-            if down {
-                self.menu_index = (self.menu_index + 1).min(last);
-            }
-            if up {
-                self.menu_index = self.menu_index.saturating_sub(1);
+            if let Some(step) = step {
+                self.menu_index =
+                    Page::fixed(0, options.len()).advance(step, self.menu_index, options.len());
             }
             if action == Some(Action::Activate) {
                 action = Some(options[self.menu_index].1);
@@ -705,4 +722,27 @@ fn collection_form_keeps_copy_intent_and_escape_discards_input_without_dispatch(
         assert!(output.platform_output.commands.is_empty());
         assert!(editor.back() && editor.prompt.is_none() && editor.notice.is_empty());
     }
+}
+
+#[test]
+fn fixed_collection_pages_reenter_after_pointer_scroll_and_reveal_saved_keyword() {
+    let mut editor = Editor {
+        entries: (0..30)
+            .map(|i| (format!("key{i}"), format!("Name {i}"), String::new()))
+            .collect(),
+        first: 7,
+        ..Default::default()
+    };
+    editor.advance(Step::Down, 30);
+    assert_eq!((editor.selected, editor.first), (7, 7));
+    editor.advance(Step::PageDown, 30);
+    assert_eq!((editor.selected, editor.first), (17, 8));
+    editor.advance(Step::Last, 30);
+    assert_eq!((editor.selected, editor.first), (29, 20));
+    editor.advance(Step::First, 30);
+    assert_eq!((editor.selected, editor.first), (0, 0));
+    editor.reveal_saved(&("KEY18".into(), "Renamed".into(), String::new()));
+    assert_eq!((editor.selected, editor.first), (18, 9));
+    editor.advance(Step::Up, 0);
+    assert_eq!((editor.selected, editor.first), (0, 0));
 }

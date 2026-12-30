@@ -1,6 +1,9 @@
 //! Editing and activation share the same profile-backed template implementation as the CLI.
 pub(crate) mod arguments;
 mod browse;
+mod fields;
+mod search;
+mod snippet;
 use eframe::egui;
 use silex::{Launcher, productivity};
 use std::path::Path;
@@ -23,6 +26,8 @@ pub struct Editor {
     focus: bool,
     draft: Option<Entry>,
     from_root: bool,
+    from_clipboard: bool,
+    focus_form: bool,
     prompt: Option<(arguments::Prompt, bool)>,
     original: Option<Entry>,
     confirm: Option<bool>,
@@ -55,14 +60,6 @@ fn list(config: &Path, mode: &str, demo: bool) -> Result<Vec<Entry>, String> {
     let data = productivity::cli(&[mode.to_owned(), "list".into()], config)?;
     serde_json::from_str(&data).map_err(|_| "Invalid collection".into())
 }
-fn matches_filter(entry: &Entry, filter: &str) -> bool {
-    if filter.is_empty() {
-        return true;
-    }
-    let hay = format!("{}\n{}\n{}", entry.0, entry.1, entry.2).to_lowercase();
-    filter.split_whitespace().all(|s| hay.contains(s))
-}
-
 impl Editor {
     pub(crate) fn edit_result(
         &mut self,
@@ -116,10 +113,6 @@ impl Editor {
         self.from_root && self.draft.is_none()
     }
 
-    pub fn stage_clipboard_text(&mut self, app: &Launcher, text: String) {
-        self.create(app);
-        self.draft = Some((String::new(), "Clipboard text".into(), text));
-    }
     pub fn create(&mut self, app: &Launcher) {
         self.load(app);
         self.begin(None);
@@ -145,11 +138,7 @@ impl Editor {
                 ("snippets", "edit-snippet") => self.begin(self.entries.last().cloned()),
                 ("snippets", "save-snippet") => {
                     self.begin(None);
-                    self.draft = Some((
-                        String::new(),
-                        "Clipboard text".into(),
-                        crate::deck::SAMPLE.into(),
-                    ));
+                    self.draft = Some(snippet::draft(&self.entries, crate::deck::SAMPLE.into()));
                 }
                 ("quicklinks", "new-quicklink") => {
                     self.begin(None);
@@ -201,6 +190,7 @@ impl Editor {
     }
     fn begin(&mut self, row: Option<Entry>) {
         self.actions = false;
+        self.focus_form = true;
         self.draft = Some(row.clone().unwrap_or_default());
         self.original = row;
         self.confirm = None;
@@ -240,7 +230,14 @@ impl Editor {
         let config = app.home.join("config");
         let link = self.mode == "quicklinks";
         let creating = self.original.is_none();
-        if ui.button("Back to list").clicked() {
+        if ui
+            .button(if self.from_clipboard {
+                "Back to clipboard"
+            } else {
+                "Back to list"
+            })
+            .clicked()
+        {
             self.back();
             return;
         }
@@ -306,12 +303,21 @@ impl Editor {
                     match self.commit(&config, remove) {
                         Ok(()) => {
                             let mut updated = Launcher::new(app.home.clone(), false);
-                            if updated.set_mode(&self.mode).is_ok() {
+                            if updated.set_mode(&app.mode).is_ok() {
                                 *app = updated;
                             }
+                            if self.from_clipboard {
+                                *self = Self::default();
+                                ui.ctx().request_repaint();
+                                return;
+                            }
                             let from_root = self.from_root;
+                            let saved = self.draft.take().filter(|_| !remove);
                             self.load(app);
                             self.from_root = from_root;
+                            if let Some(entry) = saved {
+                                self.reveal_saved(&entry);
+                            }
                             self.notice = if remove { "Removed" } else { "Saved" }.into();
                         }
                         Err(e) => {
@@ -338,23 +344,42 @@ impl Editor {
             });
         }
         let edit = !self.demo;
+        let (ids, save) = fields::route(
+            ui,
+            edit,
+            link,
+            creating,
+            std::mem::take(&mut self.focus_form),
+            [key, title, body],
+        );
         ui.horizontal(|ui| {
             ui.label(if link || self.demo {
                 "Keyword"
             } else {
                 "Keyword (optional)"
             });
-            ui.add_enabled(edit, egui::TextEdit::singleline(key).desired_width(110.));
+            ui.add_enabled(
+                edit,
+                egui::TextEdit::singleline(key)
+                    .id(ids[0])
+                    .lock_focus(true)
+                    .desired_width(110.),
+            );
             ui.label("Title");
             ui.add_enabled(
                 edit,
-                egui::TextEdit::singleline(title).desired_width(f32::INFINITY),
+                egui::TextEdit::singleline(title)
+                    .id(ids[1])
+                    .lock_focus(true)
+                    .desired_width(f32::INFINITY),
             );
         });
         ui.label(if link { "URL template" } else { "Snippet text" });
         ui.add_enabled(
             edit,
             egui::TextEdit::multiline(body)
+                .id(ids[2])
+                .lock_focus(true)
                 .desired_width(f32::INFINITY)
                 .desired_rows(if link { 2 } else { 4 }),
         );
@@ -387,7 +412,7 @@ impl Editor {
         }
         let ready = !self.demo && !creating && self.draft == self.original;
         ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(edit, egui::Button::new("Save")).clicked() {
+            if ui.add_enabled(edit, egui::Button::new("Save")).clicked() || save {
                 self.confirm = Some(false);
             }
             if ui
@@ -429,7 +454,11 @@ impl Editor {
             .get("_card")
             .and_then(|s| s.as_str())
             .unwrap_or_default();
-        if self.mode != app.mode || self.demo != app.demo || (app.demo && self.card != fixture) {
+        if !self.clipboard_active()
+            && (self.mode != app.mode
+                || self.demo != app.demo
+                || (app.demo && self.card != fixture))
+        {
             self.load(app);
         }
         // The capture driver hands the query off once. Never restore a
@@ -680,7 +709,10 @@ mod tests {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
         });
-        assert!(matches_filter(&panel.entries[0], "date ;date"));
+        assert_eq!(
+            search::filter(&panel.entries, ";date", false).first(),
+            Some(&0)
+        );
         panel.begin(Some(panel.entries[0].clone()));
         assert!(panel.commit(Path::new("."), false).is_err());
         assert!(panel.expanded(Path::new(".")).is_err());

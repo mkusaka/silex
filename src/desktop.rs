@@ -566,6 +566,7 @@ impl Panel {
     fn back_within_view(&mut self) -> bool {
         match self.app.mode.as_str() {
             "dictionary" => self.services.dictionary_back(),
+            "clipboard" if self.editor.clipboard_active() => self.editor.back(),
             "clipboard" => self.deck.back(),
             "history" => self.calc_history.back(),
             "schedule" => self.people.dismiss_actions(),
@@ -796,9 +797,8 @@ impl Panel {
                 self.dismiss(ctx)
             }
         }
-        if !matches!(self.app.mode.as_str(), "snippets" | "quicklinks") {
-            self.editor = Default::default();
-        }
+        self.editor
+            .retain_for(&self.app, crate::hotkeys::visibility(ctx) != Some(false));
         if !matches!(
             self.app.mode.as_str(),
             "tabs" | "windows" | "save-tab" | "menus"
@@ -897,16 +897,17 @@ impl Panel {
                             | "widgets"
                             | "weather"
                             | "monitor"
-                    ) && !(self.app.demo
-                        && matches!(
-                            self.app.mode.as_str(),
-                            "translate"
-                                | "dictionary"
-                                | "plugin"
-                                | "storage"
-                                | "schedule"
-                                | "create-event"
-                        ))
+                    ) && !self.editor.clipboard_active()
+                        && !(self.app.demo
+                            && matches!(
+                                self.app.mode.as_str(),
+                                "translate"
+                                    | "dictionary"
+                                    | "plugin"
+                                    | "storage"
+                                    | "schedule"
+                                    | "create-event"
+                            ))
                         && !self.app.options.contains_key("_speed_demo")
                         && (if self.app.mode == "history"
                             || (self.app.mode == "clipboard" && self.app.demo)
@@ -989,6 +990,8 @@ impl Panel {
                         self.processes.show(ui, &mut self.app);
                     } else if self.app.mode == "history" {
                         self.calc_history.show(ui, &self.app);
+                    } else if self.app.mode == "clipboard" && self.editor.clipboard_active() {
+                        self.editor.show(ui, &mut self.app);
                     } else if self.app.mode == "clipboard" {
                         self.monitor.show(ui, &self.app);
                         self.deck.show(ui, &self.app);

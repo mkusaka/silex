@@ -58,6 +58,7 @@ impl Panel {
             || self.app.mode == "settings" && self.preferences.editing()
             || self.app.mode == "emoji" && self.composing_emoji()
             || self.app.mode == "storage" && self.inspector.storage_busy()
+            || self.editor.clipboard_active()
             || matches!(self.app.mode.as_str(), "quicklinks" | "snippets") && self.editor.editing()
             || ctx
                 .data(|d| d.get_temp::<bool>(egui::Id::new("silex-ime-preedit")))

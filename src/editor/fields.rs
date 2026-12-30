@@ -1,0 +1,210 @@
+//! Keyboard ownership of the three editable collection fields.
+//! Saving always enters the same review step as the pointer action.
+use eframe::egui::{
+    self, Event, Id, Key, Ui,
+    text::{CCursor, CCursorRange},
+};
+
+const KEY: usize = 0;
+const NAME: usize = 1;
+const BODY: usize = 2;
+
+pub(super) fn route(
+    ui: &Ui,
+    edit: bool,
+    link: bool,
+    creating: bool,
+    first: bool,
+    values: [&str; 3],
+) -> ([Id; 3], bool) {
+    let ids = ["entry-keyword", "entry-title", "entry-body"].map(|id| ui.id().with(id));
+    if !edit {
+        return (ids, false);
+    }
+    if first {
+        // An earlier item must not be reachable through Undo.
+        for (index, id) in ids.iter().enumerate() {
+            let end = CCursor::new(values[index].chars().count());
+            let mut state = egui::text_edit::TextEditState::default();
+            state.cursor.set_char_range(Some(if !link && index == NAME {
+                CCursorRange::two(CCursor::new(0), end)
+            } else {
+                CCursorRange::one(end)
+            }));
+            state.store(ui.ctx(), *id);
+        }
+        let field = match (link, creating) {
+            (false, _) => NAME,
+            (true, true) => KEY,
+            (true, false) => BODY,
+        };
+        ui.memory_mut(|m| m.request_focus(ids[field]));
+    }
+    let Some(active) = ui.memory(|m| ids.iter().position(|&id| m.has_focus(id))) else {
+        return (ids, false);
+    };
+    if ui
+        .data(|d| d.get_temp::<bool>(Id::new("silex-ime-preedit")))
+        .unwrap_or(false)
+    {
+        return (ids, false);
+    }
+    let mut next = None;
+    let mut save = false;
+    ui.input_mut(|input| {
+        if !input.focused || input.events.iter().any(|e| matches!(e, Event::Ime(_))) {
+            return;
+        }
+        input.events.retain_mut(|event| {
+            let Event::Key {
+                key,
+                modifiers: m,
+                pressed: true,
+                repeat,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            let backwards = match key {
+                Key::Enter if m.shift || m.alt => {
+                    if !link && active == BODY {
+                        *event = Event::Text("\n".into());
+                        return true;
+                    }
+                    return false;
+                }
+                Key::Enter => {
+                    save |= !*repeat;
+                    return false;
+                }
+                Key::S if m.command && !m.shift && !m.alt && !(m.mac_cmd && m.ctrl) => {
+                    save |= !*repeat;
+                    return false;
+                }
+                Key::Tab if !m.command && !m.alt && !m.ctrl => m.shift,
+                Key::ArrowUp | Key::ArrowDown if link || active != BODY => *key == Key::ArrowUp,
+                _ => return true,
+            };
+            let order = if link {
+                [KEY, NAME, BODY]
+            } else {
+                [NAME, KEY, BODY]
+            };
+            let i = order.iter().position(|&n| n == active).unwrap();
+            next = Some(order[(i + if backwards { 2 } else { 1 }) % 3]);
+            false
+        });
+    });
+    if let Some(field) = next {
+        let id = ids[field];
+        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        state
+            .cursor
+            .set_char_range(Some(CCursorRange::one(CCursor::new(
+                values[field].chars().count(),
+            ))));
+        state.store(ui.ctx(), id);
+        ui.memory_mut(|m| m.request_focus(id));
+    }
+    (ids, save)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editor::{Editor, Launcher};
+    use egui::{Context, Modifiers};
+
+    fn frame(ctx: &Context, editor: &mut Editor, app: &mut Launcher, events: Vec<Event>) {
+        let out = ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| editor.form(ui, app));
+            },
+        );
+        assert!(out.platform_output.commands.is_empty());
+    }
+
+    fn press(key: Key, modifiers: Modifiers) -> Vec<Event> {
+        [true, false]
+            .map(|pressed| Event::Key {
+                key,
+                physical_key: None,
+                modifiers,
+                pressed,
+                repeat: false,
+            })
+            .into()
+    }
+
+    #[test]
+    fn snippet_title_starts_selected_tab_reaches_content_and_enter_only_opens_review() {
+        let ctx = Context::default();
+        let mut app = Launcher::new(Default::default(), true);
+        let mut panel = Editor {
+            mode: "snippets".into(),
+            ..Default::default()
+        };
+        panel.begin(Some((";old".into(), "旧名".into(), "body".into())));
+        frame(&ctx, &mut panel, &mut app, vec![]);
+        frame(&ctx, &mut panel, &mut app, vec![Event::Text("新名".into())]);
+        assert_eq!(panel.draft.as_ref().unwrap().1, "新名");
+        for _ in 0..2 {
+            frame(&ctx, &mut panel, &mut app, press(Key::Tab, Modifiers::NONE));
+        }
+        frame(
+            &ctx,
+            &mut panel,
+            &mut app,
+            press(Key::Enter, Modifiers::SHIFT),
+        );
+        assert_eq!(panel.draft.as_ref().unwrap().2, "body\n");
+        assert!(panel.confirm.is_none());
+        frame(
+            &ctx,
+            &mut panel,
+            &mut app,
+            press(Key::Enter, Modifiers::NONE),
+        );
+        assert_eq!(panel.confirm, Some(false));
+        assert!(panel.back() && panel.draft.is_some());
+    }
+
+    #[test]
+    fn link_creation_targets_keyword_and_editing_starts_at_url_end() {
+        for creating in [true, false] {
+            let ctx = Context::default();
+            let mut app = Launcher::new(Default::default(), true);
+            let mut panel = Editor {
+                mode: "quicklinks".into(),
+                ..Default::default()
+            };
+            panel.begin((!creating).then(|| {
+                (
+                    "ex".into(),
+                    "Example".into(),
+                    "https://example.test/".into(),
+                )
+            }));
+            frame(&ctx, &mut panel, &mut app, vec![]);
+            frame(&ctx, &mut panel, &mut app, vec![Event::Text("docs".into())]);
+            let entry = panel.draft.as_ref().unwrap();
+            if creating {
+                assert_eq!(entry.0, "docs");
+            } else {
+                assert_eq!(entry.2, "https://example.test/docs");
+            }
+            frame(
+                &ctx,
+                &mut panel,
+                &mut app,
+                press(Key::S, Modifiers::COMMAND),
+            );
+            assert_eq!(panel.confirm, Some(false));
+        }
+    }
+}

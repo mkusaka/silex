@@ -250,11 +250,17 @@ macOS and Windows still needs verification with actual applications.
 
 ## Reusing a clip
 
-Choose **Save as snippet…** for a text item or **Ask AI…** to stage
-a question. Ask AI uses up to 16,384 UTF-8 bytes, stopping at a complete
-character. For an image it uses only existing OCR text. The action is
-unavailable without text. Opening either editor sends no request and
-saves no snippet. Review the draft before saving or sending it.
+Choose **Save as snippet…** on a text item. The selected title comes
+from the first nonblank line and the suggested keyword avoids existing
+names. Saving or cancelling returns to the same clipboard view. Hiding
+the launcher or leaving Clipboard discards an unfinished snippet.
+
+**Ask AI…** starts a fresh conversation with an empty question. Review the
+clip, choose **Attach**, then type a question. Only **Send** shares it with
+the provider. For images only existing OCR text is available. The clip
+must pass the [attachment policy](services.md#ask-ai-and-model-selection)
+and the complete message must fit within 16 KiB. Silex rejects oversized
+clips without truncating them. The demo shows a synthetic character count.
 
 The following capture cases use the same synthetic code sample as the
 first demo clipboard row.

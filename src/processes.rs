@@ -1,4 +1,5 @@
 //! Bounded process inspection with explicit single-target review.
+mod layout;
 #[cfg(target_os = "linux")]
 mod linux;
 mod menu;
@@ -59,6 +60,12 @@ impl Row {
                 .filter(|v| v.is_finite() && *v >= 0.),
         })
     }
+    fn title(&self) -> String {
+        match self.port {
+            Some(port) => format!("{}  :{port}", self.name),
+            None => self.name.clone(),
+        }
+    }
     fn cpu_text(&self) -> String {
         self.cpu.map_or_else(|| "—".into(), |n| format!("{n:.1}%"))
     }
@@ -68,20 +75,56 @@ impl Row {
 }
 
 fn demo() -> Value {
+    // Fixed public v0.1.3 fixture strings. Never resolve them on the host.
     let rows = [
-        (4821, "node", 14.2, 218, 3000, "node next dev -p 3000"),
-        (5104, "vite", 8.6, 312, 5173, "bun run dev"),
-        (2910, "server", 4.4, 480, 4096, "dev-server --port 4096"),
+        (
+            4821,
+            "node",
+            14.2,
+            218,
+            3000,
+            "/usr/local/bin/node next dev -p 3000",
+        ),
+        (
+            5104,
+            "vite",
+            8.6,
+            312,
+            5173,
+            "/opt/homebrew/bin/bun run dev",
+        ),
+        (
+            2910,
+            "server",
+            4.4,
+            480,
+            4096,
+            "/usr/local/bin/dev-server --port 4096",
+        ),
         (
             6211,
             "python3",
             1.8,
             96,
             8080,
-            "python3 -m http.server 8080",
+            "/usr/bin/python3 -m http.server 8080",
         ),
-        (7402, "Browser", 1.2, 640, 0, "Browser"),
-        (8120, "Terminal", 0.5, 128, 0, "Terminal"),
+        (
+            7402,
+            "Browser",
+            1.2,
+            640,
+            0,
+            "/Applications/Browser.app/Contents/MacOS/Browser",
+        ),
+        (
+            8120,
+            "Terminal",
+            0.5,
+            128,
+            0,
+            "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+        ),
     ];
     let processes=rows.map(|(pid,name,cpu,mb,port,cmd)| json!({"pid":pid,"name":name,"rss_bytes":mb*1_048_576,"cpu_percent":cpu,"fixture_port":port,"fixture_label":cmd}));
     json!({"memory_total_bytes":8589934592u64,"processes":processes})
@@ -271,12 +314,16 @@ impl Processes {
             egui::TextEdit::singleline(&mut self.filter)
                 .interactive(!self.menu)
                 .frame(false)
-                .font(font(19.))
-                .hint_text(if app.demo {
-                    "Filter processes or :port..."
-                } else {
-                    "Filter processes by name or PID..."
-                }),
+                .font(font(18.5))
+                .hint_text(
+                    egui::RichText::new(if app.demo {
+                        "Filter processes or :port..."
+                    } else {
+                        "Filter processes by name or PID..."
+                    })
+                    .size(18.5 * scale)
+                    .color(dim),
+                ),
         );
         if !self.menu {
             filter.request_focus();
@@ -313,41 +360,73 @@ impl Processes {
         } else {
             "Sort by CPU"
         };
-        let action = |x, label: &str, key: &str, w: f32| {
+        let mut ids = self.visible();
+        let can_review = !ids.is_empty()
+            && (app.demo || cfg!(target_os = "linux"))
+            && self.pending.is_none()
+            && self.error.is_none();
+        let action = |x, label: &str, keys: &[&str], w: f32| {
             let r = rect(x, 424., w, 28.);
             let response = ui.interact(r, ui.id().with(label), Sense::click());
-            let chip = egui::Rect::from_center_size(
-                r.right_center() - vec2(12. * scale, 0.),
-                vec2(20., 19.) * scale,
-            );
-            painter.rect_filled(chip, 4., ink.gamma_multiply(0.12));
-            painter.text(chip.center(), Align2::CENTER_CENTER, key, font(11.), ink);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+            let mut edge = r.right() - 3. * scale;
+            for &key in keys.iter().rev() {
+                let width = if key == "Ctrl" || key == "Cmd" {
+                    30.
+                } else {
+                    20.
+                };
+                let chip = egui::Rect::from_center_size(
+                    egui::pos2(edge - width * scale * 0.5, r.center().y),
+                    vec2(width, 20.) * scale,
+                );
+                layout::key(&painter, chip, scale, key, ink);
+                edge = chip.left() - 3. * scale;
+            }
             painter.text(
-                chip.left_center() - vec2(6. * scale, 0.),
+                egui::pos2(edge - 4. * scale, r.center().y),
                 Align2::RIGHT_CENTER,
                 label,
                 font(12.),
-                if response.hovered() { ink } else { dim },
+                if response.hovered() || label == "Quit" {
+                    ink
+                } else {
+                    dim
+                },
             );
             response.clicked()
         };
-        if self.filter.trim().is_empty()
-            && (sort || action(416., sort_label, "Tab", 128.))
-            && (cpu || self.sort == Sort::Pid)
+        let can_sort = self.filter.is_empty() && ids.len() > 1 && (cpu || self.sort == Sort::Pid);
+        if can_sort
+            && (action(
+                if can_review { 413. } else { 480. },
+                sort_label,
+                &["Tab"],
+                135.,
+            ) || sort)
+            && !self.menu
         {
             self.sort = next;
             self.ascending = false;
             self.selected = None;
+            ids = self.visible();
         }
-        if action(614., "Actions   Ctrl", "K", 123.) {
+        let quit = can_review && action(554., "Quit", &["Enter"], 61.) && !self.menu;
+        let modifier = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        if action(619., "Actions", &[modifier, "K"], 115.) {
             self.menu_row = 0;
             self.menu = !self.menu;
         }
-        let copy = copy || action(548., "PID", "C", 62.);
+        layout::cpu(&painter, point(26., 438.), 0.8 * scale, dim);
         painter.text(
-            point(20., 438.),
+            point(39., 438.),
             Align2::LEFT_CENTER,
-            "▧  Processes",
+            "Processes",
             font(12.),
             dim,
         );
@@ -380,7 +459,6 @@ impl Processes {
             );
             ctx.request_repaint_after(Duration::from_secs(1));
         }
-        let ids = self.visible();
         let mut cursor = ids
             .iter()
             .position(|&i| Some(self.rows[i].pid) == self.selected)
@@ -397,17 +475,31 @@ impl Processes {
             self.copy(&ctx, pid.to_string());
         }
         if ids.is_empty() && self.pending.is_none() {
+            let center = point(375., 195.5);
+            painter.rect_filled(
+                egui::Rect::from_center_size(center, vec2(42., 42.) * scale),
+                10. * scale,
+                ink.gamma_multiply(0.10),
+            );
+            layout::cpu(&painter, center, 1.5 * scale, dim);
             painter.text(
-                point(375., 210.),
+                point(375., 240.5),
                 Align2::CENTER_CENTER,
-                "No matching processes in this sample.",
+                "No matching processes",
                 font(14.),
+                ink,
+            );
+            painter.text(
+                point(375., 265.5),
+                Align2::CENTER_CENTER,
+                "Try a different app name or PID",
+                font(13.),
                 dim,
             );
         }
         let mut double_click = None;
         ui.scope_builder(
-            egui::UiBuilder::new().max_rect(rect(12., 56., 726., 356.)),
+            egui::UiBuilder::new().max_rect(rect(12., 56., 726., 360.)),
             |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
@@ -433,10 +525,10 @@ impl Processes {
                                 continue;
                             }
                             let p = ui.painter();
-                            if active || response.hovered() {
+                            if active || (!self.menu && response.hovered()) {
                                 p.rect_filled(
                                     r,
-                                    8.,
+                                    12. * scale,
                                     if ui.visuals().dark_mode {
                                         Color32::from_gray(37)
                                     } else {
@@ -453,6 +545,13 @@ impl Processes {
                                 for dir in [vec2(5., 0.), vec2(0., 5.)] {
                                     p.line_segment([icon - dir * scale, icon + dir * scale], line);
                                 }
+                            } else if row.example.is_none() {
+                                p.circle_filled(
+                                    icon,
+                                    11. * scale,
+                                    ink.gamma_multiply(if active { 0.16 } else { 0.10 }),
+                                );
+                                layout::cpu(p, icon, scale, if active { ink } else { dim });
                             } else {
                                 p.rect_filled(
                                     egui::Rect::from_center_size(icon, vec2(20., 20.) * scale),
@@ -478,48 +577,45 @@ impl Processes {
                             }
                             let info =
                                 format!("PID {} · {} · {}", row.pid, row.cpu_text(), row.memory());
-                            let details = p.text(
-                                r.right_center() - vec2(8. * scale, 0.),
-                                Align2::RIGHT_CENTER,
-                                &info,
-                                font(12.),
-                                if active {
-                                    dim.gamma_multiply(1.14)
-                                } else {
-                                    dim
-                                },
-                            );
-                            let mut clip = r;
-                            clip.max.x = (details.left() - 6. * scale).max(clip.left());
-                            let text = p.with_clip_rect(clip.intersect(ui.clip_rect()));
-                            let name = text.text(
-                                origin + vec2(39. * scale, 0.),
-                                Align2::LEFT_CENTER,
-                                &row.name,
-                                font(14.),
+                            let title = row.title();
+                            let galley = p.layout_no_wrap(title.clone(), font(13.), ink);
+                            let cols = layout::columns(r, scale, galley.size().x);
+                            let clipped =
+                                |rect: egui::Rect| p.with_clip_rect(rect.intersect(ui.clip_rect()));
+                            clipped(cols.title).galley(
+                                cols.title.left_center() - vec2(0., galley.size().y / 2.),
+                                galley,
                                 ink,
                             );
-                            let mut end = name.right_center();
-                            if let Some(port) = row.port {
-                                end = text
-                                    .text(
-                                        end + vec2(6. * scale, 0.),
-                                        Align2::LEFT_CENTER,
-                                        format!(":{port}"),
-                                        font(14.),
-                                        ink,
-                                    )
-                                    .right_center();
-                            }
-                            if let Some(command) = &row.example {
-                                text.text(
-                                    end + vec2(12. * scale, 0.),
+                            let quiet = if active {
+                                dim.gamma_multiply(1.14)
+                            } else {
+                                dim
+                            };
+                            clipped(cols.meta).text(
+                                cols.meta.right_center(),
+                                Align2::RIGHT_CENTER,
+                                &info,
+                                font(11.5),
+                                quiet,
+                            );
+                            if let (Some(command), Some(bounds)) = (&row.example, cols.command) {
+                                clipped(bounds).text(
+                                    bounds.left_center(),
                                     Align2::LEFT_CENTER,
                                     command,
                                     font(12.),
-                                    dim,
+                                    quiet,
                                 );
                             }
+                            response.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::WidgetType::SelectableLabel,
+                                    !self.menu,
+                                    active,
+                                    format!("{title}, {info}"),
+                                )
+                            });
                             response.on_hover_ui(|ui| {
                                 ui.strong(&row.name);
                                 ui.monospace(info);
@@ -536,7 +632,7 @@ impl Processes {
         );
         if self.menu {
             self.actions(&ctx, rect(614., 424., 123., 28.), enter.is_some());
-        } else if let Some(force) = double_click.or(enter) {
+        } else if let Some(force) = double_click.or(enter).or(quit.then_some(false)) {
             self.request(force);
         }
     }
@@ -576,12 +672,16 @@ mod tests {
         let mut state = Processes::default();
         state.replace(demo());
         assert_eq!(state.visible(), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(state.rows[0].title(), "node  :3000");
+        assert_eq!(state.rows[5].title(), "Terminal");
         for (filter, want) in [
             (":3000", 0),
             ("port 5173", 1),
             ("SERVER --", 2),
             ("HTTP.", 3),
             ("7402", 4),
+            ("homebrew", 1),
+            ("utilities/terminal.app", 5),
         ] {
             state.filter = filter.into();
             assert_eq!(state.visible(), [want]);
@@ -589,6 +689,46 @@ mod tests {
         state.filter = ":65536".into();
         assert!(state.visible().is_empty());
     }
+    #[test]
+    fn footer_quit_requests_review_and_is_unavailable_without_matches() {
+        let mut app = silex::Launcher::new(Default::default(), true);
+        let mut state = Processes::default();
+        let ctx = egui::Context::default();
+        let pos = egui::pos2(581., 438.);
+        let mut click = |state: &mut Processes| {
+            for button in [None, Some(true), Some(false)] {
+                let mut input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(750., 460.),
+                    )),
+                    ..Default::default()
+                };
+                input.events.push(egui::Event::PointerMoved(pos));
+                if let Some(pressed) = button {
+                    input.events.push(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+                let output = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| state.show(ui, &mut app));
+                });
+                assert!(output.platform_output.commands.is_empty());
+            }
+        };
+        click(&mut state);
+        assert!(state.review.is_some());
+        assert_eq!(state.rows.len(), 6);
+        assert!(state.back());
+        state.filter = "no-match".into();
+        click(&mut state);
+        assert!(state.review.is_none());
+        assert_eq!(state.selected, None);
+    }
+
     #[test]
     fn pending_refresh_is_nonblocking_and_errors_preserve_snapshot() {
         let (tx, rx) = mpsc::sync_channel(1);

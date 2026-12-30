@@ -30,8 +30,8 @@ without the corresponding user flow does not close a phase.
 | P20 | Independent Rust build | Rust application builds without Blood. Recheck after parity. |
 | P21 | Differential suite | Reject unexplained differences across the complete inventory. |
 | P22 | Property tests | Generated ranking, history and migration cases. [64 stateful traces with shrinking](profile-properties.md) cover 8,256 transitions. |
-| P23 | Fuzzing | Four targets run in CI. Regressions cover escaped metadata and loss of precision in JSON decimals. Repeat campaigns after each correction. |
-| P24 | Mutation tests | Eight clipboard mutations including anchor controls and nine rank mutations detected. Broader campaign outstanding. |
+| P23 | Fuzzing | Five targets are configured in CI. Regressions cover escaped metadata and loss of precision in JSON decimals. Repeat campaigns after each correction. |
+| P24 | Mutation tests | Eight clipboard mutations including anchor controls, nine rank and eleven device filter mutations detected. Broader campaign outstanding. |
 | P25 | Formal checks | Five ranking and five pin movement properties, integer grid partitions and bounded history retention checked in Z3. Seven update transition checks cover receipt association and monotonic release numbers. Other invariants remain unproved. |
 | P26 | Privacy review | Verify OS protection, logs, grants and update trust. |
 | P27 | Comparative profiling | Compare cold start, idle resources and tail latency on the same hardware. |

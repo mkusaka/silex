@@ -3,7 +3,7 @@
 mod battery;
 #[path = "devices/commands.rs"]
 mod commands;
-pub use commands::DeviceCommand;
+pub use commands::{DeviceCommand, command_panel};
 #[path = "devices/core_audio.rs"]
 mod core_audio;
 #[path = "devices/pulse.rs"]

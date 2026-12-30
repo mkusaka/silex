@@ -2,6 +2,7 @@
 mod picker;
 use super::{Color32, Duration, Launcher, Panel, egui};
 use egui::{Align2, FontId, Key, Rect, Sense, Stroke, vec2};
+use silex::media::{NowPlaying, NowPlayingCache, Playback};
 use silex::widgets::{Config, cached_price, symbol};
 
 #[derive(Clone, Debug)]
@@ -11,6 +12,8 @@ struct Card {
     detail: String,
     button: &'static str,
     timer: Option<u64>,
+    time: String,
+    progress: Option<f32>,
 }
 fn name(kind: &str) -> &'static str {
     match kind {
@@ -33,7 +36,8 @@ pub(super) struct Strip {
     ticker: String,
     until: f64,
     paused: bool,
-    muted: bool,
+    playback_paused: bool,
+    media: Option<NowPlayingCache>,
     turns: usize,
     weather: Option<(String, String)>,
 }
@@ -89,6 +93,9 @@ impl Strip {
                 .take(3)
                 .any(|s| s.0 == kind)
     }
+    fn reads_media(&self, app: &Launcher) -> bool {
+        !app.demo && self.visible("now_playing")
+    }
     fn resolve(&self, app: &Launcher, k: &'static str) -> Card {
         let mut card = Card {
             kind: k,
@@ -96,6 +103,8 @@ impl Strip {
             detail: String::new(),
             button: "",
             timer: None,
+            time: String::new(),
+            progress: None,
         };
         match k {
             "schedule" => {
@@ -167,12 +176,33 @@ impl Strip {
                 }
             }
             "now_playing" => {
-                if app.demo {
-                    card.title = "Midnight City".into();
-                    card.detail = "M83".into();
-                    card.button = if self.muted { "Play" } else { "Pause" };
+                let now = if app.demo { 0 } else { silex::media::now_s() };
+                let track = if app.demo {
+                    let mut track = NowPlaying::demo(now);
+                    if self.playback_paused {
+                        track.playback = Playback::Paused;
+                    }
+                    Some(track)
                 } else {
-                    card.button = "Play / Pause";
+                    self.media.as_ref().and_then(NowPlayingCache::current)
+                };
+                if let Some(track) = track
+                    && track.playback != Playback::Stopped
+                {
+                    card.time = track.time_label(now);
+                    let progress = track.progress(now);
+                    card.progress = (0.0..=1.0).contains(&progress).then_some(progress);
+                    card.title = track.title;
+                    card.detail = track.artist;
+                    if track.playback == Playback::Paused {
+                        card.button = "Play";
+                        if !card.detail.is_empty() {
+                            card.detail.push_str(" · ");
+                        }
+                        card.detail.push_str("Paused");
+                    } else {
+                        card.button = "Pause";
+                    }
                 }
             }
             _ => {
@@ -234,18 +264,31 @@ impl Strip {
             }
         }
 
+        if self.reads_media(app) {
+            self.media.get_or_insert_with(Default::default).refresh();
+        } else {
+            self.media = None;
+        }
+        let selected_kind = self
+            .selected
+            .and_then(|i| self.current.get(i))
+            .map(|c| c.kind);
         self.current = self
             .config
             .slots
             .iter()
             .filter(|s| s.1)
             .take(3)
+            .filter(|s| s.0 != "now_playing" || app.demo || self.media.is_some())
             .map(|s| self.resolve(app, s.0))
+            .filter(|c| c.kind != "now_playing" || !c.button.is_empty())
             .collect();
-        self.selected = self
-            .selected
-            .and_then(|i| Some(i.min(self.current.len().checked_sub(1)?)));
-        if !app.demo && !self.current.is_empty() {
+        // A player appearing or disappearing must not redirect Enter to a different card.
+        self.selected = match selected_kind {
+            Some(kind) => self.current.iter().position(|c| c.kind == kind),
+            None => self.selected.filter(|&i| i < self.current.len()),
+        };
+        if !app.demo && (!self.current.is_empty() || self.media.is_some()) {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
     }
@@ -301,7 +344,7 @@ impl Strip {
                 FontId::proportional(if stacked { 13. } else { 14. }),
                 strong,
             );
-            p.text(
+            let detail = p.text(
                 if stacked {
                     start + vec2(0., 8.)
                 } else {
@@ -312,8 +355,42 @@ impl Strip {
                 FontId::proportional(if stacked { 11. } else { 12. }),
                 quiet,
             );
-            r.clone()
-                .on_hover_text(format!("{}  {}", card.title, card.detail));
+            if !card.time.is_empty() && title.right().max(detail.right()) + 100. < body.right() {
+                p.text(
+                    body.right_center() - vec2(8., 0.),
+                    Align2::RIGHT_CENTER,
+                    &card.time,
+                    FontId::proportional(12.),
+                    quiet,
+                );
+            }
+            if let Some(fraction) = card.progress {
+                let left = start.x;
+                let right = body.right() - 8.;
+                if left < right {
+                    let y = body.bottom() - 1.;
+                    p.hline(
+                        left..=right,
+                        y,
+                        Stroke::new(1_f32, quiet.gamma_multiply(0.2)),
+                    );
+                    p.hline(
+                        left..=left + (right - left) * fraction,
+                        y,
+                        Stroke::new(1_f32, tint),
+                    );
+                }
+            }
+            if i + 1 < n {
+                ui.painter().vline(
+                    rect.right() + 4.,
+                    rect.top() + 8. ..=rect.bottom() - 8.,
+                    Stroke::new(0.5_f32, quiet.gamma_multiply(0.3)),
+                );
+            }
+            r.clone().on_hover_text(
+                format!("{}  {}  {}", card.title, card.detail, card.time).trim_end(),
+            );
             if r.clicked() {
                 activate = Some((card.clone(), false));
             }
@@ -407,9 +484,17 @@ impl Panel {
             "timer" => "timers",
             "now_playing" => {
                 if self.app.demo {
-                    strip.muted = !strip.muted;
-                } else if silex::media::run("play-pause").is_err() {
-                    self.notice = "Media control unavailable".into();
+                    strip.playback_paused = !strip.playback_paused;
+                } else if let Some(media) = &strip.media {
+                    let action = if card.button == "Play" {
+                        "play"
+                    } else {
+                        "pause"
+                    };
+                    if silex::media::run(action).is_err() {
+                        self.notice = "Media control unavailable".into();
+                    }
+                    media.invalidate();
                 }
                 return;
             }
@@ -450,7 +535,12 @@ impl Panel {
             return false;
         }
         let strip = &mut self.studio.strip;
+        let focused = strip.selected.is_some();
         strip.sync(&self.app, ctx, Some(&mut self.forecast));
+        if focused && strip.selected.is_none() && enter {
+            // Don't activate a search result if the player closed between frames.
+            return true;
+        }
         if strip.current.is_empty() {
             return false;
         }
@@ -595,9 +685,67 @@ mod tests {
         assert_eq!(panel.selected, panel.rows.len().saturating_sub(1));
         panel.studio.strip.config = Config::slugs("schedule");
         panel.studio.strip.until = 0.;
+        panel.studio.strip.sync(&panel.app, &ctx, None);
         panel.studio.strip.selected = Some(0);
         press(&mut panel, Key::Enter, Modifiers::COMMAND);
         assert_eq!(panel.app.mode, "schedule");
+    }
+
+    #[test]
+    fn synthetic_now_playing_uses_local_controls_and_fixture_time() {
+        let mut panel = demo();
+        panel.studio.strip.config = Config::slugs("now_playing");
+        let ctx = egui::Context::default();
+        let strip = &mut panel.studio.strip;
+        assert!(!strip.reads_media(&panel.app));
+        strip.sync(&panel.app, &ctx, None);
+        assert!(strip.media.is_none());
+        let card = &strip.current[0];
+        assert_eq!(
+            (&*card.title, &*card.detail, card.button),
+            ("Midnight City", "M83", "Pause")
+        );
+        assert_eq!(card.time, "1:42 / 4:03");
+        assert!((card.progress.unwrap() - 102. / 243.).abs() < 0.001);
+        assert!(panel.strip_input(&ctx, false, false, true));
+        let strip = &mut panel.studio.strip;
+        strip.sync(&panel.app, &ctx, None);
+        assert_eq!(strip.current[0].button, "Play");
+        assert!(strip.current[0].detail.ends_with("Paused"));
+        assert!(strip.media.is_none());
+        strip.until = 0.;
+        strip.config = Config::slugs("schedule");
+        assert!(panel.strip_input(&ctx, false, false, true));
+        assert_eq!(panel.app.mode, "root");
+        assert!(panel.studio.strip.selected.is_none());
+    }
+
+    #[test]
+    fn media_access_requires_a_visible_live_slot_and_drops_hidden_metadata() {
+        let app = Launcher::new(Default::default(), false);
+        let ctx = egui::Context::default();
+        let mut strip = Strip {
+            config: Config::slugs("now_playing,clipboard"),
+            ..Default::default()
+        };
+        assert!(!strip.reads_media(&app));
+        strip.enabled = true;
+        strip.config = Config::slugs("schedule,clipboard,opencode,now_playing");
+        assert!(!strip.reads_media(&app));
+        strip.config = Config::slugs("now_playing,clipboard");
+        assert!(strip.reads_media(&app));
+        strip.media = Some(NowPlayingCache::from_snapshot(NowPlaying::demo(
+            silex::media::now_s(),
+        )));
+        strip.sync(&app, &ctx, None);
+        assert_eq!(strip.current[0].title, "Midnight City");
+        strip.selected = Some(1);
+        strip.config = Config::slugs("clipboard");
+        strip.until = 0.;
+        strip.sync(&app, &ctx, None);
+        assert!(strip.media.is_none());
+        assert_eq!(strip.selected, Some(0));
+        assert_eq!(strip.current[0].kind, "clipboard");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Explicit per-item bindings. No shell text, launch target or alias is stored.
 use super::{default_shortcut, edit, read, registry, shortcut, validate_key};
-use crate::{Action, Launcher, Row};
+use crate::{Action, Launcher, Row, native::devices::command_panel};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -14,7 +14,27 @@ pub fn eligible(row: &Row) -> bool {
     matches!(
         (row.kind, &row.action),
         ("app", Action::Open(_)) | ("command", Action::Mode(_))
-    )
+    ) || matches!(row.action,Action::Native(panel) if Some(panel)==command_panel(&row.key))
+}
+/// Devices may be asleep during startup. Permit registration by stable key
+/// and re-enumerate in the desktop before performing any device operation.
+pub fn dispatch(app: &Launcher, key: &str) -> Option<Row> {
+    if app.profile.hidden().contains(key) {
+        return None;
+    }
+    if let Some(panel) = command_panel(key) {
+        if !cfg!(target_os = "macos") {
+            return None;
+        }
+        return Some(Row {
+            key: key.to_owned(),
+            title: panel.to_owned(),
+            detail: String::new(),
+            kind: "command",
+            action: Action::Native(panel),
+        });
+    }
+    target(app, key).cloned()
 }
 /// Resolve only catalog entries that are still available and visible.
 pub fn target<'a>(app: &'a Launcher, key: &str) -> Option<&'a Row> {
@@ -27,7 +47,9 @@ pub fn target<'a>(app: &'a Launcher, key: &str) -> Option<&'a Row> {
 }
 fn check_key(key: &str) -> Result<(), String> {
     validate_key(key)?;
-    if key.len() > 4096 || !key.starts_with("app:") && !key.starts_with("command:") {
+    if key.len() > 4096
+        || !key.starts_with("app:") && !key.starts_with("command:") && command_panel(key).is_none()
+    {
         return Err("Choose an application or launcher view".into());
     }
     Ok(())
@@ -171,6 +193,27 @@ mod tests {
         update(&mut map, b, Some("Ctrl+Shift+V"), Some(a), "Ctrl+Alt+Space").unwrap();
         assert!(!map.contains_key(a));
         assert_eq!(map[b], "Ctrl+Shift+V");
+    }
+    #[test]
+    fn device_shortcuts_require_stable_keys_and_respect_hidden_rows() {
+        let mut app = Launcher::new(Default::default(), true);
+        for bad in [
+            "bt:connect:000000000000",
+            "bt:forget:021122334401",
+            "bt:connect:garbage",
+            "audio:out:usb:1:Speakers",
+        ] {
+            assert!(check_key(bad).is_err());
+        }
+        for key in [
+            "bt:disconnect:021122334401",
+            "audio:out:usb:h:00001111222233334444555566667777:Desk",
+        ] {
+            check_key(key).unwrap();
+            assert_eq!(dispatch(&app, key).is_some(), cfg!(target_os = "macos"));
+            app.profile.hide(key, true);
+            assert!(dispatch(&app, key).is_none());
+        }
     }
     #[test]
     fn only_visible_apps_and_views_resolve() {

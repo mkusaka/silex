@@ -1,10 +1,10 @@
 //! Fixed commands for an explicit user action. Constructing the menu performs no I/O.
-use std::{
-    process::{Command, Stdio},
-    thread,
-    time::{Duration, Instant},
-};
-
+mod playing;
+mod provider;
+pub use playing::{NowPlaying, NowPlayingCache, Playback, now_s};
+pub use provider::snapshot;
+pub(crate) use provider::snapshot_command;
+use std::process::Command;
 pub const COMMANDS: &[(&str, &str)] = &[
     ("play-pause", "Play / Pause Media"),
     ("next-track", "Next Track"),
@@ -18,6 +18,8 @@ const SINK: &str = "@DEFAULT_AUDIO_SINK@";
 
 fn linux(key: &str) -> Option<Command> {
     let (program, args): (&str, &[&str]) = match key {
+        "play" => ("playerctl", &["play"]),
+        "pause" => ("playerctl", &["pause"]),
         "play-pause" => ("playerctl", &["play-pause"]),
         "next-track" => ("playerctl", &["next"]),
         "previous-track" => ("playerctl", &["previous"]),
@@ -47,6 +49,8 @@ const player = players.filter(function (app) {
 
 fn macos(key: &str) -> Option<Command> {
     let (language, script) = match key {
+        "play" => ("JavaScript",format!("{PLAYER}player.play();")),
+        "pause" => ("JavaScript",format!("{PLAYER}player.pause();")),
         "play-pause" => ("JavaScript", format!("{PLAYER}player.playpause();")),
         "next-track" => ("JavaScript", format!("{PLAYER}player.nextTrack();")),
         "previous-track" => ("JavaScript", format!("{PLAYER}player.previousTrack();")),
@@ -78,19 +82,34 @@ $result = [UIntPtr]::Zero
 "#;
 
 fn windows(key: &str) -> Option<Command> {
-    let code: i32 = match key {
-        "play-pause" => 14,
-        "next-track" => 11,
-        "previous-track" => 12,
-        "toggle-mute" => 8,
-        "volume-up" => 10,
-        "volume-down" => 9,
+    let (code, method) = match key {
+        "play" => (0, "TryPlayAsync"),
+        "pause" => (0, "TryPauseAsync"),
+        "play-pause" => (14, "TryTogglePlayPauseAsync"),
+        "next-track" => (11, "TrySkipNextAsync"),
+        "previous-track" => (12, "TrySkipPreviousAsync"),
+        "toggle-mute" => (8, ""),
+        "volume-up" => (10, ""),
+        "volume-down" => (9, ""),
         _ => return None,
     };
     let mut command = Command::new("powershell.exe");
-    let script = format!(
-        "{SHELL}$sent = [Media]::SendMessageTimeout($window, 0x0319, $window, [IntPtr]({code} -shl 16), 2, 1000, [ref]$result)\nif ($sent -eq [IntPtr]::Zero) {{ throw 'delivery failed' }}"
-    );
+    let mut script = String::new();
+    if !method.is_empty() {
+        // Only fall back for a missing session or an explicit rejection.
+        // Once sent, errors or timeouts cannot safely trigger a second command.
+        script = format!(
+            "try {{\n{}\n}} catch {{ $session=$null }}\nif ($session) {{\n  if (Wait-SilexResult ($session.{method}()) ([bool])) {{ exit 0 }}\n}}\n",
+            provider::WINDOWS_SESSION
+        );
+    }
+    if code == 0 {
+        script.push_str("throw 'No active player accepted this action'");
+    } else {
+        script.push_str(&format!(
+            "{SHELL}$sent = [Media]::SendMessageTimeout($window, 0x0319, $window, [IntPtr]({code} -shl 16), 2, 1000, [ref]$result)\nif ($sent -eq [IntPtr]::Zero) {{ throw 'delivery failed' }}"
+        ));
+    }
     command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
     Some(command)
 }
@@ -107,30 +126,40 @@ fn plan(os: &str, key: &str) -> Result<Command, String> {
 
 /// Dispatch one action. Success indicates delivery, not a confirmed player state.
 pub fn run(key: &str) -> Result<(), String> {
-    let mut command = plan(std::env::consts::OS, key)?;
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| format!("Cannot start {}", command.get_program().to_string_lossy()))?;
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(_)) => {
-                return Err("Media command failed. Check player, device and permissions.".into());
-            }
-            Ok(None) if start.elapsed() < Duration::from_secs(5) => {
-                thread::sleep(Duration::from_millis(20))
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("Media command timed out or was interrupted".into());
-            }
-        }
+    dispatch(std::env::consts::OS, key, |cmd, read, timeout| {
+        crate::native::execute_bounded::<65536>(cmd, None, read, timeout)
+    })
+}
+
+fn dispatch(
+    os: &str,
+    key: &str,
+    mut execute: impl FnMut(Command, bool, u64) -> Result<String, String>,
+) -> Result<(), String> {
+    let mut command = plan(os, key)?;
+    let rank = os == "linux" && command.get_program() == "playerctl";
+    if rank
+        && let Some(query) = snapshot_command(os)
+        && let Ok(raw) = execute(query, true, 2)
+        && let Some(track) = provider::linux(&raw, now_s())
+        && let Some(instance) = track.bundle.strip_prefix("org.mpris.MediaPlayer2.")
+        && !instance.is_empty()
+        && instance.len() <= 255
+        && !instance.starts_with('-')
+        && instance
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    {
+        let mut target = Command::new("playerctl");
+        target
+            .arg("--player")
+            .arg(instance)
+            .args(command.get_args());
+        command = target;
     }
+    execute(command, false, if rank { 3 } else { 5 })
+        .map(|_| ())
+        .map_err(|_| "Media command failed. Check player, device and permissions.".into())
 }
 
 #[cfg(test)]
@@ -200,5 +229,69 @@ mod tests {
             }
         }
         assert!(plan("other", "play-pause").is_err());
+    }
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+
+    #[test]
+    fn ranked_player_receives_one_targeted_action_without_shell_interpolation() {
+        let mut calls = 0;
+        dispatch("linux","pause",|cmd,read,timeout|{
+            calls+=1;
+            assert_eq!(cmd.get_program(),"playerctl");
+            if read {
+                assert_eq!(timeout,2);
+                assert_eq!(cmd.get_args().next().unwrap(),"--all-players");
+                return Ok("Paused|A||A||||\nPlaying|B|org.mpris.MediaPlayer2.B.instance123|Name ' ;|||0|0".replace('|',"\x1f"));
+            }
+            assert_eq!(timeout,3);
+            assert_eq!(cmd.get_args().collect::<Vec<_>>(),["--player","B.instance123","pause"]);
+            Ok(String::new())
+        }).unwrap();
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn invalid_targets_never_become_playerctl_options_or_shell_commands() {
+        for bad in ["--help", "x,other", "bad; name", "../other", ""] {
+            dispatch("linux", "play", |cmd, read, _| {
+                if read {
+                    return Ok(format!("Playing|B|org.mpris.MediaPlayer2.{bad}|Name|||0|0")
+                        .replace('|', "\x1f"));
+                }
+                assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["play"]);
+                Ok(String::new())
+            })
+            .unwrap();
+        }
+        assert!(dispatch("linux", "play;", |_, _, _| panic!("unknown action")).is_err());
+    }
+
+    #[test]
+    fn explicit_transport_never_degrades_to_a_toggle() {
+        for (key, method) in [("play", "TryPlayAsync"), ("pause", "TryPauseAsync")] {
+            let cmd = plan("windows", key).unwrap();
+            let source = cmd.get_args().last().unwrap().to_str().unwrap();
+            assert!(source.contains(method));
+            assert!(!source.contains("SendMessageTimeout"));
+            let cmd = plan("macos", key).unwrap();
+            let source = cmd.get_args().last().unwrap().to_str().unwrap();
+            assert!(source.contains(&format!("player.{key}();")));
+            assert!(!source.contains("player.playpause()"));
+        }
+        let mut count = 0;
+        let result = dispatch("windows", "next-track", |cmd, read, _| {
+            count += 1;
+            assert!(!read);
+            let script = cmd.get_args().last().unwrap().to_str().unwrap();
+            assert!(script.contains("TrySkipNextAsync"));
+            assert!(script.contains("exit 0"));
+            Err("timeout".into())
+        });
+        assert!(result.is_err());
+        assert_eq!(count, 1);
     }
 }

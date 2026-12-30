@@ -10,7 +10,7 @@ fn migrate_and_restore_across_cli_launches() {
     fs::create_dir_all(source.join("config")).unwrap();
     fs::write(
         source.join("config/overrides.tsv"),
-        "# switchblade-overrides v2\nP\tcommand:clipboard\t0\nC\t3\n",
+        "# switchblade-overrides v2\nP\tcmd:clipboard\t0\nC\t3\nK\topt+shift+k\nH\tcmd:clipboard\t6\t9\tprivate-label\n",
     )
     .unwrap();
     let invoke = |args: &[&str]| {
@@ -35,6 +35,8 @@ fn migrate_and_restore_across_cli_launches() {
             .status
             .success()
     );
+    let items = dest.join("config/item-hotkeys.json");
+    assert!(!items.exists());
     let read = invoke(&["settings", "show"]);
     let value: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
     assert_eq!(value["pins"][0], "command:clipboard");
@@ -53,8 +55,25 @@ fn migrate_and_restore_across_cli_launches() {
         "SWITCHBLADE_RATES_V1\nFIAT_META\t{}\t{now}\t0\nF\tUSD\t1\nF\tEUR\t1.25\nC\tBTC\t41000\t{now}\n",
         now/86400
     )).unwrap();
-    let apply = invoke(&["migrate-profile", input, "--history", "--apply"]);
+    let preview = invoke(&["migrate-profile", input, "--history", "--hotkeys"]);
+    assert!(preview.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(report["hotkeys"]["items"], 1);
+    assert_eq!(report["hotkeys"]["summon"], true);
+    assert!(!report.to_string().contains("private-label"));
+    assert!(!items.exists());
+    let apply = invoke(&[
+        "migrate-profile",
+        input,
+        "--history",
+        "--hotkeys",
+        "--apply",
+    ]);
     assert!(apply.status.success());
+    let bindings: serde_json::Value = serde_json::from_slice(&fs::read(&items).unwrap()).unwrap();
+    assert_eq!(bindings["command:clipboard"], "Alt+Shift+V");
+    let config = invoke(&["config", "get", "summon_hotkey"]);
+    assert!(String::from_utf8_lossy(&config.stdout).contains("opt+shift+k"));
     let fiat = invoke(&["rates", "convert", "10", "USD", "EUR"]);
     assert!(fiat.status.success());
     let fiat: serde_json::Value = serde_json::from_slice(&fiat.stdout).unwrap();
@@ -65,6 +84,7 @@ fn migrate_and_restore_across_cli_launches() {
     let crypto: serde_json::Value = serde_json::from_slice(&crypto.stdout).unwrap();
     assert_eq!(crypto["copy_text"], "41000");
     assert!(invoke(&["migrate-profile", "--rollback"]).status.success());
+    assert!(!items.exists());
     assert!(!dest.join("cache/fiat.json").exists());
     assert!(!dest.join("cache/crypto.json").exists());
     fs::remove_dir_all(root).unwrap();

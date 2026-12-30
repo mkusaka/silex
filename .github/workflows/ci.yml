@@ -82,6 +82,7 @@ jobs:
           python3 proofs/retention.py
           python3 proofs/updates.py
           python3 tools/mutation.py
+          python3 -B tools/device_mutation.py
           python3 tools/suites.py --check
       - if: runner.os == 'Linux'
         name: Exercise parser seeds and packaging

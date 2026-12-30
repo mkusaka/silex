@@ -27,3 +27,18 @@ The rank suite separately compiles the current packing expression with nine
 single changes to masks, saturation, shifts or tie precision. The boundary
 product test detected all nine and passed against the unchanged expression.
 This uses the same test source as the normal Rust integration suite.
+
+## Audio and Bluetooth filters
+
+Build the headless library with `cargo build --locked --no-default-features`,
+then run `python3 -B tools/device_mutation.py`. If using a custom target
+directory, pass its debug directory via `--target`. The script compiles the
+production filters and their in-file tests against the built library.
+It never contacts an audio service, changes volume or pairs a device.
+
+The unchanged audio and Bluetooth modules passed. Six audio changes were
+caught, covering direction, case folding, term conjunction, missing
+transport metadata, missing subsequences and incorrect fallback precedence.
+Five Bluetooth changes were caught, covering missing aliases, state or
+battery values, reversed ties and inverted score ordering. A compile error,
+missing test or unexpected process exit cannot count as a detected mutation.

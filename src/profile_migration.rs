@@ -1,6 +1,7 @@
 //! Explicit offline migration. Never enumerate a home directory or run a provider.
 pub mod calculation;
 mod convert;
+mod hotkeys;
 mod rates;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -171,7 +172,12 @@ fn validate(name: &str, raw: &str) -> Result<()> {
         Err(format!("Unsupported or malformed {name}"))
     }
 }
-fn collect(root: &Path, source: &Path, history: bool) -> Result<(Files, usize, usize)> {
+fn collect(
+    root: &Path,
+    source: &Path,
+    history: bool,
+    mut shortcuts: Option<&mut hotkeys::Import>,
+) -> Result<(Files, convert::Settings)> {
     let (config, share) = source_dirs(source)?;
     let mut files = Files::new();
     let mut settings = convert::Settings::default();
@@ -210,9 +216,13 @@ fn collect(root: &Path, source: &Path, history: bool) -> Result<(Files, usize, u
             return Err("Profile exceeds the 32 MiB migration limit".into());
         }
         match name {
-            "config/overrides.tsv" => raw = settings.overrides(&raw)?,
+            "config/overrides.tsv" => raw = settings.overrides(&raw, shortcuts.as_deref_mut())?,
             "config/glass.tsv" => settings.glass(&raw)?,
             "share/rates-cache.tsv" => rates::translate(&raw, &mut files)?,
+            "share/usage.tsv" => {
+                validate(name, &raw)?;
+                raw = convert::usage(&raw);
+            }
 
             _ => validate(name, &raw)?,
         }
@@ -224,14 +234,7 @@ fn collect(root: &Path, source: &Path, history: bool) -> Result<(Files, usize, u
     if files.is_empty() {
         return Err("No supported profile files found".into());
     }
-    if !settings.values.is_empty() {
-        let body = serde_json::to_string_pretty(&settings.values).map_err(|_| INVALID)?;
-        if body.len() as u64 > LIMIT {
-            return Err(INVALID.into());
-        }
-        files.insert(TYPED.into(), body);
-    }
-    Ok((files, settings.values.len(), settings.inert))
+    Ok((files, settings))
 }
 fn digest(s: &str) -> String {
     format!("{:x}", Sha256::digest(s.as_bytes()))
@@ -265,7 +268,10 @@ fn recover(root: &Path, forget: bool) -> Result<Value> {
     let mut restore = Vec::new();
     for (name, (old, hash)) in &undo {
         if (!FILES.contains(&name.as_str())
-            && !matches!(name.as_str(), TYPED | rates::FIAT | rates::CRYPTO))
+            && !matches!(
+                name.as_str(),
+                TYPED | hotkeys::ITEMS | rates::FIAT | rates::CRYPTO
+            ))
             || old.as_ref().is_some_and(|s| s.len() as u64 > LIMIT)
             || hash.len() != 64
             || !hash.bytes().all(|c| c.is_ascii_hexdigit())
@@ -319,18 +325,40 @@ pub fn cli(root: &Path, args: &[String]) -> Result<Value> {
     if flags.iter().any(|s| {
         !matches!(
             s.as_str(),
-            "--history" | "--apply" | "--replace" | "--dry-run"
+            "--history" | "--hotkeys" | "--apply" | "--replace" | "--dry-run"
         )
     }) || flag("--apply") && flag("--dry-run")
     {
-        return Err("Expected SOURCE [--history] [--replace] [--dry-run | --apply]".into());
+        return Err(
+            "Expected SOURCE [--history] [--hotkeys] [--replace] [--dry-run | --apply]".into(),
+        );
     }
     let apply = flag("--apply");
-    let (files, count, inert) = collect(root, Path::new(source), flag("--history"))?;
+    let mut shortcuts = hotkeys::Import::default();
+    let opted_in = flag("--hotkeys");
+    let (mut files, mut settings) = collect(
+        root,
+        Path::new(source),
+        flag("--history"),
+        opted_in.then_some(&mut shortcuts),
+    )?;
+    let count = settings.values.len() + usize::from(shortcuts.has_summon());
+    let inert = settings.inert + shortcuts.unsupported;
     if files.contains_key(rates::FIAT) || files.contains_key(rates::CRYPTO) {
         base(root, "cache")?;
     }
     let _lock = apply.then(|| lock(root)).transpose()?;
+    shortcuts.merge(root, &mut files, &mut settings.values)?;
+    if apply && !shortcuts.conflicts.is_empty() {
+        return Err("Shortcut conflict. Review --hotkeys in a dry run and resolve the conflicting assignments first.".into());
+    }
+    if !settings.values.is_empty() {
+        let body = serde_json::to_string_pretty(&settings.values).map_err(|_| INVALID)?;
+        if body.len() as u64 > LIMIT {
+            return Err(INVALID.into());
+        }
+        files.insert(TYPED.into(), body);
+    }
     let mut undo = Undo::new();
     let mut conflicts = Vec::new();
     for (name, new) in &files {
@@ -367,7 +395,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<Value> {
         }
     }
     Ok(
-        json!({"applied":apply,"changes":undo.keys().collect::<Vec<_>>(),"conflicts":conflicts,"settings":count,"preserved_only":inert,"history":flag("--history")}),
+        json!({"applied":apply,"changes":undo.keys().collect::<Vec<_>>(),"conflicts":conflicts,"settings":count,"preserved_only":inert,"history":flag("--history"),"hotkeys":opted_in.then(||shortcuts.report())}),
     )
 }
 
@@ -439,7 +467,12 @@ mod tests {
         assert!(!dst.exists());
         assert!(!preview.to_string().contains("message"));
         assert_eq!(preview["changes"].as_array().unwrap().len(), 7);
-        let cmds = [path, "--history".into(), "--apply".into()];
+        let cmds = [
+            path,
+            "--history".into(),
+            "--hotkeys".into(),
+            "--apply".into(),
+        ];
         let summary = cli(&dst, &cmds).unwrap();
         assert_eq!(summary["changes"].as_array().unwrap().len(), 10);
         assert!(
@@ -453,7 +486,14 @@ mod tests {
             ("accent", json!("copper")),
             ("app_icon", json!("velvet")),
             ("app_icon_thread", json!(true)),
-            ("summon_hotkey", json!("cmd+space")),
+            (
+                "summon_hotkey",
+                json!(if cfg!(windows) {
+                    "ctrl+space"
+                } else {
+                    "cmd+space"
+                }),
+            ),
             ("clipboard.enabled", json!(false)),
             ("clipboard.ignored_apps", json!(["Editor"])),
             ("hyperkey.quick_press", json!("escape")),
@@ -708,6 +748,102 @@ mod tests {
             .unwrap();
             assert!(cli(&dst, &args).unwrap_err().contains("regular file"));
         }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn shortcut_import_is_opt_in_and_preserves_other_assignments() {
+        let (dir, source, dst) = fixture();
+        fs::write(source.join("config/overrides.tsv"),concat!(
+            "# switchblade-overrides v2\nP\tcmd:menu_items\nA\tcb\tcmd:clipboard\nX\tcmd:calc_history\nC\t1\n",
+            "K\tcustom\t6\t40\nH\tcmd:clipboard\t6\t9\tmisleading-label\nH\tapp:private-fixture\t4\t122\tprivate\n",
+            "H\tcmd:quit\t4\t4\tignored\nH\tcmd:tabs\t4\t123\tunsupported\n"
+        )).unwrap();
+        fs::write(source.join("share/usage.tsv"), "U\tcmd:clipboard\t100\nA\tcmd:chat\tcmd:calc_history\t110\nS\tcmd:unsupported\t10\t180\n").unwrap();
+        let mut args = vec![source.to_string_lossy().into_owned(), "--apply".into()];
+        let report = cli(&dst, &args).unwrap();
+        assert!(report["hotkeys"].is_null());
+        assert!(!dst.join(hotkeys::ITEMS).exists());
+        let cfg = dst.join("config");
+        assert!(
+            !crate::settings::registry::overrides(&cfg)
+                .unwrap()
+                .contains_key("summon_hotkey")
+        );
+        let text = fs::read_to_string(cfg.join("overrides.tsv")).unwrap();
+        for row in [
+            "P\tcommand:menus\t0",
+            "A\tcb\tcommand:clipboard",
+            "X\tcommand:history",
+        ] {
+            assert!(text.contains(row));
+        }
+        cli(&dst, &["--rollback".into()]).unwrap();
+        let items = r#"{"command:settings":"Alt+F2"}"#;
+        let typed = r#"{"ui_scale":"large"}"#;
+        fs::write(dst.join(hotkeys::ITEMS), items).unwrap();
+        fs::write(dst.join(TYPED), typed).unwrap();
+        args.pop();
+        args.extend(["--hotkeys".into(), "--history".into()]);
+        let report = cli(&dst, &args).unwrap();
+        assert_eq!(
+            report["hotkeys"],
+            json!({"items":2,"summon":true,"unsupported":2,"conflicts":[]})
+        );
+        assert!(!report.to_string().contains("private"));
+        args.push("--apply".into());
+        assert!(cli(&dst, &args).is_err());
+        args.push("--replace".into());
+        cli(&dst, &args).unwrap();
+        let bindings = crate::settings::bindings::load(&cfg).unwrap();
+        assert_eq!(bindings["command:settings"], "Alt+F2");
+        assert_eq!(bindings["command:clipboard"], "Alt+Shift+V");
+        assert_eq!(bindings["app:private-fixture"], "Alt+F1");
+        let preferences = crate::settings::registry::overrides(&cfg).unwrap();
+        assert_eq!(preferences["summon_hotkey"], "opt+shift+k");
+        assert_eq!(preferences["ui_scale"], "large");
+        assert_eq!(
+            fs::read_to_string(dst.join("share/usage.tsv")).unwrap(),
+            "U\tcommand:clipboard\t100\nA\tcmd:chat\tcommand:history\t110\nS\tcmd:unsupported\t10\t180\n"
+        );
+        assert_eq!(cli(&dst, &args).unwrap()["changes"], json!([]));
+        cli(&dst, &["--rollback".into()]).unwrap();
+        assert_eq!(fs::read_to_string(dst.join(hotkeys::ITEMS)).unwrap(), items);
+        assert_eq!(fs::read_to_string(dst.join(TYPED)).unwrap(), typed);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn replace_never_overrides_shortcut_conflicts() {
+        let (dir, source, dst) = fixture();
+        fs::write(source.join("config/overrides.tsv"),concat!(
+            "# switchblade-overrides v2\nK\topt+space\nH\tcmd:emoji\t4\t120\tprivate\n",
+            "H\tcmd:settings\t6\t9\tprivate\nH\tcmd:clipboard\t4\t49\tprivate\nH\tcmd:tabs\t1\t12\tprivate\n"
+        )).unwrap();
+        fs::create_dir_all(dst.join("config")).unwrap();
+        let items = r#"{"command:settings":"Alt+F2"}"#;
+        fs::write(dst.join(hotkeys::ITEMS), items).unwrap();
+        fs::write(dst.join("config/hotkey.txt"), "Alt+Shift+K").unwrap();
+        let mut args = vec![
+            source.to_string_lossy().into_owned(),
+            "--hotkeys".into(),
+            "--replace".into(),
+        ];
+        let report = cli(&dst, &args).unwrap();
+        assert_eq!(
+            report["hotkeys"]["conflicts"],
+            json!([
+                "chord_already_bound_or_limit",
+                "different_summon",
+                "reserved_or_invalid",
+                "summon_collision",
+                "target_already_bound"
+            ])
+        );
+        args.push("--apply".into());
+        assert!(cli(&dst, &args).unwrap_err().contains("Shortcut conflict"));
+        assert!(!dst.join(JOURNAL).exists() && !dst.join(TYPED).exists());
+        assert_eq!(fs::read_to_string(dst.join(hotkeys::ITEMS)).unwrap(), items);
         fs::remove_dir_all(dir).unwrap();
     }
 }

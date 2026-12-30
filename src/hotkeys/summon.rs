@@ -364,7 +364,7 @@ impl Shortcut {
         let mut items = Vec::new();
         if let Ok(saved) = bindings::load(config) {
             for (id, chord) in saved {
-                if bindings::target(app, &id).is_some()
+                if bindings::dispatch(app, &id).is_some()
                     && let Ok(binding) = chord.parse::<HotKey>()
                     && binding.id() != key.id()
                     && !dispatch.contains_key(&binding.id())
@@ -416,7 +416,7 @@ impl Shortcut {
         if app.demo || bindings::load(&app.home.join("config")).ok()?.get(&id) != Some(&chord) {
             return None;
         }
-        bindings::target(app, &id).cloned()
+        bindings::dispatch(app, &id)
     }
 
     pub fn observe(&self, ctx: &Context, mode: &str, allow_blur: bool) -> bool {

@@ -100,10 +100,6 @@ fn linux(key: &str) -> Result<Command> {
             .next()
             .ok_or(UNAVAILABLE)?,
         "mic-mute" => cmd("wpctl", &["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]),
-        "copy-now-playing" => cmd(
-            "playerctl",
-            &["metadata", "--format", "{{title}}\n{{artist}}"],
-        ),
         "pick-color" => cmd("zenity", &["--color-selection", "--title=Pick Color"]),
         "sleep-displays" => cmd("xset", &["dpms", "force", "off"]),
         "lock-screen" => cmd("loginctl", &["lock-session"]),
@@ -163,27 +159,6 @@ if (!workspace.openURL(url)) throw Error("Reopen failed");
         "mic-mute" => osascript(
             "if (input volume of (get volume settings)) > 0 then\n set volume input volume 0\nelse\n set volume input volume 75\nend if",
         ),
-        "copy-now-playing" => cmd(
-            "/usr/bin/osascript",
-            &[
-                "-l",
-                "JavaScript",
-                "-e",
-                r#"
-const players = [];
-for (const name of ["Music", "Spotify"]) {
-    try {
-        const player = Application(name);
-        if (player.running()) players.push(player);
-    } catch (_) {}
-}
-if (!players.length) throw Error("No player");
-const player = players.find(p => p.playerState() === "playing") || players[0];
-const track = player.currentTrack();
-track.name() + "\n" + (track.artist() || "");
-"#,
-            ],
-        ),
         "pick-color" => osascript(
             "set rgb to choose color\nreturn ((item 1 of rgb) as text) & \",\" & (item 2 of rgb) & \",\" & (item 3 of rgb)",
         ),
@@ -238,21 +213,6 @@ end tell"#,
     })
 }
 
-const WINDOWS_TRACK: &str = r#"
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$manager = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime]
-$properties = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties,Windows.Media.Control,ContentType=WindowsRuntime]
-function Wait-SilexResult($op,$type) {
-    $convert = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetGenericArguments().Length -eq 1 -and $_.GetParameters().Length -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
-    $task = $convert.MakeGenericMethod($type).Invoke($null,@($op))
-    $task.GetAwaiter().GetResult()
-}
-$session = (Wait-SilexResult ($manager::RequestAsync()) $manager).GetCurrentSession()
-if (!$session) { throw 'No media session' }
-$track = Wait-SilexResult ($session.TryGetMediaPropertiesAsync()) $properties
-$track.Title
-$track.Artist
-"#;
 const WINDOWS_KEEP: &str = r#"
 Add-Type -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);' -Name Awake -Namespace Silex
 if (![Silex.Awake]::SetThreadExecutionState(2147483651)) { throw 'Unavailable' }
@@ -274,7 +234,6 @@ Start-Process -FilePath $executable"#,
         "bluetooth" => open("windows", "ms-settings:bluetooth")?,
         "camera" => open("windows", "microsoft.windows.camera:")?,
         "mic-mute" | "audio-next-input" | "audio-next-output" => devices::windows_action(key)?,
-        "copy-now-playing" => powershell(WINDOWS_TRACK),
         "pick-color" => powershell(
             r#"Add-Type -AssemblyName System.Windows.Forms
 $dlg=[Windows.Forms.ColorDialog]::new()
@@ -334,6 +293,7 @@ Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=2' | ForEach-Object { $shel
 
 fn plan(os: &str, key: &str) -> Result<Command> {
     match key {
+        "copy-now-playing" => return crate::media::snapshot_command(os).ok_or(UNAVAILABLE.into()),
         "feedback" => return open(os, "https://github.com/mkusaka/silex/issues/new"),
         "check-updates" => return open(os, "https://github.com/mkusaka/silex/releases/latest"),
         _ => (),
@@ -528,17 +488,11 @@ fn color(os: &str, value: &str) -> Result<String> {
     Ok(format!("#{r:02X}{g:02X}{b:02X}"))
 }
 
-fn playing(value: &str) -> Result<String> {
-    let mut fields = value.lines().map(str::trim);
-    let title = fields
-        .next()
-        .filter(|s| !s.is_empty())
-        .ok_or("Nothing playing")?;
-    let artist = fields.next().unwrap_or_default();
-    if artist.is_empty() {
-        Ok(title.into())
+fn playing(track: crate::media::NowPlaying) -> Result<String> {
+    if track.is_active() {
+        Ok(track.copy_text())
     } else {
-        Ok(format!("{title} — {artist}"))
+        Err("Nothing playing".into())
     }
 }
 
@@ -742,7 +696,7 @@ fn dispatch(os: &str, key: &str) -> Result<String> {
         "latest-open" => Err("Confirm a specific download before opening".into()),
         "audio-next-input" | "audio-next-output" => cycle(os, key),
         "keep-awake" => toggle_awake(os),
-        "copy-now-playing" => playing(&read(plan(os, key)?)?),
+        "copy-now-playing" => playing(crate::media::snapshot()?),
         "pick-color" => color(os, &execute(plan(os, key)?, None, true, 120)?),
         "dark-mode" | "hidden-files" if os == "linux" => {
             let (schema, name, enabled, disabled) = if key == "dark-mode" {
@@ -884,12 +838,16 @@ mod tests {
     }
     #[test]
     fn now_playing_follows_title_artist_format() {
-        assert!(playing("\nunknown").is_err());
-        assert_eq!(
-            playing("Track 1\r\n Artist A \r\n").unwrap(),
-            "Track 1 — Artist A"
-        );
-        assert_eq!(playing("タイトル\n").unwrap(), "タイトル");
+        use crate::media::{NowPlaying, Playback};
+        assert!(playing(NowPlaying::default()).is_err());
+        let mut track = NowPlaying::demo(42);
+        assert_eq!(playing(track.clone()).unwrap(), "Midnight City — M83");
+        track.playback = Playback::Paused;
+        track.artist.clear();
+        track.title = "タイトル".into();
+        assert_eq!(playing(track.clone()).unwrap(), "タイトル");
+        track.playback = Playback::Stopped;
+        assert!(playing(track).is_err());
     }
     #[test]
     fn audio_wraps_and_tolerates_a_missing_default() {

@@ -105,6 +105,34 @@ pub fn inspector(data: &[u8]) {
     }
 }
 
+pub fn devices(data: &[u8]) {
+    use silex::native::devices::{Snapshot, command_panel};
+    if data.len() > 8192 {
+        return;
+    }
+    let Ok(key) = std::str::from_utf8(data) else {
+        return;
+    };
+    if let Some(panel) = command_panel(key) {
+        assert!(key.len() <= 4096);
+        assert!(!key.chars().any(char::is_control));
+        let snapshot = Snapshot::demo(panel);
+        let other = Snapshot::demo(if panel == "audio" {
+            "bluetooth"
+        } else {
+            "audio"
+        });
+        assert!(other.resolve_command(key).is_none());
+        if let Some(resolved) = snapshot.resolve_command(key) {
+            // Demo audio has no OS identifiers, so a hashed key can never
+            // resolve by falling back to a similarly named fixture.
+            assert_eq!(panel, "bluetooth");
+            assert_eq!(resolved.key, key);
+            assert_eq!(resolved.connect, key.starts_with("bt:connect:"));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,10 +157,12 @@ mod tests {
     }
     #[test]
     fn smoke() {
-        let checks: [fn(&[u8]); 4] = [history, answers, links, inspector];
+        let checks: [fn(&[u8]); 5] = [history, answers, links, inspector, devices];
         for seed in [
             &include_bytes!("../seeds/history/rows")[..],
             include_bytes!("../seeds/history/rich"),
+            include_bytes!("../seeds/devices/paired"),
+            include_bytes!("../seeds/devices/endpoint"),
             include_bytes!("../seeds/answers/percent"),
             include_bytes!("../seeds/answers/color"),
             include_bytes!("../seeds/answers/temperature"),

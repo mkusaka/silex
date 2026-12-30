@@ -66,10 +66,9 @@ Incompatible entries fail the migration before publication. Omit
 `--history` to copy preferences without reading these files.
 
 The translator maps [override tags](https://github.com/anomalyco/switchblade/blob/v0.1.3/src/search/overrides_io.blood)
-into `config/control-settings.json`. This includes portable hotkeys,
-appearance, icon finish and Thread, clipboard policy, search options, labs,
+into `config/control-settings.json`. This includes appearance, icon finish and Thread, clipboard policy, search options, labs,
 OpenCode model and URL, Hyperkey and disabled extension IDs. Registry
-validation runs before publishing files. Custom keycodes, other-platform
+validation runs before publishing files. Unsupported keycodes, other-platform
 flags, custom glass coefficients and unrecognized override rows can remain
 in the source-format files without changing desktop behavior. The report
 counts such rows under `preserved_only`. Credentials, plugin state, scripts,
@@ -77,12 +76,46 @@ image caches, log files, sockets, startup registration and update state are
 outside the migration. Only use data you trust. Existing snippet text, URLs
 and history can contain private information.
 
+### Launcher targets and shortcuts
+
+Migration translates known Switchblade command IDs in pins, aliases,
+hidden rows and usage records. For example, `cmd:calc_history` becomes
+`command:history`. Query text and unknown IDs remain unchanged.
+
+The default import keeps H and K rows in the source-format file without
+assigning global shortcuts. To import assignments, run both steps with
+`--hotkeys` and review the nested `hotkeys` preview before applying.
+
+```sh
+silex migrate-profile "$SOURCE" --hotkeys --dry-run
+silex migrate-profile "$SOURCE" --hotkeys --apply
+```
+
+- H rows supply an item ID, modifier bits and a hardware code. The importer
+  ignores the display label. It supports applications and launcher views,
+  plus recognized audio and Bluetooth device keys on macOS.
+- K rows supply the summon shortcut. Both the portable names and numeric
+  codes use macOS modifier semantics. On Windows, Command maps to Ctrl and
+  Control maps to Super. Letters, digits, F1–F20, Return and Space with a
+  primary modifier are portable. Bare function keys, arrow keys and
+  unsupported target types remain inert.
+- The preview counts items, indicates whether a summon shortcut was found
+  and reports unsupported rows. It omits labels, chords and item IDs.
+  Duplicate owners, conflicting chords, reserved shortcuts, a different
+  summon binding or an exceeded binding limit block the entire apply.
+  `--replace` cannot bypass these checks. Resolve assignments in a copy
+  of the export or omit `--hotkeys`.
+- Migration checks local settings and possible automatic fallback chords.
+  It never registers a shortcut or queries the OS. Availability still
+  depends on the desktop, visible catalog entries and other apps at startup.
+
 ## Conflicts and rollback
 
 The command skips byte-identical files. A different destination file
 blocks the entire apply unless you explicitly add `--replace`. That option
-replaces affected files in full, including typed preferences. It does
-not merge entries. Repeat any flags such as `--history` when applying.
+replaces affected TSV files in full. Typed settings and item shortcuts
+retain unrelated destination entries. Repeat any flags such as `--history`
+or `--hotkeys` when applying.
 A dry run makes no changes. Applying reopens and validates the source,
 so keep both directories stable between review and application.
 

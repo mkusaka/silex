@@ -108,6 +108,15 @@ Only **Assign shortcut** saves it. If another item owns the chord, review
 the owner, then choose **Replace** to transfer it. Use **Remove shortcut**
 to clear an assignment, including one for a missing application.
 
+On macOS, enter a search on Root to populate named audio and Bluetooth
+commands. The desktop discovers them off the UI thread and reuses the
+snapshot for five seconds. Current device rows can also receive an item
+shortcut. Audio bindings require a stable endpoint fingerprint. A Bluetooth
+binding specifies the intended state, so repeating Connect cannot disconnect
+a headset. Disconnect requires confirmation. Each invocation obtains a
+fresh snapshot and fails closed if the device cannot be identified. Avoid
+sharing the shortcut file because device keys can contain names and addresses.
+
 Assignments live in `config/item-hotkeys.json` and store the item key and
 chord only. Edits use the settings lock and reject stale snapshots.
 A maximum of 128 assignments can be saved. The matcher normalizes modifier

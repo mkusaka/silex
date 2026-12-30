@@ -4,7 +4,9 @@ Open **Widgets** to enable and reorder seven slots. Click a row or select it
 with Up and Down and press Enter to toggle it. Alt+Up and Alt+Down move the
 selected slot. The Actions menu offers the same operations and a price
 symbol editor. Press Ctrl+K on Linux or Windows, or Command+K on macOS.
-Back dismisses the menu, clears a ticker draft, then returns to search.
+Use the arrow keys and Enter inside Actions. Set Price Symbol selects
+the existing ticker for replacement. Back dismisses the menu, clears a
+ticker draft, then returns to search.
 
 The preview and empty Root search show up to three enabled slots in
 order. The default demo preview starts with one synthetic meeting.
@@ -15,17 +17,33 @@ strip hidden until the first edit. Changes save immediately in a live profile.
 Demo edits are local to the preview session. The preferences use the Switchblade v1
 `config/widgets.tsv` format.
 
-Press Up from the first result to enter the strip. Left and Right move
-between cards, Down returns to results and Enter takes the selected
-card's primary action. The timer pill pauses, resumes or dismisses the
-selected countdown. Its body opens Timers. The media control sends an
-explicit play/pause command. Weather shows the latest available conditions and saved city.
+Press Up or Home from the first result to enter the strip. Left and
+Right move between cards. Down returns to the first result and End
+moves to the last. Enter takes the selected card's primary action. The timer pill pauses, resumes or dismisses the
+selected countdown. Its body opens Timers. Weather shows the latest available
+conditions and saved city.
 Price displays a matching local `share/price-cache.tsv` quote when present
 and opens a cashtag query. The strip does not fetch prices.
 
-Live Schedule and Meetings open the corresponding views. Clipboard opens
-history without displaying its contents on Root. Schedule and media cards
-remain launchers without reading private calendar or player metadata.
+Live Schedule and Meetings open the corresponding views. Ctrl+Enter
+or Command+Enter on the meeting card opens Schedule. Clipboard opens
+history without displaying its contents on Root.
+
+## Now Playing
+
+An enabled Now Playing slot among the first three visible slots can
+request a local player snapshot when Root or the widget preview is
+visible. The worker checks at most once per 30 seconds unless the
+user activates playback. The widget shows the title, artist, elapsed
+time and duration where available. Paused playback is labeled. The
+card disappears if no active track is reported. Clicking Play or Pause
+requests that action and invalidates the snapshot.
+
+Silex keeps media metadata in memory. It never reads player artwork
+paths. The demo uses a synthetic clock and playback state. Disabled
+and out-of-range slots do not start a metadata read. Tests use a frozen
+snapshot and verify that a disappearing player cannot redirect Enter
+to an unrelated card.
 
 ## Weather refresh
 

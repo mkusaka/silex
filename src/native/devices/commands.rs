@@ -34,6 +34,26 @@ fn audio_hash(id: &str) -> String {
     format!("{hash:x}")[..32].into()
 }
 
+/// Only stable, provider-generated identifiers may be bound before discovery.
+/// An action still requires a matching endpoint in a fresh snapshot.
+pub fn command_panel(key: &str) -> Option<&'static str> {
+    if key.len() > 4096 {
+        return None;
+    }
+    if audio_identity(key).is_some() {
+        return Some("audio");
+    }
+    let address = key
+        .strip_prefix("bt:connect:")
+        .or_else(|| key.strip_prefix("bt:disconnect:"))?;
+    (address.len() == 12
+        && address
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        && battery::identity(address).is_some())
+    .then_some("bluetooth")
+}
+
 fn audio_identity(key: &str) -> Option<(&str, &str)> {
     let mut fields = key.split(':');
     let (

@@ -16,7 +16,7 @@ fn boolean(raw: &str) -> Result<bool> {
     }
 }
 
-fn unescape(raw: &str) -> String {
+pub(super) fn unescape(raw: &str) -> String {
     let mut chars = raw.chars().peekable();
     let mut out = String::new();
     while let Some(c) = chars.next() {
@@ -31,6 +31,62 @@ fn unescape(raw: &str) -> String {
             });
         } else {
             out.push(c)
+        }
+    }
+    out
+}
+
+// Only launcher views with a direct target are portable. Do not turn a
+// source command into a different operation merely because its title matches.
+pub(super) fn target(id: &str) -> std::borrow::Cow<'_, str> {
+    let Some(slug) = id.strip_prefix("cmd:") else {
+        return id.into();
+    };
+    let mode = match slug {
+        "clipboard" | "emoji" | "gif" | "processes" | "weather" | "schedule" | "widgets"
+        | "snippets" | "dictionary" | "timers" | "tabs" | "windows" | "contacts" | "translate"
+        | "storage" | "settings" => slug,
+        "search_files" => "file",
+        "search_screenshots" => "screenshots",
+        "chat" => "ai",
+        "glass_settings" => "glass",
+        "screen_ocr" => "ocr",
+        "import_launcher" => "import",
+        "edit_quicklinks" => "quicklinks",
+        "save_current_page" => "save-tab",
+        "menu_items" => "menus",
+        "join_next_meeting" => "join-meeting",
+        "create_event" => "create-event",
+        "calc_history" => "history",
+        "system_monitor" => "monitor",
+        "default_ai_model" => "ai-model",
+        "onboarding" => "tour",
+        _ => return id.into(),
+    };
+    format!("command:{mode}").into()
+}
+
+pub(super) fn usage(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for line in raw.split_inclusive('\n') {
+        let Some((prefix, tail)) = line.split_once('\t') else {
+            out.push_str(line);
+            continue;
+        };
+        let start = match prefix {
+            "U" | "S" => tail,
+            "A" => tail.split_once('\t').map_or("", |(_, rest)| rest),
+            _ => "",
+        };
+        if let Some((id, suffix)) = start.split_once('\t')
+            && id.starts_with("cmd:")
+        {
+            out.push_str(&line[..line.len() - start.len()]);
+            out.push_str(&target(id));
+            out.push('\t');
+            out.push_str(suffix);
+        } else {
+            out.push_str(line)
         }
     }
     out
@@ -80,7 +136,11 @@ impl Settings {
         }
         Ok(())
     }
-    pub fn overrides(&mut self, raw: &str) -> Result<String> {
+    pub fn overrides(
+        &mut self,
+        raw: &str,
+        mut hotkeys: Option<&mut super::hotkeys::Import>,
+    ) -> Result<String> {
         let mut lines = raw.lines();
         let legacy = match lines.next() {
             Some("# switchblade-overrides v2") => false,
@@ -103,7 +163,7 @@ impl Settings {
                     .next()
                     .filter(|s| !s.is_empty())
                     .ok_or("Invalid pin")?;
-                out.push_str(&format!("P\t{key}\t{pins}\n"));
+                out.push_str(&format!("P\t{}\t{pins}\n", target(key)));
                 pins += 1;
                 continue;
             }
@@ -112,8 +172,14 @@ impl Settings {
                 if alias.is_empty() || key.is_empty() || key.contains('\t') {
                     return Err("Invalid alias".into());
                 }
-            } else if tag == "X" && (raw.is_empty() || raw.contains('\t')) {
-                return Err("Invalid hidden row".into());
+                out.push_str(&format!("A\t{alias}\t{}\n", target(key)));
+                continue;
+            } else if tag == "X" {
+                if raw.is_empty() || raw.contains('\t') {
+                    return Err("Invalid hidden row".into());
+                }
+                out.push_str(&format!("X\t{}\n", target(raw)));
+                continue;
             }
             // Keep portable ranking and legacy rows for round trips. No
             // plugin, login, hotkey or external process runs during import.
@@ -121,7 +187,6 @@ impl Settings {
             let field = unescape(raw);
             let value = field.as_str();
             match tag {
-                "P" | "X" | "A" => {}
                 "C" => self.indexed(
                     "accent",
                     value,
@@ -179,8 +244,13 @@ impl Settings {
                         list.push(json!(value));
                     }
                 }
-                "K" if value.starts_with("custom\t") => self.inert += 1,
-                "K" => self.set("summon_hotkey", json!(value))?,
+                "H" | "K" => {
+                    if let Some(shortcuts) = hotkeys.as_deref_mut() {
+                        shortcuts.parse(tag, raw)?;
+                    } else {
+                        self.inert += 1;
+                    }
+                }
                 "WG" => self.set("window_gaps", json!(value))?,
                 "Z" => self.set("ui_scale", json!(value))?,
                 "DC" => self.set("default_currency", json!(value))?,

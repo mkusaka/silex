@@ -340,7 +340,18 @@ fn run() -> Result<(), String> {
     if let Some((verb, tail)) = args.split_first()
         && verb == "plugin"
     {
-        if let [op, source] = tail
+        if let [op, flag, rest @ ..] = tail
+            && op == "run"
+            && flag == "--selection-stdin"
+        {
+            if ctl {
+                return Err("selection input requires the local plugin command".into());
+            }
+            println!(
+                "{}",
+                silex::plugin::cli_with_selection(rest, std::io::stdin().lock())?
+            );
+        } else if let [op, source] = tail
             && op == "install"
         {
             if demo {

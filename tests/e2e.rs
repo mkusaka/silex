@@ -458,3 +458,47 @@ fn explicit_background_links_resolve_only_known_demo_actions() {
         );
     }
 }
+
+#[path = "../src/plugin/test_guest.rs"]
+mod selection_fixture;
+
+#[test]
+fn only_explicit_granted_selection_reaches_a_guest_launch() {
+    let home = Home::new("selection");
+    let dir = home.0.join("fixture");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("plugin.wasm"), selection_fixture::GUEST_WASM).unwrap();
+    let manifest = dir.join("switchblade.toml");
+    let contents = r#"schema=2
+abi=1
+slug="selection-fixture"
+version="1"
+wasm="plugin.wasm"
+[capabilities]
+notify=true
+selection=false
+[[commands]]
+name="show"
+mode="no-view"
+"#;
+    let path = dir.to_str().unwrap();
+    let args = ["plugin", "run", "--selection-stdin", path, "show"];
+    std::fs::write(&manifest, contents).unwrap();
+    let denied = home.cmd(&args).output().unwrap();
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("selection permission"));
+    std::fs::write(
+        &manifest,
+        contents.replace("selection=false", "selection=true"),
+    )
+    .unwrap();
+    let fixture = "selected 文本";
+    let output = home.run(&args, fixture);
+    assert!(!output.contains(fixture));
+    let _: Value = serde_json::from_str(&output).unwrap();
+    let rejected = home
+        .cmd(&["ctl", "plugin", "run", "--selection-stdin", path, "show"])
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success());
+}

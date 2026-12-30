@@ -41,6 +41,7 @@ struct Pack {
     style: style::Style,
     mb: usize,
     copy: bool,
+    selection: bool,
     domains: Vec<String>,
     review: bool,
     schemes: Vec<String>,
@@ -168,6 +169,10 @@ impl Pack {
             styles,
             style,
             copy,
+            selection: caps
+                .and_then(|c| c.get("selection"))
+                .and_then(Value::as_bool)
+                == Some(true),
             review: false,
             domains: caps
                 .and_then(|c| c.get("http"))
@@ -200,7 +205,7 @@ impl Pack {
     }
 
     fn input(&self, command: &str, arg: &str) -> Result<Vec<u8>, String> {
-        self.input_for(command, arg, Environment::default(), None)
+        self.input_for(command, arg, Environment::default(), None, None)
     }
 
     fn input_for(
@@ -209,6 +214,7 @@ impl Pack {
         arg: &str,
         environment: Environment,
         prior: Option<trap::Info>,
+        selection: Option<&str>,
     ) -> Result<Vec<u8>, String> {
         let mode = &self
             .commands
@@ -226,7 +232,11 @@ impl Pack {
             .unwrap_or_default()
             .as_millis() as u64;
         let mut e = Encoder::new(Vec::new());
-        e.map(5 + u64::from(prior.is_some()))
+        let selection = selection.filter(|s| !s.is_empty());
+        if selection.is_some() && (!self.selection || trigger != "cmd") {
+            return Err("selection requires a foreground command with selection permission".into());
+        }
+        e.map(5 + u64::from(prior.is_some()) + u64::from(selection.is_some()))
             .unwrap()
             .str("tr")
             .unwrap()
@@ -267,6 +277,9 @@ impl Pack {
             .unwrap()
             .u64(0)
             .unwrap();
+        if let Some(text) = selection {
+            e.str("sel").unwrap().str(text).unwrap();
+        }
         if let Some(info) = prior {
             info.encode(&mut e);
         }
@@ -2058,7 +2071,7 @@ impl Session {
         } else {
             (None, None)
         };
-        let input = p.input_for(name, arg, environment, prior)?;
+        let input = p.input_for(name, arg, environment, prior, None)?;
         p.style = p.styles.remove(name).unwrap_or_default();
         let root = p
             .commands
@@ -2350,6 +2363,40 @@ pub(crate) fn validate_manifest(raw: &str) -> Result<(), String> {
     Pack::parse(raw).map(|_| ())
 }
 
+/// Only the explicit local CLI path supplies this reader. Never sample a
+/// platform clipboard or pass a system selection to a root provider.
+fn selection_input(p: &Pack, name: &str, arg: &str, reader: impl Read) -> Result<Vec<u8>, String> {
+    if !p.selection
+        || !p
+            .commands
+            .iter()
+            .any(|(n, mode)| n == name && !matches!(mode.as_str(), "inline" | "widget"))
+    {
+        return Err("selection requires a foreground command with selection permission".into());
+    }
+    let mut text = String::new();
+    reader
+        .take((PAYLOAD + 1) as u64)
+        .read_to_string(&mut text)
+        .map_err(|_| "expected a UTF-8 selection")?;
+    if text.len() > PAYLOAD {
+        return Err("selection exceeds plugin input limit".into());
+    }
+    p.input_for(name, arg, Environment::default(), None, Some(&text))
+}
+
+pub fn cli_with_selection(args: &[String], reader: impl Read) -> Result<String, String> {
+    let [dir, name, rest @ ..] = args else {
+        return Err("expected plugin run --selection-stdin DIR NAME [ARG]".into());
+    };
+    let (mut p, _, _, module) = load(Path::new(dir))?;
+    let input = selection_input(&p, name, &rest.join(" "), reader)?;
+    p.style = p.styles.remove(name).unwrap_or_default();
+    execute(&module, &p, input, None)
+        .map(|j| j.to_string())
+        .map_err(|e| format!("plugin stopped: {e}"))
+}
+
 pub fn cli(args: &[String]) -> Result<String, String> {
     let (dir, run) = match args {
         [op, dir] if op == "validate" => (dir, None),
@@ -2395,6 +2442,34 @@ notify=true
 name="show"
 mode="no-view"
 "#;
+    #[test]
+    fn explicit_selection_is_scoped_to_a_granted_command() {
+        let mut pack = Pack::parse(SAMPLE).unwrap();
+        let mut source = std::io::Cursor::new("日本語\n");
+        assert!(selection_input(&pack, "show", "", &mut source).is_err());
+        assert_eq!(source.position(), 0);
+        pack = Pack::parse(&SAMPLE.replace("notify=true", "notify=true\nselection=true")).unwrap();
+        assert!(selection_input(&pack, "missing", "", &mut source).is_err());
+        assert_eq!(source.position(), 0);
+        let frame = selection_input(&pack, "show", "arg", &mut source).unwrap();
+        let mut d = Decoder::new(&frame);
+        let mut found = false;
+        for _ in 0..d.map().unwrap().unwrap() {
+            if d.str().unwrap() == "sel" {
+                assert_eq!(d.str().unwrap(), "日本語\n");
+                found = true;
+            } else {
+                d.skip().unwrap();
+            }
+        }
+        assert!(found);
+        assert_eq!(d.position(), frame.len());
+        assert!(selection_input(&pack, "show", "", &[0xff][..]).is_err());
+        assert!(selection_input(&pack, "show", "", std::io::repeat(b'x')).is_err());
+        pack.commands[0].1 = "inline".into();
+        assert!(selection_input(&pack, "show", "", &b"x"[..]).is_err());
+    }
+
     const GUEST: &str = r#"(module
         (import "env" "plugin_input_read" (func $read (param i32 i32) (result i32)))
         (import "env" "plugin_output_write" (func $write (param i32 i32)))

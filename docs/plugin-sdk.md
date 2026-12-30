@@ -14,6 +14,20 @@ a light or dark theme. The optional reduced motion flag is emitted only
 when enabled. The CLI uses dark and normal motion by default. No system
 selection or personal account information is read for these fields.
 
+To test a selected-text command offline, declare `selection = true` under
+`[capabilities]` in a trusted guest manifest. Send a UTF-8 fixture explicitly.
+
+```sh
+printf '%s' 'two words' | silex plugin run --selection-stdin DIR NAME
+```
+
+The host checks the command and capability before consuming standard input.
+An empty stream omits `sel`. All other text, including newlines, is preserved.
+The encoded initialization frame must fit in 4 MiB. Inline providers,
+widgets and the control interface cannot opt in through this flag. The
+guest can display the supplied text in its output. Use synthetic samples.
+A normal invocation never reads selection text from the OS.
+
 With `interactive!(update, render)` the SDK converts initialization into
 one Launch event with the trigger, optional selection and launch time.
 Use `interactive!(init, update, render)` to inspect the full environment
@@ -240,7 +254,7 @@ when porting a guest.
 
 | Area | Silex behavior |
 | --- | --- |
-| Initialization | Launches support commands, inline providers and widgets. The SDK decodes schedule, alarm and notification triggers but the launcher does not start plugins for them. There is no initial system selection or per-plugin settings feed. |
+| Initialization | Launches support commands, inline providers and widgets. The SDK decodes schedule, alarm and notification triggers but the launcher does not start plugins for them. Explicit CLI selections are available. Automatic OS selection and a per-plugin settings feed are absent. |
 | Updates | The decoder understands composition, poll refresh and settings changes. The host sends plain query events and manual refreshes. Root widget refreshes create a new instance. Unknown event tags are ignored by the SDK. |
 | Views | Lists and grids support 128 items, 64 actions per collection and text-only empty states. Grids support two through eight columns. Action shortcut labels are hints. Local symbol rendering covers a subset of the icon catalog. |
 | HTTP | The desktop supports reviewed HTTPS GET requests. Arbitrary methods, request bodies, custom headers and host-injected secrets are unavailable. Response headers are not forwarded. Root providers and the CLI stay offline. |

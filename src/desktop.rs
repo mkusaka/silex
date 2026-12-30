@@ -79,7 +79,7 @@ fn run(
         Box::new(move |cc| {
             fonts::configure(&cc.egui_ctx);
             if app.options.contains_key("_reduced_motion") {
-                cc.egui_ctx.style_mut(|style| style.animation_time = 0.);
+                reduce_motion(&cc.egui_ctx);
             }
             let scale = match app.options.get("ui_scale").and_then(|v| v.as_str()) {
                 Some("small") => 0.9,
@@ -183,6 +183,13 @@ struct Panel {
     #[cfg(feature = "hotkeys")]
     shortcut: Option<crate::hotkeys::Shortcut>,
 }
+fn reduce_motion(ctx: &egui::Context) {
+    ctx.style_mut(|style| {
+        style.animation_time = 0.;
+        style.scroll_animation = egui::style::ScrollAnimation::none();
+    });
+}
+
 impl Panel {
     fn show_preferences(&mut self, ui: &mut egui::Ui) {
         #[cfg(feature = "hotkeys")]

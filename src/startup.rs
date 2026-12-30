@@ -244,7 +244,11 @@ impl Start {
             "--headless-render" => self.render = Some(value()?),
             "--headless-query" => self.query = value()?,
             "--headless-downs" => {
-                self.downs = value()?.parse().map_err(|_| "expected selection count")?
+                self.downs = value()?
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| *n <= 720)
+                    .ok_or("expected 0 to 720 selection steps")?;
             }
             "--headless-ticks" => {
                 self.ticks = Some(
@@ -256,7 +260,11 @@ impl Start {
                 )
             }
             "--headless-actions-query" => {
-                self.actions_query = value()?;
+                let query = value()?;
+                if query.chars().count() > 720 || query.chars().any(char::is_control) {
+                    return Err("expected up to 720 action filter characters".into());
+                }
+                self.actions_query = query;
                 self.actions = true;
             }
             "--widgets" => {
@@ -472,6 +480,9 @@ fn launch_flags_preserve_quoted_terms_and_reject_bad_ranges() {
     for (flag, value) in [
         ("--root", "relative"),
         ("--headless-ticks", "999999"),
+        ("--headless-downs", "721"),
+        ("--headless-actions-query", &"é".repeat(721)),
+        ("--headless-actions-query", "a\nb"),
         ("--onboarding-step", "0"),
     ] {
         assert!(s.parse(&mut vec![flag.into(), value.into()]).is_err());

@@ -33,19 +33,24 @@ checks. Compare movement and timing separately from GPU frame pacing.
 
 ## Pinned rows in screenshots
 
-The reference Linux event loop in `libs/gui2/linux/shell_linux.c` applies
-the pin shortcut before opening the action menu. A Silex pin capture first
-lays out the unmodified list, sends the same primary-P shortcut as the
-desktop, then optionally opens the menu. The selected row follows its key.
-The launcher appends a new pin and rejects calculated answers without
-writing a profile. The Linux event loop defaults to 16 post-action ticks.
-Use `--headless-ticks` to override that count. Static scenes retain two
-preparation frames by default.
+The Linux event loop in `libs/gui2/linux/shell_linux.c` sends one event
+per step at 120 Hz. Silex prepares the initial query and lays out the
+list at 2× scale, then sends each Down through the desktop navigation
+handler. This also reveals the selection when it moves below the fold.
+Reduced motion disables both row glides and scroll interpolation.
 
-The pin sequence uses two frames before those ticks, one for layout and
-one for the shortcut. Requesting the action menu adds a third frame.
-For example, a pin capture with eight ticks renders ten frames and the
-same capture with the menu open renders eleven. The menu snaps to its
+The optional primary-P shortcut follows the Down events. It acts on the
+selected row at that moment and preserves selection by key. The demo
+never saves favorites to disk. Primary-K then opens Actions and each
+Unicode scalar in its filter takes one additional frame. The CLI accepts
+up to 720 Down steps, 720 filter characters and 720 post-input ticks.
+Restored scenes and proof cards retain their own overlays and selection.
+
+Navigation, pin and menu sequences default to 16 post-input ticks.
+Use `--headless-ticks` to override that count. Static scenes retain two
+preparation frames by default. Three Down steps, a pin and eight ticks
+render thirteen frames including the initial layout. Opening the menu
+and typing `Unpin` adds six frames. The menu snaps to its
 final opacity during headless capture and under reduced motion, as in
 `src/views/view_popover.blood`. This also makes a zero-tick capture
 legible. The popover scenarios in `--motion-trace` exercise the interactive

@@ -63,7 +63,7 @@ pub fn render_with(
     let reduced =
         start.reduced || app.options.get("_reduced_motion").and_then(|v| v.as_bool()) == Some(true);
     if reduced {
-        ctx.style_mut(|style| style.animation_time = 0.);
+        super::reduce_motion(&ctx);
     }
     let preview = app
         .options
@@ -74,7 +74,6 @@ pub fn render_with(
     let mut panel = Panel::new(app);
     panel.query = query;
     panel.refresh();
-    panel.selected = start.downs.min(panel.rows.len().saturating_sub(1));
     panel.actions = start.actions;
     if let Some(scene) = silex::dev_session::Scene::current(&panel.app) {
         panel.restore_view(&scene.view);
@@ -91,7 +90,7 @@ pub fn render_with(
         panel.actions = panel.app.options["_card"] == "alias-deleted";
     }
     let mut jobs = Vec::new();
-    let sequence = sequence::Sequence::prepare(&mut panel, start.pin, start.ticks);
+    let sequence = sequence::Sequence::prepare(&mut panel, start.downs, start.pin, start.ticks);
     let ticks = sequence.frames;
     let setup_us = begin.elapsed().as_micros();
     let mut cpu = Vec::new();
@@ -103,21 +102,7 @@ pub fn render_with(
         for id in free.drain(..) {
             renderer.free_texture(&id);
         }
-        let mut input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(750., 460.),
-            )),
-            time: Some(frame_id as f64 / 120.),
-            ..Default::default()
-        };
-        input
-            .viewports
-            .get_mut(&egui::ViewportId::ROOT)
-            .unwrap()
-            .native_pixels_per_point = Some(2.);
-        input.modifiers.command = start.command;
-        sequence.advance(frame_id, &mut panel, &mut input);
+        let input = sequence.input(frame_id, &panel, start.command);
         let frame = ctx.run(input, |c| {
             panel.draw(c);
             if let Some(pipeline) = &preview {

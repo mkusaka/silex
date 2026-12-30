@@ -378,6 +378,10 @@ impl Panel {
                             input.request_focus();
                         }
                         if input.changed() {
+                            // Rows were filtered before the editor saw this frame's text.
+                            if self.motion.headless {
+                                ctx.request_discard("capture the updated action filter");
+                            }
                             self.menu_index = 0;
                             selected = None;
                         }

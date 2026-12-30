@@ -41,16 +41,68 @@ function Resolve-RevealPath([string]$path, [scriptblock]$exists, [scriptblock]$s
     return $path
 }
 
+function Resolve-RevealUpdater([string]$updater, [string]$arguments, [scriptblock]$folders, [scriptblock]$isFile) {
+    # Only inspect a literal executable basename. Never expand, invoke or forward arguments.
+    if ([IO.Path]::GetFileName($updater) -ine 'Update.exe' -or $arguments.Length -gt 8192) {
+        return $updater
+    }
+    $pattern = '(?:^|[ \t])--processStart(?:AndWait)?(?:=|[ \t]+)(?:"([^"]+)"|([^ \t"]+))(?=$|[ \t])'
+    if ($arguments -notmatch $pattern) { return $updater }
+    $name = [string]$Matches[1] + [string]$Matches[2]
+    if ($name.Length -gt 255 -or $name -notmatch '^[^\\/:*?"<>|\x00-\x1f]+\.exe$') {
+        return $updater
+    }
+    $root = [IO.Path]::GetDirectoryName($updater)
+    try {
+        $best = $null
+        $selected = $null
+        foreach ($child in (& $folders $root)) {
+            if ($child -notmatch '^app-([0-9]{1,9}(?:\.[0-9]{1,9}){1,3})(?:[-+][A-Za-z0-9.-]+)?$') { continue }
+            $version = [version]$Matches[1]
+            $item = [IO.Path]::Combine($root,$child,$name)
+            if (($null -eq $best -or $version -gt $best -or
+                ($version -eq $best -and $item -gt $selected)) -and (& $isFile $item)) {
+                $best = $version
+                $selected = $item
+            }
+        }
+        if ($selected) { return $selected }
+        $item = [IO.Path]::Combine($root,'current',$name)
+        if (& $isFile $item) { return $item }
+    } catch {
+        # A vanished version or inaccessible directory must not open anything.
+    }
+    return $updater
+}
+
+function Test-RevealLocal([string]$path) {
+    if (!(Test-RevealPath $path)) { return $false }
+    $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($path))
+    return ($drive.DriveType -in @('Fixed','Removable','CDRom','Ram') -and
+        ([IO.File]::Exists($path) -or [IO.Directory]::Exists($path)))
+}
+
 function Invoke-SilexReveal {
     $item = Resolve-RevealPath $env:SILEX_REVEAL_PATH {
         param($path)
-        $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($path))
-        return ($drive.DriveType -in @('Fixed','Removable','CDRom','Ram') -and
-            ([IO.File]::Exists($path) -or [IO.Directory]::Exists($path)))
+        Test-RevealLocal $path
     } {
         param($path)
         $shell = New-Object -ComObject WScript.Shell
-        return $shell.CreateShortcut($path).TargetPath
+        $link = $shell.CreateShortcut($path)
+        $target = $link.TargetPath
+        if (!(Test-RevealLocal $target)) { return $path }
+        Resolve-RevealUpdater $target $link.Arguments {
+            param($root)
+            $count = 0
+            foreach ($folder in [IO.Directory]::EnumerateDirectories($root, 'app-*')) {
+                if (++$count -gt 256) { throw 'Excessive version directories' }
+                [IO.Path]::GetFileName($folder)
+            }
+        } {
+            param($candidate)
+            [IO.File]::Exists($candidate)
+        }
     }
     [SilexReveal]::Select($item)
 }

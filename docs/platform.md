@@ -51,8 +51,13 @@ the containing directory. Finder selects the item with `open -R`. Explorer
 selects it using `SHOpenFolderAndSelectItems`. For a Windows shortcut the
 launcher reads one target and selects it if it exists on a local drive.
 An unreadable or missing target leaves the shortcut selected. The launcher
-does not execute the file or shortcut arguments. It does not interpret
-updater-specific launch arguments. Windows namespace applications and
+does not execute the file or shortcut arguments. For Squirrel and Velopack
+shortcuts to a local `Update.exe`, it recognizes a single executable filename
+after `--processStart` or `--processStartAndWait`. It selects the newest
+available numeric `app-*` version containing that file, then tries `current`.
+If neither contains a match it selects the updater. It skips invalid
+filenames and limits enumeration to 256 version directories.
+Windows namespace applications and
 network paths have no local reveal action. A successful dispatch does not
 verify the resulting folder window.
 

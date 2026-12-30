@@ -46,6 +46,7 @@ impl Keyboard {
 struct Provider {
     key: String,
     widget: bool,
+    action_pending: bool,
     refresh: Instant,
     panel: PluginPanel,
 }
@@ -58,7 +59,10 @@ fn render_order(providers: &[Provider], query: &str, regular: usize) -> Vec<usiz
     let mut fallback = Vec::new();
     for (i, provider) in providers.iter().enumerate() {
         let panel = &provider.panel;
-        if provider.widget != widgets || panel.busy || !panel.error.is_empty() {
+        if provider.widget != widgets
+            || (panel.busy && !provider.action_pending)
+            || !panel.error.is_empty()
+        {
             continue;
         }
         if widgets {
@@ -106,6 +110,51 @@ fn widget_label(meta: &Value) -> String {
 }
 
 impl Provider {
+    /// Return true only when the isolated worker moves to the review panel.
+    fn activate(
+        &mut self,
+        ctx: &egui::Context,
+        review: &mut PluginPanel,
+        selected: String,
+        confirm: String,
+        msg: Message,
+    ) -> bool {
+        if self.panel.busy || self.action_pending {
+            return false;
+        }
+        self.panel.selected = selected;
+        if confirm.is_empty() {
+            self.panel.submit(ctx, msg);
+            self.action_pending = self.panel.busy;
+            false
+        } else {
+            self.panel.confirmation = Some((confirm, msg));
+            *review = std::mem::take(&mut self.panel);
+            true
+        }
+    }
+
+    fn review_result(&mut self, review: &mut PluginPanel) -> bool {
+        if self.panel.busy
+            || !std::mem::take(&mut self.action_pending)
+            || !self.panel.error.is_empty()
+        {
+            return false;
+        }
+        let view = &self.panel.view;
+        let requests = [&view["previews"], &view["metadata"]["requests"]];
+        if requests
+            .iter()
+            .any(|rows| rows.as_array().is_some_and(|rows| !rows.is_empty()))
+        {
+            // Keep the original Root grants. Opening a new instance here would
+            // rerun init and could give the guest different capabilities.
+            *review = std::mem::take(&mut self.panel);
+            return true;
+        }
+        false
+    }
+
     fn tick(&mut self, ui: &egui::Ui, app: &Launcher, query: &str, now: Instant) {
         let panel = &mut self.panel;
         panel.poll(ui);
@@ -167,11 +216,28 @@ impl RootPlugins {
             self.providers.push(Provider {
                 key,
                 widget,
+                action_pending: false,
                 refresh: Instant::now(),
                 panel: PluginPanel::default(),
             });
         }
     }
+    fn input_ready(&mut self, ui: &egui::Ui, now: Instant) -> bool {
+        let composing = ui.data(|d| {
+            d.get_temp::<bool>(egui::Id::new("silex-ime-preedit"))
+                .unwrap_or(false)
+        });
+        if !ui.is_enabled() || composing || !ui.input(|input| input.focused) {
+            self.keyboard.activate = false;
+            self.keyboard.complete = false;
+            if composing {
+                self.changed = Some(now);
+            }
+            return false;
+        }
+        true
+    }
+
     fn changed_query(&mut self, query: &str, now: Instant) {
         if self.last == query {
             return;
@@ -182,6 +248,7 @@ impl RootPlugins {
         // Leave the guest alive, but invalidate its last request. This also
         // forces a fresh query after clearing and retyping identical text.
         for provider in self.providers.iter_mut().filter(|p| !p.widget) {
+            provider.action_pending = false;
             provider.panel.query.clear();
             provider.panel.view = Value::Null;
         }
@@ -206,6 +273,9 @@ impl RootPlugins {
             return false;
         }
         let now = Instant::now();
+        if !self.input_ready(ui, now) {
+            return false;
+        }
         self.changed_query(query, now);
         let empty = query.trim().is_empty();
         if !empty {
@@ -227,9 +297,28 @@ impl RootPlugins {
         let fill = std::mem::take(&mut keys.complete);
         keys.visible.clear();
         keys.index = None;
+        let repeated = ui.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::Enter,
+                        pressed: true,
+                        repeat: true,
+                        ..
+                    }
+                )
+            })
+        });
+        let waiting = self.providers.iter().any(|p| p.action_pending);
         for provider in self.providers.iter_mut().filter(|p| p.widget == empty) {
             provider.tick(ui, app, query, now);
+            if provider.review_result(panel) {
+                let _ = app.set_mode("plugin");
+                return true;
+            }
         }
+        let mut dispatch = None;
         for index in render_order(&self.providers, query, regular) {
             let provider = &mut self.providers[index];
             let guest = &mut provider.panel;
@@ -292,18 +381,20 @@ impl RootPlugins {
                     *query = completion.to_owned();
                     return true;
                 }
-                if open && let Some((confirm, msg)) = primary(row) {
-                    let selected = id.to_owned();
-                    *panel = std::mem::take(guest);
-                    panel.selected = selected;
-                    if confirm.is_empty() {
-                        panel.submit(ui.ctx(), msg);
-                    } else {
-                        panel.confirmation = Some((confirm, msg));
-                    }
-                    let _ = app.set_mode("plugin");
-                    return true;
+                if open
+                    && !repeated
+                    && !waiting
+                    && let Some((confirm, msg)) = primary(row)
+                {
+                    dispatch = Some((index, keys.visible.len() - 1, id.to_owned(), confirm, msg));
                 }
+            }
+        }
+        if let Some((index, position, selected, confirm, msg)) = dispatch {
+            keys.index = Some(position);
+            if self.providers[index].activate(ui.ctx(), panel, selected, confirm, msg) {
+                let _ = app.set_mode("plugin");
+                return true;
             }
         }
         false
@@ -349,6 +440,7 @@ mod tests {
         Provider {
             key: "ext:fixture/query".into(),
             widget: false,
+            action_pending: false,
             refresh: Instant::now(),
             panel: PluginPanel {
                 query: query.into(),
@@ -405,5 +497,107 @@ mod tests {
             matches!(primary(&item),Some((prompt,Message::Action(action,target)))
             if prompt=="Open?" && action=="open" && target=="a")
         );
+    }
+
+    #[test]
+    fn inline_action_stays_in_root_until_a_preview_requires_review() {
+        let ctx = egui::Context::default();
+        let mut p = provider("q", false);
+        p.panel.from_root = true;
+        let (input, events) = mpsc::sync_channel(1);
+        let (replies, output) = mpsc::sync_channel(1);
+        let (_, grant) = mpsc::sync_channel(2);
+        p.panel.worker = Some(Worker {
+            input,
+            output,
+            grant,
+            stop: Default::default(),
+        });
+        let mut review = PluginPanel::default();
+        let action = || Message::Action("next".into(), "a".into());
+        for preview in [false, true] {
+            assert!(!p.activate(&ctx, &mut review, "a".into(), String::new(), action()));
+            assert!(
+                matches!(events.try_recv(),Ok(Message::Action(id,target)) if id=="next" && target=="a")
+            );
+            assert!(p.action_pending && p.panel.busy);
+            assert_eq!(render_order(std::slice::from_ref(&p), "q", 0), [0]);
+            assert!(!p.activate(&ctx, &mut review, "a".into(), String::new(), action()));
+            assert!(events.try_recv().is_err());
+            assert!(!p.review_result(&mut review));
+            let mut view =
+                serde_json::json!({"view":"inline","items":[{"id":"a","title":"Updated"}]});
+            if preview {
+                view["previews"] = serde_json::json!([{"kind":"copy","text":"fixture"}]);
+            }
+            replies.send(Ok(view)).unwrap();
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| p.panel.poll(ui));
+            });
+            assert_eq!(p.review_result(&mut review), preview);
+            assert!(!p.action_pending);
+            if !preview {
+                assert_eq!(p.panel.view["items"][0]["title"], "Updated");
+                assert_eq!(p.panel.selected, "a");
+                assert!(review.worker.is_none());
+            }
+        }
+        assert!(review.from_root && review.worker.is_some() && p.panel.worker.is_none());
+        assert_eq!(review.view["previews"][0]["kind"], "copy");
+        assert!(events.try_recv().is_err());
+    }
+
+    #[test]
+    fn custom_confirmation_precedes_inline_dispatch_and_query_edits_cancel_late_reviews() {
+        let ctx = egui::Context::default();
+        let mut review = PluginPanel::default();
+        let mut p = provider("q", false);
+        p.panel.from_root = true;
+        assert!(p.activate(
+            &ctx,
+            &mut review,
+            "a".into(),
+            "Proceed?".into(),
+            Message::Action("open".into(), "a".into())
+        ));
+        assert!(review.from_root && !review.busy);
+        assert!(
+            matches!(review.confirmation, Some((prompt,Message::Action(_,target))) if prompt=="Proceed?" && target=="a")
+        );
+        let mut root = RootPlugins {
+            last: "q".into(),
+            providers: vec![provider("q", false)],
+            ..Default::default()
+        };
+        root.providers[0].action_pending = true;
+        root.changed_query("another", Instant::now());
+        let p = &mut root.providers[0];
+        p.panel.view = serde_json::json!({"previews":[{"kind":"copy","text":"old"}]});
+        assert!(!p.review_result(&mut PluginPanel::default()));
+    }
+
+    #[test]
+    fn preedit_and_unfocused_frames_never_replay_inline_activation() {
+        for (focused, composing) in [(true, true), (false, false)] {
+            let ctx = egui::Context::default();
+            let mut root = RootPlugins::default();
+            root.activate();
+            root.complete();
+            let _ = ctx.run(
+                egui::RawInput {
+                    focused,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.data_mut(|d| {
+                            d.insert_temp(egui::Id::new("silex-ime-preedit"), composing)
+                        });
+                        assert!(!root.input_ready(ui, Instant::now()));
+                        assert!(!root.keyboard.activate && !root.keyboard.complete);
+                    });
+                },
+            );
+        }
     }
 }

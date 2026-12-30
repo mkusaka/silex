@@ -5,6 +5,7 @@ mod color_picker;
 #[path = "native/devices.rs"]
 pub mod devices;
 pub mod front_mac;
+mod linux_microphone;
 #[path = "native/linux_settings.rs"]
 mod linux_settings;
 mod microphone;
@@ -112,7 +113,7 @@ fn linux(key: &str) -> Result<Command> {
             .into_iter()
             .next()
             .ok_or(UNAVAILABLE)?,
-        "mic-mute" => cmd("wpctl", &["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]),
+        "mic-mute" => linux_microphone::plan(),
         "pick-color" => color_picker::candidates("", false, false, false)
             .into_iter()
             .next()
@@ -732,6 +733,7 @@ fn dispatch(os: &str, key: &str) -> Result<String> {
         "unhide-all" if os == "windows" => visibility_windows::perform(key, None),
         "unhide-all" if os == "macos" => front_mac::perform(key, None),
         "mic-mute" if os == "macos" => microphone::toggle(),
+        "mic-mute" if os == "linux" => linux_microphone::toggle(),
         "copy-now-playing" => playing(crate::media::snapshot()?),
         "eject-all" if os == "macos" => eject_status(&execute(plan(os, key)?, None, true, 30)?),
         "dismiss-notifications" if os == "macos" => dismissal_status(&read(plan(os, key)?)?),

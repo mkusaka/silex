@@ -68,7 +68,7 @@ The first column contains the exact keys registered in [native](../src/native.rs
 | `audio` `audio-next-input` `audio-next-output` | PulseAudio-compatible pactl | system_profiler inventory, SwitchAudioSource for switching | Windows Core Audio via PowerShell | Direct |
 | `bluetooth` | bluetoothctl | IOBluetooth or blueutil | PnP inventory and Settings only | Direct |
 | `camera` | FFmpeg V4L2 | FFmpeg AVFoundation | FFmpeg DirectShow | Direct |
-| `mic-mute` | wpctl | Input gain with per-device restore | Windows Core Audio via PowerShell | Direct |
+| `mic-mute` | pactl or wpctl | Input gain with per-device restore | Windows Core Audio via PowerShell | Direct |
 | `copy-now-playing` | playerctl metadata | Music or Spotify | Media session | Direct |
 | `pick-color` | Hyprpicker, xcolor, Zenity, KDialog, KColorChooser or Gpick | System color dialog | Windows Forms | Direct |
 | `sleep-displays` | X11 xset | pmset | Monitor power message | Direct |

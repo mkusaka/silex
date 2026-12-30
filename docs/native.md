@@ -72,7 +72,7 @@ records and callbacks.
 | Bluetooth | bluetoothctl | IOBluetooth or blueutil | PowerShell PnP inventory and Settings |
 | Camera | FFmpeg V4L2 or desktop camera app | FFmpeg AVFoundation or Photo Booth | FFmpeg DirectShow or Camera application |
 | Next Input Device, Next Output Device | pactl, excluding output monitors | SwitchAudioSource | Windows Core Audio via PowerShell |
-| Toggle Microphone Mute | wpctl | Input gain with per-device restore | Windows Core Audio via PowerShell |
+| Toggle Microphone Mute | pactl or wpctl | Input gain with per-device restore | Windows Core Audio via PowerShell |
 | Copy Now Playing | playerctl | Running Music or Spotify | Windows media session |
 | Pick Color | Hyprpicker, xcolor, Zenity, KDialog, KColorChooser or Gpick | System color dialog | Windows Forms color dialog |
 | Lock Screen, Start Screen Saver | loginctl, xdg-screensaver | System Events, ScreenSaverEngine | Workstation lock, system command |
@@ -99,6 +99,13 @@ clipboard receives these results only after a successful selection.
 Opening a desktop application reports when the launch was requested. The
 launcher leaves the external app running until the user closes it.
 Short-lived provider commands still have a timeout.
+
+Linux [microphone mute](../src/native/linux_microphone.rs) toggles the
+default input with `pactl` and reads its mute state. If the executable is
+missing, the command uses `wpctl` and reads the WirePlumber mute flag.
+A zero gain alone does not mean muted. A failed toggle or missing
+readback never triggers a second toggle. If the state cannot be verified,
+the launcher asks the user to check the default input in sound settings.
 
 On Linux, [Pick Color](../src/native/color_picker.rs) follows the desktop
 session. Hyprpicker comes first on Wayland when the current Hyprland

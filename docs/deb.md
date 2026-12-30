@@ -40,6 +40,20 @@ GLIBC and GCC symbol versions as minimums. A build with any additional
 direct library requires the normal Debian metadata path. No binary is
 executed to discover link requirements.
 
+## Repeatable package timestamps
+
+The Debian builder uses the Unix epoch by default. Set `SOURCE_DATE_EPOCH`
+to an unsigned 32-bit integer to select a release timestamp. The builder
+normalizes the staged files and directories as well as the outer archive
+without changing the source executable. This matters when the requested
+timestamp is newer than the staged files because dpkg only caps their modification times.
+
+The packaging smoke test rebuilds a tiny synthetic payload in separate
+directories, compares the complete bytes, and checks the outer archive
+and both tar streams for the default and a future timestamp. Reproducing
+a real package also requires identical input bytes, architecture, resolved
+dependencies, dpkg version and compression settings.
+
 ## What the smoke test verifies
 
 The validator checks both checksum sidecars in the clean local `dist`

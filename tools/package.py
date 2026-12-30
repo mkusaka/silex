@@ -332,7 +332,15 @@ def linux_payload(pkg, executable):
     return binary
 
 
+def deb_epoch():
+    value = os.environ.get("SOURCE_DATE_EPOCH", "0")
+    if not re.fullmatch("[0-9]{1,10}", value) or int(value) > 0xffffffff:
+        raise SystemExit("SOURCE_DATE_EPOCH must be an unsigned 32-bit Unix timestamp")
+    return int(value)
+
+
 def build_deb(base, pkg, executable, version):
+    epoch = deb_epoch()
     binary = linux_payload(pkg, executable)
     control = pkg / "DEBIAN"
     control.mkdir()
@@ -351,7 +359,12 @@ def build_deb(base, pkg, executable, version):
     )
     (control / "control").chmod(0o644)
     artifact = Path(f"{base}.deb")
-    run_private(["dpkg-deb", "--root-owner-group", "--build", pkg, artifact], timeout=540)
+    # dpkg caps tar mtimes at the epoch. Set staged files and directories
+    # explicitly as well so even an epoch newer than the inputs is stable.
+    for item in (pkg, *pkg.rglob("*")):
+        os.utime(item, (epoch, epoch))
+    run_private(["dpkg-deb", "--root-owner-group", "--build", pkg, artifact], timeout=540,
+                env=dict(os.environ, SOURCE_DATE_EPOCH=str(epoch)))
     return artifact
 
 

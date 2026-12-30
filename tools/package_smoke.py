@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -14,10 +15,13 @@ import tarfile
 import tempfile
 import tomllib
 import zipfile
+from unittest.mock import patch
 
 if __package__:
+    from . import package
     from .native_archive import check_bundle_icon
 else:
+    import package
     from native_archive import check_bundle_icon
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,6 +114,42 @@ runpy.run_path(script, run_name="__main__")
     print("Passed synthetic Windows and macOS archive checks")
 
 
+def check_deb_reproducibility(stage, version):
+    """Compare independent small builds without invoking an ELF or changing the package database."""
+    binary = stage / "placeholder"
+    binary.write_bytes(b"fixture")
+    for invalid in ("-1", "1.5", "4294967296"):
+        with patch.dict(os.environ, SOURCE_DATE_EPOCH=invalid):
+            try:
+                package.deb_epoch()
+            except SystemExit:
+                continue
+            raise SystemExit("Accepted invalid Debian package timestamp")
+    for epoch in (None, "4000000000"):
+        builds = []
+        for index in range(2):
+            folder = stage / f"deb-{epoch}-{index}"
+            folder.mkdir()
+            os.utime(binary, (index, index))
+            with patch.dict(os.environ, DPKG_DEB_COMPRESSOR_TYPE="gzip"), patch.object(
+                package, "deb_dependencies", return_value="libc6 (>= 2.17)"
+            ):
+                if epoch is None:
+                    os.environ.pop("SOURCE_DATE_EPOCH", None)
+                else:
+                    os.environ["SOURCE_DATE_EPOCH"] = epoch
+                deb = package.build_deb(folder / "fixture", folder / "root", binary, version)
+            builds.append(deb.read_bytes())
+        require(builds[0] == builds[1], "Non-reproducible Debian package")
+        # The first ar member follows the 8-byte magic and its 16-byte name.
+        require(int(builds[0][24:36]) == int(epoch or 0), "Wrong Debian ar timestamp")
+        for flag in ("--ctrl-tarfile", "--fsys-tarfile"):
+            raw = subprocess.check_output(["dpkg-deb", flag, deb], timeout=30)
+            with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
+                require({entry.mtime for entry in archive} == {int(epoch or 0)},
+                        "Unnormalized Debian tar timestamp")
+
+
 def smoke(stage, source):
     home = stage / "home"
     home.mkdir()
@@ -133,6 +173,7 @@ def smoke(stage, source):
     subprocess.run([sys.executable, "-B", ROOT / "tools/install_smoke.py"],
                    cwd=stage, env=env, check=True, timeout=30)
     check_zip_layouts(stage, version, env)
+    check_deb_reproducibility(stage, version)
     for script, flag in (("package.py", "--sign"), ("native_archive.py", "--signed")):
         rejected = subprocess.run(
             [sys.executable, "-B", ROOT / "tools" / script, flag],

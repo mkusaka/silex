@@ -11,7 +11,7 @@ mod layout;
 mod mode_keys;
 pub mod motion;
 mod native_ui;
-mod navigation;
+pub(crate) mod navigation;
 mod pin_keys;
 mod quicklink;
 mod rescan;

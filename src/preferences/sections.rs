@@ -1,5 +1,6 @@
 //! Settings tabs, typed preference editors and deterministic demo subviews.
 use super::{Launcher, Page, Preferences, egui};
+use crate::desktop::navigation;
 use crate::startup::SETTINGS_TABS;
 use serde_json::{Value, json};
 use silex::settings::{ignored, registry};
@@ -9,6 +10,7 @@ pub(super) struct Nav {
     tab: usize,
     needle: String,
     row: usize,
+    viewport: navigation::Page,
     key: String,
     draft: Value,
     entry: String,
@@ -121,6 +123,7 @@ impl Nav {
         self.selected_binding = None;
         self.needle.clear();
         self.row = 0;
+        self.viewport = navigation::Page::default();
         self.focus = true;
         self.reset_scroll = true;
     }
@@ -408,6 +411,9 @@ impl Preferences {
             .ctx()
             .data(|d| d.get_temp::<bool>(egui::Id::new("silex-ime-preedit")))
             .unwrap_or(false);
+        // Consume list movement before TextEdit so the filter caret and
+        // selection survive paging. AccessKit focus was restored above.
+        let step = navigation::Step::settings(ui.ctx(), !self.nav.needle.is_empty());
         let query = ui.add(
             egui::TextEdit::singleline(&mut self.nav.needle)
                 .id(id)
@@ -420,6 +426,7 @@ impl Preferences {
             self.nav.stepper.reset();
             self.message.clear();
             self.nav.row = 0;
+            self.nav.viewport = navigation::Page::default();
             self.nav.reset_scroll = true;
         }
         ui.horizontal_wrapped(|ui| {
@@ -480,18 +487,10 @@ impl Preferences {
         }
         let end = rows.len().saturating_sub(1);
         self.nav.row = self.nav.row.min(end);
-        let (up, down) = ui.input(|i| {
-            (
-                i.key_pressed(egui::Key::ArrowUp),
-                i.key_pressed(egui::Key::ArrowDown),
-            )
-        });
-        if up {
-            self.nav.row = self.nav.row.saturating_sub(1);
+        if let Some(step) = step {
+            self.nav.row = self.nav.viewport.advance(step, self.nav.row, rows.len());
         }
-        if down {
-            self.nav.row = (self.nav.row + 1).min(end);
-        }
+        self.nav.viewport.begin(ui.ctx());
         self.nav.selected_binding = rows
             .get(self.nav.row)
             .filter(|_| self.nav.row >= first_binding)
@@ -546,6 +545,7 @@ impl Preferences {
                     let size = egui::vec2(ui.available_width(), 36.);
                     let (rect, response) =
                         super::contrast::item(ui, size, (key, label), egui::Sense::click());
+                    self.nav.viewport.row(i, rect, ui.clip_rect());
                     if super::contrast::requested_focus(&response) {
                         self.nav.row = i;
                         self.nav.stepper.select(key);
@@ -560,6 +560,13 @@ impl Preferences {
                             label,
                         )
                     });
+                    // Announce the displayed summary only. This keeps the
+                    // configured server URL, ignored patterns and raw keys out.
+                    if !value.is_empty() {
+                        ui.ctx().accesskit_node_builder(response.id, |node| {
+                            node.set_description(value.as_str());
+                        });
+                    }
                     if selected || response.hovered() {
                         ui.painter().rect_filled(
                             rect,
@@ -628,7 +635,7 @@ impl Preferences {
                         self.nav.row = i;
                         action = Some(key.as_str());
                     }
-                    if selected && (up || down) {
+                    if selected && (step.is_some() || focus) {
                         response.scroll_to_me(None);
                     }
                 }
@@ -1053,6 +1060,63 @@ mod navigation_tests {
                 modifiers,
             })
             .into()
+    }
+
+    #[test]
+    fn list_shortcuts_use_the_visible_page_without_moving_the_filter_caret() {
+        let mut panel = Preferences::default();
+        let mut app = Launcher::new(Default::default(), true);
+        let ctx = Context::default();
+        let mut paint = |events| {
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(750., 254.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
+                },
+            );
+            (panel.nav.row, panel.nav.needle.clone())
+        };
+        paint(vec![Event::Text("clipboard.".into())]);
+        paint(vec![]);
+        let (last, _) = paint(press(Key::ArrowDown, Modifiers::COMMAND));
+        assert!(last >= 3);
+        assert_eq!(paint(press(Key::ArrowUp, Modifiers::COMMAND)).0, 0);
+        let (page, _) = paint(press(Key::PageDown, Modifiers::NONE));
+        assert!(page > 1 && page < last);
+        assert_eq!(paint(press(Key::ArrowUp, Modifiers::ALT)).0, 0);
+        assert_eq!(paint(press(Key::End, Modifiers::COMMAND)).0, last);
+        assert_eq!(paint(press(Key::Home, Modifiers::COMMAND)).0, 0);
+        let (_, needle) = paint(vec![Event::Text("retention".into())]);
+        assert_eq!(needle, "clipboard.retention");
+    }
+
+    #[test]
+    fn list_does_not_consume_candidate_navigation_or_paste() {
+        let mut panel = Preferences::default();
+        let mut app = Launcher::new(Default::default(), true);
+        let ctx = Context::default();
+        frame(&ctx, &mut panel, &mut app, vec![]);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("silex-ime-preedit"), true));
+        frame(
+            &ctx,
+            &mut panel,
+            &mut app,
+            press(Key::ArrowDown, Modifiers::COMMAND),
+        );
+        assert_eq!(panel.nav.row, 0);
+        ctx.data_mut(|d| d.remove::<bool>(egui::Id::new("silex-ime-preedit")));
+        let mut events = press(Key::PageDown, Modifiers::NONE);
+        events.push(Event::Paste("clipboard.".into()));
+        frame(&ctx, &mut panel, &mut app, events);
+        assert_eq!(panel.nav.row, 0);
+        assert_eq!(panel.nav.needle, "clipboard.");
     }
 
     #[test]

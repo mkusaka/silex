@@ -4,6 +4,13 @@
 
 Open **Preferences** from the launcher. Use Tab and Shift+Tab to cycle through the sections. Type to filter across sections, then use the arrow keys and Enter to open a row. Back or Escape returns to the overview. Platform-specific options appear only on the corresponding systems. Select a value, choose **Save** to apply the validated option, or use **Restore default** to remove an override. In a list, add items individually and use the arrows to reorder them.
 
+Use Ctrl+[ and Ctrl+] (Cmd on macOS) to change sections. Home and End
+or Ctrl+Up and Ctrl+Down jump to the first and last rows. On macOS use Cmd
+with those arrows. Page Up, Page Down and Alt+Up or Alt+Down move by the
+number of fully visible rows. On Windows, plain Home and End move the
+caret when filtering. A screen reader can focus a row to hear its label
+and displayed value. Typing returns focus to the filter.
+
 When the footer shows **Change**, use Left and Right to cycle presets
 without leaving the filter. The choices wrap in either direction. Shift
 and modified arrows keep their text editing behavior. Window gaps cycle

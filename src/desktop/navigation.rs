@@ -1,8 +1,8 @@
-//! Switchblade's NavStep precedence for root results, inspector fields and Actions.
+//! Switchblade's NavStep precedence for root results, inspector fields, settings and Actions.
 use super::{Key, egui};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Step {
+pub(crate) enum Step {
     Up,
     Down,
     PageUp,
@@ -68,7 +68,31 @@ pub(super) fn consume(ctx: &egui::Context, menu: bool) {
     ctx.input_mut(|i| i.events.retain(|e| event(e, menu).is_none()));
 }
 
+// On Windows, text_input.blood gives plain Home/End to a nonempty
+// query (and Shift+Home/End to text selection) before list navigation.
+fn filter_edit(event: &egui::Event, editing: bool, windows: bool) -> bool {
+    windows
+        && matches!(event, egui::Event::Key {
+        key: Key::Home | Key::End, pressed: true, modifiers: m, ..
+    } if !m.command && !m.ctrl && !m.alt && (editing || m.shift))
+}
+
 impl Step {
+    pub(crate) fn settings(ctx: &egui::Context, editing: bool) -> Option<Self> {
+        let step = read(ctx, false)?;
+        if ctx.input(|input| {
+            !input.focused
+                || input.events.iter().any(|e| {
+                    matches!(e, egui::Event::Text(_) | egui::Event::Paste(_))
+                        || filter_edit(e, editing, cfg!(windows))
+                })
+        }) {
+            return None;
+        }
+        consume(ctx, false);
+        Some(step)
+    }
+
     pub(super) fn apply(self, index: usize, count: usize, page: usize) -> usize {
         let last = count.saturating_sub(1);
         let index = index.min(last);
@@ -86,19 +110,19 @@ impl Step {
 /// Record fully visible rows from the last paint. Tall answer cards and
 /// section headings therefore reduce the page without counting as extra rows.
 #[derive(Default, Clone, Copy)]
-pub(super) struct Page {
+pub(crate) struct Page {
     first: usize,
     count: usize,
     manual: bool,
 }
 
 impl Page {
-    pub(super) fn begin(&mut self, ctx: &egui::Context) {
+    pub(crate) fn begin(&mut self, ctx: &egui::Context) {
         self.first = 0;
         self.count = 0;
         self.manual |= ctx.input(|i| i.raw_scroll_delta.y != 0.);
     }
-    pub(super) fn row(&mut self, index: usize, rect: egui::Rect, clip: egui::Rect) {
+    pub(crate) fn row(&mut self, index: usize, rect: egui::Rect, clip: egui::Rect) {
         if rect.top() >= clip.top() && rect.bottom() <= clip.bottom() {
             if self.count == 0 {
                 self.first = index;
@@ -106,7 +130,7 @@ impl Page {
             self.count += 1;
         }
     }
-    pub(super) fn advance(&mut self, step: Step, index: usize, total: usize) -> usize {
+    pub(crate) fn advance(&mut self, step: Step, index: usize, total: usize) -> usize {
         let size = self.count.max(1);
         let off_screen = std::mem::take(&mut self.manual)
             && self.count > 0
@@ -126,6 +150,24 @@ impl Page {
 mod tests {
     use super::*;
     use egui::Modifiers as M;
+
+    #[test]
+    fn windows_filter_owns_plain_home_and_end_during_text_edits() {
+        for key in [Key::Home, Key::End] {
+            let event = |modifiers| egui::Event::Key {
+                key,
+                physical_key: None,
+                modifiers,
+                pressed: true,
+                repeat: false,
+            };
+            assert!(filter_edit(&event(M::NONE), true, true));
+            assert!(filter_edit(&event(M::SHIFT), false, true));
+            assert!(!filter_edit(&event(M::NONE), false, true));
+            assert!(!filter_edit(&event(M::COMMAND), true, true));
+            assert!(!filter_edit(&event(M::NONE), true, false));
+        }
+    }
 
     #[test]
     fn normalized_control_does_not_conflict_with_primary_actions_or_favorites() {

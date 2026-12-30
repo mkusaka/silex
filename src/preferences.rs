@@ -736,6 +736,7 @@ mod tests {
             .find(|(_, n)| n.label() == Some("Accent"))
             .expect("filtered preference");
         assert_eq!(node.role(), Role::Button);
+        assert_eq!(node.description(), Some("sapphire"));
         assert_eq!(node.toggled(), Some(Toggled::True));
         assert!(node.supports_action(Action::Click));
         f.frame(vec![Event::AccessKitActionRequest(ActionRequest {

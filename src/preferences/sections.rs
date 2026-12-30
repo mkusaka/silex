@@ -113,7 +113,8 @@ fn supported(index: usize) -> bool {
 
 impl Preferences {
     pub fn back(&mut self) -> bool {
-        if (self.page == Page::Shortcut && std::mem::take(&mut self.recording))
+        if (self.page == Page::Proof && std::mem::take(&mut self.editing_alias))
+            || (self.page == Page::Shortcut && std::mem::take(&mut self.recording))
             || (self.page == Page::Bindings && self.bindings.cancel_recording())
         {
             self.message.clear();
@@ -615,25 +616,7 @@ impl Preferences {
     pub(super) fn proof(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
         let name = self.nav.example.as_str();
         if name == "aliases" || name == "aliases-empty" {
-            ui.heading("Aliases");
-            if app.profile.aliases().is_empty() {
-                ui.weak("No aliases");
-            }
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                for (key, alias) in app.profile.aliases() {
-                    let item = app.preference_rows().iter().find(|item| item.key == *key);
-                    let label = item.map_or(key.as_str(), |r| &r.title);
-                    if ui.button(format!("{alias}   ·   {label}")).clicked() {
-                        self.page = if item.is_some_and(|item| item.kind == "app") {
-                            Page::Apps
-                        } else {
-                            Page::Commands
-                        };
-                        self.filter = alias.clone();
-                        self.selected.clear();
-                    }
-                }
-            });
+            self.aliases(ui, app);
             return;
         }
         if !app.demo {

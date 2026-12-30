@@ -282,11 +282,10 @@ impl Panel {
             }
             return;
         }
-        if row.kind == "dictionary"
-            && let Action::Copy(word) = &row.action
-        {
+        if row.kind == "dictionary" {
             let _ = self.app.set_mode("dictionary");
-            self.services.prefill_dictionary(&self.app, ctx, word);
+            self.services
+                .prefill_dictionary(&self.app, ctx, &self.query);
             self.query.clear();
             self.refresh();
             return;
@@ -1101,6 +1100,11 @@ impl Panel {
                 }
                 let current = self.rows.get(self.selected);
                 let action = match current.map(|r| &r.action) {
+                    Some(Action::Copy(_))
+                        if current.is_some_and(|row| row.kind == "dictionary") =>
+                    {
+                        "Look Up"
+                    }
                     Some(Action::Copy(_)) => "Copy",
                     Some(Action::Media(_) | Action::Layout(_) | Action::Reload | Action::Quit) => {
                         "Run"

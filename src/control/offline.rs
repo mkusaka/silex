@@ -306,7 +306,11 @@ pub(super) fn search(home: &Path, args: &[String]) -> Result<Value, String> {
     }
     .into_iter()
     .filter(|r| {
-        !matches!(r.kind, "quicklink" | "dictionary") && !matches!(r.action, Action::Ask(_))
+        // A dictionary trigger is an inline answer. Only bare-word suggestions
+        // are rebuilt alongside the other fallbacks below.
+        r.kind != "quicklink"
+            && (r.kind != "dictionary" || original.contains(' '))
+            && !matches!(r.action, Action::Ask(_))
     })
     .collect();
     let inline = !rows.is_empty();

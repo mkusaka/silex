@@ -87,7 +87,7 @@ The first column contains the exact keys registered in [native](../src/native.rs
 | `restart` `shut-down` | systemctl | System Events | shutdown.exe | Confirm |
 | `log-out` | GNOME session | System Events | shutdown.exe | Confirm |
 | `sleep` | systemctl suspend | System Events | Windows Forms | Confirm |
-| `eject-all` | Unavailable | Finder ejectable disks | Removable logical disks | Confirm |
+| `eject-all` | Unavailable | Local external removable or ejectable volumes | Removable logical disks | Confirm |
 | `restart-frontmost` | Unavailable | AppKit | Foreground process window | Confirm |
 | `dismiss-notifications` | Unavailable | Notification Center actions and close buttons | Unavailable | Confirm |
 | `play-pause` `next-track` `previous-track` | playerctl MPRIS | Music or Spotify | Shell app command | Direct |

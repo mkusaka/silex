@@ -194,9 +194,10 @@ end tell"#,
         "shut-down" => osascript(r#"tell application "System Events" to shut down"#),
         "log-out" => osascript(r#"tell application "System Events" to log out"#),
         "sleep" => osascript(r#"tell application "System Events" to sleep"#),
-        "eject-all" => {
-            osascript(r#"tell application "Finder" to eject every disk whose ejectable is true"#)
-        }
+        "eject-all" => cmd(
+            "/usr/bin/osascript",
+            &["-l", "JavaScript", "-e", include_str!("native/eject.js")],
+        ),
         "keep-awake" => cmd("/usr/bin/caffeinate", &["-di", "/bin/cat"]),
         "dismiss-notifications" => cmd(
             "/usr/bin/osascript",
@@ -680,6 +681,29 @@ pub fn run_confirmed(key: &str) -> Result<String> {
     dispatch(env::consts::OS, key)
 }
 
+fn eject_status(raw: &str) -> Result<String> {
+    let invalid = "Invalid disk response";
+    let mut values = raw.split_whitespace().map(str::parse::<u16>);
+    let (Some(Ok(done)), Some(Ok(skipped)), Some(Ok(failed)), None) =
+        (values.next(), values.next(), values.next(), values.next())
+    else {
+        return Err(invalid.into());
+    };
+    let total = u32::from(done) + u32::from(skipped) + u32::from(failed);
+    if total > 256 {
+        return Err(invalid.into());
+    }
+    if total == 0 {
+        return Ok("No eligible external volumes".into());
+    }
+    let summary = format!("Ejected {done} · changed or gone {skipped} · failed {failed}");
+    if failed > 0 {
+        Err(summary)
+    } else {
+        Ok(summary)
+    }
+}
+
 fn dismissal_status(raw: &str) -> Result<String> {
     let count = raw
         .trim()
@@ -709,6 +733,7 @@ fn dispatch(os: &str, key: &str) -> Result<String> {
         "audio-next-input" | "audio-next-output" => cycle(os, key),
         "keep-awake" => toggle_awake(os),
         "copy-now-playing" => playing(crate::media::snapshot()?),
+        "eject-all" if os == "macos" => eject_status(&execute(plan(os, key)?, None, true, 30)?),
         "dismiss-notifications" if os == "macos" => dismissal_status(&read(plan(os, key)?)?),
         "pick-color" => color(os, &execute(plan(os, key)?, None, true, 120)?),
         "dark-mode" | "hidden-files" if os == "linux" => {
@@ -824,6 +849,29 @@ mod tests {
             args("windows", "open-trash"),
             ["explorer.exe", "shell:RecycleBinFolder"]
         );
+    }
+
+    #[test]
+    fn eject_reports_partial_failure_without_echoing_volume_data() {
+        assert!(requires_confirmation("eject-all"));
+        let args = args("macos", "eject-all");
+        assert!(!args.last().unwrap().contains("eject every disk"));
+        assert_eq!(
+            eject_status("0 0 0").unwrap(),
+            "No eligible external volumes"
+        );
+        assert!(eject_status("2 1 0").unwrap().starts_with("Ejected 2"));
+        assert!(eject_status("1 0 2").unwrap_err().ends_with("failed 2"));
+        for bad in [
+            "",
+            "257 0 0",
+            "1 2",
+            "1 2 3 4",
+            "65535 65535 65535",
+            "private",
+        ] {
+            assert_eq!(eject_status(bad).unwrap_err(), "Invalid disk response");
+        }
     }
 
     #[test]

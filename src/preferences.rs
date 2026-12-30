@@ -1,4 +1,5 @@
 //! Desktop settings. Demo edits affect only the in-memory profile.
+mod aliases;
 #[cfg(feature = "capture")]
 mod cards;
 mod sections;
@@ -30,6 +31,7 @@ pub struct Preferences {
     filter: String,
     selected: String,
     alias: String,
+    editing_alias: bool,
     shortcut: Option<String>,
     recording: bool,
     confirm: bool,
@@ -640,6 +642,47 @@ mod tests {
     }
 
     #[test]
+    fn unavailable_aliases_can_be_renamed_and_removed_without_showing_paths() {
+        let mut f = Fixture::new(false);
+        let missing = "app:private-marker/Orbit.app";
+        for (key, alias) in [(missing, "aa"), ("command:clipboard", "cb")] {
+            f.app.profile.set_alias(key, alias).unwrap();
+            persist(&f.app, &["alias", key, alias]).unwrap();
+        }
+        f.click("Search");
+        f.click("Aliases");
+        let key = |key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        let output = f.frame(Vec::new());
+        assert!(output.shapes.iter().all(|shape| !matches!(&shape.shape, Shape::Text(t) if t.galley.text().contains("private-marker"))));
+        f.frame(vec![key(egui::Key::ArrowDown)]);
+        assert_eq!(f.panel.selected, "command:clipboard");
+        f.frame(vec![key(egui::Key::ArrowUp)]);
+        assert_eq!(f.panel.selected, missing);
+        f.frame(vec![key(egui::Key::Enter)]);
+        assert!(f.panel.editing_alias);
+        assert!(f.panel.back() && !f.panel.editing_alias);
+        f.click("aa   ·   Unavailable · Orbit");
+        f.panel.alias = "zz".into();
+        f.click("Save alias");
+        assert_eq!(f.app.profile.aliases()[missing], "zz");
+        f.frame(vec![key(egui::Key::Backspace)]);
+        assert_eq!(f.panel.selected, "command:clipboard");
+        assert!(!f.app.profile.aliases().contains_key(missing));
+        let saved = settings::cli(&["show".into()], &f.path).unwrap();
+        let data: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(
+            data["aliases"],
+            serde_json::json!({"command:clipboard":"cb"})
+        );
+    }
+
+    #[test]
     fn overview_filters_saved_shortcuts_and_opens_the_matching_item() {
         let mut f = Fixture::new(false);
         let config = f.path.join("config");
@@ -652,7 +695,7 @@ mod tests {
         .unwrap();
         f.frame(Vec::new());
         f.type_text("clipboard keybind shift");
-        f.click("Clipboard");
+        f.click("Ctrl+Shift+V  ›");
         assert!(f.panel.page == Page::Bindings);
         f.click("Remove shortcut");
         let data = settings::bindings::load(&config).unwrap();

@@ -8,6 +8,11 @@ In **Search → Applications** or **Search → Commands**, type a name or alias,
 
 **Hotkeys → Shortcut** validates and saves a global shortcut for the next launch. Ranking clears all learned preferences after confirmation. Item edits update the live session immediately. Demo edits affect only memory, and the Shortcut tab is disabled in demo mode.
 
+**Search → Aliases** sorts saved aliases by name. Use Up or Down to select
+a row, Enter to edit it and Backspace to remove it. Escape cancels an edit.
+Unavailable applications show only their filename. Their aliases can still
+be renamed or removed without opening the application.
+
 The desktop tests drive egui with synthetic pointer and text events using an isolated profile. They cover filtering, alias editing, pinning, visibility, confirmation before clearing usage, saving a shortcut and avoiding writes during a demo.
 
 ## Launching a settings view

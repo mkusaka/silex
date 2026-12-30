@@ -1,5 +1,6 @@
 //! Explicit, bounded requests and an offline GIF library. No ambient provider credentials.
 mod clip;
+pub mod dictionary;
 mod first_frame;
 mod handoff;
 mod opencode;

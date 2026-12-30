@@ -151,6 +151,7 @@ for _, title, keywords in commands + settings:
     queries.extend([title[:3].lower(), title.split()[-1].lower(), keywords[0], keywords[-1]])
 random_queries = {"pw", "password", "genpass", "uuid", "guid", "uuid4"}
 queries += sorted(random_queries) + ["uuid v4", "PASSWORD", "GUID"]
+queries += ["define ephemeral", "SYN Sea Ice", "etym melancholy", "origin café", "thes serendipity", "dict Brief"]
 queries = list(dict.fromkeys(queries))
 
 

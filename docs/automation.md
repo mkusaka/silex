@@ -248,6 +248,11 @@ silex ctl --socket PATH '{"op":"dev.set","mode":"emoji","query":"rocket","select
 ```
 
 Live replies redact query text unless the owner opted into private access.
-Set `dev_inspect` and `dev_inspect_selected` to open a field in the root inspector. Script argument staging is unsupported.
+Set `dev_inspect` and `dev_inspect_selected` to open a field in the root inspector. Use `active_script` to stage a catalog script by title or filename stem.
+Matching ignores case. An empty selector clears the preview and an unknown
+name leaves the current choice unchanged. The query fills the argument
+field. Automation previews cannot execute scripts or replace a manually
+opened review. Leave the preview and open the script from search to run it.
+The demo catalog contains no local scripts.
 A stored scene is a replay of the request. It does not capture subsequent
 manual edits to unrelated controls.

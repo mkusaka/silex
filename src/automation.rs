@@ -33,6 +33,7 @@ impl Session {
         let result = self.apply(app, args).map(|mut value| {
             if cmd != "dev.set" && previous != app.mode {
                 app.options.remove("_dev_view");
+                app.options.remove("_dev_script");
                 app.options.remove("_dev_actions");
                 app.options.remove("_dev_inspect");
             }
@@ -127,6 +128,11 @@ impl Session {
                     .insert("_dev_view".into(), scene.view.encode().into());
                 app.options
                     .insert("_dev_actions".into(), scene.actions.into());
+                if let Some(key) = scene.script {
+                    app.options.insert("_dev_script".into(), key.into());
+                } else {
+                    app.options.remove("_dev_script");
+                }
                 if let Some(index) = scene.inspect {
                     app.options.insert("_dev_inspect".into(), index.into());
                 } else {

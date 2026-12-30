@@ -54,6 +54,7 @@ pub fn render_with(
     panel.actions = start.actions;
     if let Some(scene) = silex::dev_session::Scene::current(&panel.app) {
         panel.restore_view(&scene.view);
+        panel.preview_script(&scene);
         panel.actions = scene.actions;
         if let Some(index) = scene.inspect {
             panel.open_inspection(index);

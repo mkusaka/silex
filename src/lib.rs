@@ -530,6 +530,11 @@ impl Launcher {
         let mut hits = vec![];
         let limit = if limit == 0 { 10 } else { limit.min(50) };
         if self.mode == "root"
+            && let Some(row) = services::dictionary::preview(self, q)
+        {
+            hits.push(row);
+        }
+        if self.mode == "root"
             && let Some(rows) = online::quotes::rows(self, q)
         {
             return rows.into_iter().take(limit).collect();

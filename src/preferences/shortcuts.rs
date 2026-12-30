@@ -14,7 +14,7 @@ pub(super) struct ItemShortcuts {
 }
 
 // Missing application IDs can contain absolute paths. Keep those out of labels and filters.
-fn unavailable(key: &str) -> String {
+pub(super) fn unavailable(key: &str) -> String {
     let name = key
         .strip_prefix("app:")
         .and_then(|path| path.rsplit(['/', '\\']).next())

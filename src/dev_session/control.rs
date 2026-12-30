@@ -5,6 +5,7 @@ use super::{FILTERS, Launcher, Snapshot, Value, centi, json};
 pub struct Scene {
     pub view: Snapshot,
     pub actions: bool,
+    pub script: Option<String>,
     pub inspect: Option<usize>,
 }
 
@@ -13,6 +14,11 @@ impl Scene {
         let view = Snapshot::decode(app.options.get("_dev_view")?.as_str()?)?;
         (view.mode == app.mode).then(|| Self {
             view,
+            script: app
+                .options
+                .get("_dev_script")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             inspect: app
                 .options
                 .get("_dev_inspect")
@@ -38,6 +44,7 @@ impl Scene {
             s.query.clear();
             s.selected = 0;
             next.actions = false;
+            next.script = None;
             next.inspect = None;
         }
         let mut origin = (None, None);
@@ -61,6 +68,29 @@ impl Scene {
                         }
                         .into();
                         s.files = s.mode == "file";
+                    }
+                }
+                "active_script" => {
+                    let selector = word()?.trim();
+                    if selector.len() > 512 || selector.chars().any(char::is_control) {
+                        return Err("invalid script selector".into());
+                    }
+                    if selector.is_empty() {
+                        next.script = None;
+                    } else {
+                        let name = selector.to_lowercase();
+                        if let Some(row) = app.preference_rows().iter().find(|r| {
+                            let crate::Action::Script(script) = &r.action else {
+                                return false;
+                            };
+                            r.title.to_lowercase() == name
+                                || std::path::Path::new(&script.file)
+                                    .file_stem()
+                                    .and_then(|x| x.to_str())
+                                    .is_some_and(|slug| slug.to_lowercase() == name)
+                        }) {
+                            next.script = Some(row.key.clone());
+                        }
                     }
                 }
                 "scope" => s.files = word()? == "files",
@@ -120,6 +150,9 @@ impl Scene {
         } else if s.mode == "file" && !s.files {
             s.mode = "root".into();
         }
+        if s.mode != "root" {
+            next.script = None;
+        }
         app.set_mode(&s.mode)?;
         let count = app.search(&s.query, 50).len();
         s.selected = s.selected.min(count.saturating_sub(1));
@@ -159,4 +192,49 @@ fn partial_scene_changes_are_atomic_and_byte_aligned() {
         .update(&mut app, r#"{"mode":"ai","query":"example"}"#, false)
         .unwrap();
     assert_eq!(value["query"], "<redacted:live-clipboard>");
+}
+
+#[test]
+fn staged_script_selects_catalog_entries_without_running_them() {
+    let mut app = Launcher::new(Default::default(), true);
+    let root = std::env::temp_dir().join(format!("silex-stage-{}", getrandom::u64().unwrap()));
+    let folder = root.join("config/scripts");
+    crate::private_dir(&folder).unwrap();
+    std::fs::write(
+        folder.join("my-tool.sh"),
+        "# @raycast.title Fixture\n# @raycast.argument1 {}\nexit 1",
+    )
+    .unwrap();
+    let item = crate::scripts::catalog(&root).pop().unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    app.add(
+        "script",
+        "Fixture",
+        "my-tool.sh",
+        crate::Action::Script(item.into()),
+        "",
+    );
+    let mut session = crate::automation::Session {
+        socket_policy: Some(false),
+        ..Default::default()
+    };
+    for (name, active) in [
+        ("MY-tool", true),
+        ("unknown", true),
+        ("", false),
+        ("fixture", true),
+        ("", false),
+        ("../my-tool", false),
+    ] {
+        let data = json!({"active_script":name,"query":"test"}).to_string();
+        let response = session
+            .execute(&mut app, &["dev.set".into(), data])
+            .unwrap();
+        assert!(!response.to_string().contains("my-tool.sh"));
+        let scene = Scene::current(&app).unwrap();
+        assert_eq!(
+            scene.script.as_deref(),
+            active.then_some("script:my-tool.sh")
+        );
+    }
 }

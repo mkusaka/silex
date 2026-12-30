@@ -73,7 +73,7 @@ without claiming the device, permissions or operating system were tested.
 | `ShutDown` | `command:shut-down` | All | systemctl | System Events | shutdown.exe | [native](../src/native.rs) |
 | `LogOut` | `command:log-out` | All | GNOME session | System Events | shutdown.exe | [native](../src/native.rs) |
 | `Sleep` | `command:sleep` | All | systemctl suspend | System Events | Windows Forms | [native](../src/native.rs) |
-| `EjectAllDisks` | `command:eject-all` | MacAndWindows | Unavailable | Finder ejectable disks | Removable logical disks | [native](../src/native.rs) |
+| `EjectAllDisks` | `command:eject-all` | MacAndWindows | Unavailable | Local external removable or ejectable volumes | Removable logical disks | [native](../src/native.rs) |
 | `ToggleMicMute` | `command:mic-mute` | All | wpctl | Input gain 0 or 75 | Windows Core Audio via PowerShell | [native](../src/native.rs) |
 | `KeepAwake` | `command:keep-awake` | MacAndWindows | systemd-inhibit | caffeinate | Execution state request | [native](../src/native.rs) |
 | `ToggleHiddenFiles` | `command:hidden-files` | MacAndWindows | GTK file chooser | Finder shortcut | Explorer settings | [native](../src/native.rs) |

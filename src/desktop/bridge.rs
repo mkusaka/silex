@@ -70,6 +70,7 @@ impl Bridge {
             let result = self.session.execute(&mut panel.app, &args);
             if result.is_ok() {
                 if before != panel.app.mode {
+                    panel.clear_script_preview();
                     panel.query.clear();
                 }
                 if before != panel.app.mode
@@ -92,6 +93,7 @@ impl Bridge {
                     && let Some(scene) = silex::dev_session::Scene::current(&panel.app)
                 {
                     panel.restore_view(&scene.view);
+                    panel.preview_script(&scene);
                     panel.actions = scene.actions;
                     if let Some(index) = scene.inspect {
                         panel.open_inspection(index);

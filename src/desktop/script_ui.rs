@@ -4,6 +4,7 @@ use std::sync::mpsc::{self, Receiver};
 pub(super) struct ScriptUi {
     item: Script,
     argument: String,
+    preview: bool,
     output: String,
     rx: Option<Receiver<Result<String, String>>>,
 }
@@ -12,12 +13,35 @@ impl ScriptUi {
         Self {
             item,
             argument: String::new(),
+            preview: false,
             output: String::new(),
             rx: None,
         }
     }
 }
 impl Panel {
+    pub(super) fn clear_script_preview(&mut self) {
+        if self.script.as_ref().is_some_and(|s| s.preview) {
+            self.script = None;
+        }
+    }
+    pub(super) fn preview_script(&mut self, scene: &silex::dev_session::Scene) {
+        if self.script.as_ref().is_some_and(|s| !s.preview) {
+            return;
+        }
+        self.script = scene.script.as_ref().and_then(|key| {
+            let row = self.app.preference_rows().iter().find(|r| &r.key == key)?;
+            let silex::Action::Script(item) = &row.action else {
+                return None;
+            };
+            let mut state = ScriptUi::review((**item).clone());
+            state.preview = true;
+            if state.item.argument.is_some() {
+                state.argument.clone_from(&scene.view.query);
+            }
+            Some(state)
+        });
+    }
     pub(super) fn script_tick(&mut self, ctx: &egui::Context, esc: bool) -> bool {
         let Some(state) = &mut self.script else {
             return false;
@@ -41,7 +65,11 @@ impl Panel {
             ui.monospace(&state.item.file);
             ui.label(&state.item.description);
             ui.add_space(8.);
-            ui.label("This script runs with your user permissions. Run only code you trust.");
+            if state.preview {
+                ui.label("Automation preview. Open the script from search to run it.");
+            } else {
+                ui.label("This script runs with your user permissions. Run only code you trust.");
+            }
             if let Some(label) = &state.item.argument {
                 ui.label(label);
                 ui.text_edit_singleline(&mut state.argument);
@@ -55,7 +83,10 @@ impl Panel {
                     leave = true;
                 }
                 if ui
-                    .add_enabled(!self.app.demo, egui::Button::new("Run script"))
+                    .add_enabled(
+                        !self.app.demo && !state.preview,
+                        egui::Button::new("Run script"),
+                    )
                     .clicked()
                 {
                     let script = state.item.clone();
@@ -75,6 +106,9 @@ impl Panel {
             egui::ScrollArea::vertical().show(ui, |ui| ui.monospace(&state.output));
         });
         if leave {
+            if state.preview {
+                self.app.options.remove("_dev_script");
+            }
             self.script = None;
         }
         true

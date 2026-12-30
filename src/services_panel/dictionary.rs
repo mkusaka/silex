@@ -4,24 +4,7 @@ mod samples;
 use super::*;
 use egui::{Align2, FontId, Rect, Sense, Stroke, vec2};
 pub(super) use navigation::Navigation;
-pub(super) fn sample() -> Entry {
-    Entry{
-        source:if cfg!(windows){"Wiktionary · Datamuse"}else{"Oxford American"}.into(),
-        word:"ephemeral".into(),
-        pronunciation:"əˈfem(ə)rəl".into(),
-        syllables:"e·phem·er·al".into(),
-        derivatives:["ephemerality  noun","ephemerally  adverb","ephemera  noun"].map(String::from).into(),
-        definitions:[
-            "lasting for a very short time — fashions are ephemeral: new ones regularly drive out the old",
-            "(botany) having a very short life cycle, completing germination to seed within weeks — chickweed is an ephemeral weed, producing several generations in one season",
-            "an ephemeral plant or short-lived phenomenon — desert ephemerals avoid the long periods of drought as dormant seeds"
-        ].map(String::from).into(),
-        synonyms:["transitory","transient","fleeting","passing","short-lived","momentary","brief","evanescent","fugacious","impermanent","fugitive","fly-by-night"].map(String::from).into(),
-        antonyms:["long-lived","permanent","enduring","perennial"].map(String::from).into(),
-        etymology:["Late 16th century","Greek · ephēmeros · lasting only a day","epi- · upon, for","hēmera · day"].map(String::from).into(),
-        ..Default::default()
-    }
-}
+pub(super) use services::dictionary::sample;
 
 pub(super) fn demo_entry(raw: &str) -> Option<Entry> {
     samples::canonical(services::dictionary_query(raw).1).map(samples::entry)
@@ -499,4 +482,23 @@ fn trailing_back_replaces_the_breadcrumb_with_the_previous_entry() {
     }
     assert_eq!(panel.query, "ephemeral");
     assert!(panel.previous_word().is_none() && panel.task.is_none());
+}
+
+#[test]
+fn root_preview_opens_the_requested_tab_without_copying_the_answer() {
+    let mut app = Launcher::new(Default::default(), true);
+    app.mode = "dictionary".into();
+    let mut panel = ServicesPanel::default();
+    let ctx = egui::Context::default();
+    for (query, tab) in [
+        ("def pansies", 0),
+        ("SYN pansies", 1),
+        ("origin pansies", 2),
+    ] {
+        panel.prefill_dictionary(&app, &ctx, query);
+        assert_eq!(panel.tab, tab);
+        assert_eq!(panel.query, "pansies");
+        assert_eq!(panel.dictionary.as_ref().unwrap().word, "pansy");
+        assert!(panel.task.is_none());
+    }
 }

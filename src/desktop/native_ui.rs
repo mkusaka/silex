@@ -254,7 +254,7 @@ impl Panel {
                     "empty-trash" => "All items in the trash will be permanently removed.",
                     "latest-open" => "Open the most recent download using its default application.",
                     "eject-all" => {
-                        "Mounted volumes will be ejected. Finish any file transfers first."
+                        "Eligible external volumes will be ejected. Finish any file transfers first."
                     }
                     _ => "This may interrupt your session. Save all open work first.",
                 });

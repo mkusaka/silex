@@ -526,7 +526,9 @@ impl ServicesPanel {
     }
     pub fn prefill_dictionary(&mut self, app: &Launcher, ctx: &egui::Context, word: &str) {
         self.enter(app, ctx);
-        self.query = word.into();
+        let (tab, term) = services::dictionary_query(word);
+        self.tab = tab;
+        self.query = term.into();
         self.dictionary = if app.demo {
             dictionary::demo_entry(word)
         } else {

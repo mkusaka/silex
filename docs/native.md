@@ -39,7 +39,7 @@ command line or restore a previous document.
 | Show Desktop, Unhide All Apps | wmctrl on X11 | F11 shortcut, System Events | Shell minimize, undo minimize |
 | Hide All Apps Except Frontmost, Restart Frontmost App | Unavailable | System Events, AppKit | Desktop window APIs |
 | Open Trash, Empty Trash | xdg-open and GIO | Finder | Recycle Bin |
-| Eject All Disks | Unavailable | Finder ejectable disks | Removable logical disks |
+| Eject All Disks | Unavailable | Local external removable or ejectable volumes | Removable logical disks |
 | Dismiss Notifications | Unavailable | Notification Center actions and close buttons | Unavailable |
 | Restart, Shut Down, Sleep, Log Out | systemd, GNOME session | System Events | Windows session commands |
 | Copy Latest Download | wl-copy or xclip | Finder file reference | File drop clipboard |
@@ -267,3 +267,20 @@ leave some notifications visible. The helper has an eight-second limit.
 Run `node src/native/notifications_mock.cjs` to test stale ownership,
 group handling, depth and count limits, and localized close buttons using
 mock controls only.
+
+### External volumes on macOS
+
+Eject All Disks requires a separate confirmation. It obtains a fresh
+list of non-hidden volumes. Only a local, explicitly non-internal mount
+under the standard Volumes directory with an ejectable or removable flag
+and a volume UUID qualifies. Unidentified, nonstandard and network mounts
+are skipped. This is more restrictive than the reference's removable
+volume filter. The helper rechecks the mount and UUID immediately before
+each NSWorkspace request, since a prior ejection may remove multiple
+partitions. It never forces an unmount.
+
+The result counts successes, skipped stale mounts and failures. No mount
+names or identifiers are returned. Requests can partly succeed before
+an error or the 30-second timeout. Verify the volume has disappeared
+before disconnecting a device. Run `node src/native/eject_mock.cjs` to
+exercise the selection logic with synthetic volumes and a recording sink.

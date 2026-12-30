@@ -354,6 +354,16 @@ mod tests {
             ),
         ] {
             let ctx = egui::Context::default();
+            // egui derives repeat from held keys rather than trusting the raw flag.
+            if matches!(events.first(), Some(egui::Event::Key { repeat: true, .. })) {
+                let _ = ctx.run(
+                    egui::RawInput {
+                        events: vec![key(Key::Backspace, false)],
+                        ..Default::default()
+                    },
+                    |_| {},
+                );
+            }
             let _ = ctx.run(
                 egui::RawInput {
                     events,

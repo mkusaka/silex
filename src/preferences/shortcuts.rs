@@ -1,4 +1,5 @@
 //! Item shortcut assignment is an explicit edit. Recorder input is scoped to this panel.
+mod root;
 use super::{Launcher, egui};
 use silex::settings::bindings::{self, Bindings};
 

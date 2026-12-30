@@ -180,6 +180,7 @@ struct Panel {
     dialog: actions::Dialog,
     open_with: Option<actions::Picker>,
     alias_editor: Option<actions::AliasEditor>,
+    binding_open: bool,
     shader: shader::Watch,
     inspector: crate::inspector::Inspector,
     people: crate::people::People,
@@ -230,6 +231,7 @@ impl Panel {
             .min(3) as usize;
         let studio = studio::Studio::load(&app);
         let rows = app.search("", 50);
+        let preferences = crate::preferences::Preferences::root_shortcut_defaults(&app);
         Self {
             app,
             session: None,
@@ -273,6 +275,7 @@ impl Panel {
             dialog: Default::default(),
             open_with: None,
             alias_editor: None,
+            binding_open: false,
             shader: Default::default(),
             inspector: Default::default(),
             people: Default::default(),
@@ -282,7 +285,7 @@ impl Panel {
             translator: Default::default(),
             alarm: Default::default(),
             countdown: Default::default(),
-            preferences: Default::default(),
+            preferences,
             #[cfg(feature = "hotkeys")]
             shortcut: None,
         }
@@ -301,6 +304,9 @@ impl Panel {
         }
         self.open_with = None;
         self.alias_editor = None;
+        if std::mem::take(&mut self.binding_open) {
+            self.preferences.close_root_shortcut();
+        }
         self.inspection = None;
         self.selected = 0;
         self.actions = false;
@@ -661,6 +667,7 @@ impl Panel {
             && self.layout_job.is_none()
             && self.open_with.is_none()
             && self.alias_editor.is_none()
+            && !self.binding_open
             && self.script.is_none()
             && self.bridge.is_none()
             && !self.native.busy()
@@ -670,7 +677,7 @@ impl Panel {
         }
         crate::hotkeys::guard_ime(ctx);
         self.poll_rescan();
-        if self.alias_tick(ctx) || self.mode_keys(ctx) {
+        if self.binding_tick(ctx) || self.alias_tick(ctx) || self.mode_keys(ctx) {
             return;
         }
         self.monitor.tick(ctx, &self.app);
@@ -1099,6 +1106,9 @@ impl Panel {
             self.emoji_ui(ctx);
             return;
         }
+        if self.root_hotkey_chord(ctx) {
+            return;
+        }
         let pin_step = self.favorite_chord(ctx) || (up || down) && self.pin_keys(ctx);
         let menu_step = if self.actions {
             navigation::read(ctx, true)
@@ -1154,7 +1164,10 @@ impl Panel {
             ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::K));
             self.menu_index = 0;
             self.actions_query.clear();
-            self.actions = !self.actions
+            self.actions = !self.actions;
+            if self.actions && self.app.mode == "root" {
+                self.preferences.load_item_menu(&self.app);
+            }
         }
         if let Some(step) = step {
             navigation::consume(ctx, false);
@@ -1467,18 +1480,15 @@ impl Panel {
                                 .options
                                 .get("search.hide_row_types")
                                 .is_some_and(|v| v == false);
-                            let chord = if self.app.demo {
-                                (row.key == self.app.demo_terminal_key()).then_some("Alt+T")
-                            } else {
+                            let chord = actions::binding_owner(row).and_then(|key| {
                                 #[cfg(feature = "hotkeys")]
+                                if !self.app.demo
+                                    && let Some(active) = &self.shortcut
                                 {
-                                    self.shortcut.as_ref().and_then(|s| s.label(&row.key))
+                                    return active.label(key);
                                 }
-                                #[cfg(not(feature = "hotkeys"))]
-                                {
-                                    None
-                                }
-                            };
+                                self.preferences.item_chord(key)
+                            });
                             let row_view = results::row(
                                 ui,
                                 row,
@@ -1586,7 +1596,7 @@ impl eframe::App for Panel {
         if let Some(shortcut) = &mut self.shortcut {
             // This runs even if a mode handler returned early on Escape,
             // navigation, a summon toggle, or a native focus transition.
-            let focused = self.app.mode == "settings"
+            let focused = (self.app.mode == "settings" || self.binding_open)
                 && crate::hotkeys::visibility(ctx) != Some(false)
                 && ctx.input(|input| input.focused);
             let key_down = focused

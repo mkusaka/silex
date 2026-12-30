@@ -327,3 +327,19 @@ A standalone harness using the Rust index and receipt formatter matched
 25 lists (126 application receipts) from the pinned Linux executable.
 The full launcher comparison also exercises discovery and merging with
 non-application results.
+
+### Item hotkeys from search
+
+On a supported application, launcher view or device command, use
+Ctrl+Shift+H (Cmd+Shift+H on macOS) or **Configure Hotkey** from Actions.
+An assigned item offers **Change Hotkey** and **Delete Hotkey**. Ask AI
+answers share an existing AI command assignment. The prompt never becomes
+a shortcut target.
+
+Record a chord and press Enter or **Assign shortcut** to save it. A conflict
+requires a separate transfer confirmation. Escape or focus loss drops an
+unassigned draft and keeps the original search and selection. Backspace
+while listening removes an existing assignment. The recorder shares the
+Settings validation and concurrent-edit checks. Demo changes stay in memory.
+System-wide activation requires a running shortcut listener. The synthetic
+test covers assignment, cancellation and removal without registering OS keys.

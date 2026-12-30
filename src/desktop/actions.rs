@@ -4,7 +4,9 @@ mod dialog;
 #[cfg(all(target_os = "macos", feature = "hotkeys"))]
 pub(super) use dialog::Dialog;
 mod alias;
+mod bindings;
 pub(super) use alias::{AliasEditor, row_alias};
+pub(super) use bindings::binding_owner;
 mod collection;
 mod picker;
 use super::{Action, Color32, Panel, egui, navigation};
@@ -19,6 +21,8 @@ enum Choice {
     EditItem,
     Alias,
     DeleteAlias,
+    Hotkey,
+    DeleteHotkey,
     RefreshPrice,
     #[cfg(all(target_os = "macos", feature = "hotkeys"))]
     OpenDialog,
@@ -171,6 +175,7 @@ fn menu_key(event: &egui::Event) -> Option<Choice> {
         && !(modifiers.ctrl && modifiers.mac_cmd)
     {
         return match key {
+            Key::H => Some(Choice::Hotkey),
             Key::ArrowUp => Some(Choice::MovePin(true)),
             Key::ArrowDown => Some(Choice::MovePin(false)),
             _ => None,
@@ -198,6 +203,9 @@ impl Panel {
         enter: bool,
         was_open: bool,
     ) -> (bool, Option<bool>) {
+        if self.actions && !was_open && self.app.mode == "root" {
+            self.preferences.load_item_menu(&self.app);
+        }
         self.announce_running(ctx);
         let opacity = self.motion.opacity(ctx, self.actions);
         let Some(row) = self.rows.get(self.selected).filter(|_| opacity > 0.) else {
@@ -258,6 +266,13 @@ impl Panel {
             {
                 alias::add_lines(&mut rows, named, &self.actions_query);
             }
+        }
+        if let Some(key) = self.hotkey_owner() {
+            bindings::add_lines(
+                &mut rows,
+                self.preferences.item_chord(key).is_some(),
+                &self.actions_query,
+            );
         }
         let price = self.price_focused();
         if price {
@@ -452,6 +467,9 @@ impl Panel {
             Some(Choice::FollowPrice) => self.follow_root_price(),
             Some(Choice::EditPrice) => self.price_action(false),
             Some(Choice::EditItem) => self.edit_item(ctx),
+            Some(Choice::Hotkey | Choice::DeleteHotkey) => {
+                self.open_root_shortcut(ctx, selected == Some(Choice::DeleteHotkey))
+            }
             Some(Choice::Alias | Choice::DeleteAlias) => {
                 if let Some(editor) = AliasEditor::new(&self.app, row) {
                     if selected == Some(Choice::DeleteAlias) {

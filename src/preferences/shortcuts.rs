@@ -104,6 +104,10 @@ pub(super) fn capture(ui: &egui::Ui) -> Option<Result<String, String>> {
 }
 
 impl ItemShortcuts {
+    pub(super) fn editing(&self) -> bool {
+        self.recording || self.transfer.is_some()
+    }
+
     pub(super) fn cancel_recording(&mut self) -> bool {
         let active = std::mem::take(&mut self.recording);
         if active {

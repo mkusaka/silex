@@ -365,3 +365,24 @@ cannot be replaced by a different shortcut. Keyboard recording, template
 forms, emoji drafts and storage reviews keep their own input. Developer
 sessions, shader previews and explicitly pinned panels use Shift+P for the
 developer pin.
+
+On the Settings overview, Tab and Shift+Tab step forward and backward
+through the available sections. Ctrl+[ and Ctrl+] do the same (Cmd on
+macOS). The list wraps and skips Permissions on Linux. Selecting a
+section clears the filter, returns the list to the top and restores
+typing focus. Escape clears a nonempty filter before leaving Settings.
+
+### Clipboard exclusions
+
+In **Clipboard → Ignored apps** or **Ignored patterns**, type an entry
+and press Enter or choose Add. App names and bundle IDs are lowercased.
+Patterns preserve case, remove tabs and line breaks, and must have a
+body after optional `i:` or `(?i)` and anchors. Each list accepts 64
+distinct entries of up to 128 UTF-8 bytes. Empty drafts, duplicates
+and invalid values leave the list unchanged.
+
+Backspace on an empty draft removes the last entry. Holding Backspace
+does not repeatedly remove exclusions. The reference writes each
+successful edit immediately. Silex stages edits until **Save** so an
+accidental deletion cannot silently remove a recording exclusion.
+Escape discards uncommitted edits. Demo edits stay in memory.

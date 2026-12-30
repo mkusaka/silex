@@ -85,7 +85,11 @@ fn open_login_panel(os: &str, demo: bool) -> Result<(), String> {
 
 impl Preferences {
     pub(crate) fn editing(&self) -> bool {
-        self.editing_alias || self.recording || self.confirm
+        self.editing_alias
+            || self.recording
+            || self.confirm
+            || self.page == Page::Option
+            || self.page == Page::Bindings && self.bindings.editing()
     }
 
     pub fn open_shortcut(&mut self, ranking: bool) {

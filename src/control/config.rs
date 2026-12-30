@@ -36,35 +36,8 @@ fn entries(key: &str, raw: Value) -> Result<Value, String> {
             .ok_or_else(|| format!("invalid value for {key}: every list element must be a string"))?
             .trim();
         let normalized = match key {
-            "clipboard.ignored_apps" => {
-                let lower = item.to_lowercase();
-                if lower.is_empty() || lower.len() > 128 || lower.chars().any(char::is_control) {
-                    return Err(format!(
-                        "invalid value for {key}: each entry must be 1..128 bytes with no tabs or newlines"
-                    ));
-                }
-                lower
-            }
-            "clipboard.ignored_patterns" => {
-                let pattern = item.replace(['\t', '\r', '\n'], "");
-                let pattern = pattern.trim();
-                let body = pattern
-                    .strip_prefix("(?i)")
-                    .or_else(|| pattern.strip_prefix("i:"))
-                    .unwrap_or(pattern);
-                let body = body.strip_prefix('^').unwrap_or(body);
-                if pattern.len() > 128
-                    || body
-                        .strip_suffix('$')
-                        .unwrap_or(body)
-                        .trim_ascii()
-                        .is_empty()
-                {
-                    return Err(format!(
-                        "invalid value for {key}: each pattern must be non-empty (1..128 bytes)"
-                    ));
-                }
-                pattern.to_owned()
+            "clipboard.ignored_apps" | "clipboard.ignored_patterns" => {
+                crate::settings::ignored::normalize(key, item)?
             }
             "search.fallbacks" => {
                 let lower = item.to_lowercase();
@@ -95,7 +68,9 @@ fn entries(key: &str, raw: Value) -> Result<Value, String> {
             _ => return Err(format!("invalid value for {key}")),
         };
         if !values.contains(&normalized) {
-            if key.starts_with("clipboard.") && values.len() >= 64 {
+            if key.starts_with("clipboard.")
+                && values.len() >= crate::settings::ignored::MAX_ENTRIES
+            {
                 return Err(format!(
                     "invalid value for {key}: at most 64 entries are allowed"
                 ));

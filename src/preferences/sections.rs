@@ -2,7 +2,7 @@
 use super::{Launcher, Page, Preferences, egui};
 use crate::startup::SETTINGS_TABS;
 use serde_json::{Value, json};
-use silex::settings::registry;
+use silex::settings::{ignored, registry};
 
 #[derive(Default)]
 pub(super) struct Nav {
@@ -15,6 +15,7 @@ pub(super) struct Nav {
     example: String,
     loaded: bool,
     focus: bool,
+    reset_scroll: bool,
 }
 
 fn section(key: &str) -> usize {
@@ -111,6 +112,57 @@ fn supported(index: usize) -> bool {
     index != 7 || cfg!(any(target_os = "macos", windows))
 }
 
+impl Nav {
+    fn select_tab(&mut self, tab: usize) {
+        self.tab = tab;
+        self.needle.clear();
+        self.row = 0;
+        self.focus = true;
+        self.reset_scroll = true;
+    }
+    fn step_tab(&mut self, forward: bool) {
+        let n = SETTINGS_TABS.len();
+        let mut index = if supported(self.tab) { self.tab } else { 0 };
+        for _ in 0..n {
+            index = (index + if forward { 1 } else { n - 1 }) % n;
+            if supported(index) {
+                self.select_tab(index);
+                break;
+            }
+        }
+    }
+    fn tab_input(&mut self, ctx: &egui::Context) {
+        use egui::{Event, Key};
+        if ctx
+            .data(|d| d.get_temp::<bool>(egui::Id::new("silex-ime-preedit")))
+            .unwrap_or(false)
+        {
+            return;
+        }
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+                let Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers: m,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                let primary = m.command && !m.shift && !m.alt && !(m.ctrl && m.mac_cmd);
+                match key {
+                    Key::Tab if !m.alt && !m.command && !m.ctrl => self.step_tab(!m.shift),
+                    Key::OpenBracket if primary => self.step_tab(false),
+                    Key::CloseBracket if primary => self.step_tab(true),
+                    _ => return true,
+                }
+                false
+            });
+        });
+    }
+}
+
 impl Preferences {
     pub fn back(&mut self) -> bool {
         if (self.page == Page::Proof && std::mem::take(&mut self.editing_alias))
@@ -121,7 +173,11 @@ impl Preferences {
             return true;
         }
         if self.page == Page::Overview {
-            return false;
+            if self.nav.needle.is_empty() {
+                return false;
+            }
+            self.nav.select_tab(self.nav.tab);
+            return true;
         }
         self.page = Page::Overview;
         self.nav.focus = true;
@@ -258,43 +314,29 @@ impl Preferences {
         }
     }
     pub(super) fn overview(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
+        self.nav.tab_input(ui.ctx());
+        let id = ui.id().with("settings-filter");
+        if std::mem::take(&mut self.nav.focus) || !ui.memory(|memory| memory.has_focus(id)) {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
         let query = ui.add(
             egui::TextEdit::singleline(&mut self.nav.needle)
+                .id(id)
                 .font(egui::FontId::proportional(19.))
                 .hint_text("Filter settings…")
                 .desired_width(f32::INFINITY)
                 .frame(false),
         );
-        if std::mem::take(&mut self.nav.focus) {
-            query.request_focus();
-        }
         if query.changed() {
             self.nav.row = 0;
-        }
-        if ui.input(|i| i.key_pressed(egui::Key::Tab)) {
-            let n = SETTINGS_TABS.len();
-            let step = if ui.input(|i| i.modifiers.shift) {
-                n - 1
-            } else {
-                1
-            };
-            loop {
-                self.nav.tab = (self.nav.tab + step) % n;
-                if supported(self.nav.tab) {
-                    break;
-                }
-            }
-            self.nav.row = 0;
+            self.nav.reset_scroll = true;
         }
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.;
             for (i, tab) in SETTINGS_TABS.iter().enumerate() {
-                if supported(i)
-                    && ui
-                        .selectable_value(&mut self.nav.tab, i, title(tab))
-                        .changed()
-                {
-                    self.nav.row = 0;
+                if supported(i) && ui.selectable_label(self.nav.tab == i, title(tab)).clicked() {
+                    self.nav.select_tab(i);
+                    ui.ctx().request_repaint();
                 }
             }
         });
@@ -360,8 +402,12 @@ impl Preferences {
             self.nav.row = (self.nav.row + 1).min(end);
         }
         let mut action = None;
-        egui::ScrollArea::vertical()
-            .id_salt(("section", self.nav.tab, &term))
+        let mut scroll = egui::ScrollArea::vertical();
+        if std::mem::take(&mut self.nav.reset_scroll) {
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        scroll
+            .id_salt(("section", self.nav.tab))
             .max_height((ui.available_height() - 30.).max(24.))
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -439,7 +485,56 @@ impl Preferences {
     }
 }
 
-fn editor(ui: &mut egui::Ui, spec: &Value, value: &mut Value, entry: &mut String) {
+fn append_exclusion(key: &str, list: &mut Vec<Value>, entry: &mut String) -> Result<(), String> {
+    let value = ignored::normalize(key, entry)?;
+    if list.len() >= ignored::MAX_ENTRIES {
+        return Err("At most 64 entries are allowed".into());
+    }
+    if list
+        .iter()
+        .filter_map(Value::as_str)
+        .any(|v| ignored::normalize(key, v).is_ok_and(|s| s == value))
+    {
+        return Err("Already ignored".into());
+    }
+    list.push(Value::String(value));
+    entry.clear();
+    Ok(())
+}
+
+fn pop_exclusion(ui: &egui::Ui) -> bool {
+    use egui::{Event, Key, Modifiers};
+    if ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(egui::Id::new("silex-ime-preedit")))
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    ui.input_mut(|input| {
+        if input
+            .events
+            .iter()
+            .any(|e| matches!(e, Event::Text(_) | Event::Paste(_) | Event::Ime(_)))
+        {
+            return false;
+        }
+        let press = input.events.iter().any(|e| {
+            matches!(e,Event::Key {
+                key:Key::Backspace,pressed:true,repeat:false,modifiers,..
+            } if modifiers.is_none())
+        });
+        press && input.consume_key(Modifiers::NONE, Key::Backspace)
+    })
+}
+
+fn editor(
+    ui: &mut egui::Ui,
+    spec: &Value,
+    value: &mut Value,
+    entry: &mut String,
+    message: &mut String,
+) {
     let key = spec["key"].as_str().unwrap_or_default();
     match value {
         Value::Bool(flag) => {
@@ -477,21 +572,52 @@ fn editor(ui: &mut egui::Ui, spec: &Value, value: &mut Value, entry: &mut String
             }
         }
         Value::Array(list) => {
+            let exclusion = matches!(key, "clipboard.ignored_apps" | "clipboard.ignored_patterns");
+            let mut newest = false;
             ui.horizontal_wrapped(|ui| {
+                let id = ui.id().with(("add-item", key));
+                if exclusion {
+                    ui.memory_mut(|m| m.request_focus(id));
+                    if entry.is_empty() && pop_exclusion(ui) && list.pop().is_some() {
+                        *message = "Removed last entry · Save to apply".into();
+                        newest = true;
+                    }
+                }
+                let hint = match key {
+                    "clipboard.ignored_apps" => "Bundle ID or app name",
+                    "clipboard.ignored_patterns" => "Pattern to ignore",
+                    _ => "Add an item",
+                };
                 let input = ui.add(
                     egui::TextEdit::singleline(entry)
-                        .hint_text("Add an item")
-                        .char_limit(1024),
+                        .id(id)
+                        .hint_text(hint)
+                        .char_limit(if exclusion { ignored::MAX_BYTES } else { 1024 }),
                 );
-                let value = entry.trim();
-                if (ui.button("Add").clicked()
-                    || input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                    && !value.is_empty()
-                    && list.len() < 1024
-                    && !list.iter().any(|s| s == value)
+                if exclusion && input.changed() {
+                    message.clear();
+                }
+                if ui.button("Add").clicked()
+                    || input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
                 {
-                    list.push(json!(value));
-                    entry.clear();
+                    if exclusion {
+                        match append_exclusion(key, list, entry) {
+                            Ok(()) => {
+                                newest = true;
+                                *message = "Added · Save to apply".into();
+                            }
+                            Err(e) => *message = e,
+                        }
+                    } else {
+                        let value = entry.trim();
+                        if !value.is_empty()
+                            && list.len() < 1024
+                            && !list.iter().any(|s| s == value)
+                        {
+                            list.push(json!(value));
+                            entry.clear();
+                        }
+                    }
                 }
             });
             if list.is_empty() {
@@ -520,6 +646,9 @@ fn editor(ui: &mut egui::Ui, spec: &Value, value: &mut Value, entry: &mut String
                                 );
                             });
                         });
+                    }
+                    if newest {
+                        ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
                     }
                 });
             if let Some(i) = swap {
@@ -590,7 +719,13 @@ impl Preferences {
         if !app.demo && self.nav.key.starts_with("hyperkey.") {
             ui.weak("Settings only · No system keyboard remap is active.");
         }
-        editor(ui, spec, &mut self.nav.draft, &mut self.nav.entry);
+        editor(
+            ui,
+            spec,
+            &mut self.nav.draft,
+            &mut self.nav.entry,
+            &mut self.message,
+        );
         ui.horizontal_wrapped(|ui| {
             let save = ui.button("Save").clicked();
             let reset = ui.button("Restore default").clicked();
@@ -659,7 +794,13 @@ impl Preferences {
                     if let Some(spec) = specs(key) {
                         ui.push_id(key, |ui| {
                             ui.label(title(key));
-                            editor(ui, spec, &mut self.nav.draft[key], &mut self.nav.entry);
+                            editor(
+                                ui,
+                                spec,
+                                &mut self.nav.draft[key],
+                                &mut self.nav.entry,
+                                &mut self.message,
+                            );
                         });
                     }
                 }
@@ -682,4 +823,149 @@ fn hyperkey_uses_platform_key_names() {
         choice("hyperkey.quick_press", "summon", false),
         "Open Silex"
     );
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::*;
+    use egui::{Context, Event, Key, Modifiers, RawInput};
+
+    fn frame(ctx: &Context, panel: &mut Preferences, app: &mut Launcher, events: Vec<Event>) {
+        let _ = ctx.run(
+            RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, app));
+            },
+        );
+    }
+    fn press(key: Key, modifiers: Modifiers) -> Vec<Event> {
+        [true, false]
+            .map(|pressed| Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            })
+            .into()
+    }
+
+    #[test]
+    fn settings_tab_shortcuts_clear_filter_reset_row_and_keep_typing_focus() {
+        let mut panel = Preferences::default();
+        let mut app = Launcher::new(Default::default(), true);
+        let ctx = Context::default();
+        frame(
+            &ctx,
+            &mut panel,
+            &mut app,
+            vec![Event::Text("draft".into())],
+        );
+        assert_eq!(panel.nav.needle, "draft");
+        for (key, modifiers, tab) in [
+            (Key::Tab, Modifiers::SHIFT, 9),
+            (Key::CloseBracket, Modifiers::COMMAND, 0),
+            (Key::OpenBracket, Modifiers::COMMAND, 9),
+            (Key::Tab, Modifiers::NONE, 0),
+        ] {
+            panel.nav.row = 4;
+            frame(&ctx, &mut panel, &mut app, press(key, modifiers));
+            assert_eq!((panel.nav.tab, panel.nav.row), (tab, 0));
+            assert!(panel.nav.needle.is_empty());
+            frame(
+                &ctx,
+                &mut panel,
+                &mut app,
+                vec![Event::Text("accent".into())],
+            );
+            assert_eq!(panel.nav.needle, "accent");
+        }
+        frame(
+            &ctx,
+            &mut panel,
+            &mut app,
+            press(Key::OpenBracket, Modifiers::COMMAND | Modifiers::ALT),
+        );
+        assert_eq!(panel.nav.needle, "accent");
+        assert!(panel.back());
+        assert!(!panel.back());
+    }
+
+    #[test]
+    fn tab_order_skips_unsupported_sections_and_reselecting_clears_search() {
+        let mut nav = Nav::default();
+        nav.select_tab(6);
+        nav.step_tab(true);
+        assert_eq!(
+            nav.tab,
+            if cfg!(any(target_os = "macos", windows)) {
+                7
+            } else {
+                8
+            }
+        );
+        nav.step_tab(false);
+        assert_eq!(nav.tab, 6);
+        nav.needle = "private filter".into();
+        nav.row = 3;
+        nav.select_tab(6);
+        assert!(nav.needle.is_empty() && nav.reset_scroll && nav.focus);
+        assert_eq!(nav.row, 0);
+    }
+    #[test]
+    fn ignored_items_reject_duplicates_and_cap_the_list_without_clearing_invalid_input() {
+        let key = "clipboard.ignored_apps";
+        let mut list = vec![];
+        let mut entry = " Editor ".to_owned();
+        append_exclusion(key, &mut list, &mut entry).unwrap();
+        assert!(entry.is_empty());
+        entry = "EDITOR".into();
+        assert!(append_exclusion(key, &mut list, &mut entry).is_err());
+        assert_eq!(entry, "EDITOR");
+        assert_eq!(list, [json!("editor")]);
+        for i in 1..64 {
+            append_exclusion(key, &mut list, &mut format!("application{i}")).unwrap();
+        }
+        entry = "last".into();
+        assert!(append_exclusion(key, &mut list, &mut entry).is_err());
+        assert_eq!(list.len(), 64);
+        assert_eq!(entry, "last");
+    }
+    #[test]
+    fn ignored_backspace_and_enter_edit_the_draft_until_explicit_save() {
+        let ctx = Context::default();
+        let mut panel = Preferences::default();
+        let mut app = Launcher::new(Default::default(), true);
+        panel.init_settings(&mut app);
+        let key = "clipboard.ignored_patterns";
+        panel.edit(&app, key);
+        panel.nav.draft = json!(["first", "second"]);
+        let original = app.options.get(key).cloned();
+        frame(
+            &ctx,
+            &mut panel,
+            &mut app,
+            press(Key::Backspace, Modifiers::NONE),
+        );
+        assert_eq!(panel.nav.draft, json!(["first"]));
+        frame(
+            &ctx,
+            &mut panel,
+            &mut app,
+            vec![Event::Text("i:^token".into())],
+        );
+        frame(
+            &ctx,
+            &mut panel,
+            &mut app,
+            press(Key::Enter, Modifiers::NONE),
+        );
+        assert_eq!(panel.nav.draft, json!(["first", "i:^token"]));
+        assert_eq!(app.options.get(key), original.as_ref());
+        panel.store(&mut app, false).unwrap();
+        assert_eq!(app.options[key], json!(["first", "i:^token"]));
+    }
 }

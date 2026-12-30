@@ -3,6 +3,7 @@ pub mod bindings;
 pub(crate) mod chord;
 pub mod glass;
 pub mod hyperkey;
+pub mod ignored;
 pub mod registry;
 use crate::{private_dir, save, search::Profile};
 use serde_json::json;

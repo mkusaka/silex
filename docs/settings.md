@@ -19,7 +19,7 @@ proposal. Demo presets affect memory only.
 
 In **Search → Applications** or **Search → Commands**, type a name or alias, then use the arrow keys or click a row. Save an alias with Enter or **Save alias**. The item editor also lets you clear the alias, pin the item first, unpin it, change its visibility, or reset its learned usage. Hidden items remain visible here so you can restore them. If the Preferences command itself is hidden, run `silex settings unhide command:settings` while the launcher is closed.
 
-**Hotkeys → Shortcut** validates and saves a global shortcut for the next launch. Ranking clears all learned preferences after confirmation. Item edits update the live session immediately. Demo edits affect only memory, and the Shortcut tab is disabled in demo mode.
+**Hotkeys → Shortcut** registers the requested shortcut immediately when the desktop has an active shortcut manager. It keeps the old shortcut until both registration and saving succeed. Without an active manager, Save persists the choice for the next launch. Restore default clears both the typed override and the older text binding, so subsequent launches follow system availability. Ranking clears all learned preferences after confirmation. Item edits update the live session immediately. Demo edits affect only memory, and the Shortcut tab is disabled in demo mode.
 
 **Search → Aliases** sorts saved aliases by name. Use Up or Down to select
 a row, Enter to edit it and Backspace to remove it. Escape cancels an edit.

@@ -113,8 +113,19 @@ pub(crate) fn validate_saved_key(id: &str) -> Result<&str, String> {
     validate_key(id)
 }
 
+/// Parse a native desktop shortcut and translate its portable modifiers back.
+pub fn summon_input(raw: &str, windows: bool) -> Result<Option<String>, String> {
+    let slug = chord::slug(raw, windows)?;
+    if slug == "auto" {
+        return Ok(None);
+    }
+    chord::native(&slug, windows)
+        .map(Some)
+        .ok_or_else(|| "Unsupported native shortcut".into())
+}
+
 /// Use the same portable subset whether the desktop feature is enabled or not.
-fn shortcut(spec: &str) -> Result<String, String> {
+pub fn shortcut(spec: &str) -> Result<String, String> {
     if spec == "default" {
         return Ok(default_shortcut().into());
     }
@@ -197,6 +208,7 @@ pub fn cli(args: &[String], home: &Path) -> Result<String, String> {
             for key in p.hidden().clone(){p.hide(&key,false);}
             Ok(p.overrides_tsv())
         }),
+        ["hotkey","default"] => registry::reset_summon(&config).map(|changed|json!({"ok":true,"changed":changed}).to_string()),
         ["hotkey",spec]=>{
             let value=shortcut(spec)?;
             if registry::hotkey(&config).is_some() {
@@ -397,14 +409,10 @@ mod tests {
         );
         assert_eq!(registry::hotkey(&config).as_deref(), Some("Ctrl+Shift+F2"));
         home.run(&["hotkey", "default"]).unwrap();
-        assert_eq!(
-            registry::hotkey(&config).as_deref(),
-            Some(default_shortcut())
-        );
-        assert_eq!(
-            read(&config.join("hotkey.txt")).unwrap().trim(),
-            "Shift+Enter"
-        );
+        assert!(registry::hotkey(&config).is_none());
+        assert!(read(&config.join("hotkey.txt")).unwrap().is_empty());
+        assert_eq!(home.run(&["hotkey"]).unwrap()["hotkey"], default_shortcut());
+        assert_eq!(home.run(&["hotkey", "default"]).unwrap()["changed"], false);
     }
 
     #[test]

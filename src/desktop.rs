@@ -184,6 +184,18 @@ struct Panel {
     shortcut: Option<crate::hotkeys::Shortcut>,
 }
 impl Panel {
+    fn show_preferences(&mut self, ui: &mut egui::Ui) {
+        #[cfg(feature = "hotkeys")]
+        if let Some(shortcut) = &mut self.shortcut {
+            self.preferences
+                .show_with_summon(ui, &mut self.app, |app, spec| {
+                    shortcut.set_summon(app, spec)
+                });
+            return;
+        }
+        self.preferences.show(ui, &mut self.app);
+    }
+
     fn new(app: Launcher) -> Self {
         let lesson = app
             .options
@@ -1005,7 +1017,7 @@ impl Panel {
                             self.refresh();
                         }
                     } else if self.app.mode == "settings" {
-                        self.preferences.show(ui, &mut self.app);
+                        self.show_preferences(ui);
                     } else {
                         self.inspector.show(
                             ui,

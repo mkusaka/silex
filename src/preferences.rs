@@ -124,6 +124,17 @@ impl Preferences {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
+        self.show_with_summon(ui, app, |app, spec| {
+            persist(app, &["hotkey", spec]).map(|()| "Saved · restart to apply".to_owned())
+        });
+    }
+
+    pub(crate) fn show_with_summon(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &mut Launcher,
+        apply: impl FnOnce(&mut Launcher, &str) -> Result<String, String>,
+    ) {
         self.init_settings(app);
         if self.page == Page::Overview {
             self.overview(ui, app);
@@ -176,7 +187,7 @@ impl Preferences {
         match self.page {
             Page::Overview | Page::Option | Page::Proof | Page::Bindings => {}
             Page::Apps | Page::Commands => self.items(ui, app),
-            Page::Shortcut => self.shortcut(ui, app),
+            Page::Shortcut => self.shortcut(ui, app, apply),
             Page::Login => self.login(ui, app),
             Page::Ranking => {
                 ui.heading("Learned ranking");
@@ -438,9 +449,14 @@ impl Preferences {
         }
     }
 
-    fn shortcut(&mut self, ui: &mut egui::Ui, app: &Launcher) {
+    fn shortcut(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &mut Launcher,
+        apply: impl FnOnce(&mut Launcher, &str) -> Result<String, String>,
+    ) {
         ui.heading("Global shortcut");
-        ui.label("Use Ctrl, Alt or Super with one key, or press F1–F20. Restart Silex to register the shortcut.");
+        ui.label("Use Ctrl, Alt or Super with one key, or press F1–F20.");
         if app.demo {
             ui.weak("Shortcut changes are disabled in demo mode.");
             return;
@@ -521,11 +537,14 @@ impl Preferences {
             save = true;
         }
         if save {
-            let result = persist(app, &["hotkey", spec]);
-            if result.is_ok() {
-                self.shortcut = None;
+            match apply(app, spec) {
+                Ok(message) => {
+                    self.shortcut = None;
+                    self.report(Ok(()), &message);
+                }
+                Err(message) => self.report(Err(message), ""),
             }
-            self.report(result, "Saved · restart to apply");
+            ui.ctx().request_repaint();
         }
     }
 }
@@ -1029,10 +1048,8 @@ mod tests {
         f.click("Shortcut");
         f.click("Restore default");
         assert_eq!(
-            fs::read_to_string(f.path.join("config/hotkey.txt"))
-                .unwrap()
-                .trim(),
-            settings::default_shortcut()
+            settings::cli(&["hotkey".into()], &f.path).unwrap(),
+            serde_json::json!({"hotkey":settings::default_shortcut()}).to_string()
         );
     }
 }

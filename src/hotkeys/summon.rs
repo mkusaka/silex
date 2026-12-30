@@ -327,6 +327,23 @@ fn parse(raw: &str) -> Result<HotKey, String> {
         .map_err(|e| e.to_string())
 }
 
+// Windows CLI names describe physical keys. The portable Command bit means
+// Ctrl, while the portable Control bit means Win. Configured chords have
+// already been translated by the settings registry and must bypass this.
+fn cli_override(raw: &str, windows: bool) -> Result<Option<HotKey>, String> {
+    if windows {
+        return silex::settings::summon_input(raw, true)?
+            .as_deref()
+            .map(parse)
+            .transpose();
+    }
+    if raw.trim().eq_ignore_ascii_case("auto") {
+        Ok(None)
+    } else {
+        parse(raw).map(Some)
+    }
+}
+
 /// Keep explicit preferences intact when another program owns a chord.
 /// On macOS only a one-off CLI override attempts Command+Space while
 /// Spotlight is active. Never change the system binding during startup.
@@ -342,7 +359,6 @@ fn candidates(
     let ctrl = parse("Ctrl+Space")?;
     let first = match (os, requested) {
         ("macos", Some(key)) if key == cmd && !cli => auto,
-        ("windows", Some(key)) if key == cmd => ctrl,
         (_, Some(key)) => key,
         (_, None) => auto,
     };
@@ -375,9 +391,12 @@ impl Shortcut {
             return Err("Shortcuts disabled in demo mode".into());
         }
         let config = &app.home.join("config");
-        let cli = override_spec.filter(|s| !s.eq_ignore_ascii_case("auto"));
+        let cli = override_spec
+            .map(|raw| cli_override(raw, cfg!(windows)))
+            .transpose()?
+            .flatten();
         let requested = match cli {
-            Some(spec) => Some(parse(spec)?),
+            Some(key) => Some(key),
             None => configured(config)?,
         };
         let keys = candidates(
@@ -648,6 +667,37 @@ mod tests {
             )
         );
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn windows_cli_and_native_candidates_preserve_distinct_physical_keys() {
+        let ctrl = parse("Ctrl+Space").unwrap();
+        let win = parse("Super+Space").unwrap();
+        let alt = parse("Alt+Space").unwrap();
+        for raw in ["cmd+space", "Ctrl+Space", "command+space"] {
+            assert_eq!(cli_override(raw, true).unwrap(), Some(ctrl));
+        }
+        for raw in ["win+space", "Super+Space", "meta+space"] {
+            assert_eq!(cli_override(raw, true).unwrap(), Some(win));
+        }
+        for cli in [true, false] {
+            assert_eq!(
+                candidates("windows", "Alt+Space", Some(win), cli).unwrap(),
+                [win, alt, ctrl]
+            );
+        }
+        assert_eq!(
+            cli_override("cmd+shift+k", true).unwrap(),
+            Some(parse("Ctrl+Shift+K").unwrap())
+        );
+        assert_eq!(
+            cli_override("cmd+shift+k", false).unwrap(),
+            Some(parse("Super+Shift+K").unwrap())
+        );
+        assert_eq!(cli_override(" Auto ", true).unwrap(), None);
+        for invalid in ["ctrl+cmd+space", "ctrl+c", "shift+space", "space"] {
+            assert!(cli_override(invalid, true).is_err());
+        }
     }
 
     #[test]

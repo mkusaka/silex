@@ -29,6 +29,12 @@ fn replace(
     unregister: impl FnOnce(HotKey) -> bool,
     cleanup: &mut Vec<HotKey>,
 ) -> Result<(), &'static str> {
+    if current.id() == new.id() {
+        // The active fallback can differ from the saved preference.
+        return save()
+            .then_some(())
+            .ok_or("Could not save shortcut · previous shortcut retained");
+    }
     if !register(new) {
         return Err("Shortcut unavailable · previous shortcut retained");
     }
@@ -65,36 +71,58 @@ impl Shortcut {
             Ok(spec) => spec,
             Err(message) => return message.into(),
         };
-        let Ok(key) = parse(label) else {
-            return "Invalid shortcut preset".into();
-        };
-        let Ok(saved) = bindings::load(&app.home.join("config")) else {
-            return "Cannot verify saved item shortcuts".into();
-        };
+        self.set_summon(app, label)
+            .unwrap_or_else(|message| message)
+    }
+
+    pub(crate) fn set_summon(&mut self, app: &mut Launcher, spec: &str) -> Result<String, String> {
+        if app.demo {
+            return Err("Demo · shortcut changes disabled".into());
+        }
+        let label = silex::settings::shortcut(spec)?;
+        let key = parse(&label)?;
+        if cfg!(target_os = "macos")
+            && key != self.key
+            && key == parse("Super+Space")?
+            && silex::settings::default_shortcut() != "Super+Space"
+        {
+            return Err("Spotlight owns Command+Space · shortcut unchanged".into());
+        }
+        let saved = bindings::load(&app.home.join("config"))
+            .map_err(|_| "Cannot verify saved item shortcuts")?;
         if self.items.contains(&key)
             || saved
                 .values()
                 .any(|s| parse(s).is_ok_and(|binding| binding == key))
         {
-            return "Shortcut already reserved · previous shortcut retained".into();
+            return Err("Shortcut already reserved · previous shortcut retained".into());
         }
+        let mut persisted = false;
         let manager = &self.manager;
         let result = replace(
             &mut self.key,
             &self.active,
             key,
             |k| manager.register(k).is_ok(),
-            || silex::settings::cli(&["hotkey".into(), label.into()], &app.home).is_ok(),
+            || {
+                persisted =
+                    silex::settings::cli(&["hotkey".into(), spec.into()], &app.home).is_ok();
+                persisted
+            },
             |k| manager.unregister(k).is_ok(),
             &mut self.items,
         );
-        if self.key == key {
-            app.options.insert("summon_hotkey".into(), label.into());
+        if persisted {
+            if spec == "default" {
+                app.options.remove("summon_hotkey");
+            } else {
+                app.options
+                    .insert("summon_hotkey".into(), label.clone().into());
+            }
         }
-        match result {
-            Ok(()) => format!("Summon shortcut · {label}"),
-            Err(message) => message.into(),
-        }
+        result
+            .map(|()| format!("Summon shortcut · {label}"))
+            .map_err(String::from)
     }
 }
 
@@ -179,5 +207,27 @@ mod tests {
         assert_eq!(cleanup, [new]);
         assert_eq!(current, old);
         assert_eq!(active.load(Ordering::Acquire), old.id());
+    }
+
+    #[test]
+    fn saving_the_active_fallback_does_not_register_or_release_it() {
+        let key = parse("Alt+Space").unwrap();
+        let active = AtomicU32::new(key.id());
+        let mut current = key;
+        let mut cleanup = vec![];
+        for saved in [false, true] {
+            let result = replace(
+                &mut current,
+                &active,
+                key,
+                |_| panic!("register"),
+                || saved,
+                |_| panic!("release"),
+                &mut cleanup,
+            );
+            assert_eq!(result.is_ok(), saved);
+            assert_eq!(active.load(Ordering::Acquire), key.id());
+            assert!(cleanup.is_empty());
+        }
     }
 }

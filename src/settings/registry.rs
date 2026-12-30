@@ -152,6 +152,29 @@ pub(crate) fn save_opencode(config: &Path, url: &str, model: &str) -> Result<(),
     })
     .map(|_| ())
 }
+/// Removing only the typed override would reactivate a stale legacy binding.
+/// Clear the lower-priority file first and restore it on an unsuccessful commit.
+pub(super) fn reset_summon(config: &Path) -> Result<bool, String> {
+    let settings = path(config);
+    let legacy = config.join("hotkey.txt");
+    super::with_settings_lock(&settings, || {
+        let mut values = decode(&read(&settings)?)?;
+        let typed = values.remove("summon_hotkey").is_some();
+        let updated = serde_json::to_string_pretty(&values).map_err(|e| e.to_string())?;
+        let old = read(&legacy)?;
+        if !old.is_empty() {
+            crate::save(&legacy, "").map_err(|_| "Could not clear the old shortcut")?;
+        }
+        if typed && crate::save(&settings, &updated).is_err() {
+            if !old.is_empty() {
+                crate::save(&legacy, &old).map_err(|_| "Could not restore the old shortcut")?;
+            }
+            return Err("Could not reset the shortcut".into());
+        }
+        Ok(typed || !old.is_empty())
+    })
+}
+
 pub fn hotkey(config: &Path) -> Option<String> {
     let map = overrides(config).ok()?;
     let key = map.get("summon_hotkey")?.as_str()?;

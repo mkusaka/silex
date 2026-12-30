@@ -1,4 +1,5 @@
 //! Tab, window, and menu selection with explicit live reads.
+mod layouts;
 use eframe::egui::{self, Key};
 use silex::{
     Launcher,
@@ -29,6 +30,7 @@ pub struct BrowserPanel {
     focus: bool,
     actions: bool,
     action_index: usize,
+    layouts: layouts::Panel,
 }
 
 impl BrowserPanel {
@@ -157,6 +159,10 @@ impl BrowserPanel {
             }
         }
         self.poll(ui.ctx());
+        if self.mode == "windows" && self.layouts.visible {
+            self.layouts.show(ui, app);
+            return;
+        }
         if self.demo
             && let Some(serde_json::Value::String(q)) = app.options.remove("_browser_query")
         {
@@ -181,6 +187,13 @@ impl BrowserPanel {
         };
         ui.horizontal_wrapped(|ui| {
             ui.heading(heading);
+            if self.mode == "windows"
+                && (self.demo || cfg!(target_os = "macos"))
+                && self.job.is_none()
+                && ui.button("Load Window Layouts").clicked()
+            {
+                self.layouts.open(ui, app);
+            }
             if self.job.is_some() {
                 ui.spinner();
             } else if ui
@@ -229,7 +242,9 @@ impl BrowserPanel {
         }
     }
     pub fn back(&mut self) -> bool {
-        if self.actions {
+        if self.layouts.visible {
+            self.layouts.back();
+        } else if self.actions {
             self.actions = false;
         } else if self.confirm.take().is_some() || self.edit.take().is_some() {
             self.notice.clear();
@@ -715,6 +730,9 @@ impl BrowserPanel {
             if !tabs && !menus && selected.is_some_and(Item::enabled) {
                 choices.push(("minimize", "Minimize"));
             }
+            if !tabs && !menus && (self.demo || cfg!(target_os = "macos")) {
+                choices.push(("layouts", "Window Layouts…"));
+            }
             choices.push(("refresh", if tabs { "Refresh Tabs" } else { "Refresh" }));
             let len = choices.len();
             self.action_index %= len;
@@ -779,7 +797,9 @@ impl BrowserPanel {
         if let Some(op) = op {
             self.actions = false;
             self.focus = true;
-            if op == "refresh" && self.job.is_none() {
+            if op == "layouts" && self.job.is_none() {
+                self.layouts.open(ui, app);
+            } else if op == "refresh" && self.job.is_none() {
                 self.refresh(&ctx);
             } else if let Some(&index) = ranked.get(self.selected) {
                 let row = self.items[index].clone();

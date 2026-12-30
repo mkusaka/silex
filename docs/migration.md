@@ -63,7 +63,9 @@ across the two files.
 
 Run `python3 tools/import_differential.py REFERENCE SILEX` to compare preview,
 apply, both collection lists and repeated import previews for 29 disposable
-exports. The test reports only the synthetic filename and mismatched step
+exports. Another 12 malformed or unsupported files exercise rejection in both
+preview and apply mode, checking exit status, diagnostics and absence of
+collection writes. The test reports only the synthetic filename and mismatched step
 numbers. It does not use personal profiles.
 
 ## Supported formats

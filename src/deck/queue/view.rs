@@ -115,13 +115,31 @@ impl Deck {
             egui::ProgressBar::new(len as f32 / self.stack.total.max(len) as f32)
                 .desired_height(3.),
         );
-        let (rect, hit) = ui.allocate_exact_size(
-            vec2(
-                ui.available_width(),
-                (ui.available_height() * 0.55).clamp(68., 170.),
-            ),
-            egui::Sense::drag(),
+        let depth = len.min(7) - 1;
+        let height = (ui.available_height() - 10. * depth as f32 - 45.).clamp(68., 190.);
+        let (rect, _) = ui.allocate_exact_size(
+            vec2(ui.available_width(), height + 10. * depth as f32),
+            egui::Sense::hover(),
         );
+        let front = egui::Rect::from_center_size(
+            rect.center_top() + vec2(0., height / 2.),
+            vec2(rect.width().min(360.), height),
+        );
+        for n in (1..=depth).rev() {
+            let card = motion::layer(front, n);
+            ui.painter()
+                .rect_filled(card, 12., Color32::from_gray(67 - n as u8 * 5));
+            let lip =
+                egui::Rect::from_min_max(card.left_bottom() - vec2(0., 10.), card.right_bottom());
+            if ui
+                .interact(lip, ui.id().with(("deck-layer", n)), egui::Sense::click())
+                .on_hover_text("Bring to top")
+                .clicked()
+            {
+                action = Some(Rotate(n));
+            }
+        }
+        let hit = ui.interact(front, ui.id().with("deck-drag"), egui::Sense::drag());
         if hit.drag_started() {
             self.stack.drag = Some(0.);
         }
@@ -131,16 +149,22 @@ impl Deck {
         {
             self.stack.drag = Some(end.x - start.x);
         }
-        let dx = self.stack.drag.unwrap_or_default();
+        let reduced = motion::reduced(ui, app);
+        let dx = self.stack.motion.offset(ui, self.stack.drag, reduced);
         if hit.drag_stopped() {
             if ui.input(|i| {
                 i.focused && i.pointer.primary_released() && i.pointer.interact_pos().is_some()
             }) {
                 action = swipe(dx);
             }
+            if action.is_none() && !reduced {
+                self.stack.motion.snap_back(ui.input(|i| i.time), dx);
+                ui.ctx().request_repaint();
+            }
             self.stack.drag = None;
         }
-        let card = rect.shrink(4.).translate(vec2(dx, 0.));
+        self.stack.motion.track(self.queue[0], front, dx);
+        let card = front.translate(vec2(dx, 0.));
         let fill = match swipe(dx) {
             Some(Drop) => Color32::from_rgb(83, 40, 45),
             Some(Paste(_)) if can_paste => Color32::from_rgb(32, 70, 62),
@@ -362,5 +386,6 @@ impl Deck {
         if let Some(action) = action {
             self.execute_stack(ui.ctx(), app, action);
         }
+        self.paint_exit(ui, app);
     }
 }

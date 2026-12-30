@@ -11,6 +11,7 @@ pub(super) struct Stack {
     together: bool,
     total: usize,
     drag: Option<f32>,
+    motion: motion::Motion,
     pending: Option<(Delivery, Receiver<()>)>,
 }
 
@@ -110,7 +111,10 @@ impl Deck {
         match delivery {
             Delivery::Unqueued => return,
             Delivery::One(index) => {
-                self.queue.remove(index);
+                let id = self.queue.remove(index);
+                if index == 0 && self.preview {
+                    self.stack.motion.committed(id);
+                }
             }
             Delivery::All => {
                 self.queue.clear();
@@ -307,7 +311,10 @@ impl Deck {
                 self.prepared = None;
             }
             Paste(i) => self.paste_at(ctx, app, i),
-            Drop if !self.queue.is_empty() => self.delivered(Delivery::One(0)),
+            Drop if !self.queue.is_empty() => {
+                self.delivered(Delivery::One(0));
+                self.stack.motion.dropping();
+            }
             Clear => self.delivered(Delivery::All),
             Rotate(n) if n < self.queue.len() => {
                 self.queue.rotate_left(n);
@@ -328,6 +335,7 @@ impl Deck {
         }
     }
 }
+mod motion;
 #[cfg(test)]
 mod tests;
 mod view;

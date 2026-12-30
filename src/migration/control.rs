@@ -64,17 +64,47 @@ fn load(path: &Path, format: &str) -> Res<(String, Vec<Value>)> {
             alfred::archive(&data).ok_or("invalid or oversized Alfred archive")?,
         ));
     }
+    if data.starts_with(b"bplist00") {
+        return Err(
+            "Binary plist is not supported; convert to XML with plutil -convert xml1".into(),
+        );
+    }
+    if data.contains(&0) {
+        return Err("Import file contains NUL bytes (binary formats are not supported)".into());
+    }
     let raw = std::str::from_utf8(&data).map_err(|_| "expected a UTF-8 export")?;
     if raw.len() > MAX {
         return Err("expected UTF-8 export up to 1 MiB".into());
     }
-    let value = decode(raw, path, format).map_err(|_| "unrecognized or malformed import file")?;
-    let first = value.as_array().and_then(|v| v.first()).unwrap_or(&value);
     let ext = path
         .extension()
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
+    // Only forward known diagnostics. Untrusted parser errors can contain export data.
+    let table = format == "csv" || (format == "auto" && matches!(ext.as_str(), "csv" | "tsv"));
+    let value = decode(raw, path, format).map_err(|issue| match issue.as_str() {
+        "expected header or two columns in a CSV or TSV file" if table => {
+            "CSV needs a recognized header row or 2 columns (keyword,text)"
+        }
+        "unclosed quoted cell" if table => "Malformed CSV: unclosed quoted field",
+        "quote in unquoted cell" if table => "Malformed CSV: quote inside unquoted field",
+        "unexpected text after closing quote" if table => {
+            "Malformed CSV: unexpected character after closing quote"
+        }
+        "tab indentation in YAML" => "Invalid Espanso YAML: tab indentation is not supported",
+        "expected matches in Espanso export" => "No top-level matches: list found in Espanso YAML",
+        "expected Espanso list" => "Invalid Espanso YAML: expected a list under matches:",
+        "missing TextExpander snippets" => {
+            "No snippetPlists or snippetsTE2 array found in TextExpander plist"
+        }
+        "too many table rows"
+        | "too many Espanso matches"
+        | "too many Espanso triggers"
+        | "too many TextExpander snippets" => "Choose at most 2,000 entries",
+        _ => "unrecognized or malformed import file",
+    })?;
+    let first = value.as_array().and_then(|v| v.first()).unwrap_or(&value);
     let resolved = if format != "auto" {
         format
     } else if matches!(ext.as_str(), "csv" | "tsv") {

@@ -127,7 +127,22 @@ def examples():
     ], []
 
 
-def workflow(binary, root, source, flags):
+def rejected_exports():
+    yield "missing.csv", b"one"
+    yield "broken.csv", b'a,"b'
+    yield "unquoted.csv", b'a,b"c'
+    yield "trailing.csv", b'a,"b"c'
+    yield "indent.yaml", b"matches:\n\t- trigger: example"
+    yield "missing.yaml", b"global: example"
+    yield "scalar.yml", b"matches: example"
+    yield "empty.textexpander", b"<plist><dict></dict></plist>"
+    yield "binary.plist", b"bplist00\0"
+    yield "binary.tsv", b"a\0b"
+    yield "empty.json", b""
+    yield "malformed.json", b"{"
+
+
+def workflow(binary, root, source, flags, *, reject=False):
     root.mkdir()
     env = dict(HOME=root, SILEX_HOME=root, SWITCHBLADE_HOME=root,
                XDG_DATA_DIRS=root, XDG_DATA_HOME=root, XDG_CONFIG_HOME=root / ".config",
@@ -137,13 +152,23 @@ def workflow(binary, root, source, flags):
     def call(*args):
         result = subprocess.run([binary, "ctl", *args], env=env, cwd=root,
                                 capture_output=True, timeout=30)
+        if reject:
+            if result.returncode != 1 or json.loads(result.stdout)["ok"] is not False:
+                raise SystemExit(f"Expected rejection of {source.name}")
+            return json.loads(result.stdout)["error"]
         if result.returncode:
             raise SystemExit(f"Import fixture {source.name} failed during {args[0]}")
         return json.loads(result.stdout)["data"]
 
     preview = call("import", "--dry-run", source, *flags)
+    if reject:
+        applied = call("import", source, *flags)
+        if applied != preview:
+            raise SystemExit(f"Rejection changed during {source.name}")
     if any((root / "config" / name).exists() for name in ("snippets.tsv", "quicklinks.tsv")):
-        raise SystemExit("A dry run wrote a collection")
+        raise SystemExit("A preview or rejected import wrote a collection")
+    if reject:
+        return [preview, applied]
     applied = call("import", source, *flags)
     if applied != dict(preview, dry_run=False):
         raise SystemExit(f"Preview changed during {source.name}")
@@ -165,6 +190,18 @@ def main(reference, candidate):
                 raise SystemExit(f"Import fixture {name} differs in steps {changed}")
             count += len(expected)
     print(f"All {count} control import steps matched using disposable exports")
+    count = 0
+    for name, data in rejected_exports():
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / name
+            source.write_bytes(data)
+            expected = workflow(reference, root / "reference", source, [], reject=True)
+            actual = workflow(candidate, root / "candidate", source, [], reject=True)
+            if actual != expected:
+                raise SystemExit(f"Rejection of {name} differs")
+            count += len(expected)
+    print(f"All {count} rejected import steps matched without writing collections")
 
 
 if __name__ == "__main__":

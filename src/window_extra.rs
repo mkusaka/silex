@@ -33,14 +33,14 @@ static STATE: Mutex<State> = Mutex::new(State {
     last: None,
 });
 
-fn close(a: Rect, b: Rect, tolerance: i64) -> bool {
+pub(super) fn close(a: Rect, b: Rect, tolerance: i64) -> bool {
     [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h]
         .iter()
         .all(|v| v.abs() <= tolerance)
 }
 
 /// Prefer greatest overlap, then closest center. Preserve native display order on ties.
-fn nearest(screens: &[Rect], w: Rect) -> Result<usize, String> {
+pub(super) fn nearest(screens: &[Rect], w: Rect) -> Result<usize, String> {
     screens
         .iter()
         .enumerate()

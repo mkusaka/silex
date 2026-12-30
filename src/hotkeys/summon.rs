@@ -172,6 +172,7 @@ fn toggle(ctx: &Context, state: &Shared, item: Option<(String, String)>) {
         s.record(true, item.is_none(), Instant::now());
         s.pending = item;
     }
+    super::remember_visibility(ctx, true);
     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
     ctx.send_viewport_cmd(ViewportCommand::Focus);
     ctx.request_repaint();
@@ -234,6 +235,7 @@ fn finish_hide(ctx: &Context, state: &Shared, generation: u64) {
     if !claim_hide(state, generation) {
         return;
     }
+    super::remember_visibility(ctx, false);
     ctx.send_viewport_cmd(ViewportCommand::Visible(false));
     ctx.request_repaint();
 }

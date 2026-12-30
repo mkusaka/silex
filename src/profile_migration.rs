@@ -25,6 +25,7 @@ const FILES: &[&str] = &[
     "config/widgets.tsv",
     "config/emoji-combos.tsv",
     "config/emoji-favorites.tsv",
+    "config/window-layouts.tsv",
     "config/snippets.tsv",
     "config/quicklinks.tsv",
     "share/timers.tsv",
@@ -159,6 +160,7 @@ fn validate(name: &str, raw: &str) -> Result<()> {
         "share/weather-cache.tsv" => crate::online::weather_cache::decode(raw, None).is_some(),
         "share/usage.tsv" => raw.lines().all(usage),
         "share/translator.tsv" => lines.next().is_none() && languages(first),
+        "config/window-layouts.tsv" => crate::windows::layouts::valid_profile(raw),
         "share/timers.tsv" => crate::timers::valid_profile(raw),
         "share/calc-history.tsv" => calculation::decode(raw).is_some(),
         "share/clipboard.tsv" => {

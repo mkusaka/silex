@@ -64,6 +64,13 @@ to leave the current action, review or filter before returning to the launcher.
 
 ### Paste Deck
 
+The stack displays up to seven layers. Click an exposed edge to rotate
+that card to the front. Releasing within the drag threshold returns the
+top card to its starting point. A confirmed paste or drop animates the
+card out over 160 milliseconds. The animation only observes the queue.
+It cannot paste or discard another entry. Use `--reduced-motion` to
+snap directly to the new state.
+
 Command-D opens the deck from Clipboard and returns to the list from
 either deck screen. Command-K opens the current set of actions. With an
 empty deck, Return queues up to five matching clips in visible

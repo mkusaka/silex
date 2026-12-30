@@ -63,6 +63,9 @@ impl Bridge {
             panel.notice.clear()
         }
         if let Ok(Request(args, reply)) = self.queue.try_recv() {
+            if let Some(visible) = crate::hotkeys::visibility(ctx) {
+                self.session.visible = visible;
+            }
             let before = panel.app.mode.clone();
             let result = self.session.execute(&mut panel.app, &args);
             if result.is_ok() {
@@ -130,4 +133,9 @@ fn ui_queue_mutates_the_rendered_panel() {
     assert_eq!(p.app.mode, "emoji");
     assert_eq!(p.notice, "Hi");
     assert!(!b.session.visible);
+    crate::hotkeys::set_visible(&ctx, true);
+    let (sender, rx) = mpsc::sync_channel(1);
+    tx.send(Request(vec!["status".into()], sender)).unwrap();
+    b.poll(&ctx, &mut p);
+    assert_eq!(rx.recv().unwrap().unwrap()["visible"], true);
 }

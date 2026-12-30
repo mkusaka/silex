@@ -17,7 +17,14 @@ fn stop_preview(ctx: &Context) {
     }
 }
 
+pub fn remember_visibility(ctx: &Context, show: bool) {
+    ctx.data_mut(|d| d.insert_temp(Id::new("silex-requested-visibility"), show));
+}
+pub fn visibility(ctx: &Context) -> Option<bool> {
+    ctx.data(|d| d.get_temp(Id::new("silex-requested-visibility")))
+}
 pub fn set_visible(ctx: &Context, show: bool) {
+    remember_visibility(ctx, show);
     if !show {
         stop_preview(ctx)
     }

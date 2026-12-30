@@ -4,6 +4,7 @@ use std::process::{Command, Stdio};
 
 #[path = "window_extra.rs"]
 mod extra;
+pub mod layouts;
 
 pub const COMMANDS: &[&str] = &[
     "left-half",

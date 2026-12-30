@@ -154,7 +154,7 @@ pub(super) fn link_warning(url: &str) -> Option<String> {
             if !opts.is_empty() {
                 return Some("unsupported placeholder option".into());
             }
-        } else if tag.contains('"') || tag.contains("default=") {
+        } else if tag.contains('"') || tag.contains('=') {
             return Some("unsupported placeholder".into());
         }
         return Some(format!("unsupported placeholder {{{tag}}}"));
@@ -200,6 +200,16 @@ mod tests {
             "https://example.invalid/%7Bquery%7D/a%2Fb?q=two%20words"
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn unknown_options_never_echo_values_in_warnings() {
+        for tag in [
+            "argument token=sample",
+            r#"argument name="n" value="sample""#,
+        ] {
+            let url = format!("https://example.invalid/{{{tag}}}");
+            assert!(!link_warning(&url).unwrap().contains("sample"));
+        }
     }
     #[test]
     fn authority_and_encoding_guards_reject_unsafe_or_ambiguous_links() {

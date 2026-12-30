@@ -85,3 +85,58 @@ The operating system resolves the foreground window at execution time.
 Another application taking focus can change the target. Use the CLI with
 explicit geometry for previews. Tests cover the timing and cancellation
 decision separately from actual window changes.
+
+## Named layouts and pairs
+
+In **Switch Window**, choose **Load Window Layouts**, or open **Actions**
+and choose **Window Layouts** after loading the window list. Live layouts
+require macOS and Accessibility permission. In the demo, open Actions
+with Ctrl+K or Command+K. All operations use the same three eligible
+synthetic windows and a fourth minimized fixture. Demo changes stay in
+memory.
+
+- **Save layout** captures up to eight eligible windows in front-to-back
+  order. The proposed name uses the first two distinct application names.
+  The store accepts 16 names of up to 48 UTF-8 bytes. Names are unique
+  after trimming and case folding.
+- **Review** shows proposed positions, missing windows and fixed windows.
+  Choosing **Apply positions** sends only the reviewed moves.
+  Existing applications stay open. Missing applications are never launched.
+- **Pair windows** lets you choose the left window explicitly and preview
+  the right one on the same display. The split honors the configured
+  window gap and refuses spans smaller than 120 points.
+- **Restore previous group** previews the last committed group, up to 16
+  groups in the current Switch Window session. It requires every window
+  to remain eligible and within eight points of its verified position.
+  This history is independent of the single-window Restore command.
+  Removing a saved layout requires a separate confirmation.
+
+### Identity, persistence and recovery
+
+The macOS worker matches the public Core Graphics on-screen list to
+standard Accessibility windows using a unique owner and rectangle. An
+unmatched, overlapping or incomplete identity can exclude an entire
+application. The layout reader accepts up to 32 window records and 16
+displays. It refuses ambiguous bundles, duplicate identities and changes
+in display count. Same-app ordinals follow ascending window ID so a
+focus change alone does not swap positions.
+
+The private file `config/window-layouts.tsv` uses the upstream
+`SWITCHBLADE_WIN_LAYOUTS_V1` header. It stores layout names, display
+counts, app labels, bundle identifiers, ordinals, display indices and
+rectangles normalized to 10,000 units. It never stores window titles,
+PIDs or window IDs. The writer acquires a lock, compares the original
+contents and saves atomically. A malformed file blocks edits.
+
+A preview belongs to one session revision. The worker rechecks identities
+and positions, verifies each placement and checks the final group against
+a 32-point tolerance to accommodate app snap increments. If any step
+fails, it tries to undo attempted moves in reverse order. A changed or
+missing window can prevent recovery. The error reports incomplete
+restoration. System Events cannot make the entire batch atomic, and an
+application can still change windows during a request.
+
+Rust tests use synthetic geometry, injected partial failures and temporary
+profiles. Run `node src/windows/layouts/mock.cjs` to exercise the production
+JavaScript helper with fake Core Graphics and System Events objects. Real
+multi-monitor placement and accessibility behavior remain unverified.

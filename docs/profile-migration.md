@@ -27,6 +27,7 @@ enumerates installed applications or runs a script, extension or provider.
 | config/emoji-combos.tsv | Preserve named emoji runs and validate the v1 format. |
 | config/emoji-favorites.tsv | Require the v1 favorites header and validate the input size. |
 | config/glass-custom-1.tsv through config/glass-custom-6.tsv | Preserve saved slots with valid fill channels. Additional fields remain available for round trips. |
+| config/window-layouts.tsv | Validate saved names, bundle ordinals, display indices and normalized rectangles before copying. |
 | config/widgets.tsv | Validate v1 widget ordering, enabled slots and price symbol. |
 | config/snippets.tsv | Preserve v1 snippet templates without expanding them. |
 | config/quicklinks.tsv | Preserve HTTP and HTTPS rows and deletion markers. Reject URLs containing inline credentials. |
@@ -103,6 +104,11 @@ run the following with disposable homes created by the script.
 ```sh
 python3 tools/profile_differential.py "$REFERENCE" "$SILEX"
 ```
+
+Before the settings matrix, the script imports a synthetic mixed export
+with the reference launcher. It migrates both collections, compares their
+bytes, verifies both lists and four searches, then rolls back and checks
+that the original profile is unchanged.
 
 The first comparison found four differences. Repeated fallbacks and
 patterns survived, ignored app names retained their case and duplicate

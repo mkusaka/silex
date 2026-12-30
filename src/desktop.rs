@@ -70,6 +70,9 @@ fn run(
         opts,
         Box::new(move |cc| {
             fonts::configure(&cc.egui_ctx);
+            if app.options.contains_key("_reduced_motion") {
+                cc.egui_ctx.style_mut(|style| style.animation_time = 0.);
+            }
             let scale = match app.options.get("ui_scale").and_then(|v| v.as_str()) {
                 Some("small") => 0.9,
                 Some("large") => 1.1,
@@ -101,6 +104,9 @@ fn run(
             }
             if let Some(transport) = transport {
                 let visible = !p.app.options.contains_key("_hidden");
+                if !visible {
+                    crate::hotkeys::set_visible(&cc.egui_ctx, false);
+                }
                 p.bridge = Some(bridge::Bridge::start(&cc.egui_ctx, transport, visible));
             }
             p.query = query;
@@ -235,7 +241,7 @@ impl Panel {
             key.hide(ctx);
             return;
         }
-        if self.shell.resident() {
+        if self.shell.resident() || self.bridge.is_some() {
             crate::hotkeys::set_visible(ctx, false);
             return;
         }

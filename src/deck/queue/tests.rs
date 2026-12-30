@@ -45,6 +45,53 @@ fn canceled_and_retried_pastes_only_consume_confirmed_cards_once() {
 }
 
 #[test]
+fn navigation_waits_for_receipts_without_replaying_or_losing_a_card() {
+    let app = Launcher::new(Default::default(), true);
+    let mut deck = Deck::default();
+    deck.open_queue(&app);
+    let (tx, rx) = mpsc::channel();
+    deck.stack.pending = Some((Delivery::One(1), rx));
+    deck.open_queue(&app);
+    assert!(!deck.finish_navigation(&app));
+    deck.navigation_query(&app, "new filter".into());
+    assert_eq!(deck.queue, [0, 1, 5, 7]);
+    tx.send(()).unwrap();
+    assert!(deck.finish_navigation(&app));
+    assert_eq!(deck.query, "new filter");
+    assert_eq!(deck.queue, [0, 5, 7]);
+    assert!(!deck.preview);
+
+    let (tx, rx) = mpsc::channel();
+    deck.stack.pending = Some((Delivery::One(0), rx));
+    deck.open_queue(&app);
+    drop(tx);
+    assert!(deck.finish_navigation(&app));
+    assert!(deck.stack.direct && deck.preview);
+    assert_eq!(deck.queue, [0, 5, 7]);
+
+    let (tx, rx) = mpsc::channel();
+    deck.stack.pending = Some((Delivery::All, rx));
+    deck.open_queue(&app);
+    tx.send(()).unwrap();
+    assert!(deck.finish_navigation(&app));
+    assert!(deck.queue.is_empty());
+    assert_eq!(deck.stack.total, 0);
+}
+
+#[test]
+fn deferred_filters_do_not_cross_profiles() {
+    let mut app = Launcher::new(Default::default(), true);
+    let mut deck = Deck::default();
+    deck.open_queue(&app);
+    let (_tx, rx) = mpsc::channel();
+    deck.stack.pending = Some((Delivery::One(0), rx));
+    deck.navigation_query(&app, "profile-specific filter".into());
+    app.home = "another-demo-profile".into();
+    assert!(deck.finish_navigation(&app));
+    assert!(deck.query.is_empty() && deck.queue.is_empty());
+}
+
+#[test]
 fn filtered_queue_uses_visible_order_and_direct_queue_uses_recency() {
     let app = Launcher::new(Default::default(), true);
     let mut deck = Deck::default();

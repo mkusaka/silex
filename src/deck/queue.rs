@@ -26,6 +26,10 @@ pub(super) struct Stack {
 }
 
 impl Stack {
+    pub(super) fn waiting(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub(super) fn back(&mut self) -> bool {
         if self.pending.is_some() {
             return true;
@@ -90,11 +94,6 @@ fn swipe(dx: f32) -> Option<Command> {
 
 impl Deck {
     pub(super) fn open_stack(&mut self, direct: bool) {
-        self.preview = true;
-        self.actions = false;
-        self.confirm = None;
-        self.links.confirming = None;
-        self.notice.clear();
         if self.demo == Some(true)
             && self.queue.is_empty()
             && (direct || self.query.trim().is_empty() && self.category == 0)
@@ -106,6 +105,15 @@ impl Deck {
                     .is_some_and(|c| c.kind != Kind::Image)
             }));
         }
+        self.reopen_stack(direct);
+    }
+
+    pub(super) fn reopen_stack(&mut self, direct: bool) {
+        self.preview = true;
+        self.actions = false;
+        self.confirm = None;
+        self.links.confirming = None;
+        self.notice.clear();
         self.stack = Stack {
             direct,
             total: self.queue.len(),

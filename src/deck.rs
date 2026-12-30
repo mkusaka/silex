@@ -22,8 +22,14 @@ pub(crate) enum Draft {
     Question(String),
 }
 
+enum Destination {
+    Search(String),
+    Queue,
+}
+
 #[derive(Default)]
 pub struct Deck {
+    deferred_navigation: Option<Destination>,
     sharing: latest::Sharing,
     pub(crate) draft: Option<Draft>,
     media: media::Media,
@@ -177,11 +183,7 @@ impl Deck {
     /// Search the stored collection only. Opening a filter never samples the
     /// system clipboard or activates a match.
     pub(crate) fn navigation_query(&mut self, app: &Launcher, query: String) {
-        self.load(app);
-        self.query = query;
-        self.selected = None;
-        self.filter();
-        self.menu.restore_focus = true;
+        self.navigate(app, Destination::Search(query));
     }
 
     pub fn restore(&mut self, app: &Launcher, s: &silex::dev_session::Snapshot) {
@@ -205,9 +207,50 @@ impl Deck {
         self.search_view.capture(s, &self.query, selected);
     }
     pub fn open_queue(&mut self, app: &Launcher) {
-        self.load(app);
-        self.open_stack(true);
+        self.navigate(app, Destination::Queue);
     }
+
+    fn navigate(&mut self, app: &Launcher, destination: Destination) {
+        // A paste receipt belongs to the current queue indices. Reconcile it
+        // before reloading history or a successful paste would reappear.
+        if self.session.same_profile(app) && self.stack.waiting() {
+            self.deferred_navigation = Some(destination);
+            self.finish_navigation(app);
+        } else {
+            self.deferred_navigation = None;
+            self.enter_destination(app, destination, true);
+        }
+    }
+
+    fn finish_navigation(&mut self, app: &Launcher) -> bool {
+        let Some(destination) = self.deferred_navigation.take() else {
+            return true;
+        };
+        if !self.session.same_profile(app) {
+            self.load(app);
+        } else if self.awaiting_delivery() {
+            self.deferred_navigation = Some(destination);
+            return false;
+        } else {
+            self.enter_destination(app, destination, false);
+        }
+        true
+    }
+
+    fn enter_destination(&mut self, app: &Launcher, destination: Destination, seed_demo: bool) {
+        self.load(app);
+        match destination {
+            Destination::Queue if seed_demo => self.open_stack(true),
+            Destination::Queue => self.reopen_stack(true),
+            Destination::Search(query) => {
+                self.query = query;
+                self.selected = None;
+                self.filter();
+                self.menu.restore_focus = true;
+            }
+        }
+    }
+
     fn load(&mut self, app: &Launcher) {
         self.leave(app);
         self.demo = Some(app.demo);
@@ -381,6 +424,10 @@ impl Deck {
     }
     pub fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
         let first = self.demo != Some(app.demo);
+        if !self.finish_navigation(app) {
+            ui.weak("Waiting for paste confirmation…");
+            return;
+        }
         if first {
             self.load(app);
         }

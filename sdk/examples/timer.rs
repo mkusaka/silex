@@ -1,6 +1,6 @@
 //! Run a small sequence of scheduled turns without sleeping inside the guest.
 use silex_sdk::{
-    Context, Result, budget, interactive,
+    Result, budget, interactive,
     timer::{self, TimerId},
     view::{Change, Detail, Event, View},
 };
@@ -21,16 +21,13 @@ thread_local! {
     static FUEL: Cell<u64> = const { Cell::new(0) };
 }
 
-fn init(_: &Context) -> Result {
-    START.set(timer::now()?.mono_ms);
-    ELAPSED.set(0);
-    FUEL.set(budget::remaining()?);
-    STAGE.set(Stage::Waiting(timer::after(250)?));
-    Ok(())
-}
-
 fn update(event: Event<'_>) -> Result<Change> {
     let next = match (STAGE.get(), event) {
+        (_, Event::Launch { .. }) => {
+            START.set(timer::now()?.mono_ms);
+            ELAPSED.set(0);
+            Stage::Waiting(timer::after(250)?)
+        }
         (Stage::Waiting(expected), Event::Tick { id, .. }) if id == expected => {
             Stage::Counting(timer::every(250)?, 0)
         }
@@ -67,4 +64,4 @@ fn render() -> Result<View> {
         ..Default::default()
     }))
 }
-interactive!(init, update, render);
+interactive!(update, render);

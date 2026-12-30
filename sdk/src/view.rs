@@ -1,33 +1,205 @@
 //! Interactive ABI v1 commands. The host owns navigation and confirmation.
 //! The guest renders a typed view and receives the resulting events.
-use super::{Context, Error, MAX, Result, abi, frame, header, http};
+use super::{Context, Error, Fields, MAX, Result, abi, frame, header, http};
 use std::collections::BTreeSet;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Trigger<'a> {
-    Command { name: &'a str, arg: &'a str },
+    Command {
+        name: &'a str,
+        arg: &'a str,
+    },
     Inline(&'a str),
     Widget(&'a str),
+    Schedule(&'a str),
+    Alarm(&'a str),
+    Notification {
+        id: &'a str,
+        action_id: &'a str,
+        item_id: &'a str,
+    },
 }
 
-impl Context {
-    pub fn trigger(&self) -> Result<Option<Trigger<'_>>> {
-        let trigger = frame(self.bytes())?.required("tr")?.fields()?;
+#[derive(Debug, PartialEq, Eq)]
+pub struct SettingEntry<'a> {
+    pub id: &'a str,
+    pub value: &'a str,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Platform {
+    MacOS,
+    Linux,
+    Windows,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum Theme {
+    Dark,
+    Light,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Environment<'a> {
+    pub platform: Platform,
+    pub theme: Theme,
+    pub locale: &'a str,
+    pub tz: &'a str,
+    pub rtl: bool,
+    pub reduced_motion: bool,
+    pub high_contrast: bool,
+    pub text_scale_pct: u32,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct TrapInfo<'a> {
+    pub reason: &'a str,
+    pub fuel_used: u64,
+    pub at_ms: i64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct InitContext<'a> {
+    pub trigger: Trigger<'a>,
+    pub slug: &'a str,
+    pub version: &'a str,
+    pub settings: Vec<SettingEntry<'a>>,
+    pub selection: Option<&'a str>,
+    pub env: Environment<'a>,
+    pub now_ms: i64,
+    pub mono_ms: u64,
+    pub last_trap: Option<TrapInfo<'a>>,
+}
+
+impl<'a> Fields<'a> {
+    fn text_or(&self, key: &str, fallback: &'a str) -> Result<&'a str> {
+        self.get(key).map_or(Ok(fallback), |mut v| v.text())
+    }
+    fn flag(&self, key: &str) -> Result<bool> {
+        match self.get(key).map(|v| v.0) {
+            None | Some([0xf4]) => Ok(false),
+            Some([0xf5]) => Ok(true),
+            _ => Err(Error::Transfer),
+        }
+    }
+    fn selection(&self) -> Result<Option<&'a str>> {
+        match self.get("sel") {
+            None | Some(super::Reader([0xf6])) => Ok(None),
+            Some(mut value) => Ok(Some(value.text()?)),
+        }
+    }
+    fn trigger(&self) -> Result<Option<Trigger<'a>>> {
+        let trigger = self.required("tr")?.fields()?;
         let name = || trigger.required("n")?.text();
         Ok(match trigger.required("t")?.text()? {
             "cmd" => Some(Trigger::Command {
                 name: name()?,
-                arg: trigger.get("a").map_or(Ok(""), |mut v| v.text())?,
+                arg: trigger.text_or("a", "")?,
             }),
             "inline" => Some(Trigger::Inline(name()?)),
             "widget" => Some(Trigger::Widget(name()?)),
+            "sched" => Some(Trigger::Schedule(name()?)),
+            "alarm" => Some(Trigger::Alarm(trigger.required("i")?.text()?)),
+            "notif" => Some(Trigger::Notification {
+                id: trigger.required("i")?.text()?,
+                action_id: trigger.text_or("a", "")?,
+                item_id: trigger.text_or("m", "")?,
+            }),
             _ => None,
+        })
+    }
+    fn settings(&self, key: &str) -> Result<Vec<SettingEntry<'a>>> {
+        let Some(mut rows) = self.get(key) else {
+            return Ok(Vec::new());
+        };
+        let n = rows.size(4)?;
+        if n > 4096 {
+            return Err(Error::TooLarge);
+        }
+        let mut settings = Vec::with_capacity(n);
+        for _ in 0..n {
+            let row = rows.fields()?;
+            settings.push(SettingEntry {
+                id: row.required("i")?.text()?,
+                value: row.text_or("v", "")?,
+            });
+        }
+        Ok(settings)
+    }
+}
+
+impl Context {
+    pub fn trigger(&self) -> Result<Option<Trigger<'_>>> {
+        frame(self.bytes())?.trigger()
+    }
+
+    /// Borrow initialization data for this callback. Unknown map keys are ignored.
+    pub fn decode(&self) -> Result<InitContext<'_>> {
+        let fields = frame(self.bytes())?;
+        let plugin = fields.required("pl")?.fields()?;
+        let env = fields
+            .get("env")
+            .map_or_else(|| Ok(Fields(Vec::new())), |mut v| v.fields())?;
+        let last_trap = match fields.get("trap") {
+            None | Some(super::Reader([0xf6])) => None,
+            Some(mut raw) => {
+                let trap = raw.fields()?;
+                Some(TrapInfo {
+                    reason: trap.required("r")?.text()?,
+                    fuel_used: trap.get("f").map_or(Ok(0), |mut v| v.count(0))?,
+                    at_ms: trap.get("a").map_or(Ok(0), super::Reader::signed)?,
+                })
+            }
+        };
+        Ok(InitContext {
+            trigger: fields.trigger()?.ok_or(Error::Transfer)?,
+            slug: plugin.required("s")?.text()?,
+            version: plugin.required("v")?.text()?,
+            settings: fields.settings("cfg")?,
+            selection: fields.selection()?,
+            env: Environment {
+                platform: match env.text_or("p", "macos")? {
+                    "macos" => Platform::MacOS,
+                    "linux" => Platform::Linux,
+                    "windows" => Platform::Windows,
+                    _ => return Err(Error::Transfer),
+                },
+                theme: match env.text_or("th", "dark")? {
+                    "dark" => Theme::Dark,
+                    "light" => Theme::Light,
+                    _ => return Err(Error::Transfer),
+                },
+                locale: env.text_or("l", "en-US")?,
+                tz: env.text_or("tz", "UTC")?,
+                rtl: env.flag("rtl")?,
+                reduced_motion: env.flag("rm")?,
+                high_contrast: env.flag("hc")?,
+                text_scale_pct: env
+                    .get("ts")
+                    .map_or(Ok(100), |mut v| v.count(0))?
+                    .try_into()
+                    .map_err(|_| Error::Transfer)?,
+            },
+            now_ms: fields.get("now").map_or(Ok(0), super::Reader::signed)?,
+            mono_ms: fields.get("mono").map_or(Ok(0), |mut v| v.count(0))?,
+            last_trap,
         })
     }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Event<'a> {
+    Launch {
+        trigger: Trigger<'a>,
+        selection: Option<&'a str>,
+        now_ms: i64,
+    },
+    SettingsChanged(Vec<SettingEntry<'a>>),
+    PasteDone {
+        id: u64,
+        result: std::result::Result<(), super::Failure<'a>>,
+    },
+    Suspend,
+    Resume,
     Query {
         text: &'a str,
         composing: bool,
@@ -52,6 +224,21 @@ pub enum Event<'a> {
         user: bool,
     },
     Http(http::Event<'a>),
+}
+
+impl Event<'_> {
+    /// Classify the ABI event. The host still enforces every capability.
+    pub fn is_user_gesture(&self) -> bool {
+        matches!(
+            self,
+            Self::Launch {
+                trigger: Trigger::Command { .. },
+                ..
+            } | Self::Action { .. }
+                | Self::Submit(_)
+                | Self::Refresh { user: true }
+        )
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -97,13 +284,24 @@ pub fn decode(bytes: &[u8]) -> Result<Option<Event<'_>>> {
     let fields = frame(bytes)?;
     let id = || fields.required("i")?.text();
     Ok(Some(match fields.required("t")?.text()? {
-        "query" => Event::Query {
-            text: fields.get("q").map_or(Ok(""), |mut v| v.text())?,
-            composing: match fields.get("c").map(|v| v.0) {
-                None | Some([0xf4]) => false,
-                Some([0xf5]) => true,
-                _ => return Err(Error::Transfer),
+        "launch" => Event::Launch {
+            trigger: fields.trigger()?.ok_or(Error::Transfer)?,
+            selection: fields.selection()?,
+            now_ms: fields.get("now").map_or(Ok(0), super::Reader::signed)?,
+        },
+        "settings" => Event::SettingsChanged(fields.settings("s")?),
+        "pdone" => Event::PasteDone {
+            id: fields.required("i")?.count(0)?,
+            result: match fields.get("err") {
+                Some(mut e) => Err(super::failure(e.fields()?)?),
+                None => Ok(()),
             },
+        },
+        "suspend" => Event::Suspend,
+        "resume" => Event::Resume,
+        "query" => Event::Query {
+            text: fields.text_or("q", "")?,
+            composing: fields.flag("c")?,
         },
         "select" => Event::Select(id()?),
         "action" => Event::Action {
@@ -272,7 +470,20 @@ pub enum Input {
     },
 }
 
+#[derive(Default)]
+pub struct WidgetCard {
+    pub title: String,
+    pub value: String,
+    pub detail: String,
+    pub icon: String,
+    pub loading: bool,
+    pub error: String,
+    pub command: String,
+    pub arg: String,
+}
+
 pub enum View {
+    Widget(WidgetCard),
     Grid(Grid),
     Form(Form),
     None,
@@ -412,6 +623,22 @@ pub fn encode(view: &View) -> Result<Vec<u8>> {
     let mut ids = BTreeSet::new();
     match view {
         View::None => m.put("t", "none")?,
+        View::Widget(card) => {
+            for value in [&card.command, &card.arg] {
+                if !value.is_empty() {
+                    identifier(value)?;
+                }
+            }
+            m.put("t", "widget")?;
+            m.put("ti", &card.title)?;
+            m.optional("v", &card.value)?;
+            m.optional("d", &card.detail)?;
+            m.optional("ic", &card.icon)?;
+            m.flag("ld", card.loading)?;
+            m.optional("er", &card.error)?;
+            m.optional("cm", &card.command)?;
+            m.optional("ar", &card.arg)?;
+        }
         View::List(list) => {
             m.put("t", "list")?;
             m.optional("ph", &list.placeholder)?;
@@ -562,9 +789,27 @@ pub fn render(callback: fn() -> Result<View>) -> u32 {
     }
 }
 
+#[doc(hidden)]
+pub fn launch<'a>(
+    context: &'a Context,
+    callback: impl FnOnce(Event<'a>) -> Result<Change>,
+) -> Result {
+    let init = context.decode()?;
+    callback(Event::Launch {
+        trigger: init.trigger,
+        selection: init.selection,
+        now_ms: init.now_ms,
+    })?;
+    Ok(())
+}
+
 /// Export an interactive command. Render callbacks must not call host services.
+/// Omitting the initializer delivers one Launch event to the update callback instead.
 #[macro_export]
 macro_rules! interactive {
+    ($update:path,$render:path) => {
+        $crate::instant!(@export |ctx| $crate::view::launch(ctx, $update), |len| $crate::view::update(len, $update), || $crate::view::render($render));
+    };
     ($init:path,$update:path,$render:path) => {
         $crate::instant!(@export $init, |len| $crate::view::update(len, $update), || $crate::view::render($render));
     };
@@ -790,5 +1035,209 @@ mod tests {
             b"\xa3\x61t\x64grid\x62co\x02\x62it\x81\xa2\x61i\x61x\x61t\x61A"
         );
         assert_eq!(encode(&grid(9)), Err(Error::Rejected));
+    }
+    #[test]
+    fn launch_distinguishes_trigger_kind_and_real_gestures() {
+        let launch =
+            b"\xa4\x61t\x66launch\x62tr\xa2\x61t\x63cmd\x61n\x64show\x63sel\x61x\x63now\x21";
+        let event = decode(launch).unwrap().unwrap();
+        assert!(event.is_user_gesture());
+        assert_eq!(
+            event,
+            Event::Launch {
+                trigger: Trigger::Command {
+                    name: "show",
+                    arg: ""
+                },
+                selection: Some("x"),
+                now_ms: -2
+            }
+        );
+        let notification =
+            b"\xa3\x61t\x66launch\x62tr\xa3\x61t\x65notif\x61i\x61z\x61a\x61x\x63sel\xf6";
+        let event = decode(notification).unwrap().unwrap();
+        assert!(!event.is_user_gesture());
+        assert_eq!(
+            event,
+            Event::Launch {
+                trigger: Trigger::Notification {
+                    id: "z",
+                    action_id: "x",
+                    item_id: ""
+                },
+                selection: None,
+                now_ms: 0
+            }
+        );
+        assert!(Event::Submit(Vec::new()).is_user_gesture());
+        assert!(
+            Event::Action {
+                id: "open",
+                item_id: ""
+            }
+            .is_user_gesture()
+        );
+        assert!(Event::Refresh { user: true }.is_user_gesture());
+        assert!(!Event::Refresh { user: false }.is_user_gesture());
+        assert!(!Event::Select("x").is_user_gesture());
+        assert_eq!(
+            decode(b"\xa2\x61t\x66launch\x62tr\xa1\x61t\x64nope"),
+            Err(Error::Transfer)
+        );
+    }
+    #[test]
+    fn initial_context_keeps_environment_settings_and_trap() {
+        let init = Context(
+            b"\xa8\x62tr\xa2\x61t\x65sched\x61n\x61q\
+          \x62pl\xa2\x61s\x61x\x61v\x611\
+          \x63env\xa5\x61p\x65linux\x62th\x65light\x62rm\xf5\x62hc\xf5\x62ts\x18\x7d\
+          \x63cfg\x81\xa2\x61i\x61k\x61v\x61v\
+          \x63sel\x60\x63now\x20\x64mono\x09\
+          \x64trap\xa3\x61r\x61r\x61f\x01\x61a\x21"
+                .to_vec(),
+        );
+        let data = init.decode().unwrap();
+        assert_eq!(data.trigger, Trigger::Schedule("q"));
+        assert_eq!((data.slug, data.version), ("x", "1"));
+        assert_eq!(
+            (data.now_ms, data.mono_ms, data.selection),
+            (-1, 9, Some(""))
+        );
+        assert_eq!(
+            data.settings,
+            [SettingEntry {
+                id: "k",
+                value: "v"
+            }]
+        );
+        assert_eq!(data.env.platform, Platform::Linux);
+        assert_eq!(data.env.theme, Theme::Light);
+        assert_eq!(
+            (data.env.locale, data.env.tz, data.env.text_scale_pct),
+            ("en-US", "UTC", 125)
+        );
+        assert!(data.env.reduced_motion && data.env.high_contrast && !data.env.rtl);
+        assert_eq!(
+            data.last_trap,
+            Some(TrapInfo {
+                reason: "r",
+                fuel_used: 1,
+                at_ms: -2
+            })
+        );
+        let minimal = Context(
+            b"\xa2\x62tr\xa2\x61t\x65alarm\x61i\x61a\x62pl\xa2\x61s\x61x\x61v\x611".to_vec(),
+        );
+        let data = minimal.decode().unwrap();
+        assert_eq!(data.trigger, Trigger::Alarm("a"));
+        assert_eq!(
+            (data.env.platform, data.env.theme, data.env.text_scale_pct),
+            (Platform::MacOS, Theme::Dark, 100)
+        );
+        assert!(data.last_trap.is_none() && data.settings.is_empty());
+    }
+    #[test]
+    fn background_events_validate_field_types_and_limits() {
+        assert_eq!(decode(b"\xa1\x61t\x67suspend"), Ok(Some(Event::Suspend)));
+        assert_eq!(decode(b"\xa1\x61t\x66resume"), Ok(Some(Event::Resume)));
+        assert_eq!(
+            decode(b"\xa2\x61t\x68settings\x61s\x82\xa1\x61i\x61a\xa2\x61i\x61b\x61v\x61x"),
+            Ok(Some(Event::SettingsChanged(vec![
+                SettingEntry { id: "a", value: "" },
+                SettingEntry {
+                    id: "b",
+                    value: "x"
+                }
+            ])))
+        );
+        assert_eq!(
+            decode(b"\xa2\x61t\x68settings\x61s\x81\xa1\x61i\x00"),
+            Err(Error::Transfer)
+        );
+        let mut many = b"\xa2\x61t\x68settings\x61s\x99\x10\x01".to_vec();
+        many.extend_from_slice(&[0xa0; 4097]);
+        assert_eq!(decode(&many), Err(Error::TooLarge));
+        assert_eq!(
+            decode(b"\xa2\x61t\x65pdone\x61i\x04"),
+            Ok(Some(Event::PasteDone {
+                id: 4,
+                result: Ok(())
+            }))
+        );
+        assert_eq!(
+            decode(b"\xa3\x61t\x65pdone\x61i\x04\x63err\xa1\x61k\x66denied"),
+            Ok(Some(Event::PasteDone {
+                id: 4,
+                result: Err(crate::Failure {
+                    kind: crate::FailureKind::Denied,
+                    detail: ""
+                })
+            }))
+        );
+        assert_eq!(decode(b"\xa2\x61t\x65pdone\x61i\x20"), Err(Error::Transfer));
+    }
+    #[test]
+    fn widget_omits_defaults_and_retains_multiline_detail() {
+        let mut card = WidgetCard {
+            title: "T".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            encode(&View::Widget(WidgetCard {
+                title: "T".into(),
+                ..Default::default()
+            }))
+            .unwrap(),
+            b"\xa2\x61t\x66widget\x62ti\x61T"
+        );
+        card.detail = "a\nb".into();
+        card.loading = true;
+        card.command = "open".into();
+        card.arg = "x".into();
+        assert_eq!(
+            encode(&View::Widget(card)).unwrap(),
+            b"\xa6\x61t\x66widget\x62ti\x61T\x61d\x63a\nb\x62ld\xf5\x62cm\x64open\x62ar\x61x"
+        );
+        assert_eq!(
+            encode(&View::Widget(WidgetCard {
+                command: "a\nb".into(),
+                ..Default::default()
+            })),
+            Err(Error::Rejected)
+        );
+    }
+    #[test]
+    fn no_init_adapter_delivers_one_launch_and_propagates_errors() {
+        let context = Context(
+            b"\xa4\x62tr\xa3\x61t\x63cmd\x61n\x61q\x61a\x61x\
+            \x62pl\xa2\x61s\x61x\x61v\x611\x63sel\x61v\x63now\x18\x19"
+                .to_vec(),
+        );
+        let mut calls = 0;
+        launch(&context, |event| {
+            calls += 1;
+            assert_eq!(
+                event,
+                Event::Launch {
+                    trigger: Trigger::Command {
+                        name: "q",
+                        arg: "x"
+                    },
+                    selection: Some("v"),
+                    now_ms: 25
+                }
+            );
+            Ok(Change::Unchanged)
+        })
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(
+            launch(&context, |_| Err(Error::Rejected)),
+            Err(Error::Rejected)
+        );
+        assert_eq!(
+            launch(&Context(vec![0xa0]), |_| panic!("invalid context")),
+            Err(Error::Transfer)
+        );
     }
 }

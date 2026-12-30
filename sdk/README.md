@@ -24,6 +24,31 @@ using a checkbox form. The guest uses `interactive!(init, update, render)`
 and requests no capabilities. See the [view API](../docs/plugin-sdk.md#interactive-views)
 for the callback types and action handling.
 
+### Initialization and updates
+
+Use `context.trigger()?` to inspect just the trigger or
+`context.decode()?` for the complete initialization record. The latter
+borrows plugin identity, settings, selection, environment and any prior
+trap from the input frame. Clone only what later callbacks need.
+The decoder accepts up to 4,096 settings in wire order.
+
+The SDK recognizes all ABI 1 event tags, including `Launch`,
+`SettingsChanged`, `PasteDone`, `Suspend` and `Resume`. Hosts decide
+which updates to send. Use `interactive!(update, render)` to receive one
+initial `Launch` with the trigger, optional selection and launch timestamp.
+Use `interactive!(init, update, render)` to receive the full context in
+`init` without a synthetic launch. A completed paste carries a request
+ID and either success or a
+typed failure. A request to paste does not imply that a host will
+deliver completion. The `is_user_gesture()` helper recognizes command
+launches, actions, submissions and manual refreshes. It grants no
+permissions.
+
+For a widget trigger, render `View::Widget(WidgetCard { .. })` with a
+title, optional value, multiline detail and a command to open on
+activation. The guest can also report loading or an error. Declaring
+a widget in a manifest does not grant access to the root view.
+
 ## Scheduled work
 
 The [timer example](examples/timer.rs) schedules one delay with

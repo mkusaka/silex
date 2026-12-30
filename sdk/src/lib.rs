@@ -163,7 +163,7 @@ macro_rules! instant {
     (@export $run:path, $update:expr) => {
         $crate::instant!(@export $run, $update, || { $crate::empty_view(); 0 });
     };
-    (@export $run:path, $update:expr, $render:expr) => {
+    (@export $run:expr, $update:expr, $render:expr) => {
         #[unsafe(no_mangle)]
         pub extern "C" fn plugin_abi_version() -> u32 {
             1
@@ -253,6 +253,14 @@ impl<'a> Reader<'a> {
                 .fold(0, |acc, &b| (acc << 8) | u64::from(b))),
             _ => Err(Error::Transfer),
         }
+    }
+    fn signed(mut self) -> Result<i64> {
+        let major = self.0.first().ok_or(Error::Transfer)? >> 5;
+        if major > 1 {
+            return Err(Error::Transfer);
+        }
+        let value = i64::try_from(self.count(major)?).map_err(|_| Error::Transfer)?;
+        Ok(if major == 0 { value } else { !value })
     }
     fn size(&mut self, major: u8) -> Result<usize> {
         self.count(major)?.try_into().map_err(|_| Error::TooLarge)
@@ -375,7 +383,7 @@ fn unsigned(out: &mut Vec<u8>, n: u64) {
 
 /// Session timers. Use these calls during initialization or an update.
 pub mod timer {
-    use super::{Error, Fields, Result, abi, reply, unsigned};
+    use super::{Fields, Result, abi, reply, unsigned};
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct TimerId(pub u64);
@@ -389,14 +397,8 @@ pub mod timer {
     }
 
     pub(super) fn clock(fields: &Fields<'_>) -> Result<Clock> {
-        let mut wall = fields.required("now")?;
-        let major = wall.0.first().ok_or(Error::Transfer)? >> 5;
-        if major > 1 {
-            return Err(Error::Transfer);
-        }
-        let value = i64::try_from(wall.count(major)?).map_err(|_| Error::Transfer)?;
         Ok(Clock {
-            now_ms: if major == 0 { value } else { !value },
+            now_ms: fields.required("now")?.signed()?,
             mono_ms: fields.required("mono")?.count(0)?,
         })
     }
@@ -435,7 +437,7 @@ pub mod timer {
     mod tests {
         use super::*;
         use crate::{
-            FailureKind,
+            Error, FailureKind,
             view::{Event, decode},
         };
         #[test]

@@ -86,9 +86,12 @@ cancels pending login review and shortcut capture.
   checks for the bundled speed test tool. Discovery, preview and actual
   measurement each require a further user action. No plugin worker is
   started if the speed test tool is unavailable. Escape cancels the page.
-- Command URLs, plugin entry points and uninstall routes are blocked.
-  Clipboard links are also
-  blocked through control requests. The reference discovery catalog
+- `command/ID` accepts the 33 built-in navigation actions marked `open`
+  in the [reference catalog](../src/control/offline/discovery.tsv).
+  Omit the `cmd:` prefix, as in `silex://command/emoji`. These URLs accept
+  no parameters. Opening `create_snippet` starts a draft if the editor is
+  idle. It never saves it. Plugin, uninstall and executable routes are
+  blocked. Clipboard and Paste Deck require a direct desktop link. The reference discovery catalog
   describes upstream policy and grants no Silex execution permissions.
 - Debian and RPM install a desktop entry for `silex://`. The AppImage
   includes a relocatable entry. The desktop environment decides whether

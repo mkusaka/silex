@@ -664,6 +664,8 @@ fn link_control_returns_only_the_navigation_receipt_and_requires_one_url() {
     for (verb, target, mode) in [
         ("open", "silex://search?q=20%25%20off%20150", "root"),
         ("open-url", "switchblade://mode/emoji/", "emoji"),
+        ("open", "switchblade://command/calc_history", "calc-history"),
+        ("open", "silex://command/create_snippet", "snippets"),
         ("open_url", "silex://mode/settings?tab=hotkeys", "settings"),
     ] {
         let reply = home.call(&["--demo", verb, target]);
@@ -676,6 +678,8 @@ fn link_control_returns_only_the_navigation_receipt_and_requires_one_url() {
         &["--demo", "open_url"][..],
         &["--demo", "open-url", "silex://search", "silex://mode/emoji"],
         &["--demo", "open_url", "silex://command/restart"],
+        &["--demo", "open_url", "silex://command/paste_deck"],
+        &["--demo", "open_url", "silex://command/clipboard"],
         &["--demo", "open_url", "silex://mode/clipboard"],
     ] {
         assert_eq!(home.call(args)["ok"], false);

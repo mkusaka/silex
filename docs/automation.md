@@ -86,8 +86,9 @@ It reports session visibility. A desktop connected to that session
 reveals its panel, applies any query to the editor and selects a requested
 settings tab. In a headless session, visibility is logical state only.
 For example, `silex://search?q=c++` preserves both plus signs. A query
-never presses Enter or executes a command. Clipboard links through this
-control path and command URLs are rejected. A failed request leaves the
+never presses Enter or executes a command. The control path accepts built-in
+navigation commands such as `silex://command/emoji`. It rejects Clipboard,
+Paste Deck and commands that would run or stage an action. A failed request leaves the
 previous mode and visibility intact. The separate offline JSON interface
 continues to reject URL operations.
 
@@ -200,7 +201,7 @@ MCP import default. The standalone `silex import FILE` remains preview-first.
 Plain `ctl commands` returns the pinned reference discovery manifest for
 the current platform. The `switchblade://` URLs and policies in this JSON
 describe Switchblade v0.1.3. Silex accepts a restricted set of navigation
-links and does not execute command URLs. Use `--demo ctl commands` for
+links, including [panel commands](links.md). Use `--demo ctl commands` for
 the Silex demo inventory consumed by the packaging and coverage checks.
 
 `ctl opencode-url` reads the stored endpoint. Use `set URL` or `reset` to

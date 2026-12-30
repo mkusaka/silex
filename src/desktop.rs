@@ -305,6 +305,17 @@ impl Panel {
         self.navigation_device = None;
         self.query.clear();
         self.app.options.remove("_overlay");
+        if let Some(shortcut) = self.app.options.remove("_navigation_shortcut") {
+            match (self.app.mode.as_str(), shortcut.as_str()) {
+                ("snippets", Some("new-snippet")) if !self.editor.editing() => {
+                    self.editor.create(&self.app)
+                }
+                ("clipboard", Some("deck")) => self.deck.open_queue(&self.app),
+                _ => {}
+            }
+            self.refresh();
+            return;
+        }
         if let Some(device) = self.app.options.remove("_device_navigation") {
             let name = match device.as_str() {
                 Some("audio") => Some("audio"),

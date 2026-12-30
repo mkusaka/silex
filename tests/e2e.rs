@@ -174,6 +174,7 @@ fn daemon_lifecycle() {
     h.run(&["ctl", "--socket", p, "hide"], "");
     for (url, expected) in [
         ("switchblade://search?q=2+2", "root"),
+        ("switchblade://command/emoji", "emoji"),
         ("SILEX://mode/emoji/?q=private%20draft", "emoji"),
         ("silex://mode/settings?tab=hotkeys", "settings"),
     ] {

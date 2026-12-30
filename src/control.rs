@@ -128,6 +128,33 @@ fn query(args: &[String], default: usize) -> (String, usize) {
     }
 }
 
+/// Select a built-in panel. Never dispatch an arbitrary command by its name.
+pub fn enter_navigation(
+    app: &mut Launcher,
+    target: &crate::links::Navigation,
+) -> Result<(), String> {
+    let mode = target.mode.as_str();
+    app.set_mode(match mode {
+        _ if target.opens_overlay() => "root",
+        "new-snippet" => "snippets",
+        "deck" => "clipboard",
+        other => other,
+    })?;
+    app.options.remove("_device_navigation");
+    app.options.remove("_navigation_shortcut");
+    match mode {
+        _ if target.opens_overlay() => {
+            app.options.insert("_device_navigation".into(), mode.into());
+        }
+        "new-snippet" | "deck" => {
+            app.options
+                .insert("_navigation_shortcut".into(), mode.into());
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// Return only a navigation receipt to the caller. The separate query is
 /// consumed by the live desktop and never becomes a result list or a log entry.
 pub(crate) fn open_url(app: &mut Launcher, args: &[String]) -> Result<(Value, String), String> {
@@ -135,7 +162,7 @@ pub(crate) fn open_url(app: &mut Launcher, args: &[String]) -> Result<(Value, St
         return Err("expected exactly one navigation link".into());
     };
     let target = crate::links::navigation(url)?;
-    if target.mode == "clipboard" {
+    if matches!(target.mode.as_str(), "clipboard" | "deck") {
         return Err("private view requires desktop".into());
     }
     if target.settings_tab.as_deref() == Some("permissions")
@@ -143,14 +170,7 @@ pub(crate) fn open_url(app: &mut Launcher, args: &[String]) -> Result<(Value, St
     {
         return Err("settings tab unavailable on this platform".into());
     }
-    if target.opens_overlay() {
-        app.set_mode("root")?;
-        app.options
-            .insert("_device_navigation".into(), target.mode.clone().into());
-    } else {
-        app.set_mode(&target.mode)?;
-        app.options.remove("_device_navigation");
-    }
+    enter_navigation(app, &target)?;
     // Never revive a startup overlay through the link path.
     app.options.remove("_overlay");
     if let Some(tab) = target.settings_tab {
@@ -159,6 +179,7 @@ pub(crate) fn open_url(app: &mut Launcher, args: &[String]) -> Result<(Value, St
         app.options.remove("_settings_tab");
     }
     let mode = match target.mode.as_str() {
+        "new-snippet" => "snippets",
         "history" => "calc-history",
         "menus" => "menu_items",
         "ai" => "chat",

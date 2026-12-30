@@ -1,4 +1,6 @@
 //! Only navigation is allowed from untrusted links.
+mod open;
+
 pub const SETTINGS_TABS: &[&str] = &[
     "general",
     "search",
@@ -68,6 +70,17 @@ pub fn navigation(input: &str) -> Result<Navigation, String> {
         .strip_suffix('/')
         .unwrap_or(route)
         .to_ascii_lowercase();
+    if let Some(id) = route.strip_prefix("command/") {
+        if !args.is_empty() {
+            return Err("navigation commands do not take parameters".into());
+        }
+        let mode = open::destination(id).ok_or("command is not a navigation target")?;
+        return Ok(Navigation {
+            mode: mode.to_owned(),
+            query: String::new(),
+            settings_tab: None,
+        });
+    }
     let slug = match route.as_str() {
         "search" => "root",
         other => other
@@ -270,7 +283,7 @@ fn mode_aliases_inherit_the_destination_parameter_policy() {
 }
 
 #[test]
-fn landing_pages_reject_parameters_and_keep_command_and_plugin_routes_closed() {
+fn landing_pages_reject_parameters_and_keep_executable_routes_closed() {
     for mode in ["camera", "cam", "mirror", "speedtest"] {
         let url = format!("silex://mode/{mode}");
         let target = navigation(&url).unwrap();
@@ -291,7 +304,7 @@ fn landing_pages_reject_parameters_and_keep_command_and_plugin_routes_closed() {
         "mode/bt?connect=true",
         "mode/volume?q=100&mute=1",
         "mode/bt/connect",
-        "command/emoji",
+        "command/emoji?q=yellow",
         "mode/kill/42",
         "mode/home//",
         "mode/%63lip",

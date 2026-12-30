@@ -630,7 +630,9 @@ impl ServicesPanel {
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             for (i, label) in ["Definitions", "Thesaurus", "Etymology"].iter().enumerate() {
-                if ui.selectable_value(&mut self.tab, i, *label).clicked() {self.navigation.reset_scroll = true;}
+                if ui.selectable_value(&mut self.tab, i, *label).clicked() {
+                    self.navigation.reset_scroll = true;
+                }
             }
             if ui.button("Actions").clicked() {
                 self.navigation.open();
@@ -644,67 +646,67 @@ impl ServicesPanel {
             ui.weak(&item.source);
         });
         let mut follow = None;
-        let mut body = egui::ScrollArea::vertical().id_salt((&item.word,self.tab));
+        let mut body = egui::ScrollArea::vertical().id_salt((&item.word, self.tab));
         if std::mem::take(&mut self.navigation.reset_scroll) {
             body = body.vertical_scroll_offset(0.);
         }
         body.show(ui, |ui| {
-                let delta = std::mem::take(&mut self.navigation.scroll);
-                if delta != 0. {
-                    ui.scroll_with_delta(egui::vec2(0., delta));
-                }
-                if self.tab == 1 {
-                    let mut i = 0;
-                    for (name, terms) in [
-                        ("Related words", &item.synonyms),
-                        ("Antonyms", &item.antonyms),
-                    ] {
-                        ui.label(name);
-                        ui.horizontal_wrapped(|ui| {
-                            for term in terms {
-                                let row = ui.selectable_label(i == self.navigation.index, term);
-                                if i == self.navigation.index
-                                    && std::mem::take(&mut self.navigation.reveal)
-                                {
-                                    row.scroll_to_me(None);
-                                }
-                                if row.clicked() {
-                                    self.navigation.index = i;
-                                    follow = Some(term.clone());
-                                }
-                                i += 1;
+            let delta = std::mem::take(&mut self.navigation.scroll);
+            if delta != 0. {
+                ui.scroll_with_delta(egui::vec2(0., delta));
+            }
+            if self.tab == 1 {
+                let mut i = 0;
+                for (name, terms) in [
+                    ("Related words", &item.synonyms),
+                    ("Antonyms", &item.antonyms),
+                ] {
+                    ui.label(name);
+                    ui.horizontal_wrapped(|ui| {
+                        for term in terms {
+                            let row = ui.selectable_label(i == self.navigation.index, term);
+                            if i == self.navigation.index
+                                && std::mem::take(&mut self.navigation.reveal)
+                            {
+                                row.scroll_to_me(None);
                             }
-                            if terms.is_empty() {
-                                ui.weak("No matches");
+                            if row.clicked() {
+                                self.navigation.index = i;
+                                follow = Some(term.clone());
                             }
-                        });
-                    }
-                } else {
-                    let lines = if self.tab == 0 {
-                        &item.definitions
-                    } else {
-                        &item.etymology
-                    };
-                    if lines.is_empty() {
-                        ui.weak("No details available for this tab.");
-                    }
-                    if self.tab == 0 && !item.derivatives.is_empty() {
-                        ui.weak(format!("Derivatives · {}", item.derivatives.join(" · ")));
-                    }
-                    for line in lines
-                        .iter()
-                        .chain(item.notes.iter().filter(|_| self.tab == 0))
-                    {
-                        ui.add(egui::Label::new(line).wrap().selectable(true));
-                        if ui
-                            .add_enabled(!self.demo, egui::Button::new("Copy"))
-                            .clicked()
-                        {
-                            ui.ctx().copy_text(line.clone());
+                            i += 1;
                         }
+                        if terms.is_empty() {
+                            ui.weak("No matches");
+                        }
+                    });
+                }
+            } else {
+                let lines = if self.tab == 0 {
+                    &item.definitions
+                } else {
+                    &item.etymology
+                };
+                if lines.is_empty() {
+                    ui.weak("No details available for this tab.");
+                }
+                if self.tab == 0 && !item.derivatives.is_empty() {
+                    ui.weak(format!("Derivatives · {}", item.derivatives.join(" · ")));
+                }
+                for line in lines
+                    .iter()
+                    .chain(item.notes.iter().filter(|_| self.tab == 0))
+                {
+                    ui.add(egui::Label::new(line).wrap().selectable(true));
+                    if ui
+                        .add_enabled(!self.demo, egui::Button::new("Copy"))
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(line.clone());
                     }
                 }
-            });
+            }
+        });
         if let Some(word) = follow {
             self.follow_word(app, word);
         }

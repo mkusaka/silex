@@ -152,7 +152,8 @@ impl Sequence {
                     pressed,
                     repeat: false,
                 }));
-        } else if panel.actions
+        } else if (panel.actions
+            || (panel.app.mode == "dictionary" && panel.services.dictionary_actions_open()))
             && frame > after_pin
             && let Some(ch) = self.filter.get(frame - after_pin - 1)
         {
@@ -259,6 +260,34 @@ mod tests {
                 }
             }
             assert!(panel.query.is_empty());
+        }
+    }
+
+    #[test]
+    fn dictionary_filter_reaches_the_popup_without_replacing_the_sample() {
+        let mut app = Launcher::demo_catalog(Default::default(), true);
+        app.set_mode("dictionary").unwrap();
+        let mut panel = Panel::new(app);
+        panel.actions = true;
+        panel.actions_query = "headword".into();
+        let sequence = Sequence::prepare(&mut panel, 0, false, Some(0), false);
+        let ctx = egui::Context::default();
+        for frame in 0..sequence.frames {
+            let input = sequence.input(frame, &panel, false);
+            let output = ctx.run(input, |ctx| panel.draw(ctx));
+            if frame + 1 == sequence.frames {
+                assert!(panel.services.dictionary_actions_open());
+                let visible = |label: &str| {
+                    output.shapes.iter().any(|shape| {
+                        matches!(
+                            &shape.shape, egui::Shape::Text(text) if text.galley.text() == label
+                        )
+                    })
+                };
+                assert!(visible("Copy Headword"));
+                assert!(!visible("Copy Definition"));
+                assert!(visible("ephemeral"));
+            }
         }
     }
 

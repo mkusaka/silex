@@ -20,15 +20,17 @@ impl ServicesPanel {
             |x: f32, y: f32| rect.min + vec2(rect.width() * x / 750., rect.height() * y / 460.);
         let has_history = self.previous_word().is_some();
         let query_right = if has_history { 660. } else { 722. };
-        crate::desktop::demo_edit::field(
-            ui,
-            Rect::from_min_max(point(51., 16.), point(query_right, 46.)),
-            "dictionary-search",
-            &mut self.query,
-            &mut self.editing,
-            19. * scale,
-            false,
-        );
+        if !self.dictionary_actions_open() {
+            crate::desktop::demo_edit::field(
+                ui,
+                Rect::from_min_max(point(51., 16.), point(query_right, 46.)),
+                "dictionary-search",
+                &mut self.query,
+                &mut self.editing,
+                19. * scale,
+                false,
+            );
+        }
         let painter = ui.painter();
         let fg = Color32::from_rgb(223, 226, 231);
         let dim = Color32::from_rgb(136, 144, 153);
@@ -94,7 +96,9 @@ impl ServicesPanel {
                 return;
             }
         }
-        if !self.editing {
+        if self.navigation.menu.is_some() {
+            label(51., 28., 19., &self.query, fg);
+        } else if !self.editing {
             let selection =
                 painter.layout_no_wrap(self.query.clone(), FontId::proportional(19. * scale), fg);
             let right = (53. + selection.size().x / scale).min(query_right);
@@ -163,7 +167,7 @@ impl ServicesPanel {
                 "Ctrl"
             };
             if shortcut(&mut footer, "Actions", &[cmd, "K"]).clicked() {
-                self.navigation.menu = Some(0);
+                self.navigation.open();
             }
             if shortcut(&mut footer, "Look Up", &["Enter"]).clicked()
                 && let Some(word) = samples::SUGGESTIONS.get(self.navigation.index)
@@ -358,7 +362,7 @@ impl ServicesPanel {
         };
         use crate::desktop::results::shortcut;
         if shortcut(&mut footer, "Actions", &[ctrl, "K"]).clicked() {
-            self.navigation.menu = Some(0);
+            self.navigation.open();
         }
         let tab = shortcut(&mut footer, "Tab", &[" "]);
         // The bundled monospace face supplies the Tab glyph on every platform.
@@ -371,7 +375,6 @@ impl ServicesPanel {
         );
         if tab.clicked() {
             self.tab = (self.tab + 1) % 3;
-            self.navigation.index = 0;
         }
         footer.visuals_mut().override_text_color = Some(fg);
         let copy = match self.tab {

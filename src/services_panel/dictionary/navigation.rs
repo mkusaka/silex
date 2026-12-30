@@ -7,9 +7,19 @@ use egui::{Key, Modifiers};
 pub(in crate::services_panel) struct Navigation {
     pub(in crate::services_panel) index: usize,
     pub(in crate::services_panel) menu: Option<usize>,
+    filter: String,
+    restore_focus: bool,
+    pub(in crate::services_panel) reset_scroll: bool,
     history: std::collections::VecDeque<(Entry, usize, usize)>,
     pub(in crate::services_panel) scroll: f32,
     pub(in crate::services_panel) reveal: bool,
+}
+
+impl Navigation {
+    pub(in crate::services_panel) fn open(&mut self) {
+        self.filter.clear();
+        self.menu = Some(0);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -69,6 +79,7 @@ impl ServicesPanel {
 
     pub(crate) fn dictionary_back(&mut self) -> bool {
         if self.navigation.menu.take().is_some() {
+            self.navigation.restore_focus = true;
             return true;
         }
         let Some((entry, tab, index)) = self.navigation.history.pop_back() else {
@@ -176,7 +187,7 @@ impl ServicesPanel {
 
     fn action(&mut self, ui: &egui::Ui, app: &Launcher, action: Action) {
         use Action::*;
-        self.navigation.menu = None;
+        self.navigation.restore_focus = self.navigation.menu.take().is_some();
         if action == Follow {
             if let Some(word) = self.related() {
                 self.follow_word(app, word.to_owned());
@@ -187,7 +198,7 @@ impl ServicesPanel {
             return;
         }
         if action == Open {
-            if !open(services::dictionary_query(&self.query).1) {
+            if !open(self.open_word()) {
                 self.notice = "Could not open this word in the dictionary.".into();
             }
             return;
@@ -226,6 +237,50 @@ impl ServicesPanel {
         }
     }
 
+    fn open_word(&self) -> &str {
+        self.dictionary
+            .as_ref()
+            .map(|entry| entry.word.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| services::dictionary_query(&self.query).1.trim())
+    }
+
+    pub(crate) fn dictionary_actions_open(&self) -> bool {
+        self.mode == "dictionary" && self.navigation.menu.is_some()
+    }
+
+    fn dictionary_choices(&self) -> Vec<(Action, &'static str)> {
+        let mut choices = vec![];
+        if self.related().is_some() {
+            choices.extend([
+                (Follow, "Look Up Selected Word"),
+                (CopyTerm, "Copy Selected Synonym"),
+            ]);
+        }
+        if let Some(e) = &self.dictionary {
+            if !e.definitions.is_empty() {
+                choices.push((CopyDefinition, "Copy Definition"));
+            }
+            if !e.etymology.is_empty() {
+                choices.push((CopyOrigin, "Copy Etymology"));
+            }
+            choices.push((CopyWord, "Copy Headword"));
+        }
+        if !self.open_word().is_empty() {
+            choices.push((
+                Open,
+                if cfg!(target_os = "macos") {
+                    "Open in Dictionary.app"
+                } else {
+                    "Open on Wiktionary"
+                },
+            ));
+        }
+        let needle = self.navigation.filter.trim().to_ascii_lowercase();
+        choices.retain(|(_, name)| name.to_ascii_lowercase().contains(&needle));
+        choices
+    }
+
     pub(in crate::services_panel) fn dictionary_keys(&mut self, ui: &mut egui::Ui, app: &Launcher) {
         if self.task.is_some() {
             return;
@@ -240,48 +295,41 @@ impl ServicesPanel {
         }
         let was_open = self.navigation.menu.is_some();
         if key(cmd, Key::K) {
-            self.navigation.menu = (!was_open).then_some(0);
+            if was_open {
+                self.dictionary_back();
+            } else {
+                self.navigation.open();
+            }
         }
         if let Some(mut cursor) = self.navigation.menu {
-            let mut choices = vec![];
-            if self.related().is_some() {
-                choices.extend([
-                    (Follow, "Look Up Selected Word"),
-                    (CopyTerm, "Copy Selected Word"),
-                ]);
-            }
-            if let Some(e) = &self.dictionary {
-                if !e.definitions.is_empty() {
-                    choices.push((CopyDefinition, "Copy Definition"));
-                }
-                if !e.etymology.is_empty() {
-                    choices.push((CopyOrigin, "Copy Etymology"));
-                }
-                choices.push((CopyWord, "Copy Headword"));
-            }
-            choices.push((
-                Open,
-                if cfg!(target_os = "macos") {
-                    "Open in Dictionary.app"
-                } else {
-                    "Open on Wiktionary"
-                },
-            ));
+            let choices = self.dictionary_choices();
             if plain(Key::ArrowDown) {
                 cursor += 1;
             }
             if plain(Key::ArrowUp) {
                 cursor = cursor.saturating_sub(1);
             }
-            cursor = cursor.min(choices.len() - 1);
+            cursor = cursor.min(choices.len().saturating_sub(1));
             self.navigation.menu = Some(cursor);
-            let mut select = plain(Key::Enter).then_some(choices[cursor].0);
+            let mut select = if plain(Key::Enter) {
+                choices.get(cursor).map(|row| row.0)
+            } else {
+                None
+            };
             let popup = egui::Area::new("dictionary-actions".into())
                 .order(egui::Order::Foreground)
                 .anchor(Align2::RIGHT_BOTTOM, vec2(-12., -44.))
                 .movable(false)
+                .fade_in(false)
                 .show(ui.ctx(), |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_width(222.);
+                        if ui.is_sizing_pass() {
+                            ui.ctx().request_discard("paint dictionary actions");
+                        }
+                        if choices.is_empty() {
+                            ui.weak("No matching actions");
+                        }
                         for (idx, &(action, title)) in choices.iter().enumerate() {
                             if ui
                                 .add_sized(
@@ -293,14 +341,53 @@ impl ServicesPanel {
                                 select = Some(action);
                             }
                         }
+                        let input = ui.add(
+                            egui::TextEdit::singleline(&mut self.navigation.filter)
+                                .id(egui::Id::new("dictionary-actions-filter"))
+                                .char_limit(255)
+                                .hint_text("Filter actions..."),
+                        );
+                        input.request_focus();
+                        if input.changed() {
+                            self.navigation.menu = Some(0);
+                            select = None;
+                            ui.ctx().request_discard("apply dictionary action filter");
+                        }
                     });
                 });
             if let Some(action) = select {
                 self.action(ui, app, action);
             } else if was_open && popup.response.clicked_elsewhere() {
-                self.navigation.menu = None;
+                self.dictionary_back();
             }
             return;
+        }
+        if std::mem::take(&mut self.navigation.restore_focus) {
+            let id = if app.demo {
+                ui.id().with("dictionary-search")
+            } else {
+                egui::Id::new(DICTIONARY_INPUT)
+            };
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        if key(Modifiers::SHIFT, Key::Tab) {
+            self.navigation.reset_scroll = true;
+            self.tab = (self.tab + 2) % 3;
+        } else if plain(Key::Tab) {
+            self.navigation.reset_scroll = true;
+            self.tab = (self.tab + 1) % 3;
+        }
+        for (idx, digit) in [Key::Num1, Key::Num2, Key::Num3].into_iter().enumerate() {
+            if key(cmd, digit) {
+                self.navigation.reset_scroll = true;
+                self.tab = idx;
+            }
+        }
+        if key(cmd | Modifiers::SHIFT, Key::Y) {
+            self.action(ui, app, CopyOrigin);
+        }
+        if key(cmd, Key::O) {
+            self.action(ui, app, Open);
         }
         if app.demo && self.dictionary.is_none() {
             let len = samples::SUGGESTIONS.len();
@@ -315,24 +402,7 @@ impl ServicesPanel {
             }
             return;
         }
-        if key(Modifiers::SHIFT, Key::Tab) {
-            self.tab = (self.tab + 2) % 3;
-        } else if plain(Key::Tab) {
-            self.tab = (self.tab + 1) % 3;
-        }
-        for (idx, digit) in [Key::Num1, Key::Num2, Key::Num3].into_iter().enumerate() {
-            if key(cmd, digit) {
-                self.tab = idx;
-            }
-        }
-        if key(cmd | Modifiers::SHIFT, Key::Y) {
-            self.action(ui, app, CopyOrigin);
-        }
-        if key(cmd, Key::O) {
-            self.action(ui, app, Open);
-        }
-        if !self.editing
-            && self.related().is_some()
+        if self.related().is_some()
             && let Some(e) = &self.dictionary
         {
             let n = e.synonyms.len() + e.antonyms.len();
@@ -348,11 +418,13 @@ impl ServicesPanel {
         } else if plain(Key::ArrowUp) {
             self.navigation.scroll = 36.;
         }
+        // Reference list bottom minus body top, with one line of overlap.
+        const PAGE: f32 = 424. - 126. - 36.;
         if plain(Key::PageDown) {
-            self.navigation.scroll = -250.;
+            self.navigation.scroll = -PAGE;
         }
         if plain(Key::PageUp) {
-            self.navigation.scroll = 250.;
+            self.navigation.scroll = PAGE;
         }
         if !self.editing
             && let Some(action) = self.section_copy()
@@ -366,7 +438,7 @@ impl ServicesPanel {
             self.action(ui, app, action);
         }
         if plain(Key::Enter) {
-            if !self.editing && self.related().is_some() {
+            if self.related().is_some() {
                 self.action(ui, app, Follow);
             } else if self.editing
                 && !app.demo
@@ -406,6 +478,26 @@ mod tests {
     }
 
     #[test]
+    fn action_filter_uses_the_headword_and_preserves_the_query() {
+        let mut panel = ServicesPanel::default();
+        assert!(panel.dictionary_choices().is_empty());
+        panel.query = "pansies".into();
+        assert_eq!(panel.dictionary_choices().len(), 1);
+        panel.dictionary = Some(samples::entry("pansy"));
+        assert_eq!(panel.open_word(), "pansy");
+        panel.navigation.open();
+        panel.navigation.filter = "  HEADWORD ".into();
+        assert_eq!(panel.dictionary_choices().len(), 1);
+        assert!(panel.dictionary_choices()[0].0 == Action::CopyWord);
+        panel.navigation.filter = "absent".into();
+        assert!(panel.dictionary_choices().is_empty());
+        assert!(panel.dictionary_back());
+        panel.navigation.open();
+        assert!(panel.navigation.filter.is_empty());
+        assert_eq!(panel.query, "pansies");
+    }
+
+    #[test]
     fn demo_arrow_wrap_drill_and_back_never_dispatch() {
         let mut app = Launcher::new(Default::default(), true);
         app.mode = "dictionary".into();
@@ -432,6 +524,8 @@ mod tests {
         };
         draw(&mut panel, Key::Num2, Modifiers::COMMAND);
         assert_eq!(panel.related(), Some("transitory"));
+        assert!(panel.navigation.reset_scroll);
+        panel.editing = true;
         draw(&mut panel, Key::ArrowLeft, Modifiers::NONE);
         assert_eq!(panel.related(), Some("perennial"));
         draw(&mut panel, Key::ArrowDown, Modifiers::NONE);

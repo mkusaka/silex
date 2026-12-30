@@ -29,6 +29,17 @@ enum Choice {
     Preview,
 }
 type Line = (&'static str, &'static str, &'static str, Choice);
+fn dictionary_lines(filter: &str) -> Vec<Line> {
+    let needle = filter.trim().to_ascii_lowercase();
+    [
+        ("↗", "Open Dictionary", "Enter", Choice::Activate),
+        ("≡", "Copy Answer", "Ctrl  C", Choice::Copy),
+    ]
+    .into_iter()
+    .filter(|line| line.1.to_ascii_lowercase().contains(&needle))
+    .collect()
+}
+
 fn lines(app: bool, folder: bool, lifecycle: bool, pinned: bool, filter: &str) -> Vec<Line> {
     let mut rows: Vec<Line> = vec![(
         "↗",
@@ -117,6 +128,25 @@ fn pin_moves(rows: &mut Vec<Line>, at: usize, count: usize, filter: &str) {
             .into_iter()
             .filter(|r| r.1.to_lowercase().contains(&filter)),
     );
+}
+
+fn copy_answer(event: &egui::Event) -> bool {
+    match event {
+        egui::Event::Copy => true,
+        egui::Event::Key {
+            key: egui::Key::C,
+            pressed: true,
+            repeat: false,
+            modifiers,
+            ..
+        } => {
+            modifiers.command
+                && !modifiers.shift
+                && !modifiers.alt
+                && !(modifiers.ctrl && modifiers.mac_cmd)
+        }
+        _ => false,
+    }
 }
 
 fn menu_key(event: &egui::Event) -> Option<Choice> {
@@ -222,6 +252,8 @@ impl Panel {
             ];
             let filter = self.actions_query.trim().to_lowercase();
             rows.retain(|line| line.1.to_lowercase().contains(&filter));
+        } else if row.kind == "dictionary" {
+            rows = dictionary_lines(&self.actions_query);
         } else if self.app.mode == "root"
             && silex::online::quotes::symbol(&self.query).is_some()
             && "follow price on root".contains(&self.actions_query.trim().to_lowercase())
@@ -238,6 +270,13 @@ impl Panel {
         if self.actions && was_open {
             ctx.input_mut(|input| {
                 input.events.retain(|event| {
+                    if row.kind == "dictionary"
+                        && self.actions_query.is_empty()
+                        && copy_answer(event)
+                    {
+                        selected.get_or_insert(Choice::Copy);
+                        return false;
+                    }
                     if let Some(command) = menu_key(event) {
                         let command = if price && command == Choice::Lifecycle(Operation::Restart) {
                             Choice::RefreshPrice
@@ -428,7 +467,9 @@ impl Panel {
                     ctx.copy_text(path.clone());
                 }
             }
-            Some(Choice::Copy) => ctx.copy_text(row.title.clone()),
+            Some(Choice::Copy) if row.kind != "dictionary" || !self.app.demo => {
+                ctx.copy_text(row.title.clone())
+            }
             Some(Choice::Folder) if !self.app.demo => {
                 if let Action::Open(target) = &row.action
                     && let Some(dir) = std::path::Path::new(target)
@@ -444,6 +485,34 @@ impl Panel {
         (false, None)
     }
 }
+#[test]
+fn dictionary_answer_actions_do_not_expose_generic_result_commands() {
+    let rows = dictionary_lines("");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(dictionary_lines(" OPEN "), [rows[0]]);
+    assert_eq!(dictionary_lines(" Answer "), [rows[1]]);
+    assert!(dictionary_lines("title").is_empty());
+
+    let mut panel = Panel::new(silex::Launcher::demo_catalog(Default::default(), true));
+    panel.query = "define ephemeral".into();
+    panel.refresh();
+    assert_eq!(panel.rows[panel.selected].kind, "dictionary");
+    panel.actions = true;
+    let ctx = egui::Context::default();
+    let output = ctx.run(
+        egui::RawInput {
+            events: vec![egui::Event::Copy],
+            ..Default::default()
+        },
+        |ctx| {
+            panel.action_menu(ctx, None, false, true);
+        },
+    );
+    assert!(!panel.actions);
+    assert!(output.platform_output.commands.is_empty());
+    assert_eq!(panel.app.mode, "root");
+}
+
 #[test]
 fn lifecycle_choices_require_support() {
     assert_eq!(lines(false, true, true, false, "")[1].3, Choice::OpenIn);

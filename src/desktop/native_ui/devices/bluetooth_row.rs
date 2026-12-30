@@ -71,7 +71,7 @@ fn tone(pct: Option<u8>, normal: Color32) -> Color32 {
 
 fn gauge(p: &egui::Painter, at: Pos2, level: u8, color: Color32) {
     let body = Rect::from_min_size(at - vec2(GAUGE, 5.), vec2(GAUGE - 2.5, 10.));
-    p.rect_stroke(body, 2.5, Stroke::new(1., color), StrokeKind::Inside);
+    p.rect_stroke(body, 2.5, Stroke::new(1_f32, color), StrokeKind::Inside);
     p.rect_filled(
         Rect::from_min_size(at - vec2(1.5, 2.), vec2(1.5, 4.)),
         1.,

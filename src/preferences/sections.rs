@@ -88,6 +88,9 @@ fn section(key: &str) -> usize {
     }
 }
 fn title(raw: &str) -> String {
+    if raw == "screen_share_private" {
+        return "Hide from Screen Share".into();
+    }
     if raw == "opencode" {
         return "OpenCode".into();
     }
@@ -590,10 +593,11 @@ impl Preferences {
         let term = self.nav.needle.trim().to_lowercase();
         let mut rows = Vec::new();
         let mut push = |tab, key: &'static str, label: String, value: String| {
-            if (term.is_empty() && self.nav.tab == tab)
+            if (term.is_empty() && (self.nav.tab == tab || (self.nav.tab == 0 && key == "screen_share_private")))
                 || (!term.is_empty()
                     && (label.to_ascii_lowercase().contains(&term)
                         || key.to_ascii_lowercase().contains(&term)
+                        || (key == "screen_share_private" && "privacy recording zoom capture screenshot".contains(&term))
                         || (key == "Login" && "launch at login start with windows startup boot open automatically launch_at_login".contains(&term))
                         || (key == "Shortcut"
                             && ("summon_hotkey".contains(&term)
@@ -1127,6 +1131,9 @@ impl Preferences {
             ui.weak("Read-only. Secrets cannot be entered here.");
             return;
         }
+        if self.nav.key == "screen_share_private" {
+            ui.weak("Some capture tools ignore this setting. Check your share preview before entering private information.");
+        }
         if self.nav.key == "default_currency" {
             ui.horizontal_wrapped(|ui| {
                 for code in [
@@ -1163,6 +1170,8 @@ impl Preferences {
                     result,
                     if app.demo {
                         "Preview updated"
+                    } else if self.nav.key == "screen_share_private" {
+                        "Saved · verify in your capture tool"
                     } else if self.nav.key.starts_with("clipboard.") {
                         "Saved"
                     } else if self.nav.key.starts_with("hyperkey.") {

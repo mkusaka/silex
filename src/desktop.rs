@@ -16,6 +16,7 @@ mod pin_keys;
 mod quicklink;
 mod rescan;
 pub(crate) mod results;
+mod screen_share;
 mod script_ui;
 pub(crate) mod session;
 mod shader;
@@ -95,6 +96,7 @@ fn run(
             if p.app.options.contains_key("_shader_dir") {
                 p.app.options.insert("_shader_desktop".into(), true.into());
             }
+            p.screen_share.sync(&cc.egui_ctx, &p.app);
             p.shell.start(&cc.egui_ctx, &p.app);
             #[cfg(feature = "hotkeys")]
             if !p.app.demo && std::env::var_os("SILEX_NO_HOTKEY").is_none() {
@@ -136,6 +138,7 @@ struct Panel {
     result_page: navigation::Page,
     rescan: Option<std::sync::mpsc::Receiver<silex::reindex::Update>>,
     motion: motion::State,
+    screen_share: screen_share::ScreenShare,
     app: Launcher,
     query: String,
     rows: Vec<Row>,
@@ -224,6 +227,7 @@ impl Panel {
             result_page: Default::default(),
             rescan: None,
             motion: Default::default(),
+            screen_share: Default::default(),
             query: String::new(),
             rows,
             selected: 0,
@@ -1566,6 +1570,7 @@ impl eframe::App for Panel {
             self.refresh();
         }
         self.draw(ctx);
+        self.screen_share.sync(ctx, &self.app);
         #[cfg(feature = "hotkeys")]
         if let Some(shortcut) = &mut self.shortcut {
             // This runs even if a mode handler returned early on Escape,

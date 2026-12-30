@@ -89,6 +89,19 @@ intent. Importing or editing it does not register an app. Windows stores
 the choice after a verified change and reports a separate profile write
 failure if the operating system already accepted the change.
 
+## Screen sharing
+
+On macOS and Windows, open **General → Hide from Screen Share** or the same
+entry in **Permissions**. Silex asks the operating system to exclude its
+launcher window when the saved setting is enabled. Saving and restoring the
+default update the live window. The preference is off by default and does
+not change demo or headless rendering.
+
+The request applies to the launcher window alone. The windowing API does
+not report whether a particular screen recorder or conferencing app honors
+it. Verify the result with a harmless sample before displaying private
+content. Silex cannot guarantee exclusion from recordings or screenshots.
+
 ## Moving favorites
 
 Press Ctrl+P or Command+P to toggle a catalog favorite from root or the

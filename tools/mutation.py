@@ -52,12 +52,24 @@ mod settings { pub mod registry {
     }
 }}
 """]
+    # Only policy regressions run per mutant. Retention tests call the actual
+    # settings writer, and the asset tests refer to the top-level clipboard
+    # module. Both run separately in the ordinary library suite.
+    support, *tests = (SOURCE / "clipboard/tests.rs").read_text().split("#[test]")
+    selected = [support]
+    for test in TESTS:
+        (body,) = [case for case in tests if case.lstrip().startswith(f"fn {test}()")]
+        selected.append(body)
+    assets, marker, _ = (SOURCE / "clipboard/assets.rs").read_text().partition("#[cfg(test)]\nmod tests")
+    if not marker:
+        raise SystemExit("Review clipboard asset test boundary")
     for name, source in variants.items():
         folder = root / name
         (folder / "clipboard").mkdir(parents=True)
         for module in ("codec", "query"):
             shutil.copyfile(SOURCE / f"clipboard/{module}.rs", folder / f"{module}.rs")
-        shutil.copyfile(SOURCE / "clipboard/tests.rs", folder / "clipboard/tests.rs")
+        (folder / "assets.rs").write_text(assets)
+        (folder / "clipboard/tests.rs").write_text("#[test]".join(selected))
         wrapper = "\npub(super) fn glob_for_test(p:&str,t:&str)->bool { glob(p,t) }\n"
         (folder / "policy.rs").write_text(source + wrapper)
         # Demo cards depend on the link preview service and are never exercised
@@ -66,7 +78,7 @@ mod settings { pub mod registry {
         (folder / "mod.rs").write_text(history + CONTROLS)
         modules.append(f"mod {name};")
     (root / "check.rs").write_text("\n".join(modules))
-    # Reuse versions from the project lockfile. CI has already fetched both
+    # Reuse versions from the project lockfile. CI has already fetched the
     # crates during the main test build. Keep all generated files private.
     shutil.copyfile(SOURCE.parent / "Cargo.lock", root / "Cargo.lock")
     (root / "Cargo.toml").write_text("""[package]
@@ -77,6 +89,8 @@ edition = "2024"
 path = "check.rs"
 [dependencies]
 chrono = "0.4"
+base64 = "0.22"
+sha2 = "0.10"
 getrandom = "0.4"
 """)
     result = subprocess.run(

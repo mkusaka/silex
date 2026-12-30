@@ -44,16 +44,16 @@ impl Panel {
         match intent(hide, self.price_focused(), running) {
             Intent::Review(op) => self.review_app_action(op),
             Intent::Price => self.price_action(true),
-            Intent::Catalog => self.reindex(ctx),
+            Intent::Catalog => self.reindex(ctx, false),
             Intent::Ignore => (),
         }
     }
 
-    pub(super) fn reindex(&mut self, ctx: &egui::Context) {
+    pub(super) fn reindex(&mut self, ctx: &egui::Context, scripts: bool) {
         if self.rescan.is_some() {
             return;
         }
-        let Some(scan) = self.app.scan_job() else {
+        let Some(scan) = self.app.scan_job(scripts) else {
             self.refresh_results_after_scan();
             return;
         };
@@ -67,7 +67,12 @@ impl Panel {
             .is_ok()
         {
             self.rescan = Some(receiver);
-            self.notice = "Reindexing apps and files…".into();
+            self.notice = if scripts {
+                "Reloading scripts…"
+            } else {
+                "Reindexing apps and files…"
+            }
+            .into();
         } else {
             self.notice = "Could not start scan".into();
         }

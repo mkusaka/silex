@@ -26,3 +26,9 @@ activation from automation is enabled.
 The launcher displays up to 64 KiB of stdout, honors silent mode and stops
 waiting for the child after 30 seconds. Child processes spawned by a script
 can outlive the direct child. A script may have effects even after timeout.
+
+The desktop **Reload Scripts** action scans scripts, plugins and
+extensions on a worker. It updates only those result groups and
+retains profile changes made during the scan. Discovery reads script
+metadata without running scripts. Reindex Apps & Files uses a separate
+scan and leaves installed script entries alone.

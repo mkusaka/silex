@@ -181,7 +181,9 @@ those values during import produced 731 matches across 17 profiles and
 and extended Hyperkey fields. The reader defaults each field independently
 and ignores trailing columns. All 1,032 settings matched in the expanded run.
 Twelve additional glass fixtures exercise malformed fields, duplicate
-keys, aliases, line endings and rollback of the original TSV.
+keys, aliases, line endings and rollback of the original TSV. All 36 profiles
+matched across 1,548 settings. The scalar and legacy suites independently
+exercise eight numeric edge cases and three older file headers.
 These checks cover stored preferences. They
 do not exercise desktop registration or native effects.
 

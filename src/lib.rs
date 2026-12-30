@@ -263,19 +263,7 @@ impl Launcher {
             s.add("command", title, key, Action::Shell(key), "");
         }
         if !demo {
-            for (id, title, keyword) in plugin::installed(&s.home) {
-                s.add("plugin", &title, &id, Action::Plugin(id.clone()), &keyword);
-            }
-            for script in scripts::catalog(&s.home) {
-                let script = std::sync::Arc::new(script);
-                s.add(
-                    "script",
-                    &script.title,
-                    &script.file,
-                    Action::Script(script.clone()),
-                    script.aliases.trim(),
-                );
-            }
+            s.add_scripts(plugin::installed(&s.home), scripts::catalog(&s.home));
         }
         s.add("command", "Confetti", "confetti", Action::Celebrate, "");
         for &(key, title) in native::COMMANDS {
@@ -346,15 +334,7 @@ impl Launcher {
         }
         let mut links = std::collections::BTreeMap::new();
         if !demo {
-            for (id, title, keyword) in extensions::installed(&config) {
-                s.add(
-                    "extension",
-                    &title,
-                    &id,
-                    Action::Plugin(id.clone()),
-                    &keyword,
-                );
-            }
+            s.add_extensions(extensions::installed(&config));
             for (kw, title, body) in productivity::snippets(&config) {
                 s.add("snippet", &title, &kw, Action::Copy(body), &kw);
             }

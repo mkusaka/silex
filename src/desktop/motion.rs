@@ -1,4 +1,5 @@
 //! Deterministic panel motion. The audit runs the same input and paint path as the window.
+mod glide;
 use super::{Launcher, Panel, egui};
 use std::collections::HashMap;
 #[derive(Default)]
@@ -7,9 +8,7 @@ pub(super) struct State {
     alpha: Option<(f64, f32)>,
 }
 struct Position {
-    start: f64,
-    from: f32,
-    target: f32,
+    glide: glide::Glide,
     painted: egui::Rect,
 }
 impl State {
@@ -39,28 +38,22 @@ impl State {
         let now = ctx.input(|i| i.time);
         let y = r.rect.top();
         let p = self.rows.entry(key.to_owned()).or_insert(Position {
-            start: now,
-            from: y,
-            target: y,
+            glide: glide::Glide::at(y),
             painted: r.rect,
         });
-        if r.dragged() {
-            p.painted = r
-                .rect
-                .translate(egui::vec2(0., r.total_drag_delta().unwrap_or_default().y));
-            p.target = p.painted.top();
-        } else {
-            if p.target != y {
-                p.from = p.painted.top();
-                p.start = now;
-                p.target = y;
-            }
-            let t = ((now - p.start) / 0.30).clamp(0., 1.) as f32;
-            let offset = (p.from - y) * (1. - t) * (1. - t) * (1. + 2. * t);
-            p.painted = r.rect.translate(egui::vec2(0., offset));
-            if t < 1. && p.from != y {
-                ctx.request_repaint();
-            }
+        let drag = r
+            .dragged()
+            .then(|| r.total_drag_delta().unwrap_or_default().y);
+        let (offset, moving) = p.glide.place(
+            now,
+            p.painted.top(),
+            y,
+            drag,
+            ctx.style().animation_time <= 0.,
+        );
+        p.painted = r.rect.translate(egui::vec2(0., offset));
+        if moving {
+            ctx.request_repaint();
         }
         p.painted
     }

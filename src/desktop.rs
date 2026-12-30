@@ -133,7 +133,7 @@ struct Panel {
     session: Option<silex::dev_session::Session>,
     search_view: session::SearchView,
     result_page: navigation::Page,
-    rescan: Option<std::sync::mpsc::Receiver<silex::reindex::Files>>,
+    rescan: Option<std::sync::mpsc::Receiver<silex::reindex::Update>>,
     motion: motion::State,
     app: Launcher,
     query: String,
@@ -471,7 +471,7 @@ impl Panel {
                 return;
             }
             Action::Reload => {
-                self.reindex(ctx);
+                self.reindex(ctx, row.key == "command:reload-scripts");
                 return;
             }
             Action::Layout(cmd) => {

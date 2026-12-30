@@ -1,21 +1,28 @@
 //! Keep a background file scan independent of the live profile and command catalog.
-use super::{Action, Item, Launcher, Path, Row, platform};
+use super::{Action, Item, Launcher, Path, Row, extensions, platform, plugin, scripts};
 use std::sync::Arc;
 
-pub struct Files {
+type Commands = Vec<(String, String, String)>;
+pub struct Update {
     roots: Arc<[String]>,
+    data: Data,
+}
+enum Data {
+    Files(Files),
+    Scripts {
+        plugins: Commands,
+        scripts: Vec<scripts::Script>,
+        extensions: Commands,
+    },
+}
+struct Files {
     enabled: bool,
     rows: Vec<Row>,
     items: Vec<Item>,
 }
 
 impl Files {
-    fn new(
-        roots: Arc<[String]>,
-        enabled: bool,
-        entries: Vec<(String, String, bool)>,
-        demo: bool,
-    ) -> Self {
+    fn new(enabled: bool, entries: Vec<(String, String, bool)>, demo: bool) -> Self {
         let mut rows = Vec::with_capacity(entries.len());
         let mut items = Vec::with_capacity(entries.len());
         for (title, path, icon) in entries {
@@ -54,7 +61,6 @@ impl Files {
         #[cfg(not(target_os = "macos"))]
         let _ = demo;
         Self {
-            roots,
             enabled,
             rows,
             items,
@@ -93,33 +99,121 @@ impl Launcher {
         } else {
             platform::ranked_catalog(&config, roots)
         };
-        let mut files = Files::new(self.catalog_roots.clone(), self.files_enabled(), apps, demo);
+        let mut files = Files::new(self.files_enabled(), apps, demo);
 
         self.rows.append(&mut files.rows);
         self.index.0.append(&mut files.items);
     }
 
-    /// Demo profiles keep their synthetic catalog and never scan the host.
-    pub fn scan_job(&self) -> Option<impl FnOnce() -> Files + Send + 'static + use<>> {
+    pub(super) fn add_scripts(&mut self, plugins: Commands, scripts: Vec<scripts::Script>) {
+        for (id, title, keyword) in plugins {
+            self.add("plugin", &title, &id, Action::Plugin(id.clone()), &keyword);
+        }
+        for script in scripts {
+            let script = Arc::new(script);
+            self.add(
+                "script",
+                &script.title,
+                &script.file,
+                Action::Script(script.clone()),
+                script.aliases.trim(),
+            );
+        }
+    }
+
+    pub(super) fn add_extensions(&mut self, extensions: Commands) {
+        for (id, title, keyword) in extensions {
+            self.add(
+                "extension",
+                &title,
+                &id,
+                Action::Plugin(id.clone()),
+                &keyword,
+            );
+        }
+    }
+
+    /// Demo profiles never start a worker or read the host.
+    pub fn scan_job(
+        &self,
+        reload_scripts: bool,
+    ) -> Option<impl FnOnce() -> Update + Send + 'static + use<>> {
         if self.demo || self.awaiting_catalog {
             return None;
         }
         let roots = self.catalog_roots.clone();
-        let config = self.home.join("config");
+        let home = self.home.clone();
         let enabled = self.files_enabled();
         Some(move || {
-            let entries = platform::ranked_catalog(&config, &roots);
-            Files::new(roots, enabled, entries, false)
+            let config = home.join("config");
+            let data = if reload_scripts {
+                Data::Scripts {
+                    plugins: plugin::installed(&home),
+                    scripts: scripts::catalog(&home),
+                    extensions: extensions::installed(&config),
+                }
+            } else {
+                let entries = platform::ranked_catalog(&config, &roots);
+                Data::Files(Files::new(enabled, entries, false))
+            };
+            Update { roots, data }
         })
     }
 
-    /// Only replace the app/file prefix. Reject stale scans if the launcher
-    /// was recreated or file visibility changed while the worker was busy.
-    pub fn install_scan(&mut self, files: Files) -> bool {
-        if self.index.0.len() != self.rows.len()
-            || !Arc::ptr_eq(&self.catalog_roots, &files.roots)
-            || self.files_enabled() != files.enabled
+    // Preserve result order and keep the search index aligned. The regular
+    // add path rechecks disabled extensions against current preferences.
+    fn replace_section(
+        &mut self,
+        kinds: &[&str],
+        before: impl Fn(&Row) -> bool,
+        append: impl FnOnce(&mut Self),
+    ) {
+        let at = self
+            .rows
+            .iter()
+            .position(|r| kinds.contains(&r.kind) || before(r))
+            .unwrap_or(self.rows.len());
+        let count = self.rows[at..]
+            .iter()
+            .take_while(|r| kinds.contains(&r.kind))
+            .count();
+        self.rows.drain(at..at + count);
+        self.index.0.drain(at..at + count);
+        let previous = self.rows.len();
+        append(self);
+        let added = self.rows.len() - previous;
+        self.rows[at..].rotate_right(added);
+        self.index.0[at..].rotate_right(added);
+    }
+
+    /// Only swap entries requested by the worker. A recreated launcher
+    /// has a distinct root allocation, even for the same root paths.
+    pub fn install_scan(&mut self, update: Update) -> bool {
+        if self.index.0.len() != self.rows.len() || !Arc::ptr_eq(&self.catalog_roots, &update.roots)
         {
+            return false;
+        }
+        let files = match update.data {
+            Data::Files(files) => files,
+            Data::Scripts {
+                plugins,
+                scripts,
+                extensions,
+            } => {
+                self.replace_section(
+                    &["plugin", "script"],
+                    |r| r.key == "command:confetti",
+                    |app| app.add_scripts(plugins, scripts),
+                );
+                self.replace_section(
+                    &["extension"],
+                    |r| matches!(r.kind, "snippet" | "quicklink"),
+                    |app| app.add_extensions(extensions),
+                );
+                return true;
+            }
+        };
+        if self.files_enabled() != files.enabled {
             return false;
         }
         let count = self
@@ -145,23 +239,29 @@ impl Launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn synthetic(app: &Launcher) -> Files {
-        Files::new(
-            app.catalog_roots.clone(),
-            true,
-            vec![
-                ("LocalDocument".into(), "example.txt".into(), false),
-                ("LocalEditor".into(), "example.app".into(), true),
-            ],
-            true,
-        )
+    fn synthetic(app: &Launcher) -> Update {
+        Update {
+            roots: app.catalog_roots.clone(),
+            data: Data::Files(Files::new(
+                true,
+                vec![
+                    ("LocalDocument".into(), "LocalDocument.txt".into(), false),
+                    ("LocalEditor".into(), "example.app".into(), true),
+                ],
+                true,
+            )),
+        }
     }
     #[test]
     fn new_scan_keeps_preferences_pins_and_commands_and_rejects_stale_results() {
         let mut app = Launcher::with_roots(Default::default(), true, &["fixture".into()]);
-        assert!(app.scan_job().is_none());
+        assert!(app.scan_job(false).is_none());
+        assert!(app.scan_job(true).is_none());
         let mut update = synthetic(&app);
-        update.items[1].running = true;
+        let Data::Files(files) = &mut update.data else {
+            panic!()
+        };
+        files.items[1].running = true;
         let old = synthetic(&app);
         app.options.insert("accent".into(), "copper".into());
         app.profile.pin("command:settings", 0);
@@ -174,7 +274,7 @@ mod tests {
         assert!(
             app.search("LocalDocument", 10)
                 .iter()
-                .any(|r| r.key == "file:example.txt")
+                .any(|r| r.key == "file:LocalDocument.txt")
         );
         assert!(
             app.rows
@@ -186,5 +286,59 @@ mod tests {
         assert!(!app.install_scan(old));
         let other = Launcher::new(Default::default(), true);
         assert!(!app.install_scan(synthetic(&other)));
+    }
+    #[test]
+    fn script_reload_swaps_only_requested_sections_and_does_not_execute() {
+        let home =
+            std::env::temp_dir().join(format!("silex-refresh-{}", getrandom::u64().unwrap()));
+        let folder = home.join("config/scripts");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("fixture.py"),
+            "# @raycast.title Synthetic Fixture\nraise RuntimeError('must never execute')\n",
+        )
+        .unwrap();
+        let mut app = Launcher::new(home.clone(), true);
+        let before = app.rows.len();
+        let scripts = scripts::catalog(&home);
+        assert_eq!(scripts.len(), 1);
+        let build = |scripts, plugins, extensions| Data::Scripts {
+            scripts,
+            plugins,
+            extensions,
+        };
+        let first = Update {
+            roots: app.catalog_roots.clone(),
+            data: build(
+                scripts,
+                vec![(
+                    "ext:fixture/plugin".into(),
+                    "Example plugin".into(),
+                    "plugin".into(),
+                )],
+                vec![(
+                    "ext:fixture/pack".into(),
+                    "Example pack".into(),
+                    "pack".into(),
+                )],
+            ),
+        };
+        assert!(app.install_scan(first));
+        assert_eq!(app.rows.len(), before + 3);
+        assert!(app.rows.iter().any(|r| r.key == "script:fixture.py"));
+        let empty = Update {
+            roots: app.catalog_roots.clone(),
+            data: build(vec![], vec![], vec![]),
+        };
+        assert!(app.install_scan(empty));
+        assert_eq!(app.rows.len(), before);
+        assert_eq!(app.rows.len(), app.index.0.len());
+        assert!(
+            app.rows
+                .iter()
+                .zip(&app.index.0)
+                .all(|(r, i)| r.key == i.id)
+        );
+        std::fs::remove_dir_all(home).unwrap();
     }
 }

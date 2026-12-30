@@ -319,4 +319,40 @@ mod tests {
             assert!(panel.query.is_empty());
         }
     }
+    #[test]
+    fn close_only_requests_the_host_viewport_and_windows_reserves_its_chord() {
+        let ctx = egui::Context::default();
+        let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+        let modifiers = Modifiers::COMMAND;
+        for (mode, actions, closes) in [
+            ("root", false, true),
+            ("windows", false, false),
+            ("windows", true, true),
+        ] {
+            panel.app.mode = mode.into();
+            panel.actions = actions;
+            let input = egui::RawInput {
+                modifiers,
+                events: [true, false]
+                    .map(|pressed| egui::Event::Key {
+                        key: Key::Q,
+                        pressed,
+                        modifiers,
+                        physical_key: None,
+                        repeat: false,
+                    })
+                    .into(),
+                ..Default::default()
+            };
+            let frame = ctx.run(input, |ctx| {
+                assert_eq!(panel.mode_keys(ctx), closes);
+            });
+            assert_eq!(
+                frame.viewport_output[&egui::ViewportId::ROOT]
+                    .commands
+                    .contains(&egui::ViewportCommand::Close),
+                closes
+            );
+        }
+    }
 }

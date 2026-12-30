@@ -258,3 +258,12 @@ metadata marks the selected app as running, Ctrl+R opens restart review
 and Ctrl+H opens hide review. Neither shortcut confirms an operation.
 Ctrl+Q closes the launcher except in Switch Window, which reserves that
 key while its actions menu is closed. On macOS use Cmd for these keys.
+
+### Command keywords
+
+The desktop maps the 113 pinned catalog IDs to launcher rows. It indexes
+each keyword separately and applies the existing 62% weight to contiguous
+keyword matches. The current platform selects the keyword list when several
+variants share an ID. A demo row unique to another platform keeps the first
+declared spelling. This lets queries such as `nudge north` find Move Up and
+`snap left split` find Left Half without changing the command title.

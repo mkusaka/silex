@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import plistlib
 from pathlib import Path
 import subprocess
 import sys
@@ -171,6 +172,122 @@ def rejected_exports():
     yield "malformed.json", b"{"
 
 
+def format_probes():
+    """Small synthetic payloads for decoder selection, limits and diagnostics."""
+    snippet = [{"keyword": "smoke", "text": "Local"}]
+    replacement = [{"shortcut": "smoke", "phrase": "Local"}]
+    group = {"snippetsTE2": [{"abbreviation": "snip", "plainText": "Local"}]}
+    bom = b"\xef\xbb\xbf"
+    for suffix, payload in (
+        ("plist", plistlib.dumps(replacement, fmt=plistlib.FMT_BINARY)),
+        ("textexpander", plistlib.dumps(group, fmt=plistlib.FMT_BINARY)),
+        ("txt", b"bplist00abc"),
+        ("plist", b"  bplist00abc"),
+        ("txt", bom + b"bplist00abc"),
+        ("plist", plistlib.dumps(replacement)),
+        ("txt", bom + plistlib.dumps(replacement)),
+        ("plist", "not xml"),
+        ("plist", "{}"),
+        ("plist", json.dumps(snippet)),
+        ("plist", json.dumps(replacement)),
+        ("plist", "[]"),
+        ("plist", "keyword,text\nx,ok"),
+        ("plist", "<plist><array></array></plist>"),
+        ("plist", "<plist><dict><key>a</key><string>Hello</string></dict></plist>"),
+        ("plist", "<array></array>"),
+        ("plist", "<plist><array><dict></dict></array></plist>"),
+        ("textexpander", "xx"),
+        ("json", bom + json.dumps(snippet).encode()),
+        ("json", json.dumps(snippet * 2001)),
+        ("json", json.dumps(replacement * 2001)),
+        ("json", json.dumps(snippet * 513)),
+        ("json", "{}"),
+        ("json", "[]"),
+        ("json", '"test"'),
+        ("json", "null"),
+        ("json", json.dumps(snippet[0])),
+        ("json", '{"snippets":"oops"}'),
+        ("json", '{"unrelated":[{}]}'),
+        ("json", '[{"replace":"foo","with":"bar"}]'),
+        ("json", '[{"shortcut":"sig","phrase":"OK","on":false}]'),
+        ("data", '\ufeffmatches:\n  - trigger: hello\n    replace: world\n'),
+        ("yaml", "matches: []\n"),
+        ("yaml", "matches:\n- trigger: a\n  replace: okay\n"),
+        ("yaml", "matches:\n  - trigger: a\n    replace: >-\n      first\n      second\n"),
+        ("yaml", 'matches:\n  - trigger: a\n    replace: "a # note"\n'),
+        ("yaml", "matches:\n  - trigger: a\n    replace: 1\n"),
+        ("csv", "keyword,text\n"),
+        ("csv", "keyword,text\na,foo,extra"),
+        ("csv", "keyword,keyword,text\na,b,c"),
+        ("csv", "\n"),
+        ("csv", "a,b,c"),
+        ("csv", "\n,\n"),
+        ("csv", "keyword,text\n\n , \n;hello,world"),
+        ("csv", 'keyword,text\n A,"quoted"  \n'),
+        ("csv", "trigger,replace\na,ok"),
+        ("csv", "name,url\nExample,https://example.invalid/"),
+        ("csv", "shortcut,phrase\na,ok"),
+        ("tsv", "keyword,text\nx,hello"),
+        ("csv", "keyword\ttext\nx\thello"),
+        ("txt", "x,hello"),
+        ("txt", "keyword,text\nx,hello"),
+        ("txt", 'keyword,text\nx,"hello'),
+        ("json", "[{}]"),
+        ("csv", "keyword,text\n" + "a,b\n" * 2001),
+        ("csv", "key,template\na,ok"),
+        ("json", "[" * 65 + "]" * 65),
+    ):
+        yield suffix, payload, []
+    for size in (1 << 20, (1 << 20) + 1, 8 << 20, (8 << 20) + 1):
+        yield "json", b"[]".ljust(size), []
+    for depth in (16, 17):
+        yield "json", "[" * depth + "]" * depth, []
+    for columns in (64, 65):
+        yield "csv", "keyword,text" + ",extra" * (columns - 2) + "\nitem,Local", []
+    yield "csv", "keyword,text\n" + "a,b\n" * 2000, []
+    yield "json", json.dumps(snippet * 2000), []
+    for fmt in ("json", "raycast", "csv", "te", "alfred", "macos", "plist", "yaml"):
+        yield "dat", json.dumps(snippet), ["--format", fmt]
+    excess = {str(i): str(i) for i in range(64)}
+    yield "json", json.dumps(dict(NSUserReplacementItems=replacement, **excess)), []
+    yield "json", json.dumps([dict(replacement[0], **excess)]), []
+    yield "json", json.dumps(replacement), ["--format=raycast"]
+    yield "json", json.dumps(snippet), ["--dry-run"]
+    yield "json", json.dumps(snippet), ["--format=csv", "--format=json"]
+
+
+def compare_formats(reference, candidate):
+    def preview(binary, home, source, flags):
+        proc = subprocess.run([binary, "ctl", "import", source, "--dry-run", *flags],
+                              env=environment(home), cwd=home, stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=30)
+        try:
+            result = json.loads(proc.stdout)
+        except ValueError:
+            raise SystemExit(f"Invalid format probe reply for {source.name}") from None
+        if (not isinstance(result, dict) or proc.returncode not in (0, 1)
+                or result.get("ok") is not (proc.returncode == 0)):
+            raise SystemExit(f"Invalid format probe status for {source.name}")
+        if proc.returncode == 0 and result["data"].get("dry_run") is not True:
+            raise SystemExit(f"Missing dry-run result for {source.name}")
+        if any((home / "config" / file).exists() for file in ("quicklinks.tsv", "snippets.tsv")):
+            raise SystemExit(f"Format probe wrote a collection for {source.name}")
+        return result
+
+    for index, (suffix, data, flags) in enumerate(format_probes(), 1):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / f"probe-{index}.{suffix}"
+            payload = data.encode("utf-8") if isinstance(data, str) else data
+            source.write_bytes(payload)
+            expected = preview(reference, root / "reference", source, flags)
+            actual = preview(candidate, root / "candidate", source, flags)
+            if actual != expected or source.read_bytes() != payload:
+                raise SystemExit(f"Format probe mismatch for {source.name}")
+    print(f"All {index} import format and limit probes matched without writing collections")
+
+
+
 def environment(root):
     root.mkdir()
     return dict(HOME=root, SILEX_HOME=root, SWITCHBLADE_HOME=root,
@@ -304,6 +421,7 @@ def compare_keywords(reference, candidate):
 
 
 def main(reference, candidate):
+    compare_formats(reference, candidate)
     count = 0
     for name, data, flags in examples():
         with tempfile.TemporaryDirectory() as tmp:

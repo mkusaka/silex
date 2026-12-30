@@ -37,10 +37,10 @@ cargo test --locked --no-default-features --lib plugin::tests::upstream_samples 
 ```
 
 Set `SILEX_REFERENCE` to the binary and `SILEX_PLUGIN_FIXTURES` to the upstream
-plugins directory. The expanded CLI comparison matched 750 ordered result lists containing 2,346 rows. Earlier runs also matched all 24 MCP tool input
+plugins directory. The expanded CLI comparison matched 750 ordered result lists containing 2,346 rows. The same snapshot matched all 24 MCP tool input
 schemas, 27 CLI collection operations, 12 MCP collection operations and
-39 typed configuration steps across 43 settings. Migration and rollback
-exercised 24 synthetic profiles, with 1,032 matching setting values. The
+223 typed configuration steps across 43 settings. Migration and rollback
+exercised 36 synthetic profiles, with 1,548 matching setting values. The
 ranking checks matched five queries against seven synthetic applications and 104 queries against 260 Linux desktop entries.
 The guest suite treats permission-denied states as offline outcomes, so
 it does not establish parity of the network-backed features.

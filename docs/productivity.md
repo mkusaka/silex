@@ -57,6 +57,33 @@ and remove compare Unicode lowercase forms. For example, `DÖcs` and
 * Date, time and weekday placeholders accept signed offsets in minutes, hours, days, weeks, months and years. Uppercase M means calendar months and lowercase m means minutes. Month-end offsets clamp to the last valid date. Formatting uses the English Gregorian pattern subset from the reference.
 * User-supplied clipboard and selection fields may be passed explicitly during expansion. The module never reads a live clipboard. Unset values expand to empty strings. The cursor token is removed without moving the caret. Required named arguments must be provided to the expand command.
 
+## Import compatibility checks
+
+The [import comparison](../tools/import_differential.py) runs 294 checks
+against Switchblade v0.1.3. It creates separate disposable homes for each
+executable and uses synthetic exports.
+
+| Coverage | Checks |
+| --- | ---: |
+| Format detection, parser limits and dry-run diagnostics | 80 |
+| Preview, apply, both collection lists and repeat preview for 31 exports | 155 |
+| Preview and apply rejection for 17 unsupported or malformed files | 34 |
+| Editing imported records through the CLI and MCP | 13 |
+| Unicode keyword matching and removal | 12 |
+
+The 80 format probes compare the complete JSON reply and exit status,
+then verify that neither collection was created and the export stayed
+unchanged. They include binary plist rejection, BOM-prefixed YAML and
+XML, explicit format overrides, repeated flags and conflicting CSV
+headers. Paired cases exercise the 1 MiB text limit, 8 MiB file limit,
+16 levels of JSON nesting, 64 table columns and 2,000 entries.
+
+For a control import, the first recognized header for each field wins.
+Extra cells after a header are ignored. A headerless two-column export
+requires exactly two cells per record. The standalone preview still
+rejects duplicate headers. See [migration](migration.md) for the command
+forms and write behavior.
+
 ## Named argument forms
 
 For a Quicklink with both `{query}` and named fields, Tab starts with

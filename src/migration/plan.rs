@@ -100,10 +100,19 @@ impl Plan {
         }
     }
     pub fn add(&mut self, mut item: Value, format: &str) {
+        if item.as_object().is_some_and(|map| map.len() > 64) {
+            return self.skip(0, "", "");
+        }
         if let Some(nested) = item.get_mut("alfredsnippet") {
             item = nested.take();
+        } else if matches!(format, "json" | "raycast" | "alfred")
+            && !["text", "content", "link", "url"]
+                .iter()
+                .any(|key| item.get(*key).is_some())
+        {
+            return self.skip(0, "", "");
         }
-        if matches!(format, "espanso" | "textexpander")
+        if matches!(format, "espanso" | "textexpander" | "csv")
             && let Some(reason) = item["migration_skip"].as_str()
         {
             if item["migration_special"] == true {
@@ -188,6 +197,11 @@ impl Plan {
                 } else {
                     "Missing text or URL"
                 };
+                if title.trim().is_empty()
+                    && let Some(number) = item["row_number"].as_u64()
+                {
+                    return self.skip(0, &format!("Row {number}"), reason);
+                }
                 return self.skip(0, title, reason);
             }
         }

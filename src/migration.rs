@@ -208,10 +208,16 @@ fn column(name: &str) -> &'static str {
 }
 
 fn table(raw: &str, sep: char, header_required: bool) -> Res<Value> {
+    table_rows(raw, sep, header_required, false)
+}
+
+fn table_rows(raw: &str, sep: char, header_required: bool, control: bool) -> Res<Value> {
+    let mut header = false;
     let mut cols = Vec::new();
     let mut rows = Vec::new();
     let mut chars = raw.chars().peekable();
     while chars.peek().is_some() {
+        let quoted = chars.peek() == Some(&'"');
         let mut row = Vec::new();
         loop {
             if row.len() == 64 {
@@ -241,7 +247,13 @@ fn table(raw: &str, sep: char, header_required: bool) -> Res<Value> {
                 _ => return Err("unexpected text after closing quote".into()),
             }
         }
-        if row.len() == 1 && row[0].trim().is_empty() {
+        if row.len() == 1
+            && if control {
+                !quoted && row[0].is_empty()
+            } else {
+                row[0].trim().is_empty()
+            }
+        {
             continue;
         }
         if cols.is_empty() {
@@ -252,8 +264,15 @@ fn table(raw: &str, sep: char, header_required: bool) -> Res<Value> {
                     || cols.contains(&"name")
                     || (cols.contains(&"text") && cols.contains(&"url")))
             {
-                if cols.iter().any(|&s| !s.is_empty() && !roles.insert(s)) {
-                    return Err("ambiguous table header".into());
+                header = true;
+                for column in &mut cols {
+                    if !column.is_empty() && !roles.insert(*column) {
+                        if !control {
+                            return Err("ambiguous table header".into());
+                        }
+                        // The control importer selects the first column of each kind.
+                        *column = "";
+                    }
                 }
                 continue;
             }
@@ -265,11 +284,19 @@ fn table(raw: &str, sep: char, header_required: bool) -> Res<Value> {
         if rows.len() >= MAX_ROWS {
             return Err("too many table rows".into());
         }
-        if row.len() > cols.len() {
+        let number = rows.len() + 1 + usize::from(header);
+        if control && !header && row.len() != 2 {
+            rows.push(json!({"name":format!("Row {number}"), "migration_skip":"Expected 2 columns (keyword,text)"}));
+            continue;
+        }
+        if !control && row.len() > cols.len() {
             rows.push(Value::Null);
             continue;
         }
         let mut obj = serde_json::Map::new();
+        if control {
+            obj.insert("row_number".into(), json!(number));
+        }
         for (&key, val) in cols.iter().zip(row) {
             if !key.is_empty() {
                 obj.insert(key.into(), Value::String(val));

@@ -920,20 +920,27 @@ mod tests {
                     });
                 },
             );
-            for needle in [
+            let mut expected = vec![
                 "feat(clipboard)",
                 "MTLRenderCommandEncoder",
                 "#2E3440",
                 "PR",
                 "Post",
                 "Video",
-                "Copy",
-                "Paste",
+                "Clipboard",
                 "Actions",
-                "Add to deck",
                 "3 lines",
-            ] {
+            ];
+            if deck.queue.is_empty() {
+                expected.extend(["Copy", "Paste"]);
+            } else {
+                expected.extend(["Paste Next", "Deck", "Stack"]);
+            }
+            for needle in expected {
                 assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains(needle) && rect.intersect(s.clip_rect).intersects(t.visual_bounding_rect()))),"Missing visible text {needle}");
+            }
+            if deck.queue.is_empty() {
+                deck.toggle(0);
             }
         }
     }

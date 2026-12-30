@@ -254,9 +254,11 @@ impl Deck {
     ) -> Option<Action> {
         use Action::*;
         let mut act = None;
-        let i = self.selected?;
-        let clip = &self.history.items[i];
-        let queued = self.queue.contains(&i);
+        let clip = self.selected.and_then(|i| self.history.items.get(i));
+        let stacked = !self.queue.is_empty();
+        if clip.is_none() && !stacked {
+            return None;
+        }
         let modifier = if cfg!(target_os = "macos") {
             "Cmd"
         } else {
@@ -269,8 +271,25 @@ impl Deck {
         ui.add_space(2.);
         ui.horizontal_wrapped(|ui| {
             ui.set_min_height(30.);
-            ui.weak("   Clipboard");
-            if self.confirm == Some(i) {
+            ui.add_space(9.);
+            let (icon, _) = ui.allocate_exact_size(egui::vec2(12., 16.), egui::Sense::hover());
+            let stroke = egui::Stroke::new(1.2, ui.visuals().weak_text_color());
+            ui.painter().rect_stroke(
+                icon.shrink2(egui::vec2(1., 2.)),
+                2.,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().rect_filled(
+                egui::Rect::from_center_size(
+                    icon.center_top() + egui::vec2(0., 2.),
+                    egui::vec2(6., 3.),
+                ),
+                1.,
+                stroke.color,
+            );
+            ui.weak("Clipboard");
+            if self.confirm.is_some() && self.confirm == self.selected {
                 if ui.button("Confirm delete").clicked() {
                     act = Some(Delete);
                 }
@@ -278,28 +297,6 @@ impl Deck {
                     self.confirm = None;
                 }
                 return;
-            }
-            if (clip.kind != Kind::Image || clip.png().is_some())
-                && ui
-                    .add(
-                        egui::Button::new(if queued {
-                            "Remove from deck"
-                        } else {
-                            "Add to deck"
-                        })
-                        .frame(false)
-                        .small(),
-                    )
-                    .clicked()
-            {
-                act = Some(Toggle);
-            }
-            if !self.queue.is_empty()
-                && ui
-                    .button(format!("Paste Deck · {}", self.queue.len()))
-                    .clicked()
-            {
-                act = Some(Review);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 use crate::desktop::results::shortcut;
@@ -310,21 +307,57 @@ impl Deck {
                     self.cursor = 0;
                     self.scroll_actions = true;
                 }
-                if clip.kind != Kind::Image {
-                    if shortcut(ui, "Paste", if enter_copy { &[] } else { &["Enter"] }).clicked() {
-                        act = Some(Paste);
+                let alt = if cfg!(target_os = "macos") {
+                    "Opt"
+                } else {
+                    "Alt"
+                };
+                let can_send = clip.is_some_and(|c| c.kind != Kind::Image || c.png().is_some());
+                if stacked {
+                    if can_send && shortcut(ui, "Stack", &[alt, "Enter"]).clicked() {
+                        act = Some(Toggle);
                     }
-                    let keys: &[&str] = if enter_copy {
-                        &["Enter"]
-                    } else if self.query.is_empty() {
-                        &[modifier, "C"]
+                    if shortcut(ui, "Deck", &[modifier, "D"]).clicked() {
+                        act = Some(Review);
+                    }
+                    if shortcut(ui, "Paste Next", &["Shift", "Enter"]).clicked() {
+                        act = Some(Next);
+                    }
+                    return;
+                }
+                let image = clip.is_some_and(|c| c.kind == Kind::Image);
+                if can_send {
+                    let primary = if enter_copy { "Copy" } else { "Paste" };
+                    if shortcut(ui, primary, &["Enter"]).clicked() {
+                        act = Some(if enter_copy { Copy } else { Paste });
+                    }
+                    if enter_copy {
+                        if shortcut(ui, "Paste", &[alt, "Shift", "Enter"]).clicked() {
+                            act = Some(Paste);
+                        }
                     } else {
-                        &[]
-                    };
-                    if shortcut(ui, "Copy", keys).clicked() {
-                        act = Some(Copy);
+                        let keys: &[&str] = if self.query.is_empty() {
+                            &[modifier, "C"]
+                        } else {
+                            &[]
+                        };
+                        if shortcut(ui, "Copy", keys).clicked() {
+                            act = Some(Copy);
+                        }
                     }
-                } else if ui.button("Image / OCR…").clicked() {
+                }
+                if image
+                    && shortcut(
+                        ui,
+                        if cfg!(target_os = "macos") {
+                            "Quick Look"
+                        } else {
+                            "Preview"
+                        },
+                        &[modifier, "Y"],
+                    )
+                    .clicked()
+                {
                     act = Some(Inspect);
                 }
             });

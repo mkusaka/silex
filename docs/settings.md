@@ -276,12 +276,19 @@ key conversion without registration.
 
 ## Per-item global shortcuts
 
-Choose **Hotkeys → Item shortcuts**. Select a visible application or a
-command that opens a launcher view. Type a chord such as `Ctrl+Shift+V`
+Choose **Hotkeys → Item shortcuts**. Select a visible application, snippet with a
+unique trigger, or command that opens a launcher view. Type a chord such as `Ctrl+Shift+V`
 or click **Record** and press the chord with the editor focused.
 Choose **Assign shortcut**. If another item owns the chord, review
 the owner, then choose **Replace** to transfer it. Use **Remove shortcut**
 to clear an assignment, including one for a missing application.
+
+Snippet hotkeys use the saved trigger. Each press reads the current bounded
+snippet collection and checks the trigger and title. Missing, renamed,
+ambiguous or hidden targets cannot run. Silex copies the expanded text,
+without injecting a paste into another application. Named fields open a
+form and require submission. A second snippet hotkey cannot replace that
+draft. Quicklinks only take aliases, matching the reference action list.
 
 On macOS, enter a search on Root to populate named audio and Bluetooth
 commands. The desktop discovers them off the UI thread and reuses the

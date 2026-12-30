@@ -553,7 +553,7 @@ impl Shortcut {
         {
             return None;
         }
-        bindings::dispatch(app, &id)
+        bindings::pressed(app, &id)
     }
 
     #[cfg(any(windows, target_os = "macos"))]

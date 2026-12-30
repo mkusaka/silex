@@ -76,6 +76,8 @@ fn matches_filter(label: &str, alias: &str, key: &str, terms: &[&str]) -> bool {
     }
     let kind = if key.starts_with("app:") {
         "app"
+    } else if key.starts_with("snippet:") {
+        "snippet"
     } else {
         "command"
     };

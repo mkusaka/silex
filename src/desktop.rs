@@ -672,8 +672,7 @@ impl Panel {
             && self.bridge.is_none()
             && !self.native.busy()
         {
-            self.query.clear();
-            self.activate_row(ctx, row);
+            self.activate_bound_row(ctx, row);
         }
         crate::hotkeys::guard_ime(ctx);
         self.poll_rescan();

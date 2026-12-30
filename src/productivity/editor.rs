@@ -139,6 +139,29 @@ pub fn commit_with_browser(
     crate::save(&path, &updated).map_err(|_| "Could not save collection".into())
 }
 
+/// A shortcut refers to a saved keyword, never a stored copy of its body.
+/// Reject ambiguous or renamed owners. Render time fields at the keypress,
+/// retaining argument templates verbatim for the interactive form.
+pub(crate) fn shortcut_snippet(config: &Path, key: &str, title: &str) -> Option<String> {
+    if key.trim().is_empty() {
+        return None;
+    }
+    let raw = read_collection(&config.join("snippets.tsv")).ok()?;
+    let mut hits = raw
+        .lines()
+        .filter_map(snippet)
+        .filter(|(kw, _, _)| same_keyword(kw, key));
+    let (kw, name, body) = hits.next()?;
+    if kw != key || name != title || hits.next().is_some() {
+        return None;
+    }
+    if forms::collect(&body).fields.is_empty() {
+        expand_input(&body, None, &[]).ok()
+    } else {
+        Some(body)
+    }
+}
+
 /// Resolve only the selected, unchanged row, including a snippet with no trigger.
 pub fn resolve(
     config: &Path,

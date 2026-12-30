@@ -46,6 +46,28 @@ pub(super) fn add_lines(lines: &mut Vec<Line>, named: bool, query: &str) {
 }
 
 impl Panel {
+    #[cfg(any(test, feature = "hotkeys"))]
+    pub(in crate::desktop) fn activate_bound_row(&mut self, ctx: &egui::Context, row: Row) {
+        if row.kind == "snippet" {
+            // Never replace a pending form or treat its input as the snippet query.
+            if self.arguments.is_some() {
+                return;
+            }
+            if let Some(form) = crate::editor::arguments::Prompt::new(&row, "") {
+                if self.app.set_mode("root").is_err() {
+                    return;
+                }
+                self.query.clear();
+                self.refresh();
+                self.arguments = Some(form);
+                ctx.request_repaint();
+                return;
+            }
+        }
+        self.query.clear();
+        self.activate_row(ctx, row);
+    }
+
     pub(super) fn hotkey_owner(&self) -> Option<&str> {
         if self.app.mode != "root"
             || self.query.starts_with("uninstall ")
@@ -155,6 +177,27 @@ impl Panel {
 mod tests {
     use super::*;
     use egui::{Event, Key, Modifiers};
+
+    #[test]
+    fn snippet_hotkey_from_a_view_opens_a_form_without_copying_the_template() {
+        let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+        panel.app.set_mode("clipboard").unwrap();
+        panel.query = "unrelated filter".into();
+        let row = Row {
+            kind: "snippet",
+            key: "snippet:;greet".into(),
+            title: "Greeting".into(),
+            detail: ";greet".into(),
+            action: Action::Copy(r#"Hello {argument name="Who"}"#.into()),
+        };
+        let ctx = egui::Context::default();
+        panel.activate_bound_row(&ctx, row.clone());
+        assert_eq!(panel.app.mode, "root");
+        assert!(panel.query.is_empty());
+        panel.arguments.as_mut().unwrap().values[0] = "Sam".into();
+        panel.activate_bound_row(&ctx, row);
+        assert_eq!(panel.arguments.as_ref().unwrap().values[0], "Sam");
+    }
 
     #[test]
     fn actions_follow_alias_order_assignment_and_filter_terms() {

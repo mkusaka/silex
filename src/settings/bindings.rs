@@ -11,6 +11,11 @@ const FILE: &str = "item-hotkeys.json";
 const LIMIT: usize = 128;
 
 pub fn eligible(row: &Row) -> bool {
+    if row.kind == "snippet" {
+        return matches!(row.action, Action::Copy(_))
+            && row.key.strip_prefix("snippet:") == Some(row.detail.as_str())
+            && check_key(&row.key).is_ok();
+    }
     matches!(
         (row.kind, &row.action),
         ("app", Action::Open(_)) | ("command", Action::Mode(_))
@@ -36,21 +41,50 @@ pub fn dispatch(app: &Launcher, key: &str) -> Option<Row> {
     }
     target(app, key).cloned()
 }
+
+/// Refresh a snippet only at delivery. Registering keys must not reread the
+/// full collection for every binding. Demo routes never read a profile.
+pub fn pressed(app: &Launcher, key: &str) -> Option<Row> {
+    let mut row = dispatch(app, key)?;
+    if row.kind == "snippet" && !app.demo {
+        let body = crate::productivity::editor::shortcut_snippet(
+            &app.home.join("config"),
+            &row.detail,
+            &row.title,
+        )?;
+        row.action = Action::Copy(body);
+    }
+    Some(row)
+}
 /// Resolve only catalog entries that are still available and visible.
 pub fn target<'a>(app: &'a Launcher, key: &str) -> Option<&'a Row> {
     if app.profile.hidden().contains(key) {
         return None;
     }
-    app.preference_rows()
+    let row = app
+        .preference_rows()
         .iter()
-        .find(|row| row.key == key && eligible(row))
+        .find(|row| row.key == key && eligible(row))?;
+    if row.kind == "snippet"
+        && app.preference_rows().iter().any(|other| {
+            other.kind == "snippet"
+                && !std::ptr::eq(other, row)
+                && crate::productivity::same_keyword(&other.detail, &row.detail)
+        })
+    {
+        return None;
+    }
+    Some(row)
 }
 fn check_key(key: &str) -> Result<(), String> {
     validate_key(key)?;
     if key.len() > 4096
-        || !key.starts_with("app:") && !key.starts_with("command:") && command_panel(key).is_none()
+        || !key.starts_with("app:")
+            && !key.starts_with("command:")
+            && !key.starts_with("snippet:")
+            && command_panel(key).is_none()
     {
-        return Err("Choose an application or launcher view".into());
+        return Err("Choose an application, launcher view, snippet or device command".into());
     }
     Ok(())
 }
@@ -242,6 +276,36 @@ mod tests {
             app.profile.hide(key, true);
             assert!(dispatch(&app, key).is_none());
         }
+    }
+    #[test]
+    fn snippet_bindings_refresh_only_on_delivery_and_reject_ambiguous_owners() {
+        let home = std::env::temp_dir().join(format!("silex-item-{}", getrandom::u64().unwrap()));
+        let config = home.join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        let mut app = Launcher::demo_catalog(home.clone(), true);
+        let id = "snippet:;sig";
+        for bad in ["snippet:", "snippet:  ", "quicklink:g", "script:example"] {
+            assert!(check_key(bad).is_err());
+        }
+        let mut map = Bindings::new();
+        update(&mut map, id, Some("F8"), None, "Alt+Space").unwrap();
+        assert_eq!(map[id], "F8");
+        assert!(pressed(&app, id).is_some());
+        app.demo = false;
+        assert!(dispatch(&app, id).is_some());
+        assert!(pressed(&app, id).is_none());
+        let file = config.join("snippets.tsv");
+        let source = ";sig\tEmail Sign-off\tstar\tUpdated";
+        std::fs::write(&file, source).unwrap();
+        assert!(matches!(pressed(&app,id).unwrap().action, Action::Copy(s) if s=="Updated"));
+        app.profile.hide(id, true);
+        assert!(pressed(&app, id).is_none());
+        app.profile.hide(id, false);
+        std::fs::write(&file, format!("{source}\n;SIG\tOther\tstar\tAmbiguous")).unwrap();
+        assert!(pressed(&app, id).is_none());
+        std::fs::write(&file, ";sig\tReplaced\tstar\tOther").unwrap();
+        assert!(pressed(&app, id).is_none());
+        std::fs::remove_dir_all(home).unwrap();
     }
     #[test]
     fn only_visible_apps_and_views_resolve() {

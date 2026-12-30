@@ -330,7 +330,7 @@ non-application results.
 
 ### Item hotkeys from search
 
-On a supported application, launcher view or device command, use
+On a supported application, snippet, launcher view or device command, use
 Ctrl+Shift+H (Cmd+Shift+H on macOS) or **Configure Hotkey** from Actions.
 An assigned item offers **Change Hotkey** and **Delete Hotkey**. Ask AI
 answers share an existing AI command assignment. The prompt never becomes

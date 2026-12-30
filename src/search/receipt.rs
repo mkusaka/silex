@@ -76,7 +76,7 @@ impl Launcher {
             let matched = if typo {
                 item.title.typo(&q)
             } else {
-                item.score(&terms, alias)
+                item.score(&terms, alias, q.contains(['.', '/', '\\']))
             };
             let (class, hl) = matched.map_or(("None", 0), |m| (label(m.class), m.highlight));
             // Switchblade's receipt sums the evidence before subtracting the

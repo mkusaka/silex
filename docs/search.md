@@ -279,3 +279,16 @@ Keep a loose alignment until after the prefix, alternate names and
 keywords have been scored. This avoids computing the alignment twice.
 The unit test checks all four fixture receipts and the differential
 suite compares the ordered list from both applications.
+
+The app scorer also distinguishes path-like input containing a dot, slash
+or backslash. A query such as `qaurtz.nimbus` should not recover a swapped
+prefix for `Quartz.Nimbus`. Contiguous and tight matches remain eligible.
+A short abbreviation can require a second pass when an interior substring
+scores below the per-byte threshold. For example, `av` matches bytes 0
+and 8 of `AlphaBravoCharlie` with a score of 445 even though the title
+also contains adjacent `av` at bytes 7 and 8.
+
+A standalone harness using the Rust index and receipt formatter matched
+25 lists (126 application receipts) from the pinned Linux executable.
+The full launcher comparison also exercises discovery and merging with
+non-application results.

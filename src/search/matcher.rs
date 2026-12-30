@@ -384,6 +384,11 @@ impl Field {
         })
     }
 
+    pub(super) fn loose(&self, term: &str) -> Option<Match> {
+        self.fuzzy(term.as_bytes(), false, true)
+            .filter(|m| m.class == Class::LooseFuzzy)
+    }
+
     pub(super) fn swap(&self, term: &str) -> Option<Match> {
         let q = term.as_bytes();
         let raw = self.lower.as_bytes();

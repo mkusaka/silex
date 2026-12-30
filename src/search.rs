@@ -98,7 +98,8 @@ impl Item {
             0
         }
     }
-    fn score(&self, terms: &[&str], alias: bool) -> Option<Match> {
+    fn score(&self, terms: &[&str], alias: bool, explicit_file: bool) -> Option<Match> {
+        let flexible = self.app() && !explicit_file;
         let mut highlight = 0;
         let mut class = None;
         let mut total = 0;
@@ -107,15 +108,18 @@ impl Item {
             let mut best = if !alias && term.len() == 1 && terms.len() == 1 {
                 self.title.contiguous_above(term, 210)
             } else {
-                self.title.full(term, false, self.app())
+                self.title.full(term, false, flexible)
             };
             // Keep the alignment result, but only consider a loose title
             // after swaps, alternate names and keyword matches.
             let deferred = best.filter(|m| m.class == Class::LooseFuzzy);
+            // A weak interior substring can hide a better anchored path.
+            let retry =
+                flexible && terms.len() == 1 && best.is_some_and(|m| m.class == Class::Substring);
             if deferred.is_some() {
                 best = None;
             }
-            if best.is_none() && self.app() && terms.len() == 1 && term.len() >= 5 {
+            if best.is_none() && flexible && terms.len() == 1 && term.len() >= 5 {
                 best = self.title.swap(term);
             }
             for field in &self.alternatives {
@@ -141,12 +145,10 @@ impl Item {
                     }
                 }
             }
-            if let Some(candidate) = deferred
-                && best.is_none_or(|m| {
-                    terms.len() == 1
-                        && m.score < 210 * term.len() as i64
-                        && m.score < candidate.score
-                })
+            if best.is_none_or(|m| terms.len() == 1 && m.score < 210 * term.len() as i64)
+                && let Some(candidate) =
+                    deferred.or_else(|| if retry { self.title.loose(term) } else { None })
+                && best.is_none_or(|m| m.score < candidate.score)
             {
                 best = Some(candidate);
             }
@@ -202,6 +204,7 @@ impl Index {
             filters
         };
         let terms: Vec<_> = q.split_whitespace().collect();
+        let explicit_file = q.contains(['.', '/', '\\']);
         let floor = 210 * terms.iter().map(|t| t.len() as i64).sum::<i64>();
         let mut hits = Page::new(limit);
         let required = terms.iter().fold(0, |bits, t| bits | files::mask(t));
@@ -279,7 +282,7 @@ impl Index {
             {
                 continue;
             }
-            let matched = item.score(&terms, alias.is_some());
+            let matched = item.score(&terms, alias.is_some(), explicit_file);
             let raw = matched.map_or(0, |m| m.score);
             if alias.is_none() && raw < floor {
                 continue;
@@ -297,7 +300,7 @@ impl Index {
             let post = item.prior() + health + frequency + affinity + lex - item.length_penalty();
             hits.push((Reverse(rank_key(tier, post, lex, health, tie)), i))
         }
-        if hits.total == 0 && terms.len() == 1 && q.len() >= 4 && !q.contains(['/', '\\']) {
+        if hits.total == 0 && terms.len() == 1 && q.len() >= 4 && !explicit_file {
             for (i, item) in self.0.iter().enumerate() {
                 let mask = match filters.get(i) {
                     Some(&(mask, _)) => mask,

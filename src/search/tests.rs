@@ -839,7 +839,39 @@ fn title_swap_precedes_loose_alignment_but_not_tight_alignment() {
         ("Acbedxe", Class::TightFuzzy, 1150, 87),
     ] {
         let item = Item::new("app:fixture", name);
-        let m = item.score(&["acbde"], false).unwrap();
+        let m = item.score(&["acbde"], false, false).unwrap();
         assert_eq!((m.class, m.score, m.highlight), (class, score, highlight));
     }
+}
+
+#[test]
+fn explicit_paths_skip_app_typo_and_loose_candidates() {
+    for sep in [".", "/", "\\"] {
+        let index = Index(vec![Item::new(
+            "app:fixture",
+            &format!("Quartz{sep}Nimbus"),
+        )]);
+        for query in ["qaurtz.nimbus", "quartz.nimbsu", "quartz.nimbux", "qz.n"] {
+            assert!(
+                index
+                    .search(&query.replace('.', sep), &Profile::default(), 0, 10)
+                    .is_empty(),
+                "{query}"
+            );
+        }
+        assert_eq!(
+            index.search(&format!("quartz{sep}nim"), &Profile::default(), 0, 10),
+            [0]
+        );
+    }
+}
+
+#[test]
+fn subthreshold_substring_can_still_match_a_loose_initial() {
+    let item = Item::new("app:fixture", "AlphaBravoCharlie");
+    let m = item.score(&["av"], false, false).unwrap();
+    assert_eq!(
+        (m.class, m.score, m.highlight),
+        (Class::LooseFuzzy, 445, 257)
+    );
 }

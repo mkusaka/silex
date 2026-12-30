@@ -250,6 +250,13 @@ def explain(binaries, root):
         (apps/f"swap{i}.desktop").write_text(
             f"[Desktop Entry]\nType=Application\nName={name}\nExec=true\n")
     cases.append("acbde")
+    # A dotted query disables transpositions, loose matches and edit-distance
+    # fallback. Each negative case has its own positive control.
+    for i, name in enumerate(("Quartz.Nimbus", "Qaurtz.Nimbus Test", "Quartz.Nimbsu Test",
+                              "Quartz.Nimbux Test", "Qz.N Test", "XlphaBrxzoCharlie")):
+        (apps/f"intent{i}.desktop").write_text(
+            f"[Desktop Entry]\nType=Application\nName={name}\nExec=true\n")
+    cases.extend(["quartz.nimb", "qaurtz.nimbus", "quartz.nimbsu", "quartz.nimbux", "qz.n", "xz"])
     errors = checked = 0
     fields = "rank title stratum class post pri hlt frc lex aff hl".split()
     for query in cases:

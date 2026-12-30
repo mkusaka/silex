@@ -2142,7 +2142,11 @@ pub fn cli(args: &[String]) -> Result<String, String> {
 }
 
 #[cfg(test)]
+mod test_guest;
+
+#[cfg(test)]
 mod tests {
+    use super::test_guest::GUEST_WASM;
     use super::*;
     const SAMPLE: &str = r#"schema=2
 abi=1
@@ -2172,26 +2176,6 @@ mode="no-view"
         (func (export "plugin_update") (param i64 i32) (result i32) i32.const 0)
         (func (export "plugin_view") (param i64 i32) (result i32)
             i32.const 0 i32.const 8 call $write i32.const 0))"#;
-    // Binary encoding of GUEST for tests that exercise the binary-only installer.
-    const GUEST_WASM: &[u8] = &[
-        0, 97, 115, 109, 1, 0, 0, 0, 1, 34, 6, 96, 2, 127, 127, 1, 127, 96, 2, 127, 127, 0, 96, 3,
-        127, 127, 127, 1, 127, 96, 0, 1, 127, 96, 1, 127, 1, 126, 96, 2, 126, 127, 1, 127, 2, 98,
-        4, 3, 101, 110, 118, 17, 112, 108, 117, 103, 105, 110, 95, 105, 110, 112, 117, 116, 95,
-        114, 101, 97, 100, 0, 0, 3, 101, 110, 118, 19, 112, 108, 117, 103, 105, 110, 95, 111, 117,
-        116, 112, 117, 116, 95, 119, 114, 105, 116, 101, 0, 1, 3, 101, 110, 118, 16, 112, 108, 117,
-        103, 105, 110, 95, 104, 111, 115, 116, 95, 99, 97, 108, 108, 0, 2, 3, 101, 110, 118, 17,
-        112, 108, 117, 103, 105, 110, 95, 104, 111, 115, 116, 95, 114, 101, 112, 108, 121, 0, 0, 3,
-        5, 4, 3, 4, 5, 5, 5, 3, 1, 0, 1, 7, 75, 5, 6, 109, 101, 109, 111, 114, 121, 2, 0, 18, 112,
-        108, 117, 103, 105, 110, 95, 97, 98, 105, 95, 118, 101, 114, 115, 105, 111, 110, 0, 4, 11,
-        112, 108, 117, 103, 105, 110, 95, 105, 110, 105, 116, 0, 5, 13, 112, 108, 117, 103, 105,
-        110, 95, 117, 112, 100, 97, 116, 101, 0, 6, 11, 112, 108, 117, 103, 105, 110, 95, 118, 105,
-        101, 119, 0, 7, 10, 50, 4, 4, 0, 65, 1, 11, 27, 0, 65, 32, 32, 0, 16, 0, 26, 65, 30, 65,
-        16, 65, 6, 16, 2, 26, 65, 32, 65, 16, 16, 3, 26, 66, 1, 11, 4, 0, 65, 0, 11, 10, 0, 65, 0,
-        65, 8, 16, 1, 65, 0, 11, 11, 25, 2, 0, 65, 0, 11, 8, 161, 97, 116, 100, 110, 111, 110, 101,
-        0, 65, 16, 11, 6, 161, 97, 109, 98, 104, 105, 0, 34, 4, 110, 97, 109, 101, 1, 27, 4, 0, 4,
-        114, 101, 97, 100, 1, 5, 119, 114, 105, 116, 101, 2, 4, 99, 97, 108, 108, 3, 5, 114, 101,
-        112, 108, 121,
-    ];
     fn run(wat: &str, raw: &str) -> Result<Json, String> {
         let p = Pack::parse(raw)?;
         let m = Module::new(&engine(), wat).unwrap();
@@ -2319,12 +2303,26 @@ mode="no-view"
         assert!(fallback.allowed());
         install(&home, &src).unwrap();
         assert!(!fallback.allowed());
+        let grant = home.join("data/plugin-test.grant");
+        let approved = fs::read(&grant).unwrap();
+        let remove = ["ext", "remove", "test"].map(String::from);
+        crate::extensions::lifecycle::cli(&home, &remove, false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read(&grant).unwrap(), approved);
+        assert!(fallback.set(false).is_err());
+        let reopened = prepare();
+        assert!(reopened.allowed());
+        install(&home, &src).unwrap();
         let args = ["ext", "remove", "test", "--purge"].map(String::from);
         crate::extensions::lifecycle::cli(&home, &args, false)
             .unwrap()
             .unwrap();
         assert!(fallback.set(true).is_err());
-        assert!(!home.join("data/plugin-test.grant").exists());
+        assert!(reopened.set(true).is_err());
+        assert!(!grant.exists());
+        assert!(!prepare().allowed());
+        assert_eq!(fs::read(src.join("plugin.wasm")).unwrap(), GUEST_WASM);
         prepare().set(true).unwrap();
         assert!(!fallback.allowed());
         fs::remove_dir_all(home).unwrap();

@@ -1,4 +1,6 @@
-//! Read-only control contracts with a fresh profile per test.
+//! Extension control contracts with a fresh profile per test.
+#[path = "../src/plugin/test_guest.rs"]
+mod test_guest;
 use serde_json::Value;
 use std::{
     fs,
@@ -423,6 +425,43 @@ fn local_lifecycle_requires_approval_and_limits_purge_to_exact_slug() {
             .count(),
         2
     );
+}
+
+#[test]
+fn noninteractive_guest_review_publishes_nothing_without_approval() {
+    let home = Home::new();
+    list(&home, &["ext", "new", "sample"]);
+    let source = home.0.join("sample");
+    let manifest = fs::read(source.join("switchblade.toml")).unwrap();
+    fs::write(source.join("plugin.wasm"), test_guest::GUEST_WASM).unwrap();
+
+    // Command::output closes stdin. The permission summary means the actual
+    // module passed validation and reached the approval boundary.
+    let denied = home.run(&["ctl", "extensions", "install", "sample"]);
+    assert_eq!(denied.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&denied.stdout).contains("Requested capabilities: notify"));
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("--yes"));
+    assert_eq!(fs::read_dir(&home.0).unwrap().count(), 1);
+    assert_eq!(fs::read(source.join("switchblade.toml")).unwrap(), manifest);
+    assert_eq!(
+        fs::read(source.join("plugin.wasm")).unwrap(),
+        test_guest::GUEST_WASM
+    );
+
+    // A retry should publish only the reviewed package, leaving no guest state.
+    list(&home, &["ext", "install", "sample", "--yes"]);
+    let published = home.0.join("config/extensions/sample");
+    assert_eq!(fs::read_dir(&published).unwrap().count(), 2);
+    assert_eq!(
+        fs::read(published.join("switchblade.toml")).unwrap(),
+        manifest
+    );
+    assert_eq!(
+        fs::read(published.join("plugin.wasm")).unwrap(),
+        test_guest::GUEST_WASM
+    );
+    assert!(!home.0.join("data").exists());
+    assert!(!home.0.join("share").exists());
 }
 
 #[test]

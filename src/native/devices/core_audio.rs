@@ -45,6 +45,7 @@ fn parse(raw: &str, kind: Kind) -> Result<Endpoint> {
             active: false,
             battery: None,
             split: [None; 3],
+            bus: "",
         },
     })
 }

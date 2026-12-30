@@ -31,7 +31,9 @@ def require(condition, message):
 def child(command, home, env, **kwargs):
     options = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     options.update(kwargs)
+    launched = time.monotonic()
     process = subprocess.Popen(command, cwd=home, env=env, **options)
+    process.launch_time = launched
     try:
         yield process
     finally:
@@ -177,7 +179,8 @@ def measure(binary, seconds, settle, mcp=False):
                     if size:
                         break
                     require(time.monotonic() < deadline, "No mapped demo window within startup budget.")
-                    time.sleep(0.15)
+                    time.sleep(0.01)
+            ready_ms = round((time.monotonic() - launcher.launch_time) * 1000, 3)
             time.sleep(settle)
             running()
             start = time.monotonic()
@@ -198,6 +201,7 @@ def measure(binary, seconds, settle, mcp=False):
             result.update(schema="silex.idle.v1", server=None if mcp else "Xvfb",
                           mode="demo-mcp" if mcp else "demo-root", size_px=size, settle_s=settle,
                           executable_bytes=binary.stat().st_size)
+            result["first_ping_ms" if mcp else "first_mapped_ms"] = ready_ms
             return result
 
 

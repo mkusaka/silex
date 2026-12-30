@@ -1,5 +1,7 @@
 //! Explicit offline migration. Never enumerate a home directory or run a provider.
+pub mod calculation;
 mod convert;
+mod rates;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -32,6 +34,7 @@ const FILES: &[&str] = &[
     "config/weather.tsv",
     "share/weather-cache.tsv",
     "share/price-cache.tsv",
+    "share/rates-cache.tsv",
 ];
 const TYPED: &str = "config/control-settings.json";
 const JOURNAL: &str = "profile-rollback-v1.json";
@@ -125,15 +128,6 @@ fn languages(line: &str) -> bool {
         _ => false,
     }
 }
-fn calculation(line: &str) -> bool {
-    let parts = line.split('\t').take(6).collect::<Vec<_>>();
-    match parts.as_slice() {
-        [stamp, "Calculator", q, title, result] => {
-            stamp.parse::<i64>().is_ok() && q.len() <= 512 && title == result
-        }
-        _ => false,
-    }
-}
 fn validate(name: &str, raw: &str) -> Result<()> {
     let mut lines = raw.lines();
     let first = lines.next().unwrap_or_default();
@@ -165,11 +159,7 @@ fn validate(name: &str, raw: &str) -> Result<()> {
         "share/usage.tsv" => raw.lines().all(usage),
         "share/translator.tsv" => lines.next().is_none() && languages(first),
         "share/timers.tsv" => crate::timers::valid_profile(raw),
-        "share/calc-history.tsv" => {
-            raw.len() <= 128 * 1024
-                && first == "SWITCHBLADE_CALC_HISTORY_V1"
-                && lines.all(calculation)
-        }
+        "share/calc-history.tsv" => calculation::decode(raw).is_some(),
         "share/clipboard.tsv" => {
             first == "SWITCHBLADE_CLIP_V2" && crate::clipboard::History::decode(raw).skipped == 0
         }
@@ -196,6 +186,7 @@ fn collect(root: &Path, source: &Path, history: bool) -> Result<(Files, usize, u
                     | "config/weather.tsv"
                     | "share/weather-cache.tsv"
                     | "share/price-cache.tsv"
+                    | "share/rates-cache.tsv"
             )
         {
             continue;
@@ -221,6 +212,8 @@ fn collect(root: &Path, source: &Path, history: bool) -> Result<(Files, usize, u
         match name {
             "config/overrides.tsv" => raw = settings.overrides(&raw)?,
             "config/glass.tsv" => settings.glass(&raw)?,
+            "share/rates-cache.tsv" => rates::translate(&raw, &mut files)?,
+
             _ => validate(name, &raw)?,
         }
         if raw.len() as u64 > LIMIT {
@@ -271,12 +264,16 @@ fn recover(root: &Path, forget: bool) -> Result<Value> {
     let undo: Undo = serde_json::from_str(&text).map_err(|_| INVALID)?;
     let mut restore = Vec::new();
     for (name, (old, hash)) in &undo {
-        if (!FILES.contains(&name.as_str()) && name != TYPED)
+        if (!FILES.contains(&name.as_str())
+            && !matches!(name.as_str(), TYPED | rates::FIAT | rates::CRYPTO))
             || old.as_ref().is_some_and(|s| s.len() as u64 > LIMIT)
             || hash.len() != 64
             || !hash.bytes().all(|c| c.is_ascii_hexdigit())
         {
             return Err(INVALID.into());
+        }
+        if matches!(name.as_str(), rates::FIAT | rates::CRYPTO) {
+            base(root, "cache")?;
         }
         if forget {
             continue;
@@ -330,6 +327,9 @@ pub fn cli(root: &Path, args: &[String]) -> Result<Value> {
     }
     let apply = flag("--apply");
     let (files, count, inert) = collect(root, Path::new(source), flag("--history"))?;
+    if files.contains_key(rates::FIAT) || files.contains_key(rates::CRYPTO) {
+        base(root, "cache")?;
+    }
     let _lock = apply.then(|| lock(root)).transpose()?;
     let mut undo = Undo::new();
     let mut conflicts = Vec::new();
@@ -475,6 +475,157 @@ mod tests {
         assert_eq!(cli(&dst, &["--rollback".into()]).unwrap()["restored"], 10);
         assert!(!dst.join(TYPED).exists());
         assert!(source.join("config/overrides.tsv").is_file());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn recorded_conversions_and_rate_caches_are_opt_in_and_reversible() {
+        let (dir, source, dst) = fixture();
+        let now = crate::now();
+        let day = now / 86400;
+        let rates = format!(
+            "SWITCHBLADE_RATES_V1\nFIAT_META\t{day}\t{now}\t0\nCRYPTO_META\t{now}\t0\nF\tUSD\t1\nF\tEUR\t1.25\nF\tJPY\t0.01\nC\tBTC\t41000\t{now}\nC\tETH\t3000\nC\tSOL\t0\t0\n"
+        );
+        let history = concat!(
+            "SWITCHBLADE_CALC_HISTORY_V1\n",
+            "105\tCrypto\t0.5 BTC\t€45,567.13\t45567.13\n",
+            "104\tCurrency\t$250\t€231.48\t231.48\n",
+            "103\tConvert\t72 °F\t22.2222 °C\t22.2222\n",
+            "102\tCalculator\t1+1\t2\t2\n",
+        );
+        fs::write(source.join("share/rates-cache.tsv"), &rates).unwrap();
+        fs::write(source.join("share/calc-history.tsv"), history).unwrap();
+        let mut args = vec![source.to_string_lossy().to_string()];
+        let normal = cli(&dst, &args).unwrap().to_string();
+        for name in ["calc-history", "rates-cache", "fiat.json", "crypto.json"] {
+            assert!(!normal.contains(name));
+        }
+        args.push("--history".into());
+        let preview = cli(&dst, &args).unwrap().to_string();
+        assert!(preview.contains(rates::FIAT) && preview.contains(rates::CRYPTO));
+        assert!(!preview.contains("45567.13") && !preview.contains("41000"));
+        assert!(!dst.exists());
+        fs::create_dir_all(dst.join("cache")).unwrap();
+        fs::write(dst.join(rates::FIAT), "prior").unwrap();
+        args.push("--apply".into());
+        assert!(cli(&dst, &args).is_err());
+        assert!(!dst.join(rates::CRYPTO).exists());
+        args.push("--replace".into());
+        cli(&dst, &args).unwrap();
+        assert_eq!(
+            fs::read_to_string(dst.join("share/rates-cache.tsv")).unwrap(),
+            rates
+        );
+        assert_eq!(
+            fs::read_to_string(dst.join("share/calc-history.tsv")).unwrap(),
+            history
+        );
+        let read_json = |file| {
+            serde_json::from_str::<Value>(&fs::read_to_string(dst.join(file)).unwrap()).unwrap()
+        };
+        let fiat = read_json(rates::FIAT);
+        assert_eq!(fiat["time_last_update_unix"], day * 86400);
+        assert_eq!(fiat["fetched"], now);
+        assert_eq!(fiat["rates"]["JPY"], 100.);
+        let crypto = read_json(rates::CRYPTO);
+        assert_eq!(crypto, json!({"BTC":{"price":41000.0,"fetched":now}}));
+        for (query, copy) in [("10 USD to EUR", "8"), ("1 BTC to USD", "41000")] {
+            assert_eq!(
+                crate::online::cached_conversion(&dst, query).unwrap().3,
+                copy
+            );
+        }
+        assert!(crate::online::cached_conversion(&dst, "1 ETH to USD").is_none());
+        let changes = cli(&dst, &args).unwrap();
+        assert_eq!(changes["changes"], json!([]));
+        cli(&dst, &["--rollback".into()]).unwrap();
+        assert_eq!(fs::read_to_string(dst.join(rates::FIAT)).unwrap(), "prior");
+        assert!(!dst.join(rates::CRYPTO).exists());
+        assert!(!dst.join("share/calc-history.tsv").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn malformed_data_cannot_publish_partial_history() {
+        let (dir, source, dst) = fixture();
+        let args = [
+            source.to_string_lossy().to_string(),
+            "--history".into(),
+            "--apply".into(),
+        ];
+        let rate_file = source.join("share/rates-cache.tsv");
+        for bad in [
+            "F\tUSD\t1.5",
+            "F\tEUR\t0",
+            "F\tJPY\tNaN",
+            "F\tusd\t1",
+            "C\tBTC\tinf\t20",
+            "C\tETH\t100\t-1",
+            "C\tOTHER\t1\t2",
+            "F\tUSD\t1\nF\tUSD\t1",
+            "FIAT_META\t99999999\t1\t0",
+            "CRYPTO_META\t0\t0\nCRYPTO_META\t0\t0",
+        ] {
+            fs::write(&rate_file, format!("SWITCHBLADE_RATES_V1\n{bad}\n")).unwrap();
+            assert!(cli(&dst, &args).is_err());
+            assert!(!dst.exists());
+        }
+        fs::remove_file(rate_file).unwrap();
+        for bad in [
+            "Calculator\t1+1\t3\t3",
+            "Convert\t1 kg\t2 lb\tNaN",
+            "Crypto\t1234567\t$1\t1",
+            "Unknown\tx\ty\t1",
+            "Currency\t1 USD\t€1\t1\textra",
+        ] {
+            fs::write(
+                source.join("share/calc-history.tsv"),
+                format!("{}123\t{bad}\n", calculation::HEADER),
+            )
+            .unwrap();
+            assert!(cli(&dst, &args).is_err());
+            assert!(!dst.exists());
+        }
+        let overflow = format!(
+            "{}{}",
+            calculation::HEADER,
+            "1\tCalculator\t1+1\t2\t2\n".repeat(calculation::LIMIT + 1)
+        );
+        assert!(calculation::decode(&overflow).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn cache_symlinks_are_rejected_for_publish_and_rollback() {
+        use std::os::unix::fs::symlink;
+        let (dir, source, dst) = fixture();
+        fs::write(
+            source.join("share/rates-cache.tsv"),
+            "SWITCHBLADE_RATES_V1\nC\tBTC\t50\t10\n",
+        )
+        .unwrap();
+        let args = [
+            source.to_string_lossy().to_string(),
+            "--history".into(),
+            "--apply".into(),
+        ];
+        fs::create_dir_all(&dst).unwrap();
+        let cache = dst.join("cache");
+        symlink(&source, &cache).unwrap();
+        assert!(cli(&dst, &args).is_err());
+        assert!(!source.join("crypto.json").exists());
+        fs::remove_file(&cache).unwrap();
+        cli(&dst, &args).unwrap();
+        assert!(crate::online::cached_conversion(&dst, "1 BTC to USD").is_none());
+        let safe = dst.join("previous");
+        fs::rename(&cache, &safe).unwrap();
+        symlink(&source, &cache).unwrap();
+        assert!(cli(&dst, &["--rollback".into()]).is_err());
+        assert!(dst.join("config/overrides.tsv").exists());
+        fs::remove_file(&cache).unwrap();
+        fs::rename(safe, cache).unwrap();
+        cli(&dst, &["--rollback".into()]).unwrap();
         fs::remove_dir_all(dir).unwrap();
     }
 

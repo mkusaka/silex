@@ -36,8 +36,34 @@ enumerates installed applications or runs a script, extension or provider.
 | share/price-cache.tsv | Include only with `--history`. Validate the ticker, currency, positive price and timestamp. |
 | share/weather-cache.tsv | Include only with `--history`. Validate a saved weather snapshot. No refresh occurs. |
 | share/usage.tsv | Include only with `--history`. Preserve legacy S scores and U/A ranking rows. |
-| share/calc-history.tsv | Include only with `--history`. Only compatible Calculator rows are supported. |
+| share/calc-history.tsv | Include only with `--history`. Validate Calculator, Convert, Currency and Crypto entries with the same decoder as the desktop. |
+| share/rates-cache.tsv | Include only with `--history`. Preserve v1 data and convert dated fiat and cryptocurrency records for offline use. |
 | share/clipboard.tsv | Include only with `--history`. Require readable v2 history. External images are never opened or copied. |
+
+### Local conversions and history
+
+A `SWITCHBLADE_RATES_V1` export stores US dollars per currency unit.
+Silex takes the reciprocal for the fiat cache and retains US dollars per
+coin for crypto. Fiat needs a dated table, an original fetch time, a USD
+entry equal to one and at least one other currency. Each crypto price
+needs its own positive timestamp. Legacy three-column crypto rows and
+zero-price placeholders remain in the original TSV only. The importer
+never substitutes the migration time or contacts a provider. Existing
+cache expiry rules still apply. A fiat conversion from the imported table
+identifies the source as an imported Switchblade profile.
+
+The preview lists `cache/fiat.json` and `cache/crypto.json` when applicable.
+They participate in the same conflict check and rollback as the original
+export. Keep the launcher closed during migration. Refreshing rates before
+rollback edits a protected target and blocks the restore.
+
+Calculator history supports at most 100 entries in a 128 KiB file.
+Arithmetic expressions must still produce the recorded result. Conversion
+labels and finite numeric copy values are retained without repricing.
+The reader rejects control characters, backslashes, hexadecimal expressions
+and long digit sequences under the same privacy rules used for recording.
+Incompatible entries fail the migration before publication. Omit
+`--history` to copy preferences without reading these files.
 
 The translator maps [override tags](https://github.com/anomalyco/switchblade/blob/v0.1.3/src/search/overrides_io.blood)
 into `config/control-settings.json`. This includes portable hotkeys,

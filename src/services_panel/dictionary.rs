@@ -1,6 +1,8 @@
 //! Offline sample based on Switchblade v0.1.3 dictionary_demo.blood.
+mod navigation;
 use super::*;
 use egui::{Align2, FontId, Rect, Sense, Stroke, vec2};
+pub(super) use navigation::Navigation;
 pub(super) fn sample() -> Entry {
     Entry{
         source:if cfg!(windows){"Wiktionary · Datamuse"}else{"Oxford American"}.into(),
@@ -62,7 +64,7 @@ impl ServicesPanel {
         for y in [24., 32.] {
             painter.line_segment([point(30., y), point(26., 28.)], Stroke::new(1.4_f32, fg));
         }
-        if hit(28., 28., 36., "back") {
+        if hit(28., 28., 36., "back") && !self.dictionary_back() {
             let _ = app.set_mode("root");
             return;
         }
@@ -118,9 +120,6 @@ impl ServicesPanel {
         );
         label(640., 81., 12.5, "adjective · noun", dim);
         painter.line_segment([point(19., 125.), point(731., 125.)], line);
-        if ui.input(|i| i.key_pressed(egui::Key::Tab)) {
-            self.tab = (self.tab + 1) % 3;
-        }
         for (i, (x, w, title)) in [
             (19., 66., "Definitions"),
             (107., 86., "Thesaurus  12"),
@@ -140,17 +139,29 @@ impl ServicesPanel {
         match self.tab {
             1 => {
                 label(19., 154., 14., "Synonyms", accent);
-                for (i, term) in entry.synonyms.iter().enumerate() {
-                    label(
-                        25. + (i % 3) as f32 * 220.,
-                        183. + (i / 3) as f32 * 28.,
-                        15.,
-                        term,
-                        fg,
-                    );
-                }
                 label(19., 315., 14., "Antonyms", accent);
-                label(25., 342., 15., &entry.antonyms.join("    ·    "), fg);
+                let mut follow = None;
+                for (i, term) in entry.synonyms.iter().chain(&entry.antonyms).enumerate() {
+                    let (x, y) = if i < entry.synonyms.len() {
+                        (25. + (i % 3) as f32 * 220., 183. + (i / 3) as f32 * 28.)
+                    } else {
+                        (25. + (i - entry.synonyms.len()) as f32 * 164., 342.)
+                    };
+                    let pill = Rect::from_min_size(point(x - 6., y - 12.), vec2(145., 24.) * scale);
+                    let response = ui.interact(pill, ui.id().with(("term", i)), Sense::click());
+                    if self.navigation.index == i || response.hovered() {
+                        painter.rect_filled(pill, 6., Color32::from_gray(46));
+                    }
+                    if response.clicked() {
+                        self.navigation.index = i;
+                        follow = Some(term.clone());
+                    }
+                    label(x, y, 15., term, fg);
+                }
+                if let Some(word) = follow {
+                    self.follow_word(app, word);
+                    return;
+                }
             }
             2 => {
                 for (i, text) in entry.etymology.iter().enumerate() {
@@ -175,6 +186,12 @@ impl ServicesPanel {
             }
         }
         label(22., 439., 12., &format!("▤   {}", entry.source), dim);
+        if hit(666., 439., 128., "dictionary-actions-button") {
+            self.navigation.menu = Some(0);
+        }
+        if hit(562., 439., 60., "dictionary-next-tab") {
+            self.tab = (self.tab + 1) % 3;
+        }
         let ctrl = if cfg!(target_os = "macos") {
             "Cmd"
         } else {

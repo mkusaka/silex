@@ -24,11 +24,11 @@ command line or restore a previous document.
 
 | Action | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| Audio & Volume | pactl | SwitchAudioSource and AppleScript | AudioDeviceCmdlets module |
+| Audio & Volume | pactl | SwitchAudioSource and AppleScript | Windows Core Audio via PowerShell |
 | Bluetooth | bluetoothctl | blueutil | PowerShell PnP inventory and Settings |
 | Camera | FFmpeg V4L2 or desktop camera app | FFmpeg AVFoundation or Photo Booth | FFmpeg DirectShow or Camera application |
-| Next Input Device, Next Output Device | pactl, excluding output monitors | SwitchAudioSource | AudioDeviceCmdlets module |
-| Toggle Microphone Mute | wpctl | Input volume toggles between zero and 75 percent | AudioDeviceCmdlets module |
+| Next Input Device, Next Output Device | pactl, excluding output monitors | SwitchAudioSource | Windows Core Audio via PowerShell |
+| Toggle Microphone Mute | wpctl | Input volume toggles between zero and 75 percent | Windows Core Audio via PowerShell |
 | Copy Now Playing | playerctl | Running Music or Spotify | Windows media session |
 | Pick Color | Zenity | System color dialog | Windows Forms color dialog |
 | Lock Screen, Start Screen Saver | loginctl, xdg-screensaver | System Events, ScreenSaverEngine | Workstation lock, system command |
@@ -100,6 +100,35 @@ Matching input and output identities take priority over unique name pairs.
 Duplicate names receive an ordinal for display only. Their underlying
 provider IDs remain in memory.
 
+Windows uses a short-lived Windows PowerShell process to host a fixed
+[Core Audio bridge](../src/native/devices/windows_audio.cs). It needs no
+separately installed audio module. The project's Rust safety rules prohibit
+the unsafe calls required by the current low-level bindings. The isolated
+bridge keeps Core Audio interfaces and policy compatibility code outside
+the launcher process. Local restrictions on PowerShell or `Add-Type`
+can make the provider unavailable. Use Windows Sound Settings in that case.
+
+The bridge lists active playback and recording endpoints, reads the console
+defaults and keeps a missing volume distinct from zero. A positive slider
+setting unmutes playback. Microphone toggle uses the default recording
+endpoint. A selected device ID is passed in the child environment and
+checked against a new inventory in the requested direction. Cycling wraps
+within that direction and refuses lists with fewer than two choices.
+Switching requests console, multimedia and communications roles in order.
+This uses undocumented Windows policy interfaces, including the alternate
+Vista layout. A failure partway through can leave roles on different devices.
+Refresh and verify defaults in Sound Settings after an error.
+
+Filter hints use the Linux bus or Windows device enumerator where present,
+then infer likely transports from endpoint IDs and names. The hints can be
+incomplete. Selection always uses endpoint identity.
+
+The Windows mock test compiles the bridge and exercises endpoint choice
+and percentage conversion without creating COM objects. An isolated C# 5
+compilation and fixture run also passed on Linux with Mono. This does not
+verify the COM interfaces, Windows PowerShell compilation or role changes
+on a Windows host.
+
 Adapter tests use synthetic discovery responses. They cover duplicate names,
 renumbering and disconnects, ambiguous IDs, fixed-volume readings, unknown
 Windows endpoint types, and Linux sink routing. They never invoke a device
@@ -164,3 +193,36 @@ In Audio, **Ctrl+B** opens Bluetooth, **Ctrl+M** toggles output mute and **Enter
 On Linux, **System Settings** chooses a fixed application for the desktop session. Plasma tries the audio or Bluetooth module through kcmshell6 then kcmshell5. GNOME and Ubuntu prefer GNOME Control Center. Other desktops try pavucontrol or Blueman Manager first. If a helper executable is missing, the launcher tries the next choice. A failed permission check stops the attempt. Camera application choices are Snapshot, Cheese and Kamoso, with Kamoso first on Plasma. Silex does not install any of these helpers. The settings button remains available on an empty result page, even when enumeration fails.
 
 The Linux helper tests use simulated program starts. egui input tests exercise the shortcuts, paired switching and selection changes on demo endpoints. They cannot establish whether the host has a compatible settings module or whether a specific headset accepts paired changes.
+
+## Device commands in root search
+
+`Snapshot::commands` derives searchable commands from an existing inventory.
+Generation and resolution perform no discovery, switching or connection
+requests. Audio outputs precede inputs. The title includes the direction
+and device label. Identical labels within a direction get transport tags
+when transports differ and an ordinal when the same transport repeats.
+A current endpoint carries a Current suffix in the detail.
+
+For live audio endpoints, the command key contains the direction, transport,
+`h`, a 32-character lowercase fingerprint and a percent-encoded name.
+The fingerprint follows the reference macOS adapter. Hash the UTF-8 prefix
+`switchblade:audio-uid:v1:` followed by the provider UID with SHA-256 and
+keep the first 16 bytes. The demo lacks OS identifiers and uses the reference
+ordinal keys. `Snapshot::resolve_command` accepts a renamed device only when
+the direction and fingerprint uniquely match the requested target. A live
+device with the same name cannot replace a missing UID.
+
+Each paired Bluetooth device has both Connect and Disconnect commands,
+with the applicable action first. The detail shows current connection
+state and the combined battery level, falling back to left then right.
+The command key includes the requested action and the normalized 12-digit
+hexadecimal address. Resolution returns the current device separately
+from the requested state, so callers can avoid toggling a connection
+that already has the desired state. Device type keywords are inferred
+from common names when the provider lacks device class data.
+
+Treat live command keys as private. Audio keys include display names and
+Bluetooth keys include hardware addresses. Use only demo keys in public
+test reports. Tests exercise synthetic duplicate names, both directions,
+non-ASCII labels, renamed devices, stale targets, malformed keys and
+connection state changes without starting a device provider.

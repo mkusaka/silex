@@ -1,5 +1,6 @@
 mod camera;
 mod devices;
+mod discovery;
 mod uninstall;
 use super::{Panel, egui};
 use silex::native;
@@ -7,6 +8,7 @@ use std::sync::mpsc::{self, Receiver};
 
 #[derive(Default)]
 pub(super) struct NativeUi {
+    discovery: discovery::Discovery,
     camera: Option<camera::Camera>,
     devices: Option<devices::Devices>,
     review: Option<uninstall::Review>,

@@ -7,10 +7,10 @@ use std::{
     path::Path,
 };
 
-const HEADER: &str = "SWITCHBLADE_CALC_HISTORY_V1\n";
+use silex::profile_migration::calculation::{
+    HEADER, LIMIT, MAX_BYTES, decode, eligible, safe_field,
+};
 const FILE: &str = "calc-history.tsv";
-const LIMIT: usize = 100;
-const MAX_BYTES: u64 = 128 * 1024;
 const READ_ERROR: &str = "Could not read calculator history.";
 const WRITE_ERROR: &str = "Could not update calculator history.";
 
@@ -38,35 +38,6 @@ impl Entry {
             format!("{} {} {}", self.category, self.equation(), self.answer).to_lowercase();
         filter.split_whitespace().all(|term| corpus.contains(term))
     }
-}
-
-// Only keep short, single-line expressions accepted by a local answer parser.
-// Long strings of digits, including phone and card-like groups, are excluded.
-fn eligible(query: &str) -> bool {
-    if query.is_empty()
-        || query.len() > 512
-        || query.chars().any(char::is_control)
-        || query.contains('\\')
-        || query.to_ascii_lowercase().contains("0x")
-    {
-        return false;
-    }
-    let mut digits = 0;
-    for c in query.chars() {
-        if c.is_ascii_digit() {
-            digits += 1;
-            if digits >= 7 {
-                return false;
-            }
-        } else if !matches!(c, ' ' | '-' | '_' | '.' | ',' | '(' | ')') {
-            digits = 0;
-        }
-    }
-    true
-}
-
-fn safe_field(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 256 && !s.contains('\\') && !s.chars().any(char::is_control)
 }
 
 fn candidate(app: &Launcher, query: &str, row: &Row) -> Option<Entry> {
@@ -161,55 +132,17 @@ fn load(root: &Path) -> Result<Vec<Entry>, String> {
     File::open(path)
         .and_then(|f| f.take(MAX_BYTES + 1).read_to_string(&mut raw))
         .map_err(|_| READ_ERROR)?;
-    if raw.len() as u64 > MAX_BYTES {
-        return Err(READ_ERROR.into());
-    }
-    let mut lines = raw.lines();
-    if lines.next() != Some(HEADER.trim_end()) {
-        return Err(READ_ERROR.into());
-    }
-    let mut items = Vec::new();
-    for line in lines {
-        let mut fields = line.split('\t');
-        let (Some(time), Some(category), Some(query), Some(title), Some(answer), None) = (
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-        ) else {
-            return Err(READ_ERROR.into());
-        };
-        // Do not reprice a historical result when rate caches change.
-        let valid = match category {
-            "Calculator" => {
-                title == answer
-                    && matches!(silex::answers::row(query),Some(("calculator",_,_,actual)) if actual == answer)
-            }
-            "Convert" | "Crypto" | "Currency" => answer
-                .replace(',', "")
-                .parse::<f64>()
-                .is_ok_and(f64::is_finite),
-            _ => false,
-        };
-        if items.len() >= LIMIT
-            || !eligible(query)
-            || !safe_field(title)
-            || !safe_field(answer)
-            || !valid
-        {
-            return Err(READ_ERROR.into());
-        }
-        items.push(Entry {
-            at: time.parse().map_err(|_| READ_ERROR)?,
-            query: query.into(),
-            category: category.into(),
-            title: title.into(),
-            answer: answer.into(),
-        });
-    }
-    Ok(items)
+    Ok(decode(&raw)
+        .ok_or(READ_ERROR)?
+        .into_iter()
+        .map(|row| Entry {
+            at: row.at,
+            category: row.category.into(),
+            query: row.query.into(),
+            title: row.title.into(),
+            answer: row.answer.into(),
+        })
+        .collect())
 }
 
 // A concurrent subprocess can inherit the locked descriptor before exec.

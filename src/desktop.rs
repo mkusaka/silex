@@ -256,6 +256,10 @@ impl Panel {
         }
         match &row.action {
             Action::Native(key) => {
+                if row.key.starts_with("audio:") || row.key.starts_with("bt:") {
+                    self.open_device_command(ctx, key, row.key);
+                    return;
+                }
                 self.start_native(key, ctx, false);
                 return;
             }
@@ -436,6 +440,7 @@ impl Panel {
     }
     fn back_within_view(&mut self) -> bool {
         match self.app.mode.as_str() {
+            "dictionary" => self.services.dictionary_back(),
             "clipboard" => self.deck.back(),
             "history" => self.calc_history.back(),
             "schedule" => self.people.dismiss_actions(),
@@ -538,6 +543,7 @@ impl Panel {
         if self.script_tick(ctx, esc) {
             return;
         }
+        self.discover_devices(ctx);
         if self.poll_native(ctx, esc) {
             return;
         }
@@ -1196,7 +1202,15 @@ impl Panel {
                                     ui.visuals().text_color(),
                                 );
                             }
-                            if selected && !self.actions && (up || down) {
+                            if selected
+                                && !self.actions
+                                && (up
+                                    || down
+                                    || ctx.input(|i| {
+                                        i.key_pressed(egui::Key::Home)
+                                            || i.key_pressed(egui::Key::End)
+                                    }))
+                            {
                                 response.scroll_to_me(None);
                             }
                             if response.clicked() && !self.actions {

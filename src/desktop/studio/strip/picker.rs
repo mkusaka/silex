@@ -14,6 +14,7 @@ enum Edit {
 pub(super) struct Picker {
     focus: usize,
     menu: bool,
+    menu_index: usize,
     message: String,
 }
 
@@ -77,9 +78,13 @@ pub(super) fn glyph(p: &egui::Painter, kind: &str, c: Pos2, s: f32, ink: Color32
         }
     }
 }
-fn desc(kind: &str) -> &'static str {
+fn desc(kind: &str, demo: bool) -> &'static str {
     match kind {
-        "schedule" => "Your next meeting in the next 30 minutes, with Join",
+        "schedule" if demo => "Your next event in the coming 30 minutes, with Join",
+        "schedule" => "Open your schedule or choose a meeting to join",
+        "weather" if demo => "Open Weather to set a location · Updates every 15 minutes on Root",
+        "clipboard" if demo => "The last thing you copied",
+        "opencode" if demo => "Your latest OpenCode chat",
         "weather" => "Save a city in Weather · Optional 15-minute refresh",
         "clipboard" => "Open the clipboard history",
         "opencode" => "Start a chat or resume it privately for five minutes",
@@ -153,11 +158,11 @@ impl Strip {
         let p = ui.painter().clone();
         let (ink, dim, selected, tile, disabled) = if ui.visuals().dark_mode {
             (
-                Color32::from_gray(227),
-                Color32::from_rgb(147, 153, 165),
-                Color32::from_gray(37),
+                Color32::from_rgb(224, 227, 231),
+                Color32::from_rgb(133, 138, 143),
+                Color32::from_rgb(37, 37, 38),
                 Color32::from_gray(56),
-                Color32::from_gray(82),
+                Color32::from_rgb(40, 40, 41),
             )
         } else {
             (
@@ -167,6 +172,16 @@ impl Strip {
                 Color32::from_gray(210),
                 Color32::from_gray(157),
             )
+        };
+        let quiet = if ui.visuals().dark_mode {
+            Color32::from_rgb(182, 187, 193)
+        } else {
+            dim
+        };
+        let bright = if ui.visuals().dark_mode {
+            Color32::from_rgb(245, 247, 251)
+        } else {
+            ink
         };
         let text = |x, y, align, size: f32, t: &str, c| {
             p.text(pos(x, y), align, t, FontId::proportional(size * scale), c)
@@ -193,8 +208,37 @@ impl Strip {
         let mut action = None;
         if key(Modifiers::COMMAND, Key::K) {
             self.picker.menu = !self.picker.menu;
+            self.picker.menu_index = 0;
         }
-        if !self.picker.menu {
+        let price_label = if self.config.slots[self.picker.focus].0 == "price" {
+            "Change Price Symbol"
+        } else {
+            "Set Price Symbol"
+        };
+        let standard = [
+            (price_label, Edit::Price),
+            ("Toggle widget", Edit::Toggle),
+            ("Move up", Edit::Up),
+            ("Move down", Edit::Down),
+        ];
+        let menu_actions: &[(&str, Edit)] = if self.ticker.is_empty() {
+            &standard
+        } else {
+            &[("Follow price", Edit::Follow)]
+        };
+        if self.picker.menu {
+            let cursor = &mut self.picker.menu_index;
+            if key(Modifiers::NONE, Key::ArrowDown) {
+                *cursor += 1;
+            }
+            if key(Modifiers::NONE, Key::ArrowUp) {
+                *cursor = cursor.saturating_sub(1);
+            }
+            *cursor = (*cursor).min(menu_actions.len() - 1);
+            if key(Modifiers::NONE, Key::Enter) {
+                action = Some(menu_actions[*cursor].1);
+            }
+        } else {
             if key(Modifiers::NONE, Key::Enter) {
                 action = Some(if self.ticker.is_empty() {
                     Edit::Toggle
@@ -216,19 +260,25 @@ impl Strip {
                 if key(Modifiers::NONE, Key::ArrowDown) {
                     self.picker.focus = (self.picker.focus + 1).min(last);
                 }
-                if key(Modifiers::NONE, Key::Home) {
+                if key(Modifiers::NONE, Key::Home)
+                    || key(Modifiers::COMMAND, Key::ArrowUp)
+                    || key(Modifiers::NONE, Key::PageUp)
+                {
                     self.picker.focus = 0;
                 }
-                if key(Modifiers::NONE, Key::End) {
+                if key(Modifiers::NONE, Key::End)
+                    || key(Modifiers::COMMAND, Key::ArrowDown)
+                    || key(Modifiers::NONE, Key::PageDown)
+                {
                     self.picker.focus = last;
                 }
             }
         }
         let input = ui.put(
-            rect(48., 11., 530., 34.),
+            rect(47., 14.5, 550., 34.),
             egui::TextEdit::singleline(&mut self.ticker)
                 .char_limit(13)
-                .font(FontId::proportional(19. * scale))
+                .font(FontId::proportional(20. * scale))
                 .frame(false)
                 .hint_text(
                     RichText::new("Follow a stock or crypto symbol, like AAPL or BTC").color(dim),
@@ -240,7 +290,14 @@ impl Strip {
         if input.changed() {
             self.picker.message.clear();
         }
-        text(731., 28., Align2::RIGHT_CENTER, 12., "Up to 3 on Root", dim);
+        text(
+            731.,
+            28.,
+            Align2::RIGHT_CENTER,
+            12.3,
+            "Up to 3 on Root",
+            dim,
+        );
         text(19., 64., Align2::LEFT_CENTER, 11., "Preview", dim);
         self.sync(app, ui.ctx(), None);
         if self.current.is_empty() {
@@ -253,18 +310,21 @@ impl Strip {
                 dim,
             );
         } else if app.demo && !self.enabled {
-            glyph(&p, "schedule", pos(30., 94.), scale, dim);
-            text(51., 94., Align2::LEFT_CENTER, 13., "In 15m", dim);
+            glyph(&p, "schedule", pos(30., 94.), scale, quiet);
+            text(51., 94., Align2::LEFT_CENTER, 13.5, "In 15m", quiet);
             text(
                 100.,
                 94.,
                 Align2::LEFT_CENTER,
-                13.,
+                13.7,
                 "Switchblade Ranking & Motion Review",
                 ink,
             );
             p.rect_filled(rect(628., 82., 103., 24.), 5., tile);
-            text(679., 94., Align2::CENTER_CENTER, 12., "Join Meet", ink);
+            let rim = Stroke::new(scale, ink);
+            p.rect_stroke(rect(646., 91., 7., 6.), 1., rim, egui::StrokeKind::Inside);
+            p.line_segment([pos(655., 92.), pos(655., 96.)], rim);
+            text(688., 94., Align2::CENTER_CENTER, 12.5, "Join Meet", ink);
         } else {
             ui.scope_builder(
                 egui::UiBuilder::new().max_rect(rect(12., 76., 726., 36.)),
@@ -317,7 +377,7 @@ impl Strip {
                 } else {
                     name(kind).into()
                 };
-                (kind, on, title, desc(kind))
+                (kind, on, title, desc(kind, app.demo))
             };
             let cy = 141. + 42. * i as f32;
             let r = rect(12., cy - 21., 726., 42.);
@@ -349,18 +409,41 @@ impl Strip {
                 scale,
                 if on { Color32::WHITE } else { ink },
             );
-            text(51., cy - 9., Align2::LEFT_CENTER, 14., &title, ink);
-            text(51., cy + 9., Align2::LEFT_CENTER, 12., detail, dim);
+            let focused = draft || self.picker.focus == i;
+            text(
+                51.,
+                cy - 9.5,
+                Align2::LEFT_CENTER,
+                14.5,
+                &title,
+                if focused { bright } else { ink },
+            );
+            text(
+                51.,
+                cy + 9.,
+                Align2::LEFT_CENTER,
+                12.25,
+                detail,
+                if focused { quiet } else { dim },
+            );
             if !draft {
                 p.rect_filled(
                     rect(695., cy - 11., 36., 22.),
                     11.,
                     if on {
-                        Color32::from_rgb(42, 93, 235)
+                        Color32::from_rgb(36, 95, 222)
                     } else {
                         disabled
                     },
                 );
+                if !on {
+                    p.rect_stroke(
+                        rect(695., cy - 11., 36., 22.),
+                        11.,
+                        Stroke::new(scale, dim.gamma_multiply(0.32)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
                 let progress = ui
                     .ctx()
                     .animate_bool(ui.id().with(("widget-switch", kind)), on);
@@ -370,7 +453,7 @@ impl Strip {
                     if on {
                         Color32::WHITE
                     } else {
-                        Color32::from_gray(164)
+                        Color32::from_rgb(157, 160, 166)
                     },
                 );
             }
@@ -395,21 +478,54 @@ impl Strip {
         let mut footer = |label: &str, keys: &[&str]| {
             let end = right;
             for key in keys.iter().rev() {
-                let width = key.chars().count() as f32 * 6.2 + 11.;
+                let width = match *key {
+                    "Enter" => 20.,
+                    "Ctrl" => 30.,
+                    "Alt" | "Cmd" => 26.,
+                    _ => 20.,
+                };
                 right -= width;
-                p.rect_filled(rect(right, 428., width, 20.), 4., selected);
-                text(
-                    right + width / 2.,
-                    438.,
-                    Align2::CENTER_CENTER,
-                    11.,
-                    key,
-                    ink,
-                );
+                p.rect_filled(rect(right, 428., width, 20.), 4., disabled);
+                if *key == "Enter" {
+                    let c = pos(right + width / 2., 438.);
+                    let line = |x, y, u, v| {
+                        p.line_segment(
+                            [c + vec2(x, y) * scale, c + vec2(u, v) * scale],
+                            Stroke::new(1.2 * scale, quiet),
+                        )
+                    };
+                    line(5., -4., 5., 1.);
+                    line(5., 1., -5., 1.);
+                    for y in [-2., 4.] {
+                        line(-2., y, -5., 1.);
+                    }
+                } else {
+                    text(
+                        right + width / 2.,
+                        438.,
+                        Align2::CENTER_CENTER,
+                        11.5,
+                        key,
+                        quiet,
+                    );
+                }
                 right -= 4.;
             }
-            right -=
-                text(right - 2., 438., Align2::RIGHT_CENTER, 12., label, dim).width() / scale + 2.;
+            right -= text(
+                right - 2.,
+                438.,
+                Align2::RIGHT_CENTER,
+                12.5,
+                label,
+                if matches!(label, "Toggle" | "Follow") {
+                    ink
+                } else {
+                    dim
+                },
+            )
+            .width()
+                / scale
+                + 2.;
             let clicked = ui
                 .interact(
                     rect(right, 422., end - right, 30.),
@@ -427,9 +543,11 @@ impl Strip {
                 "Ctrl"
             };
             if footer("Actions", &[cmd, "K"]) {
+                self.picker.menu_index = 0;
                 self.picker.menu = !self.picker.menu;
             }
             if !draft && footer("Reorder", &["Alt", "↑", "↓"]) {
+                self.picker.menu_index = if self.picker.focus == 0 { 3 } else { 2 };
                 self.picker.menu = true;
             }
             if footer(if draft { "Follow" } else { "Toggle" }, &["Enter"]) {
@@ -444,20 +562,18 @@ impl Strip {
                 .show(ui.ctx(), |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.set_width(190.);
-                        if draft {
-                            if ui.button("Follow price").clicked() {
-                                action = Some(Edit::Follow);
-                            }
-                        } else {
-                            for (label, edit) in [
-                                ("Toggle widget", Edit::Toggle),
-                                ("Move up", Edit::Up),
-                                ("Move down", Edit::Down),
-                                ("Change price symbol", Edit::Price),
-                            ] {
-                                if ui.button(label).clicked() {
-                                    action = Some(edit);
-                                }
+                        for (index, &(label, edit)) in menu_actions.iter().enumerate() {
+                            if ui
+                                .add_sized(
+                                    [190., 26.],
+                                    egui::Button::selectable(
+                                        self.picker.menu_index == index,
+                                        label,
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                action = Some(edit);
                             }
                         }
                     });
@@ -469,6 +585,16 @@ impl Strip {
         }
         if let Some(edit) = action {
             self.edit(app, edit);
+            if edit == Edit::Price {
+                use egui::text::{CCursor, CCursorRange};
+                input.request_focus();
+                let mut state = egui::TextEdit::load_state(ui.ctx(), input.id).unwrap_or_default();
+                state.cursor.set_char_range(Some(CCursorRange::two(
+                    CCursor::new(0),
+                    CCursor::new(self.ticker.chars().count()),
+                )));
+                state.store(ui.ctx(), input.id);
+            }
         }
     }
 }
@@ -503,6 +629,42 @@ mod tests {
     }
 
     #[test]
+    fn first_action_selects_existing_price_for_replacement_and_follows_new_ticker() {
+        let mut app = Launcher::new(Default::default(), true);
+        let mut strip = Strip::load(&app);
+        let ctx = egui::Context::default();
+        let key = |key, modifiers| egui::Event::Key {
+            key,
+            modifiers,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+        };
+        let draw = |strip: &mut Strip, app: &mut Launcher, events| {
+            let output = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| strip.customize(ui, app));
+                },
+            );
+            assert!(output.platform_output.commands.is_empty());
+        };
+        draw(&mut strip, &mut app, vec![]);
+        draw(&mut strip, &mut app, vec![key(Key::K, Modifiers::COMMAND)]);
+        draw(&mut strip, &mut app, vec![key(Key::Enter, Modifiers::NONE)]);
+        assert_eq!(strip.ticker, "AAPL");
+        draw(&mut strip, &mut app, vec![egui::Event::Text("btc".into())]);
+        assert_eq!(strip.ticker, "btc");
+        draw(&mut strip, &mut app, vec![key(Key::Enter, Modifiers::NONE)]);
+        assert_eq!(strip.config.price, "BTC");
+        assert_eq!(strip.config.slots[strip.picker.focus], ("price", true));
+        assert!(strip.ticker.is_empty());
+    }
+
+    #[test]
     fn keyboard_customization_is_local_in_demo() {
         let mut app = Launcher::new(Default::default(), true);
         let mut strip = Strip::load(&app);
@@ -511,6 +673,11 @@ mod tests {
             (Key::ArrowDown, Modifiers::NONE),
             (Key::Enter, Modifiers::NONE),
             (Key::ArrowUp, Modifiers::ALT),
+            (Key::K, Modifiers::COMMAND),
+            (Key::ArrowDown, Modifiers::NONE),
+            (Key::ArrowDown, Modifiers::NONE),
+            (Key::ArrowDown, Modifiers::NONE),
+            (Key::Enter, Modifiers::NONE),
         ] {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(750., 460.))),
@@ -530,8 +697,9 @@ mod tests {
                 egui::CentralPanel::default().show(ctx, |ui| strip.customize(ui, &mut app));
             });
         }
-        assert_eq!(strip.config.slots[0], ("weather", true));
-        assert_eq!(strip.picker.focus, 0);
+        assert_eq!(strip.config.slots[1], ("weather", true));
+        assert_eq!(strip.picker.focus, 1);
+        assert!(!strip.picker.menu);
         assert_eq!(strip.picker.message, "Preview only");
     }
 }

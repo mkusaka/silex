@@ -250,7 +250,9 @@ impl Rates {
         Some(Self {
             as_of,
             values,
-            provider: if data["provider"] == "frankfurter" {
+            provider: if data["provider"] == "switchblade" {
+                "Imported Switchblade profile"
+            } else if data["provider"] == "frankfurter" {
                 "https://api.frankfurter.app/"
             } else {
                 FX_SOURCE

@@ -454,26 +454,45 @@ impl Panel {
         if strip.current.is_empty() {
             return false;
         }
+        let (mods, home, end, left, right) = ctx.input(|i| {
+            (
+                i.modifiers,
+                i.key_pressed(Key::Home),
+                i.key_pressed(Key::End),
+                i.key_pressed(Key::ArrowLeft),
+                i.key_pressed(Key::ArrowRight),
+            )
+        });
+        let top = home || (up && mods.command);
+        let bottom = end || (down && mods.command);
         let Some(i) = strip.selected else {
-            if up && self.selected == 0 {
+            if (top || up && !mods.alt) && self.selected == 0 {
                 strip.selected = Some(0);
+                return true;
+            }
+            if top || bottom {
+                self.selected = if bottom {
+                    self.rows.len().saturating_sub(1)
+                } else {
+                    0
+                };
                 return true;
             }
             return false;
         };
-        if down {
-            strip.selected = None;
-            self.selected = 0;
-        } else if enter {
+        if enter {
             let card = strip.current[i].clone();
-            self.widget_action(card, true);
-        } else {
-            let (left, right) = ctx.input(|state| {
-                (
-                    state.key_pressed(Key::ArrowLeft),
-                    state.key_pressed(Key::ArrowRight),
-                )
-            });
+            // The modified schedule shortcut opens the day instead of the meeting.
+            let primary = card.kind != "schedule" || !mods.command;
+            self.widget_action(card, primary);
+        } else if bottom || down && !mods.alt {
+            strip.selected = None;
+            self.selected = if bottom {
+                self.rows.len().saturating_sub(1)
+            } else {
+                0
+            };
+        } else if !mods.command && !mods.alt && !mods.ctrl {
             if left {
                 strip.selected = Some(i.saturating_sub(1));
             }
@@ -528,6 +547,59 @@ mod tests {
         assert_eq!(panel.app.mode, "weather");
         assert!(!panel.strip_visible());
     }
+    #[test]
+    fn root_strip_boundaries_and_schedule_shortcut() {
+        use egui::Modifiers;
+        let ctx = egui::Context::default();
+        let mut panel = demo();
+        panel.studio.strip.selected = None;
+        let press = |panel: &mut Panel, key: Key, modifiers: Modifiers| {
+            let output = ctx.run(
+                egui::RawInput {
+                    modifiers,
+                    events: [true, false]
+                        .map(|pressed| egui::Event::Key {
+                            key,
+                            modifiers,
+                            pressed,
+                            physical_key: None,
+                            repeat: false,
+                        })
+                        .into(),
+                    ..Default::default()
+                },
+                |ctx| {
+                    assert!(panel.strip_input(
+                        ctx,
+                        key == Key::ArrowUp,
+                        key == Key::ArrowDown,
+                        key == Key::Enter
+                    ));
+                },
+            );
+            assert!(output.platform_output.commands.is_empty());
+        };
+        panel.selected = 0;
+        press(&mut panel, Key::Home, Modifiers::NONE);
+        press(&mut panel, Key::ArrowLeft, Modifiers::NONE);
+        press(&mut panel, Key::ArrowRight, Modifiers::ALT);
+        assert_eq!(panel.studio.strip.selected, Some(0));
+        for _ in 0..4 {
+            press(&mut panel, Key::ArrowRight, Modifiers::NONE);
+        }
+        assert_eq!(panel.studio.strip.selected, Some(2));
+        press(&mut panel, Key::PageDown, Modifiers::NONE);
+        assert_eq!(panel.studio.strip.selected, Some(2));
+        press(&mut panel, Key::End, Modifiers::NONE);
+        assert!(panel.studio.strip.selected.is_none());
+        assert_eq!(panel.selected, panel.rows.len().saturating_sub(1));
+        panel.studio.strip.config = Config::slugs("schedule");
+        panel.studio.strip.until = 0.;
+        panel.studio.strip.selected = Some(0);
+        press(&mut panel, Key::Enter, Modifiers::COMMAND);
+        assert_eq!(panel.app.mode, "schedule");
+    }
+
     #[test]
     fn demo_timer_button_changes_only_local_state() {
         let mut panel = demo();

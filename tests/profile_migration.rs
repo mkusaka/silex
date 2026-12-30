@@ -43,5 +43,29 @@ fn migrate_and_restore_across_cli_launches() {
     assert!(invoke(&["migrate-profile", "--rollback"]).status.success());
     assert!(!dest.join("config/overrides.tsv").exists());
     assert!(source.join("config/overrides.tsv").exists());
+    // A fresh CLI process must be able to use the migrated data offline.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    fs::create_dir_all(source.join("share")).unwrap();
+    fs::write(source.join("share/rates-cache.tsv"),format!(
+        "SWITCHBLADE_RATES_V1\nFIAT_META\t{}\t{now}\t0\nF\tUSD\t1\nF\tEUR\t1.25\nC\tBTC\t41000\t{now}\n",
+        now/86400
+    )).unwrap();
+    let apply = invoke(&["migrate-profile", input, "--history", "--apply"]);
+    assert!(apply.status.success());
+    let fiat = invoke(&["rates", "convert", "10", "USD", "EUR"]);
+    assert!(fiat.status.success());
+    let fiat: serde_json::Value = serde_json::from_slice(&fiat.stdout).unwrap();
+    assert_eq!(fiat["source"], "Imported Switchblade profile");
+    assert_eq!(fiat["copy_text"], "8");
+    let crypto = invoke(&["rates", "convert", "1", "BTC", "USD"]);
+    assert!(crypto.status.success());
+    let crypto: serde_json::Value = serde_json::from_slice(&crypto.stdout).unwrap();
+    assert_eq!(crypto["copy_text"], "41000");
+    assert!(invoke(&["migrate-profile", "--rollback"]).status.success());
+    assert!(!dest.join("cache/fiat.json").exists());
+    assert!(!dest.join("cache/crypto.json").exists());
     fs::remove_dir_all(root).unwrap();
 }

@@ -273,21 +273,7 @@ Start-Process -FilePath $executable"#,
         "audio" => open("windows", "ms-settings:sound")?,
         "bluetooth" => open("windows", "ms-settings:bluetooth")?,
         "camera" => open("windows", "microsoft.windows.camera:")?,
-        "mic-mute" => powershell("Set-AudioDevice -RecordingMuteToggle"),
-        "audio-next-input" | "audio-next-output" => {
-            let kind = if key == "audio-next-input" {
-                "Recording"
-            } else {
-                "Playback"
-            };
-            powershell(&format!(
-                r#"$devices = @(Get-AudioDevice -List | Where-Object {{ $_.Type -eq '{kind}' }})
-if ($devices.Count -lt 2) {{ throw 'No other device' }}
-$i = 0
-for ($n=0; $n -lt $devices.Count; ++$n) {{ if ($devices[$n].Default) {{ $i=($n+1)%$devices.Count }} }}
-Set-AudioDevice -ID $devices[$i].ID"#
-            ))
-        }
+        "mic-mute" | "audio-next-input" | "audio-next-output" => devices::windows_action(key)?,
         "copy-now-playing" => powershell(WINDOWS_TRACK),
         "pick-color" => powershell(
             r#"Add-Type -AssemblyName System.Windows.Forms

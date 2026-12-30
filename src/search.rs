@@ -248,7 +248,10 @@ impl Index {
         }
         if hits.is_empty() && terms.len() == 1 && q.len() >= 4 && !q.contains(['/', '\\']) {
             for (i, item) in self.0.iter().enumerate() {
-                let mask = filters.get(i).map_or_else(|| item.title.mask, |f| f.0);
+                let mask = match filters.get(i) {
+                    Some(&(mask, _)) => mask,
+                    None => item.title.mask,
+                };
                 if (required & !mask).count_ones() <= 1
                     && item.file.is_none()
                     && in_scope(item)

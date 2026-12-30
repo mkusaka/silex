@@ -40,13 +40,13 @@ without claiming the device, permissions or operating system were tested.
 | `ReloadApps` | `command:reload-apps` | All | XDG desktop entries | Application bundles | Start Menu shortcuts | [platform](../src/platform.rs) |
 | `ResetAllRanking` | `command:reset-ranking` | All | Review and reset learned scores | Review and reset learned scores | Review and reset learned scores | [preferences](../src/preferences.rs) |
 | `UnhideItems` | `command:unhide` | All | Profile visibility settings | Profile visibility settings | Profile visibility settings | [desktop](../src/desktop.rs) |
-| `OpenAudio` | `command:audio` | All | PulseAudio-compatible pactl | SwitchAudioSource | AudioDeviceCmdlets | [devices](../src/native/devices.rs) |
+| `OpenAudio` | `command:audio` | All | PulseAudio-compatible pactl | SwitchAudioSource | Windows Core Audio via PowerShell | [devices](../src/native/devices.rs) |
 | `OpenBluetooth` | `command:bluetooth` | MacAndWindows | bluetoothctl | blueutil | PnP inventory and Settings only | [devices](../src/native/devices.rs) |
 | `AudioToggleMute` | `command:toggle-mute` | All | wpctl | System output volume | Shell app command | [media](../src/media.rs) |
 | `AudioVolumeUp` | `command:volume-up` | All | wpctl | System output volume | Shell app command | [media](../src/media.rs) |
 | `AudioVolumeDown` | `command:volume-down` | All | wpctl | System output volume | Shell app command | [media](../src/media.rs) |
-| `AudioNextOutput` | `command:audio-next-output` | All | PulseAudio-compatible pactl | SwitchAudioSource | AudioDeviceCmdlets | [native](../src/native.rs) |
-| `AudioNextInput` | `command:audio-next-input` | All | PulseAudio-compatible pactl | SwitchAudioSource | AudioDeviceCmdlets | [native](../src/native.rs) |
+| `AudioNextOutput` | `command:audio-next-output` | All | PulseAudio-compatible pactl | SwitchAudioSource | Windows Core Audio via PowerShell | [native](../src/native.rs) |
+| `AudioNextInput` | `command:audio-next-input` | All | PulseAudio-compatible pactl | SwitchAudioSource | Windows Core Audio via PowerShell | [native](../src/native.rs) |
 | `ScreenOcr` | `command:ocr` | All | Tesseract with grim or ImageMagick | Tesseract with screencapture | Tesseract with Windows Forms region picker | [vision](../src/vision.rs) |
 | `OpenSnippets` | `command:snippets` | All | Local snippet editor | Local snippet editor | Local snippet editor | [editor](../src/editor.rs) |
 | `CreateSnippet` | `command:new-snippet` | All | Open blank snippet editor | Open blank snippet editor | Open blank snippet editor | [editor](../src/editor.rs) |
@@ -74,7 +74,7 @@ without claiming the device, permissions or operating system were tested.
 | `LogOut` | `command:log-out` | All | GNOME session | System Events | shutdown.exe | [native](../src/native.rs) |
 | `Sleep` | `command:sleep` | All | systemctl suspend | System Events | Windows Forms | [native](../src/native.rs) |
 | `EjectAllDisks` | `command:eject-all` | MacAndWindows | Unavailable | Finder ejectable disks | Removable logical disks | [native](../src/native.rs) |
-| `ToggleMicMute` | `command:mic-mute` | All | wpctl | Input gain 0 or 75 | AudioDeviceCmdlets | [native](../src/native.rs) |
+| `ToggleMicMute` | `command:mic-mute` | All | wpctl | Input gain 0 or 75 | Windows Core Audio via PowerShell | [native](../src/native.rs) |
 | `KeepAwake` | `command:keep-awake` | MacAndWindows | systemd-inhibit | caffeinate | Execution state request | [native](../src/native.rs) |
 | `ToggleHiddenFiles` | `command:hidden-files` | MacAndWindows | GTK file chooser | Finder shortcut | Explorer settings | [native](../src/native.rs) |
 | `ShowDesktop` | `command:show-desktop` | MacAndWindows | X11 wmctrl | F11 or System Events | Shell minimize or undo | [native](../src/native.rs) |

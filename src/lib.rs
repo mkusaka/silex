@@ -6,6 +6,7 @@ pub mod browser;
 pub mod clipboard;
 pub mod control;
 pub mod dev_session;
+mod device_catalog;
 pub mod devtools;
 pub mod emoji;
 pub mod extensions;

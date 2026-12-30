@@ -1,3 +1,5 @@
+mod audio;
+mod bluetooth;
 use super::{Receiver, egui, mpsc};
 use silex::native::devices::{self, Device, Kind, Snapshot};
 
@@ -11,6 +13,7 @@ pub(super) struct Devices {
     volume: Option<u8>,
     pending: Option<Device>,
     switching: Option<Device>,
+    requested: Option<String>,
     selected: usize,
     actions: bool,
 }
@@ -59,24 +62,15 @@ impl Task {
 }
 
 fn filtered<'a>(data: &'a Snapshot, filter: &str) -> Vec<&'a Device> {
-    let filter = filter.to_lowercase();
-    let mut rows = data
+    if data
         .devices
-        .iter()
-        .filter(|d| {
-            d.label.to_lowercase().contains(&filter)
-                || (d.kind == Kind::Bluetooth
-                    && "battery".contains(&filter)
-                    && !d.battery_parts().is_empty())
-        })
-        .collect::<Vec<_>>();
-    rows.sort_by_key(|d| match d.kind {
-        Kind::Output => 0,
-        Kind::Input => 1,
-        Kind::Bluetooth if d.active => 2,
-        Kind::Bluetooth => 3,
-    });
-    rows
+        .first()
+        .is_some_and(|d| d.kind == Kind::Bluetooth)
+    {
+        bluetooth::filtered(data, filter)
+    } else {
+        audio::filtered(data, filter)
+    }
 }
 
 fn volume_at(track: egui::Rect, x: f32) -> u8 {
@@ -263,11 +257,30 @@ impl Devices {
             volume: None,
             pending: None,
             switching: None,
+            requested: None,
             selected: 0,
             actions: false,
         };
         panel.start(ctx, Task::Refresh);
         panel
+    }
+    pub(super) fn request_command(&mut self, ctx: &egui::Context, key: String) {
+        if self.tasks.is_some() {
+            self.requested = Some(key);
+            return;
+        }
+        let Some(target) = self.data.resolve_command(&key) else {
+            self.message = "Device no longer available".into();
+            return;
+        };
+        self.reselect(Some(target.device.clone()));
+        if target.device.active == target.connect {
+            self.message = "Already selected".into();
+        } else if target.device.kind == Kind::Bluetooth && !target.connect {
+            self.pending = Some(target.device);
+        } else {
+            self.start(ctx, Task::Switch(target.device));
+        }
     }
     fn simulate(&mut self, task: Task) {
         let data = &mut self.data;
@@ -397,6 +410,11 @@ impl Devices {
                 return false;
             }
             return true;
+        }
+        if self.tasks.is_none()
+            && let Some(key) = self.requested.take()
+        {
+            self.request_command(ctx, key);
         }
         let audio = self.key == "audio";
         let settings_only = !self.demo && !audio && cfg!(windows);
@@ -905,6 +923,42 @@ mod tests {
     }
 
     #[test]
+    fn named_actions_revalidate_and_disconnect_requires_review() {
+        let ctx = egui::Context::default();
+        let mut bt = Devices::open("bluetooth", &ctx, true);
+        let key = bt
+            .data
+            .commands()
+            .into_iter()
+            .find(|d| d.device.active && !d.connect)
+            .unwrap()
+            .key;
+        bt.request_command(&ctx, key.clone());
+        assert!(bt.pending.is_some());
+        assert!(!bt.show(&ctx, true));
+        assert!(bt.data.resolve_command(&key).unwrap().device.active);
+        bt.request_command(&ctx, "bt:disconnect:ffffffffffff".into());
+        assert!(bt.pending.is_none());
+        assert!(bt.tasks.is_none());
+        let mut audio = Devices::open("audio", &ctx, true);
+        let command = audio
+            .data
+            .commands()
+            .into_iter()
+            .find(|c| !c.device.active)
+            .unwrap();
+        audio.request_command(&ctx, command.key.clone());
+        assert!(
+            audio
+                .data
+                .resolve_command(&command.key)
+                .unwrap()
+                .device
+                .active
+        );
+    }
+
+    #[test]
     fn volume_track_and_layered_escape() {
         let rect = egui::Rect::from_min_size(egui::pos2(54., 75.), egui::vec2(625., 6.));
         for (point, pct) in [(46., 0), (54., 0), (366.5, 50), (679., 100), (687., 100)] {
@@ -955,6 +1009,7 @@ mod tests {
             volume: None,
             pending: None,
             switching: None,
+            requested: None,
             selected: 0,
             actions: false,
         };

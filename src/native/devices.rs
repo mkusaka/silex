@@ -1,13 +1,19 @@
 //! Enumerate on demand. Device identities never come from a free-form query.
 #[path = "devices/battery.rs"]
 mod battery;
+#[path = "devices/commands.rs"]
+mod commands;
+pub use commands::DeviceCommand;
 #[path = "devices/core_audio.rs"]
 mod core_audio;
 #[path = "devices/pulse.rs"]
 mod pulse;
+#[path = "devices/windows_audio.rs"]
+mod windows;
 use super::{Result, apply, cmd, osascript, powershell, read};
 use serde_json::Value;
 use std::{env::consts::OS, process::Command};
+pub(super) use windows::action as windows_action;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -24,6 +30,7 @@ pub struct Device {
     pub active: bool,
     pub battery: Option<u8>,
     split: [Option<u8>; 3],
+    bus: &'static str,
 }
 
 #[derive(Default)]
@@ -99,6 +106,7 @@ impl Snapshot {
             active,
             battery,
             split: [None; 3],
+            bus: "",
         };
         match key {
             "audio" => Self {
@@ -161,7 +169,69 @@ fn array(raw: &str) -> Result<Vec<Value>> {
     serde_json::from_str(raw).map_err(|_| "Invalid device response".to_string())
 }
 
+fn transport_bus(value: &Value) -> &'static str {
+    match value
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "bluetooth" | "bluez" | "bthenum" | "bth" | "bthledevice" => "bluetooth",
+        "usb" => "usb",
+        "hdaudio" | "acpi" | "root" | "platform" => "built-in",
+        "swd" | "virtual" => "virtual",
+        _ => "",
+    }
+}
+
 impl Device {
+    /// Hints for filtering and presentation only. Never route by transport.
+    pub fn transport_keyword(&self) -> &'static str {
+        if self.kind == Kind::Bluetooth {
+            return "bluetooth";
+        }
+        if self.id.is_empty() {
+            return match self.label.as_str() {
+                "Studio Display Speakers 1"
+                | "Studio Display Speakers 2"
+                | "Studio Display Microphone 1"
+                | "Studio Display Microphone 2"
+                | "Shure MV7" => "usb",
+                "Mac Studio Speakers" => "built-in",
+                "AirPods Pro" => "bluetooth",
+                _ => "",
+            };
+        }
+        if !self.bus.is_empty() && self.bus != "virtual" {
+            return self.bus;
+        }
+        let id = self.id.to_ascii_lowercase();
+        let label = self.label.to_ascii_lowercase();
+        for (name, clues) in [
+            (
+                "bluetooth",
+                &["bluez", "bluetooth", "bthenum", "airpods"][..],
+            ),
+            ("airplay", &["airplay"]),
+            (
+                "virtual",
+                &[
+                    "virtual",
+                    "blackhole",
+                    "vbcable",
+                    "voicemeeter",
+                    "null-sink",
+                ],
+            ),
+            ("usb", &["usb"]),
+            ("built-in", &["built-in", "builtin", "built_in", "hdaudio"]),
+        ] {
+            if clues.iter().any(|s| id.contains(s) || label.contains(s)) {
+                return name;
+            }
+        }
+        self.bus
+    }
     pub fn same_endpoint(&self, other: &Self) -> bool {
         self.kind == other.kind
             && self.id == other.id
@@ -199,11 +269,7 @@ impl Device {
                 ],
             )),
             "macos" => core_audio::switch(self),
-            "windows" => {
-                let mut command = powershell("Set-AudioDevice -ID $env:SILEX_DEVICE_ID");
-                command.env("SILEX_DEVICE_ID", &self.id);
-                Ok(command)
-            }
+            "windows" => Ok(windows::switch(input, &self.id)),
             _ => Err("No audio provider".into()),
         }
     }
@@ -231,7 +297,7 @@ pub fn volume(value: u8) -> Result<String> {
             &["set-sink-volume", "@DEFAULT_SINK@", &format!("{value}%")],
         ),
         "macos" => osascript(&format!("set volume output volume {value}")),
-        "windows" => powershell(&format!("Set-AudioDevice -PlaybackVolume {value}")),
+        "windows" => windows::volume(value),
         _ => return Err("No volume provider".into()),
     })
 }
@@ -262,6 +328,7 @@ fn linux_audio(snapshot: &mut Snapshot, rows: Vec<Value>, kind: Kind, default: &
             active,
             battery: None,
             split: [None; 3],
+            bus: transport_bus(&device["properties"]["device.bus"]),
         });
     }
 }
@@ -299,6 +366,7 @@ fn windows_audio(snapshot: &mut Snapshot, json: &str) -> Result<()> {
             active: d["Default"] == true,
             battery: None,
             split: [None; 3],
+            bus: transport_bus(&d["Bus"]),
         });
     }
     Ok(())
@@ -317,11 +385,7 @@ fn audio(os: &str) -> Result<Snapshot> {
             }
         }
         "windows" => {
-            let json = read(powershell(
-                r#"
-$all = @(Get-AudioDevice -List | Select-Object ID,Name,@{Name="Type";Expression={[string]$_.Type}},Default)
-@{ Devices=$all; Volume=(Get-AudioDevice -PlaybackVolume); Muted=(Get-AudioDevice -PlaybackMute); Mic=(Get-AudioDevice -RecordingMute) } | ConvertTo-Json -Depth 4 -Compress"#,
-            ))?;
+            let json = read(windows::snapshot())?;
             windows_audio(&mut snapshot, &json)?;
         }
         _ => return Err("No audio provider".into()),
@@ -344,6 +408,7 @@ fn paired_json(rows: Vec<Value>) -> Vec<Device> {
                 active: d["connected"] == true || d["connected"] == 1,
                 battery: battery::percent(&d["battery"]),
                 split: [None; 3],
+                bus: "",
             })
         })
         .collect()
@@ -379,6 +444,7 @@ fn paired_linux(raw: &str, mut describe: impl FnMut(&str) -> String) -> Vec<Devi
                 active: info.lines().any(|l| l.trim() == "Connected: yes"),
                 battery,
                 split: [None; 3],
+                bus: "",
             }
         })
         .collect()
@@ -500,7 +566,7 @@ mod tests {
         windows_audio(
             &mut snapshot,
             r#"{"Volume":"61%","Muted":false,"Mic":true,"Devices":[
-            {"ID":"out1","Name":"Headset","Type":"Playback","Default":true},
+            {"ID":"out1","Name":"Headset","Type":"Playback","Default":true,"Bus":"USB"},
             {"ID":"out2","Name":"Headset","Type":"Playback","Default":false},
             {"ID":"unknown","Name":"Unknown","Type":"Other"},
             {"ID":"in1","Name":"Headset","Type":"Recording","Default":true}
@@ -508,6 +574,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(snapshot.volume, Some(61));
+        assert_eq!(snapshot.devices[0].transport_keyword(), "usb");
         assert_eq!(snapshot.devices.len(), 3);
         assert_eq!(snapshot.ordinal(&snapshot.devices[1]), Some(2));
         assert_eq!(snapshot.devices[2].kind, Kind::Input);
@@ -561,6 +628,7 @@ mod tests {
             active: false,
             battery: None,
             split: [None; 3],
+            bus: "",
         };
         let win = device.command("windows").unwrap();
         assert!(

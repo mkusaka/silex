@@ -233,3 +233,27 @@ threads at peak, no RSS growth and no additional storage bytes. CPU usage
 remained below the 100 Hz counter resolution. The launcher main thread
 recorded no additional context switches. This short run excludes the X
 server and says little about idle power on a laptop or a physical GPU.
+
+### Fresh release processes on Linux
+
+[Package run 52702933082](https://github.com/mkusaka/silex/actions/runs/52702933082/job/163106463648)
+compared Switchblade v0.1.3 and Silex `4fb1bf9` on the same Linux x86-64
+runner. Each fresh process saw eight synthetic applications and evaluated
+`20% off 150`. Two warm-ups preceded 100 measured processes per binary.
+The RSS numbers come from a separate single invocation per binary.
+
+| Binary | Median ms | p95 ms | p99 ms | Peak RSS KiB |
+|---|---:|---:|---:|---:|
+| Switchblade | 2.226 | 2.414 | 2.765 | 14,040 |
+| Silex | 1.380 | 1.455 | 1.566 | 8,224 |
+
+The comparison measures a short-lived CLI with a warm OS page cache.
+It does not cover application discovery on a real profile, interactive
+typing or time to the first visible window.
+
+The idle probe also reports `first_mapped_ms` for the desktop and
+`first_ping_ms` for the MCP worker. Timing starts immediately before
+creating the child, after virtual display setup. The window probe polls
+with xwininfo and a 10 ms pause between unsuccessful attempts. The result
+includes scheduling and probe overhead and measures visibility to X11,
+not the presentation time of the first GPU frame.

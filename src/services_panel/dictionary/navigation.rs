@@ -1,0 +1,442 @@
+//! Selection belongs to the displayed entry. Following a link reads only the
+//! local dictionary, and returning restores the exact previous view.
+use super::*;
+use egui::{Key, Modifiers};
+
+#[derive(Default)]
+pub(in crate::services_panel) struct Navigation {
+    pub(in crate::services_panel) index: usize,
+    pub(in crate::services_panel) menu: Option<usize>,
+    history: std::collections::VecDeque<(Entry, usize, usize)>,
+    pub(in crate::services_panel) scroll: f32,
+    pub(in crate::services_panel) reveal: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Action {
+    Follow,
+    CopyTerm,
+    CopyDefinition,
+    CopyOrigin,
+    CopyWord,
+    Open,
+}
+
+fn destination(word: &str, mac: bool) -> Option<String> {
+    let word = word.trim();
+    if word.len() > 96
+        || !word.chars().any(char::is_alphabetic)
+        || !word
+            .chars()
+            .all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '\'' | '’'))
+    {
+        return None;
+    }
+    let encoded = url::form_urlencoded::byte_serialize(word.as_bytes())
+        .collect::<String>()
+        .replace('+', "%20");
+    Some(if mac {
+        format!("dict://{encoded}")
+    } else {
+        format!("https://en.wiktionary.org/wiki/{encoded}")
+    })
+}
+
+fn open(word: &str) -> bool {
+    let Some(target) = destination(word, cfg!(target_os = "macos")) else {
+        return false;
+    };
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg(target)
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        silex::platform::open(&target).is_ok()
+    }
+}
+
+impl ServicesPanel {
+    pub(crate) fn dictionary_back(&mut self) -> bool {
+        if self.navigation.menu.take().is_some() {
+            return true;
+        }
+        let Some((entry, tab, index)) = self.navigation.history.pop_back() else {
+            return false;
+        };
+        self.task = None;
+        self.query = entry.word.clone();
+        self.dictionary = Some(entry);
+        self.tab = tab;
+        self.navigation.index = index;
+        self.navigation.reveal = true;
+        self.editing = false;
+        self.notice.clear();
+        true
+    }
+
+    fn related(&self) -> Option<&str> {
+        let e = self.dictionary.as_ref()?;
+        if self.tab != 1
+            || !services::dictionary_query(&self.query)
+                .1
+                .eq_ignore_ascii_case(&e.word)
+        {
+            return None;
+        }
+        e.synonyms
+            .iter()
+            .chain(&e.antonyms)
+            .nth(self.navigation.index)
+            .map(String::as_str)
+    }
+
+    pub(in crate::services_panel) fn follow_word(&mut self, app: &Launcher, word: String) {
+        if let Some(e) = &self.dictionary
+            && e.word != word
+            && self
+                .navigation
+                .history
+                .back()
+                .is_none_or(|(old, _, _)| old.word != e.word)
+        {
+            if self.navigation.history.len() == 16 {
+                self.navigation.history.pop_front();
+            }
+            self.navigation
+                .history
+                .push_back((e.clone(), self.tab, self.navigation.index));
+        }
+        self.query = word;
+        self.tab = 0;
+        self.navigation.index = 0;
+        self.editing = true;
+        if !app.demo {
+            self.local_lookup(app);
+        }
+    }
+
+    pub(in crate::services_panel) fn local_lookup(&mut self, app: &Launcher) {
+        if app.demo {
+            return;
+        }
+        self.tab = services::dictionary_query(&self.query).0;
+        match services::local_dictionary(&app.home, &self.query) {
+            Ok(entry) => {
+                self.remember(entry);
+                self.notice.clear();
+            }
+            Err(e) => {
+                self.dictionary = None;
+                self.notice = e;
+            }
+        }
+    }
+
+    fn action(&mut self, ui: &egui::Ui, app: &Launcher, action: Action) {
+        use Action::*;
+        self.navigation.menu = None;
+        if action == Follow {
+            if let Some(word) = self.related() {
+                self.follow_word(app, word.to_owned());
+            }
+            return;
+        }
+        if app.demo {
+            return;
+        }
+        if action == Open {
+            if !open(services::dictionary_query(&self.query).1) {
+                self.notice = "Could not open this word in the dictionary.".into();
+            }
+            return;
+        }
+        let Some(e) = self.dictionary.as_ref() else {
+            return;
+        };
+        let value = match action {
+            CopyTerm => self.related().map(str::to_owned),
+            CopyWord => Some(e.word.clone()),
+            CopyDefinition => e.definitions.first().map(|text| {
+                format!(
+                    "{}: {}",
+                    e.word,
+                    text.split(" — ").next().unwrap_or_default()
+                )
+            }),
+            CopyOrigin if !e.etymology.is_empty() => {
+                Some(format!("{} — {}", e.word, e.etymology.join(" · ")))
+            }
+            _ => None,
+        };
+        if let Some(text) = value {
+            ui.ctx().copy_text(text);
+            self.notice = "Copied".into();
+        }
+    }
+
+    pub(in crate::services_panel) fn dictionary_keys(&mut self, ui: &mut egui::Ui, app: &Launcher) {
+        if self.task.is_some() {
+            return;
+        }
+        use Action::*;
+        let cmd = Modifiers::COMMAND;
+        let key = |m, k| ui.input_mut(|i| i.consume_key(m, k));
+        let plain = |k| key(Modifiers::NONE, k);
+        if key(cmd, Key::OpenBracket) {
+            self.dictionary_back();
+            return;
+        }
+        let was_open = self.navigation.menu.is_some();
+        if key(cmd, Key::K) {
+            self.navigation.menu = (!was_open).then_some(0);
+        }
+        if let Some(mut cursor) = self.navigation.menu {
+            let mut choices = vec![];
+            if self.related().is_some() {
+                choices.extend([
+                    (Follow, "Look Up Selected Word"),
+                    (CopyTerm, "Copy Selected Word"),
+                ]);
+            }
+            if let Some(e) = &self.dictionary {
+                if !e.definitions.is_empty() {
+                    choices.push((CopyDefinition, "Copy Definition"));
+                }
+                if !e.etymology.is_empty() {
+                    choices.push((CopyOrigin, "Copy Etymology"));
+                }
+                choices.push((CopyWord, "Copy Headword"));
+            }
+            choices.push((
+                Open,
+                if cfg!(target_os = "macos") {
+                    "Open in Dictionary.app"
+                } else {
+                    "Open on Wiktionary"
+                },
+            ));
+            if plain(Key::ArrowDown) {
+                cursor += 1;
+            }
+            if plain(Key::ArrowUp) {
+                cursor = cursor.saturating_sub(1);
+            }
+            cursor = cursor.min(choices.len() - 1);
+            self.navigation.menu = Some(cursor);
+            let mut select = plain(Key::Enter).then_some(choices[cursor].0);
+            let popup = egui::Area::new("dictionary-actions".into())
+                .order(egui::Order::Foreground)
+                .anchor(Align2::RIGHT_BOTTOM, vec2(-12., -44.))
+                .movable(false)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        for (idx, &(action, title)) in choices.iter().enumerate() {
+                            if ui
+                                .add_sized(
+                                    [222., 26.],
+                                    egui::Button::selectable(idx == cursor, title),
+                                )
+                                .clicked()
+                            {
+                                select = Some(action);
+                            }
+                        }
+                    });
+                });
+            if let Some(action) = select {
+                self.action(ui, app, action);
+            } else if was_open && popup.response.clicked_elsewhere() {
+                self.navigation.menu = None;
+            }
+            return;
+        }
+        if key(Modifiers::SHIFT, Key::Tab) {
+            self.tab = (self.tab + 2) % 3;
+        } else if plain(Key::Tab) {
+            self.tab = (self.tab + 1) % 3;
+        }
+        for (idx, digit) in [Key::Num1, Key::Num2, Key::Num3].into_iter().enumerate() {
+            if key(cmd, digit) {
+                self.tab = idx;
+            }
+        }
+        if key(cmd | Modifiers::SHIFT, Key::Y) {
+            self.action(ui, app, CopyOrigin);
+        }
+        if key(cmd, Key::O) {
+            self.action(ui, app, Open);
+        }
+        if self.related().is_some()
+            && let Some(e) = &self.dictionary
+        {
+            let n = e.synonyms.len() + e.antonyms.len();
+            if plain(Key::ArrowDown) || plain(Key::ArrowRight) {
+                self.navigation.index = (self.navigation.index + 1) % n;
+                self.navigation.reveal = true;
+            } else if plain(Key::ArrowUp) || plain(Key::ArrowLeft) {
+                self.navigation.index = (self.navigation.index + n - 1) % n;
+                self.navigation.reveal = true;
+            }
+        } else if plain(Key::ArrowDown) {
+            self.navigation.scroll = -36.;
+        } else if plain(Key::ArrowUp) {
+            self.navigation.scroll = 36.;
+        }
+        if plain(Key::PageDown) {
+            self.navigation.scroll = -250.;
+        }
+        if plain(Key::PageUp) {
+            self.navigation.scroll = 250.;
+        }
+        if !self.editing
+            && self.dictionary.is_some()
+            && ui.input_mut(|i| {
+                let copy = i.consume_key(cmd, Key::C);
+                let n = i.events.len();
+                i.events.retain(|e| !matches!(e, egui::Event::Copy));
+                copy || i.events.len() != n
+            })
+        {
+            self.action(
+                ui,
+                app,
+                if self.related().is_some() {
+                    CopyTerm
+                } else {
+                    CopyDefinition
+                },
+            );
+        }
+        if plain(Key::Enter) {
+            if self.related().is_some() {
+                self.action(ui, app, Follow);
+            } else {
+                self.local_lookup(app);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn destinations_are_single_encoded_words_on_fixed_origins() {
+        assert_eq!(
+            destination("sea ice", false).as_deref(),
+            Some("https://en.wiktionary.org/wiki/sea%20ice")
+        );
+        assert_eq!(
+            destination("café", true).as_deref(),
+            Some("dict://caf%C3%A9")
+        );
+        for invalid in [
+            "../word",
+            "a?query",
+            "https://example.org",
+            "word\nnext",
+            "",
+        ] {
+            assert_eq!(destination(invalid, false), None);
+        }
+    }
+
+    #[test]
+    fn demo_arrow_wrap_drill_and_back_never_dispatch() {
+        let mut app = Launcher::new(Default::default(), true);
+        app.mode = "dictionary".into();
+        let mut panel = ServicesPanel::default();
+        let ctx = egui::Context::default();
+        let mut draw = |panel: &mut ServicesPanel, key: Key, modifiers: Modifiers| {
+            let input = egui::RawInput {
+                modifiers,
+                events: [true, false]
+                    .map(|pressed| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        modifiers,
+                        pressed,
+                        repeat: false,
+                    })
+                    .into(),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
+            });
+            assert!(panel.task.is_none() && output.platform_output.commands.is_empty());
+        };
+        draw(&mut panel, Key::Num2, Modifiers::COMMAND);
+        assert_eq!(panel.related(), Some("transitory"));
+        draw(&mut panel, Key::ArrowLeft, Modifiers::NONE);
+        assert_eq!(panel.related(), Some("perennial"));
+        draw(&mut panel, Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(panel.related(), Some("transitory"));
+        draw(&mut panel, Key::K, Modifiers::COMMAND);
+        draw(&mut panel, Key::Enter, Modifiers::NONE);
+        assert_eq!(panel.query, "transitory");
+        assert_eq!(panel.tab, 0);
+        draw(&mut panel, Key::OpenBracket, Modifiers::COMMAND);
+        assert_eq!(panel.query, "ephemeral");
+        assert_eq!(panel.tab, 1);
+        draw(&mut panel, Key::Tab, Modifiers::SHIFT);
+        assert_eq!(panel.tab, 0);
+        draw(&mut panel, Key::Tab, Modifiers::SHIFT);
+        assert_eq!(panel.tab, 2);
+        draw(&mut panel, Key::Y, Modifiers::SHIFT | Modifiers::COMMAND);
+        draw(&mut panel, Key::O, Modifiers::COMMAND);
+        assert!(!panel.dictionary_back());
+    }
+
+    #[test]
+    fn copy_uses_headword_and_skips_example_without_touching_the_os() {
+        let app = Launcher::new(Default::default(), false);
+        let mut panel = ServicesPanel {
+            dictionary: Some(sample()),
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let out = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default()
+                .show(ctx, |ui| panel.action(ui, &app, Action::CopyDefinition));
+        });
+        assert!(
+            matches!(out.platform_output.commands.as_slice(),[egui::OutputCommand::CopyText(s)] if s=="ephemeral: lasting for a very short time")
+        );
+    }
+
+    #[test]
+    fn local_drill_uses_cache_and_back_restores_a_miss() {
+        let path = std::env::temp_dir().join(format!("silex-dict-{}", getrandom::u64().unwrap()));
+        let root = path.join("share/dict");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("brief.tsv"),
+            "DICT_V1\tOK\tSynthetic\nHEAD\tbrief\tbrief\tbriːf\nDEF\t0\t0\t0\tshort\n",
+        )
+        .unwrap();
+        let app = Launcher::new(path.clone(), false);
+        let mut panel = ServicesPanel {
+            query: "ephemeral".into(),
+            tab: 1,
+            dictionary: Some(sample()),
+            ..Default::default()
+        };
+        panel.follow_word(&app, "brief".into());
+        assert_eq!(panel.dictionary.as_ref().unwrap().pronunciation, "briːf");
+        panel.follow_word(&app, "unknown".into());
+        assert!(panel.task.is_none() && panel.dictionary.is_none());
+        std::fs::remove_dir_all(&path).unwrap();
+        assert!(panel.dictionary_back());
+        assert_eq!(panel.query, "brief");
+        assert!(panel.dictionary_back());
+        assert_eq!(panel.query, "ephemeral");
+        assert_eq!(panel.tab, 1);
+        assert!(!panel.dictionary_back());
+    }
+}

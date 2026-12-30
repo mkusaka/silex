@@ -1,5 +1,5 @@
 //! Bounded process inspection with explicit single-target review.
-mod layout;
+pub(crate) mod layout;
 #[cfg(target_os = "linux")]
 mod linux;
 mod menu;
@@ -134,6 +134,7 @@ fn demo() -> Value {
 #[derive(Default)]
 pub struct Processes {
     navigation_filter: Option<String>,
+    from_monitor: bool,
     demo: Option<bool>,
     pending: Option<Receiver<Result<Value, String>>>,
     rows: Vec<Row>,
@@ -153,7 +154,15 @@ pub struct Processes {
 }
 
 impl Processes {
+    pub(crate) fn from_monitor() -> Self {
+        Self {
+            from_monitor: true,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn navigation_filter(&mut self, text: String) {
+        self.from_monitor = false;
         self.navigation_filter = Some(text);
     }
 
@@ -256,6 +265,7 @@ impl Processes {
         if first {
             *self = Self {
                 demo: Some(app.demo),
+                from_monitor: self.demo.is_none() && self.from_monitor,
                 ..Default::default()
             };
             self.refresh(ui.ctx());
@@ -309,7 +319,9 @@ impl Processes {
             )
             .clicked()
         {
-            let _ = app.set_mode("root");
+            if !self.back_within_view(app) {
+                let _ = app.set_mode("root");
+            }
             return;
         }
         painter.line(
@@ -664,6 +676,36 @@ impl Processes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn monitor_parent_survives_first_frame_and_returns_before_clearing_filter() {
+        let ctx = egui::Context::default();
+        let mut app = silex::Launcher::new(Default::default(), true);
+        app.set_mode("processes").unwrap();
+        let mut pane = Processes::from_monitor();
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| pane.show(ui, &mut app));
+        });
+        pane.filter = ":5173x".into();
+        pane.set_menu(true);
+        assert!(pane.back_within_view(&mut app));
+        assert_eq!(app.mode, "processes");
+        assert_eq!(pane.filter, ":5173x");
+        assert!(pane.back_within_view(&mut app));
+        assert_eq!(app.mode, "monitor");
+        assert!(pane.filter.is_empty());
+
+        app.set_mode("processes").unwrap();
+        let mut pane = Processes::from_monitor();
+        pane.navigation_filter("vite".into());
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| pane.show(ui, &mut app));
+        });
+        assert!(pane.back_within_view(&mut app));
+        assert!(pane.filter.is_empty());
+        assert_eq!(app.mode, "processes");
+        assert!(!pane.back_within_view(&mut app));
+    }
+
     #[test]
     fn navigation_cancels_a_demo_quit_review_and_selects_the_new_match() {
         let mut app = silex::Launcher::new(Default::default(), true);

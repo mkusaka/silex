@@ -690,7 +690,7 @@ impl Panel {
                 true
             }
             "storage" => self.inspector.storage_back(),
-            "processes" => self.processes.back(),
+            "processes" => self.processes.back_within_view(&mut self.app),
             "monitor" => self.inspector.monitor_back(),
             "weather" => self.forecast.dismiss_menu(),
             _ => false,
@@ -1175,6 +1175,9 @@ impl Panel {
                                 .unwrap_or_default(),
                         );
                         let processes = std::mem::take(&mut self.inspector.processes);
+                        if processes && self.app.mode == "monitor" {
+                            self.processes = crate::processes::Processes::from_monitor();
+                        }
                         if std::mem::take(&mut self.inspector.back) || processes {
                             let _ = self
                                 .app

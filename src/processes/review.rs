@@ -48,7 +48,19 @@ fn protected(row: &Row) -> bool {
 }
 
 impl Processes {
-    pub fn back(&mut self) -> bool {
+    pub(crate) fn back_within_view(&mut self, app: &mut silex::Launcher) -> bool {
+        if self.back() {
+            return true;
+        }
+        if self.from_monitor {
+            *self = Self::default();
+            let _ = app.set_mode("monitor");
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn back(&mut self) -> bool {
         if self.review.take().is_some() {
             return true;
         }
@@ -56,7 +68,7 @@ impl Processes {
             self.set_menu(!self.menu_filter.is_empty());
             return true;
         }
-        if !self.filter.is_empty() {
+        if !self.from_monitor && !self.filter.is_empty() {
             self.filter.clear();
             self.selected = None;
             return true;

@@ -45,6 +45,11 @@ If Copy Summary disappears while selected, the replacement row requires
 another keypress. Changing the filter and pressing Enter in the same
 frame never activates a previously hidden action.
 
+When opened from Monitor, Processes returns to Monitor on Back or Escape,
+even with a process filter. Close an action menu or a pending review first.
+Opening Processes through a link clears that return destination. In this
+case Escape clears a nonempty filter first and then leaves Processes.
+
 Hover over memory, disk or battery readings for totals or battery detail.
 The dashboard supplies the same descriptions to egui accessibility clients.
 A missing reading interrupts its chart. A change in installed memory starts

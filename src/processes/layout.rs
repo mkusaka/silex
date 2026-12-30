@@ -22,7 +22,7 @@ pub(super) fn columns(row: Rect, scale: f32, title_width: f32) -> Columns {
     }
 }
 
-pub(super) fn cpu(p: &egui::Painter, center: egui::Pos2, scale: f32, ink: Color32) {
+pub(crate) fn cpu(p: &egui::Painter, center: egui::Pos2, scale: f32, ink: Color32) {
     let stroke = Stroke::new(scale, ink);
     for size in [9., 4.] {
         p.rect_stroke(

@@ -161,39 +161,35 @@ impl Inspector {
         };
         let footer = area.height() - 22.;
         let w = area.width();
-        let actions = Rect::from_center_size(at(w - 69., footer), vec2(109., 26.));
-        let processes = actions.translate(vec2(-119., 0.)).expand2(vec2(6., 0.));
-        let clicked = |r: Rect, name| {
-            ui.interact(r, ui.id().with(name), egui::Sense::click())
-                .clicked()
-        };
-        text(
-            at(20., footer),
-            Align2::LEFT_CENTER,
-            "System Monitor",
-            13.,
-            quiet,
+        let mut bar = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_max(
+                    at(19., footer - 15.),
+                    at(w - 16., footer + 15.),
+                ))
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
-        text(
-            actions.center(),
-            Align2::CENTER_CENTER,
-            &format!("Actions   {shortcut}  K"),
-            13.,
-            quiet,
-        );
-        text(
-            processes.center(),
-            Align2::CENTER_CENTER,
-            &format!("Processes   {shortcut}  O"),
-            13.,
-            ink,
-        );
+        bar.spacing_mut().item_spacing.x = 8.;
+        bar.visuals_mut().override_text_color = Some(quiet);
+        let actions = crate::desktop::results::shortcut(&mut bar, "Actions", &[shortcut, "K"]);
+        bar.visuals_mut().override_text_color = Some(ink);
+        let open = crate::desktop::results::shortcut(&mut bar, "Processes", &[shortcut, "O"]);
+        if bar.available_width() >= 136. {
+            crate::processes::layout::cpu(&p, at(26., footer), 1., quiet);
+            text(
+                at(39., footer),
+                Align2::LEFT_CENTER,
+                "System Monitor",
+                13.,
+                quiet,
+            );
+        }
         let key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, k));
-        if clicked(actions, "monitor-menu") || key(Key::K) {
+        if actions.clicked() || key(Key::K) {
             self.actions = !self.actions;
             self.monitor_menu = Menu::default();
         }
-        if clicked(processes, "monitor-processes") || key(Key::O) {
+        if open.clicked() || key(Key::O) {
             self.actions = false;
             self.processes = true;
         }
@@ -234,7 +230,7 @@ impl Inspector {
                 && !ui.input(|i| {
                     i.pointer
                         .interact_pos()
-                        .is_some_and(|pos| actions.contains(pos))
+                        .is_some_and(|pos| actions.rect.contains(pos))
                 })
             {
                 self.actions = false;

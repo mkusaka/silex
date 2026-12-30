@@ -79,13 +79,16 @@ impl Panel {
     }
 
     fn refresh_results_after_scan(&mut self) {
-        let selected = self.rows.get(self.selected).map(|row| row.key.clone());
+        let previous = self.selected;
+        let selected = self.rows.get(previous).map(|row| row.key.clone());
         self.refresh();
-        if let Some(key) = selected
-            && !key.is_empty()
-            && let Some(index) = self.rows.iter().position(|r| r.key == key)
-        {
-            self.selected = index;
+        // On Root, row zero follows the new top hit. A deliberate selection
+        // elsewhere follows its identity, or its old position after removal.
+        if previous != 0 || self.app.mode != "root" {
+            self.selected = selected
+                .filter(|key| !key.is_empty())
+                .and_then(|key| self.rows.iter().position(|row| row.key == key))
+                .unwrap_or_else(|| previous.min(self.rows.len().saturating_sub(1)));
         }
         self.notice = "Catalog rebuilt".into();
     }
@@ -94,6 +97,8 @@ impl Panel {
         let Some(receiver) = &self.rescan else { return };
         if !matches!(self.app.mode.as_str(), "root" | "file" | "app")
             || self.actions
+            || self.alias_editor.is_some()
+            || self.binding_open
             || self.inspection.is_some()
             || self.native.busy()
             || self.layout.is_some()
@@ -137,6 +142,55 @@ mod tests {
         assert_eq!(intent(false, true, true), Intent::Price);
         assert_eq!(intent(false, false, false), Intent::Catalog);
     }
+    #[test]
+    fn refreshed_root_tracks_a_new_top_hit_and_clamps_removed_selections() {
+        let mut panel = Panel::new(silex::Launcher::demo_catalog(Default::default(), true));
+        panel.refresh();
+        assert!(panel.rows.len() >= 3);
+        let newest = panel.rows[0].key.clone();
+        let moved = panel.rows[2].key.clone();
+        assert!(!moved.is_empty());
+
+        // Before refresh, the new winner had not been installed yet.
+        panel.rows.remove(0);
+        panel.selected = 0;
+        panel.refresh_results_after_scan();
+        assert_eq!(panel.selected, 0);
+        assert_eq!(panel.rows[0].key, newest);
+
+        // A lower result can move and change title without changing identity.
+        panel.rows.remove(0);
+        panel.rows[1].title = "Earlier title".into();
+        panel.selected = 1;
+        panel.refresh_results_after_scan();
+        assert_eq!(panel.selected, 2);
+        assert_eq!(panel.rows[panel.selected].key, moved);
+
+        panel.rows[1].key = "removed".into();
+        panel.selected = 1;
+        panel.refresh_results_after_scan();
+        assert_eq!(panel.selected, 1);
+
+        panel.selected = panel.rows.len();
+        panel.refresh_results_after_scan();
+        assert_eq!(panel.selected, panel.rows.len() - 1);
+    }
+
+    #[test]
+    fn scan_completion_waits_for_shortcut_recording_to_end() {
+        let mut panel = Panel::new(silex::Launcher::demo_catalog(Default::default(), true));
+        let (sender, receiver) = mpsc::sync_channel(1);
+        panel.rescan = Some(receiver);
+        drop(sender);
+        panel.binding_open = true;
+        panel.poll_rescan();
+        assert!(panel.rescan.is_some());
+        panel.binding_open = false;
+        panel.poll_rescan();
+        assert!(panel.rescan.is_none());
+        assert_eq!(panel.notice, "Scan interrupted");
+    }
+
     #[test]
     fn demo_reindex_preserves_query_catalog_and_profile_without_starting_a_worker() {
         let mut panel = Panel::new(silex::Launcher::with_roots(

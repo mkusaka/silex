@@ -28,14 +28,29 @@ impl Context {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Event<'a> {
-    Query { text: &'a str, composing: bool },
+    Query {
+        text: &'a str,
+        composing: bool,
+    },
     Select(&'a str),
-    Action { id: &'a str, item_id: &'a str },
+    Action {
+        id: &'a str,
+        item_id: &'a str,
+    },
     FieldChange(FieldEntry<'a>),
     Submit(Vec<FieldEntry<'a>>),
+    Tick {
+        id: super::timer::TimerId,
+        now_ms: i64,
+        mono_ms: u64,
+        dt_ms: u32,
+    },
+    Continue,
     EndReached,
     Back,
-    Refresh { user: bool },
+    Refresh {
+        user: bool,
+    },
     Http(http::Event<'a>),
 }
 
@@ -114,6 +129,20 @@ pub fn decode(bytes: &[u8]) -> Result<Option<Event<'_>>> {
             }
             Event::Submit(entries)
         }
+        "tick" => {
+            let clock = super::timer::clock(&fields)?;
+            Event::Tick {
+                id: super::timer::TimerId(fields.required("i")?.count(0)?),
+                now_ms: clock.now_ms,
+                mono_ms: clock.mono_ms,
+                dt_ms: fields
+                    .required("dt")?
+                    .count(0)?
+                    .try_into()
+                    .map_err(|_| Error::Transfer)?,
+            }
+        }
+        "cont" => Event::Continue,
         "end" => Event::EndReached,
         "back" => Event::Back,
         "refresh" => Event::Refresh {

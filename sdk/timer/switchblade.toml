@@ -1,0 +1,11 @@
+schema = 2
+abi = 1
+slug = "rust-timer"
+title = "Rust Timer"
+version = "0.1.0"
+wasm = "plugin.wasm"
+
+[[commands]]
+name = "paced"
+title = "Run Paced Work"
+mode = "view"

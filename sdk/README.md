@@ -24,6 +24,28 @@ using a checkbox form. The guest uses `interactive!(init, update, render)`
 and requests no capabilities. See the [view API](../docs/plugin-sdk.md#interactive-views)
 for the callback types and action handling.
 
+## Scheduled work
+
+The [timer example](examples/timer.rs) schedules one delay with
+`timer::after`, counts two ticks with `timer::every`, cancels the
+repeating timer and finishes on `Event::Continue`. It reads
+`timer::now()?.mono_ms` for elapsed time. Use the signed `now_ms`
+field for wall time.
+
+Each `Event::Tick` carries a `TimerId`, both clocks and the elapsed
+milliseconds since the previous tick or registration. Silex accepts
+64 simultaneous timers per session and applies a 16 ms minimum delay.
+Slow callbacks can miss intervals. Use `budget::remaining()` to check
+the current turn's fuel. After calling `budget::yield_now()`, return
+from the callback so the host can deliver the continuation. Keep
+all host calls out of the render callback.
+
+After building the examples, run the host test from the repository root.
+
+```sh
+cargo test --locked --lib plugin::sdk_choices::sdk_timer_round_trip -- --ignored --exact
+```
+
 ## HTTP callbacks
 
 A guest can call `http::get_stream` to queue an HTTPS GET for review. Use

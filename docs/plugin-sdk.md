@@ -152,7 +152,7 @@ cargo test --locked --manifest-path sdk/Cargo.toml --lib
 cargo build --locked --manifest-path sdk/Cargo.toml --target wasm32-unknown-unknown --release --examples
 ```
 
-The four examples build as separate modules. Each exports its own ABI
+The five examples build as separate modules. Each exports its own ABI
 functions. Building them makes no HTTP requests.
 
 After building the examples in the default SDK target directory, run
@@ -160,6 +160,7 @@ the host tests from the repository root.
 
 ```sh
 cargo test --locked --lib plugin::sdk_choices::sdk_choices_round_trip -- --ignored --exact
+cargo test --locked --lib plugin::sdk_choices::sdk_timer_round_trip -- --ignored --exact
 cargo test --locked --lib plugin::sdk_store::sdk_store_round_trip -- --ignored --exact
 cargo test --locked --lib plugin::tests::sdk_stream_round_trip -- --ignored --exact
 ```

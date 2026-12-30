@@ -355,6 +355,141 @@ fn failure(fields: Fields<'_>) -> Result<Failure<'_>> {
     })
 }
 
+fn reply<'a>(raw: &'a [u8], expected: &str) -> Result<Fields<'a>> {
+    let fields = frame(raw)?;
+    match fields.required("t")?.text()? {
+        "err" => Err(Error::Host(failure(fields.required("e")?.fields()?)?.kind)),
+        tag if tag == expected => Ok(fields),
+        _ => Err(Error::Transfer),
+    }
+}
+
+fn unsigned(out: &mut Vec<u8>, n: u64) {
+    if let Ok(short) = u32::try_from(n) {
+        header(out, 0, short);
+    } else {
+        out.push(0x1b);
+        out.extend_from_slice(&n.to_be_bytes());
+    }
+}
+
+/// Session timers. Use these calls during initialization or an update.
+pub mod timer {
+    use super::{Error, Fields, Result, abi, reply, unsigned};
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct TimerId(pub u64);
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Clock {
+        /// Unix time in milliseconds. May move backwards.
+        pub now_ms: i64,
+        /// Monotonic session time in milliseconds.
+        pub mono_ms: u64,
+    }
+
+    pub(super) fn clock(fields: &Fields<'_>) -> Result<Clock> {
+        let mut wall = fields.required("now")?;
+        let major = wall.0.first().ok_or(Error::Transfer)? >> 5;
+        if major > 1 {
+            return Err(Error::Transfer);
+        }
+        let value = i64::try_from(wall.count(major)?).map_err(|_| Error::Transfer)?;
+        Ok(Clock {
+            now_ms: if major == 0 { value } else { !value },
+            mono_ms: fields.required("mono")?.count(0)?,
+        })
+    }
+
+    pub fn now() -> Result<Clock> {
+        clock(&reply(&abi::request(60, b"\xa0")?, "clk")?)
+    }
+    fn delay(ms: u32) -> Vec<u8> {
+        let mut request = b"\xa1\x62ms".to_vec();
+        unsigned(&mut request, ms.into());
+        request
+    }
+    fn schedule(op: u32, ms: u32) -> Result<TimerId> {
+        let raw = abi::request(op, &delay(ms))?;
+        Ok(TimerId(reply(&raw, "timer")?.required("i")?.count(0)?))
+    }
+    /// Request one tick after at least the given delay.
+    pub fn after(ms: u32) -> Result<TimerId> {
+        schedule(50, ms)
+    }
+    /// Request periodic ticks until cancelled or the session ends.
+    pub fn every(ms: u32) -> Result<TimerId> {
+        schedule(51, ms)
+    }
+    fn cancellation(id: TimerId) -> Vec<u8> {
+        let mut request = b"\xa1\x61i".to_vec();
+        unsigned(&mut request, id.0);
+        request
+    }
+    pub fn cancel(id: TimerId) -> Result {
+        reply(&abi::request(52, &cancellation(id))?, "ok")?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::{
+            FailureKind,
+            view::{Event, decode},
+        };
+        #[test]
+        fn timer_calls_preserve_width_and_surface_host_failures() {
+            assert_eq!(delay(0), b"\xa1\x62ms\x00");
+            assert_eq!(delay(u32::MAX), b"\xa1\x62ms\x1a\xff\xff\xff\xff");
+            assert_eq!(
+                cancellation(TimerId(u64::MAX)),
+                b"\xa1\x61i\x1b\xff\xff\xff\xff\xff\xff\xff\xff"
+            );
+            assert!(matches!(
+                reply(b"\xa2\x61t\x63err\x61e\xa1\x61k\x65quota", "timer"),
+                Err(Error::Host(FailureKind::Quota))
+            ));
+        }
+        #[test]
+        fn tick_and_continuation_preserve_separate_clock_domains() {
+            let mut data =
+                b"\xa5\x61t\x64tick\x61i\x03\x63now\x20\x64mono\x19\x01\xff\x62dt\x10".to_vec();
+            assert_eq!(
+                decode(&data),
+                Ok(Some(Event::Tick {
+                    id: TimerId(3),
+                    now_ms: -1,
+                    mono_ms: 511,
+                    dt_ms: 16
+                }))
+            );
+            assert_eq!(decode(b"\xa1\x61t\x64cont"), Ok(Some(Event::Continue)));
+            data.pop();
+            assert_eq!(decode(&data), Err(Error::Transfer));
+            unsigned(&mut data, u64::from(u32::MAX) + 1);
+            assert_eq!(decode(&data), Err(Error::Transfer));
+            let invalid = b"\xa3\x61t\x63clk\x63now\x1b\x80\0\0\0\0\0\0\0\x64mono\0";
+            assert_eq!(clock(&reply(invalid, "clk").unwrap()), Err(Error::Transfer));
+        }
+    }
+}
+
+/// Cooperative execution budget for the current guest turn.
+pub mod budget {
+    use super::{Result, abi, reply};
+    pub fn remaining() -> Result<u64> {
+        reply(&abi::request(62, b"\xa0")?, "fuel")?
+            .required("v")?
+            .count(0)
+    }
+    /// Request a later Continue event. Return from the callback to yield control.
+    pub fn yield_now() -> Result {
+        reply(&abi::request(63, b"\xa0")?, "ok")?;
+        Ok(())
+    }
+}
+
 /// HTTP events in the schema 2, ABI 1 guest protocol.
 /// The host controls the domain list, user approval and transport.
 pub mod http {
@@ -658,7 +793,7 @@ pub mod http {
 /// Key-value operations for the current plugin's approved, local store.
 /// The host owns the storage location, grant checks, quotas and revision.
 pub mod store {
-    use super::{Error, Fields, MAX, Result, abi, failure, frame, header};
+    use super::{Error, MAX, Result, abi, header, reply, unsigned};
 
     /// A missing value deletes the key. An empty slice stores a present empty value.
     pub struct Mutation<'a> {
@@ -705,12 +840,7 @@ pub mod store {
         }
         if let Some(rev) = expect_rev {
             out.extend_from_slice(b"\x61r");
-            if let Ok(short) = u32::try_from(rev) {
-                header(&mut out, 0, short);
-            } else {
-                out.push(0x1b);
-                out.extend_from_slice(&rev.to_be_bytes());
-            }
+            unsigned(&mut out, rev);
         }
         if out.len() > MAX {
             return Err(Error::TooLarge);
@@ -737,14 +867,6 @@ pub mod store {
         Ok(out)
     }
 
-    fn reply<'a>(raw: &'a [u8], expected: &str) -> Result<Fields<'a>> {
-        let fields = frame(raw)?;
-        match fields.required("t")?.text()? {
-            "err" => Err(Error::Host(failure(fields.required("e")?.fields()?)?.kind)),
-            tag if tag == expected => Ok(fields),
-            _ => Err(Error::Transfer),
-        }
-    }
     fn revision(raw: &[u8]) -> Result<u64> {
         reply(raw, "rev")?.required("v")?.count(0)
     }

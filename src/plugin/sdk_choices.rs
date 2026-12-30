@@ -71,3 +71,54 @@ fn sdk_choices_round_trip() {
     assert_eq!(grid["metadata"]["selected"], "venus");
     assert_eq!(grid["items"][1]["actions"][0]["id"], "inspect");
 }
+
+#[test]
+#[ignore = "requires the compiled timer SDK example"]
+fn sdk_timer_round_trip() {
+    let example = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("sdk/target/wasm32-unknown-unknown/release/examples/timer.wasm");
+    let root = std::env::temp_dir().join(format!("silex-sdk-timer-{}", getrandom::u64().unwrap()));
+    fs::create_dir(&root).unwrap();
+    let _home = Home(root.clone());
+    let source = root.join("fixture");
+    fs::create_dir(&source).unwrap();
+    fs::copy(example, source.join("plugin.wasm")).unwrap();
+    fs::write(
+        source.join("switchblade.toml"),
+        include_str!("../../sdk/timer/switchblade.toml"),
+    )
+    .unwrap();
+    install(&root, &source).unwrap();
+
+    let (mut session, initial) = Session::open(&root, "ext:rust-timer/paced").unwrap();
+    assert_eq!(initial["metadata"]["title"], "Waiting");
+    assert!(initial["metadata"]["wake_ms"].is_u64());
+    for (expected, repeat) in [
+        ("Counting", false),
+        ("First tick", true),
+        ("Resuming", true),
+    ] {
+        // Advance the deadline only. The guest still receives the real encoded
+        // wake event, even when the machine is too busy for precise timeouts.
+        let schedule = &mut session.store.data_mut().schedule;
+        assert_eq!(schedule.timers.len(), 1);
+        assert_eq!(schedule.timers[0].repeat, repeat);
+        schedule.timers[0].due = 0;
+        let next = session.send(Event::Wake).unwrap();
+        assert_eq!(next["metadata"]["title"], expected);
+        assert!(next["metadata"]["wake_ms"].is_u64());
+    }
+    let schedule = &mut session.store.data_mut().schedule;
+    assert!(schedule.timers.is_empty());
+    assert!(schedule.resume.is_some());
+    schedule.resume = Some(0);
+    let last = session.send(Event::Wake).unwrap();
+    assert_eq!(last["metadata"]["title"], "Finished");
+    assert!(last["metadata"]["wake_ms"].is_null());
+    let remaining = last["metadata"]["attributes"][0]["value"]
+        .as_str()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert!((1..super::EVENT).contains(&remaining));
+}

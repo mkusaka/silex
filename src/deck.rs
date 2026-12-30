@@ -43,6 +43,7 @@ pub struct Deck {
     confirm: Option<usize>,
     markdown: bool,
     actions: bool,
+    menu: actions::Menu,
     cursor: usize,
     scroll_actions: bool,
     scroll: bool,
@@ -220,7 +221,7 @@ impl Deck {
         if self.preview && self.stack.back() {
             return true;
         }
-        if std::mem::take(&mut self.actions) {
+        if self.back_actions() {
             return true;
         }
         if self.media.import || self.media.index.is_some() {
@@ -472,6 +473,10 @@ impl Deck {
         }
         let was_open = self.actions;
         let mut action = self.input(ui, app);
+        let history_id = egui::Id::new("deck-history-search");
+        if !self.actions && std::mem::take(&mut self.menu.restore_focus) {
+            ui.memory_mut(|m| m.request_focus(history_id));
+        }
         if app.demo {
             ui.add_space(7.);
         }
@@ -482,6 +487,8 @@ impl Deck {
                 }
                 ui.add(
                     egui::TextEdit::singleline(&mut self.query)
+                        .id(history_id)
+                        .interactive(!self.actions)
                         .desired_width(f32::INFINITY)
                         .font(egui::FontId::proportional(19.5))
                         .frame(false)
@@ -496,7 +503,7 @@ impl Deck {
         }
         self.search_view.enabled = app.demo;
         self.search_view.edit(&response, &self.query);
-        if first {
+        if first && !self.actions {
             response.request_focus();
         }
         if response.changed() {

@@ -106,6 +106,12 @@ impl Deck {
             .take(5)
             .collect()
     }
+    pub(super) fn clear_stack(&mut self) {
+        if self.stack.pending.is_none() {
+            self.delivered(Delivery::All);
+            self.notice.clear();
+        }
+    }
     fn delivered(&mut self, delivery: Delivery) {
         self.stack.image = None;
         match delivery {
@@ -315,7 +321,7 @@ impl Deck {
                 self.delivered(Delivery::One(0));
                 self.stack.motion.dropping();
             }
-            Clear => self.delivered(Delivery::All),
+            Clear => self.clear_stack(),
             Rotate(n) if n < self.queue.len() => {
                 self.queue.rotate_left(n);
                 self.prepared = None;

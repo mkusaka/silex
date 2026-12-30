@@ -1,12 +1,16 @@
 //! Clipboard shortcuts run before focused text editing. Opening the menu is inert.
+mod menu;
 use super::{Deck, Draft, Kind, Launcher, egui};
 use egui::{Key, Modifiers};
+pub(super) use menu::Menu;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
     Copy,
     CopyDetails,
     Paste,
+    Plain,
+    ClearStack,
     Pin,
     Inspect,
     Question,
@@ -69,7 +73,7 @@ impl Deck {
                     if item.kind == Kind::Image {
                         "Copy image"
                     } else {
-                        "Copy"
+                        "Copy to Clipboard"
                     },
                 ),
                 (
@@ -84,13 +88,14 @@ impl Deck {
         }
         if item.kind != Kind::Image {
             if item.kind == Kind::Link {
-                items.extend([(Markdown, "Copy Markdown Link"), (Open, "Open Link")]);
+                items.extend([(Markdown, "Copy Markdown Link"), (Open, "Open in Browser")]);
             }
+            items.push((Plain, "Paste as Plain Text"));
             super::transforms::append_actions(item, &mut items);
             items.push((Snippet, "Save as snippet…"));
         }
         if question(item).is_some() {
-            items.push((Question, "Ask AI…"));
+            items.push((Question, "Ask AI About This Clip…"));
         }
         if self.details(item).is_some() {
             items.push((
@@ -112,10 +117,18 @@ impl Deck {
                 },
             ));
         }
-        items.push((Pin, if item.pinned { "Unpin" } else { "Pin" }));
-        items.push((Review, "Paste Deck"));
+        items.push((
+            Pin,
+            if item.pinned {
+                "Unpin Entry"
+            } else {
+                "Pin Entry"
+            },
+        ));
+        items.push((Review, "Open Paste Deck"));
         if !self.queue.is_empty() {
-            items.push((Next, "Paste next"));
+            items.push((Next, "Paste Next from Stack"));
+            items.push((ClearStack, "Clear Paste Stack"));
             if self.queue.len() > 1 {
                 items.extend([
                     (Together(false), "Paste Together…"),
@@ -123,7 +136,7 @@ impl Deck {
                 ]);
             }
         }
-        items.push((Delete, "Delete…"));
+        items.push((Delete, "Delete Entry…"));
         if self.history.items.iter().any(|c| !c.pinned) {
             items.push((ClearUnpinned, "Clear Unpinned…"));
         }
@@ -137,23 +150,11 @@ impl Deck {
         let plain = Modifiers::NONE;
         if key(cmd, Key::K) {
             self.actions = !self.actions;
-            self.cursor = 0;
-            self.scroll_actions = true;
+            self.reset_actions();
             return None;
         }
         if self.actions {
-            let down = key(plain, Key::ArrowDown);
-            let up = key(plain, Key::ArrowUp);
-            let commands = self.commands();
-            self.scroll_actions |= down || up;
-            self.cursor = (self.cursor + usize::from(down))
-                .saturating_sub(usize::from(up))
-                .min(commands.len().saturating_sub(1));
-            return if key(plain, Key::Enter) {
-                commands.get(self.cursor).map(|r| r.0)
-            } else {
-                None
-            };
+            return None;
         }
         self.move_selection(ui);
         if self.query.is_empty() && key(cmd, Key::Backspace) {
@@ -254,6 +255,7 @@ impl Deck {
     ) -> Option<Action> {
         use Action::*;
         let mut act = None;
+        let mut toggle_menu = false;
         let clip = self.selected.and_then(|i| self.history.items.get(i));
         let stacked = !self.queue.is_empty();
         if clip.is_none() && !stacked {
@@ -303,9 +305,7 @@ impl Deck {
                 ui.visuals_mut().override_text_color = Some(egui::Color32::from_gray(175));
                 ui.add_space(9.);
                 if shortcut(ui, "Actions", &[modifier, "K"]).clicked() {
-                    self.actions = !self.actions;
-                    self.cursor = 0;
-                    self.scroll_actions = true;
+                    toggle_menu = true;
                 }
                 let alt = if cfg!(target_os = "macos") {
                     "Opt"
@@ -362,6 +362,10 @@ impl Deck {
                 }
             });
         });
+        if toggle_menu {
+            self.actions = !self.actions;
+            self.reset_actions();
+        }
         if self.actions {
             let area = egui::Area::new("deck-actions".into())
                 .order(egui::Order::Foreground)
@@ -370,20 +374,7 @@ impl Deck {
                 .show(ui.ctx(), |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.set_width(245.);
-                        let scroll = std::mem::take(&mut self.scroll_actions);
-                        egui::ScrollArea::vertical()
-                            .max_height((ui.ctx().content_rect().height() - 76.).clamp(96., 320.))
-                            .show(ui, |ui| {
-                                for (n, (a, label)) in self.commands().into_iter().enumerate() {
-                                    let row = ui.selectable_label(n == self.cursor, label);
-                                    if scroll && n == self.cursor {
-                                        row.scroll_to_me(None);
-                                    }
-                                    if row.clicked() {
-                                        act = Some(a);
-                                    }
-                                }
-                            });
+                        act = self.action_menu(ui, app.demo);
                     });
                 });
             if was_open && area.response.clicked_elsewhere() {
@@ -397,6 +388,10 @@ impl Deck {
         use Action::*;
         self.actions = false;
         match action {
+            ClearStack => {
+                self.clear_stack();
+                return;
+            }
             Review => {
                 self.open_stack(false);
                 return;
@@ -468,14 +463,14 @@ impl Deck {
                     self.notice = "Copied transformed text".into();
                 }
             }
-            Copy | Paste | Markdown | Open if app.demo => {
+            Copy | Paste | Plain | Markdown | Open if app.demo => {
                 self.notice = "Demo · no clipboard changes".into()
             }
             Copy if text => {
                 ctx.copy_text(clip.text.clone());
                 self.notice = "Copied".into();
             }
-            Paste if text => {
+            Paste | Plain if text => {
                 self.notice = crate::clipboard_os::paste_back(ctx, app, &clip.text).map_or_else(
                     |e| e,
                     |_| "Switch to the target window within 3 seconds".into(),

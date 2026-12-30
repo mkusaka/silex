@@ -62,6 +62,18 @@ to leave the current action, review or filter before returning to the launcher.
 | Command-Shift-M / Command-O | Copies a Markdown link or opens a web URL |
 | Alt-Return / Shift-Return | Toggles deck membership or requests the next queued paste |
 
+Command-K opens a separate search for the selected clip’s actions. Type
+several terms in any order. Title matches rank above keyword matches such
+as `unformatted`, `template` and `explain`. Page keys and arrows move within
+the menu. Return on an empty result set does nothing. Escape clears the
+action search first, then closes the menu and restores history search focus.
+Demo mode ignores clipboard pastes into the action filter.
+
+**Paste as Plain Text** sends only the text of a non-image clip. The
+current paste adapter also uses this text for ordinary text pastes. Rich
+formats remain available for inspection. **Clear Paste Stack** empties
+the session queue and leaves all history entries in place.
+
 ### Paste Deck
 
 The stack displays up to seven layers. Click an exposed edge to rotate

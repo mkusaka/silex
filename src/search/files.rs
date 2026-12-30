@@ -21,9 +21,11 @@ pub(super) fn mask(s: &str) -> u64 {
 
 /// A negative result rules out every contiguous occurrence. Positive
 /// results still go through exact matching, including path-only matches.
-fn pairs(text: &str) -> u64 {
+pub(super) fn pairs(text: &str) -> u64 {
     text.as_bytes().windows(2).fold(0, |bits, w| {
-        let hash = (usize::from(w[0]) * 31 + usize::from(w[1])) & 63;
+        // Give each position a different odd multiplier. The previous
+        // 31*x+y mapped all 100 digit pairs into only 36 buckets.
+        let hash = ((usize::from(w[0]) * 11) ^ (usize::from(w[1]) * 5)) & 63;
         bits | (1u64 << hash)
     })
 }
@@ -266,7 +268,8 @@ pub(super) fn file_hits<'a>(
             bits | super::matcher::initial(t.as_bytes()[0])
         });
     for (i, filter) in filters {
-        if filter.mask & all != all || probe.is_some_and(|p| !p.possible(filter.mask)) {
+        if filter.mask & all != all || probe.is_some_and(|p| !p.possible(filter.mask, filter.pairs))
+        {
             continue;
         }
         let contiguous = filter.pairs & required_pairs == required_pairs;
@@ -313,7 +316,7 @@ impl Indexed {
         let lower = path.to_lowercase();
         let filter = Filter {
             mask: mask(&lower) | (name.mask & (u64::MAX << 41)),
-            pairs: pairs(&lower) | pairs(&name.lower),
+            pairs: pairs(&lower) | name.pairs,
         };
         Some(Self {
             filter,

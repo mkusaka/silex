@@ -112,6 +112,28 @@ a read-only inventory and a link to Bluetooth Settings for connection changes.
 Names and addresses stay in memory. Refresh repeats discovery after a hardware
 change. System Settings remains available if a provider cannot start.
 
+Bluetooth rows show the left and right levels when present. A combined
+reading appears only if neither side is available. The case has its own
+reading even when the earbuds are missing. The sample AirPods Pro row uses
+`L 82% · R 79% · Case 65%`. Like the reference, zero and values above 100
+mean unavailable. This rule does not change the valid zero volume setting.
+
+On macOS, `blueutil` owns discovery and connection control. An on-demand
+`system_profiler SPBluetoothDataType -json` read supplements connected
+addresses with main, left, right and case readings. Devices still missing
+every reading can use `ioreg` HID battery values matched by device address
+or a serial number formatted as the same address. Neither helper can add
+a row, select a device by name or change the original switch target.
+A failed or oversized response leaves the paired list usable. Linux and
+Windows continue to display their providers' combined readings.
+
+Synthetic tests cover duplicate addresses, identical labels, inactive
+devices, invalid readings, single versus fractional HID values and missing
+provider data. Hardware verification still requires a Mac with paired
+accessories. Check both an open and a closed charging case, then disconnect
+the accessory and refresh. Avoid sharing provider output containing
+addresses, names or serial numbers.
+
 Both panels open only after selecting the corresponding command. Changing a
 device queues a fresh snapshot. Escape cancels a pending disconnect, dismisses actions, clears the filter
 or closes the panel, in that order. Closing a panel drops its receiver. A command already sent to the

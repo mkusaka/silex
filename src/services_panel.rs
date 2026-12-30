@@ -49,6 +49,8 @@ pub struct ServicesPanel {
     chat_focus: bool,
     chat_actions: bool,
     chat_cursor: usize,
+    parked: Option<Instant>,
+    chat_profile: std::path::PathBuf,
     quick_session: Option<services::QuickSession>,
     confirm_open: bool,
     suspended: Option<Box<ServicesPanel>>,
@@ -180,6 +182,7 @@ impl ServicesPanel {
         };
         match self.mode.as_str() {
             "ai" | "ai-model" if !self.demo => {
+                self.chat_profile = app.home.clone();
                 match Provider::configured(&app.home, &app.options) {
                     Ok(provider) => self.provider = provider,
                     Err(e) => self.notice = e,
@@ -255,6 +258,46 @@ impl ServicesPanel {
             _ => (),
         }
     }
+    /// Keep only finished OpenCode exchanges in memory, never a pending request,
+    /// provider session handle or draft. Root receives the turn count only.
+    pub(crate) fn park_for_widget(&mut self, app: &Launcher, now: Instant) -> usize {
+        if self.demo
+            || app.demo
+            || self.mode != "ai"
+            || !self.provider.opencode
+            || self.history.is_empty()
+            || self.task.is_some()
+            || self.chat_profile != app.home
+        {
+            return 0;
+        }
+        if let Some(at) = self.parked {
+            if now.saturating_duration_since(at) >= Duration::from_secs(300) {
+                return 0;
+            }
+        } else {
+            self.chat_actions = false;
+            self.confirm_open = false;
+            self.quick_session = None;
+            self.query.clear();
+            self.notice.clear();
+            self.parked = Some(now);
+        }
+        self.history.len()
+    }
+
+    pub(crate) fn resume_widget(&mut self, app: &Launcher) {
+        if self.parked.is_some()
+            && self.park_for_widget(app, Instant::now()) > 0
+            && Provider::configured(&app.home, &app.options)
+                .is_ok_and(|provider| provider == self.provider)
+        {
+            self.parked = None;
+            self.chat_focus = false;
+        } else {
+            *self = Self::default();
+        }
+    }
     pub fn return_chat(&self, app: &mut Launcher) -> bool {
         self.suspended.is_some() && app.mode == "ai-model" && app.set_mode("ai").is_ok()
     }
@@ -274,6 +317,10 @@ impl ServicesPanel {
         true
     }
     pub fn show(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
+        if self.parked.is_some() {
+            // Only the explicit Resume action restores a previous conversation.
+            *self = Self::default();
+        }
         if self.mode != app.mode || self.demo != app.demo {
             if app.mode == "ai"
                 && self.mode == "ai-model"
@@ -631,6 +678,38 @@ mod tests {
         }
         assert_eq!(panel.gifs.len(), 12);
     }
+    #[test]
+    fn root_widget_expires_and_rechecks_the_provider_without_requests() {
+        let mut app = Launcher::new(Default::default(), false);
+        app.options
+            .insert("opencode.url".into(), "http://127.0.0.1:4096".into());
+        let mut panel = ServicesPanel {
+            mode: "ai".into(),
+            provider: Provider::configured(&app.home, &app.options).unwrap(),
+            history: vec![("private question".into(), "answer".into())],
+            query: "draft".into(),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        assert_eq!(panel.park_for_widget(&app, now), 1);
+        assert!(panel.query.is_empty());
+        panel.resume_widget(&app);
+        assert!(panel.parked.is_none() && panel.history.len() == 1 && panel.task.is_none());
+        assert_eq!(panel.park_for_widget(&app, now), 1);
+        assert_eq!(
+            panel.park_for_widget(&app, now + Duration::from_secs(299)),
+            1
+        );
+        assert_eq!(
+            panel.park_for_widget(&app, now + Duration::from_secs(300)),
+            0
+        );
+        app.options
+            .insert("opencode.url".into(), "http://127.0.0.1:4097".into());
+        panel.resume_widget(&app);
+        assert!(panel.history.is_empty() && panel.task.is_none());
+    }
+
     #[test]
     fn chat_shortcuts_and_draft_restore() {
         use egui::{Key, Modifiers};

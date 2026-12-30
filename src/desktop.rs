@@ -651,7 +651,7 @@ impl Panel {
             self.app.mode.as_str(),
             "ai" | "ai-model" | "gif" | "dictionary"
         ) {
-            self.services = Default::default();
+            self.release_or_park_chat(ctx);
         }
         if !matches!(self.app.mode.as_str(), "ocr" | "screenshots") {
             self.vision = Default::default();

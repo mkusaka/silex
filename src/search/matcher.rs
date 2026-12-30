@@ -56,18 +56,21 @@ fn word_starts(raw: &[u8]) -> u64 {
     bits
 }
 
-// The ASCII presence mask uses the low 41 bits. Pack possible word
-// initials and adjacent byte pairs into the remaining bits, including
-// non-ASCII bytes. Collisions only cause extra full matcher calls.
+// The low 41 bits store ASCII byte presence. Keep non-ASCII presence
+// separate and avoid hashing numeric suffixes onto alphabetic initials.
+const NON_ASCII: u64 = 1 << 41;
 pub(super) fn initial(byte: u8) -> u64 {
-    1 << (41 + byte % 11)
-}
-fn adjacent(bytes: &[u8]) -> u64 {
-    1 << (52 + (u16::from(bytes[0]) * 31 + u16::from(bytes[1])) % 12)
+    let bucket = match byte {
+        b'a'..=b'z' => (byte - b'a') % 17,
+        b'0'..=b'9' => 17 + (byte - b'0') % 3,
+        _ if byte.is_ascii() => 20,
+        _ => 21,
+    };
+    1 << (42 + bucket)
 }
 fn hints(raw: &[u8], starts: u64) -> u64 {
     let mut boundaries = starts | 1;
-    let mut bits = 0;
+    let mut bits = if raw.is_ascii() { 0 } else { NON_ASCII };
     while boundaries != 0 {
         let i = boundaries.trailing_zeros() as usize;
         if let Some(&byte) = raw.get(i) {
@@ -75,8 +78,7 @@ fn hints(raw: &[u8], starts: u64) -> u64 {
         }
         boundaries &= boundaries - 1;
     }
-    raw.windows(2)
-        .fold(bits, |bits, pair| bits | adjacent(pair))
+    bits
 }
 
 /// A one-byte interior hit scores below the single-term floor. Longer
@@ -84,6 +86,7 @@ fn hints(raw: &[u8], starts: u64) -> u64 {
 /// A transposition can put the second query byte at the start instead.
 #[derive(Clone, Copy)]
 pub(super) struct Probe {
+    required: u64,
     anchors: u64,
     pairs: u64,
 }
@@ -94,21 +97,22 @@ impl Probe {
         if bytes.len() >= 5 {
             anchors |= initial(bytes[1]);
         }
-        let pairs = if bytes.len() == 1 {
-            u64::MAX
-        } else {
-            bytes.windows(2).fold(0, |bits, pair| bits | adjacent(pair))
-        };
-        Self { anchors, pairs }
+        Self {
+            required: if term.is_ascii() { 0 } else { NON_ASCII },
+            anchors,
+            pairs: super::files::pairs(term),
+        }
     }
-    pub(super) fn possible(self, mask: u64) -> bool {
-        mask & self.anchors != 0 || mask & self.pairs == self.pairs
+    pub(super) fn possible(self, mask: u64, pairs: u64) -> bool {
+        mask & self.required == self.required
+            && (mask & self.anchors != 0 || self.pairs != 0 && pairs & self.pairs == self.pairs)
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct Field {
-    pub(super) lower: String,
+    pub(super) lower: Box<str>,
+    pub(super) pairs: u64,
     starts: u64,
     pub(super) mask: u64,
 }
@@ -123,7 +127,8 @@ impl Field {
         });
         Self {
             mask: super::files::mask(&lower) | hints(lower.as_bytes(), starts),
-            lower,
+            pairs: super::files::pairs(&lower),
+            lower: lower.into_boxed_str(),
             starts,
         }
     }
@@ -157,7 +162,7 @@ impl Field {
         if n == 0 || n > self.lower.len() {
             return None;
         }
-        if self.lower == term {
+        if self.lower.as_ref() == term {
             return Some(Match {
                 class: Exact,
                 score: 570 + 330 * n as i64,

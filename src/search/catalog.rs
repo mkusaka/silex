@@ -1,0 +1,130 @@
+//! Repeated search over a mutable launcher catalog. The public Index tuple
+//! remains available to callers that want a single pass with no cache.
+use super::{Index, Profile};
+use std::{
+    ops::{Deref, DerefMut},
+    sync::OnceLock,
+};
+
+/// Caches two rejection masks per row for repeated nonempty searches.
+/// Any mutable access invalidates the entire snapshot before returning.
+#[derive(Debug, Default)]
+pub struct Catalog {
+    index: Index,
+    filters: OnceLock<Vec<(u64, u64)>>,
+}
+
+impl From<Index> for Catalog {
+    fn from(index: Index) -> Self {
+        Self {
+            index,
+            filters: OnceLock::new(),
+        }
+    }
+}
+
+impl Deref for Catalog {
+    type Target = Index;
+    fn deref(&self) -> &Index {
+        &self.index
+    }
+}
+
+impl DerefMut for Catalog {
+    fn deref_mut(&mut self) -> &mut Index {
+        self.filters.take();
+        &mut self.index
+    }
+}
+
+impl Catalog {
+    pub fn search(&self, query: &str, profile: &Profile, now: i64, limit: usize) -> Vec<usize> {
+        self.search_scoped(query, profile, now, limit, None)
+    }
+
+    pub fn search_scoped(
+        &self,
+        query: &str,
+        profile: &Profile,
+        now: i64,
+        limit: usize,
+        kind: Option<&str>,
+    ) -> Vec<usize> {
+        if limit == 0 || self.index.0.len() < 2048 || query.trim().is_empty() {
+            return self.index.search_scoped(query, profile, now, limit, kind);
+        }
+        let filters = self.filters.get_or_init(|| {
+            self.index
+                .0
+                .iter()
+                .map(|item| {
+                    if item.file.is_some()
+                        || !item.keywords.is_empty()
+                        || !item.alternatives.is_empty()
+                    {
+                        (u64::MAX, u64::MAX)
+                    } else {
+                        (item.title.mask, item.title.pairs)
+                    }
+                })
+                .collect()
+        });
+        self.index
+            .ranked(query, profile, now, limit, (kind, filters), |i, _| i)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::search::{Field, Item};
+
+    #[test]
+    fn snapshots_follow_mutations_and_profile_edits() {
+        let mut catalog = Catalog::from(Index(
+            (0..2300)
+                .map(|i| Item::new(format!("app:{i}"), &format!("Document {i}")))
+                .collect(),
+        ));
+        let mut p = Profile::default();
+        assert_eq!(catalog.search("", &p, 0, 1), [0]);
+        assert!(catalog.filters.get().is_none());
+        assert!(catalog.search("editor", &p, 0, 10).is_empty());
+        assert!(catalog.filters.get().is_some());
+        catalog.0[23].title = Field::new("Editor");
+        assert!(catalog.filters.get().is_none());
+        assert_eq!(catalog.search("edtr", &p, 0, 10), [23]);
+        catalog.0[42].keywords.push(Field::new("keyboard"));
+        catalog.0[111].alternatives.push(Field::new("Keyboard"));
+        catalog.0.push(Item::new("file:work/東京.txt", "東京.txt"));
+        catalog.0.push(Item::new("app:foo", "東京"));
+        catalog.0.swap_remove(0);
+        catalog.0.reverse();
+        p.record("app:foo", "東京", 1234);
+        p.set_alias("app:9", "unrelated").unwrap();
+        for hidden in [false, true] {
+            p.hide("app:23", hidden);
+            for q in [
+                "e",
+                "ed",
+                "edtr",
+                "editoz",
+                "keyboard",
+                "東京",
+                "unrel",
+                "document 9",
+                "work/",
+                "absent",
+            ] {
+                for scope in [None, Some("file"), Some("app")] {
+                    let expected = catalog.index.search_scoped(q, &p, 1234, 12, scope);
+                    assert_eq!(
+                        catalog.search_scoped(q, &p, 1234, 12, scope),
+                        expected,
+                        "{q} {scope:?}"
+                    );
+                }
+            }
+        }
+    }
+}

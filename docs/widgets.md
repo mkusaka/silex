@@ -19,15 +19,41 @@ Press Up from the first result to enter the strip. Left and Right move
 between cards, Down returns to results and Enter takes the selected
 card's primary action. The timer pill pauses, resumes or dismisses the
 selected countdown. Its body opens Timers. The media control sends an
-explicit play/pause command. Weather reads the last local forecast.
+explicit play/pause command. Weather shows the latest available conditions and saved city.
 Price displays a matching local `share/price-cache.tsv` quote when present
-and opens a cashtag query. The strip does not fetch prices or forecasts.
+and opens a cashtag query. The strip does not fetch prices.
 
 Live Schedule and Meetings open the corresponding views. Clipboard opens
-history without displaying its contents on Root. OpenCode opens the chat
-composer. The live strip does not inspect calendar events, clipboard
-contents, chat turns or player metadata to populate the cards. These
-tiles remain available as launchers when no source is active.
+history without displaying its contents on Root. Schedule and media cards
+remain launchers without reading private calendar or player metadata.
+
+## Weather refresh
+
+Save a city in Weather, enable the Weather widget and select **Refresh on
+Root · 15 min** in the forecast view. This opts in for the current process.
+The strip checks only when the saved city matches and Weather is one of
+the visible Root cards. It uses the same Open-Meteo request as a manual
+refresh. Matching Switchblade's weather timing, a reading expires after
+900 seconds and an unsuccessful request waits 120 seconds before retry.
+A manual refresh remains available in Weather. Changing the search field
+clears consent. Silex keeps new readings in memory until **Save offline**
+is clicked. The widget preview and demo never request a forecast.
+
+## Resuming OpenCode
+
+When OpenCode is a visible slot, returning directly to Root from a
+completed OpenCode chat keeps up to eight exchanges in memory for five
+minutes. Root shows the turn count and **Resume**. Click the card body
+for a fresh composer or activate **Resume** to restore the conversation.
+Resuming verifies that the profile, endpoint and model still match.
+Sending another question remains explicit. Unsent drafts, external
+sessions and active requests are excluded. The session handle used by
+**Open in OpenCode** is released when leaving the chat.
+
+Switchblade can show the latest prompt and background session status.
+Silex keeps the prompt off Root and does not poll other sessions.
+Opening a different tool, opening a fresh composer or reaching the
+timeout clears the parked conversation.
 
 ## Isolated checks
 

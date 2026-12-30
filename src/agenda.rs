@@ -456,32 +456,45 @@ pub fn demo_time() -> NaiveDateTime {
 
 /// A synthetic dataset that never touches the file system, even with --file in args.
 pub fn demo(args: &[String]) -> Result<String, String> {
+    demo_records(args, demo_time(), true).map(|data| data.to_string())
+}
+
+/// Match the five calendar entries in the desktop fixture. The CLI adds a
+/// synthetic contact birthday to exercise all-day events on the first day.
+pub fn desktop_demo(args: &[String], now: NaiveDateTime) -> Result<Value, String> {
+    demo_records(args, now, false)
+}
+
+fn demo_records(
+    args: &[String],
+    now: NaiveDateTime,
+    include_birthday: bool,
+) -> Result<Value, String> {
     let (verb, rest) = args.split_first().ok_or("missing command")?;
-    let now = demo_time();
-    let text=match verb.as_str(){
-        "contacts"=>"BEGIN:VCARD\nFN:Alex Example\nORG:Example Studio\nEMAIL:alex@example.org\nTEL:+1-202-555-0100\nEND:VCARD\nBEGIN:VCARD\nFN:Jo Sample\nTITLE:Designer\nEMAIL:jo@example.org\nEND:VCARD".to_owned(),
-        "schedule"=>{
+    let text = match verb.as_str() {
+        "contacts" => "BEGIN:VCARD\nFN:Alex Example\nORG:Example Studio\nEMAIL:alex@example.org\nTEL:+1-202-555-0100\nEND:VCARD\nBEGIN:VCARD\nFN:Jo Sample\nTITLE:Designer\nEMAIL:jo@example.org\nEND:VCARD".to_owned(),
+        "schedule" => {
             let today=now.date().format("%Y%m%d");
             let tomorrow=now.date().succ_opt().ok_or("date out of range")?.format("%Y%m%d");
+            let birthday= if include_birthday {
+                format!("BEGIN:VEVENT\nSUMMARY:Ada’s Birthday (34)\nCATEGORIES:Birthdays\nDTSTART;VALUE=DATE:{today}\nEND:VEVENT\n")
+            } else { String::new() };
+            let offset=|mins| (now+chrono::Duration::minutes(mins)).format("%Y%m%dT%H%M%S").to_string();
+            let (first,first_end,second,second_end) = (offset(15),offset(45),offset(90),offset(120));
             format!("BEGIN:VCALENDAR
-BEGIN:VEVENT
-SUMMARY:Ada’s Birthday (34)
-CATEGORIES:Birthdays
-DTSTART;VALUE=DATE:{today}
-END:VEVENT
-BEGIN:VEVENT
+{birthday}BEGIN:VEVENT
 SUMMARY:Switchblade Ranking & Motion Review
 CATEGORIES:Engineering
 URL:https://meet.google.com/example
-DTSTART:{today}T200500
-DTEND:{today}T203500
+DTSTART:{first}
+DTEND:{first_end}
 END:VEVENT
 BEGIN:VEVENT
 SUMMARY:Liquid Glass Preset Critique
 CATEGORIES:Design
 URL:https://zoom.us/j/123456789
-DTSTART:{today}T212000
-DTEND:{today}T215000
+DTSTART:{second}
+DTEND:{second_end}
 END:VEVENT
 BEGIN:VEVENT
 SUMMARY:Ship Beta Release Cut
@@ -506,7 +519,7 @@ END:VCALENDAR")
         _=>return Err("expected schedule or contacts".into())
     };
     let terms = rest.iter().map(String::as_str).collect::<Vec<_>>();
-    Ok(render(&text, verb, &terms, now)?.to_string())
+    render(&text, verb, &terms, now)
 }
 
 /// Select the most recent ongoing meeting, or the first upcoming time slot.
@@ -950,6 +963,26 @@ mod tests {
             .unwrap()
     }
     const ICS: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Folded mee\r\n ting\r\nDTSTART:20260102T094500\r\nDTEND:20260102T103000\r\nDESCRIPTION:Call https://meet.google.com/example\\nOther notes\r\nBEGIN:VALARM\r\nDESCRIPTION:Reminder\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:All day\r\nDTSTART;VALUE=DATE:20260103\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:Yesterday\r\nDTSTART:20260101T230000\r\nDTEND:20260102T000000\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSTATUS:CANCELLED\r\nDTSTART:20260102T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    #[test]
+    fn desktop_schedule_rolls_across_midnight_without_changing_cli_fixture() {
+        let at = now().date().and_hms_opt(23, 30, 0).unwrap();
+        let args = ["schedule".to_owned()];
+        let data = desktop_demo(&args, at).unwrap();
+        let rows = data["events"].as_array().unwrap();
+        assert_eq!(rows.len(), 5);
+        assert!(rows[0]["start"].as_str().unwrap().ends_with("23:45:00"));
+        assert_eq!(rows[1]["all_day"], true);
+        assert!(rows[2]["start"].as_str().unwrap().ends_with("01:00:00"));
+        let cli: Value = serde_json::from_str(&demo(&args).unwrap()).unwrap();
+        assert_eq!(cli["events"].as_array().unwrap().len(), 6);
+        assert!(
+            cli["events"][1]["start"]
+                .as_str()
+                .unwrap()
+                .ends_with("20:05:00")
+        );
+    }
+
     #[test]
     fn meeting_priority_and_same_room() {
         let rows = vec![

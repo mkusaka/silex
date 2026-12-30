@@ -5,7 +5,7 @@ pub(super) fn sample() -> Entry {
     Entry{
         source:if cfg!(windows){"Wiktionary · Datamuse"}else{"Oxford American"}.into(),
         word:"ephemeral".into(),
-        pronunciation:"ih-FEM-er-uhl".into(),
+        pronunciation:"əˈfem(ə)rəl".into(),
         syllables:"e·phem·er·al".into(),
         derivatives:["ephemerality  noun","ephemerally  adverb","ephemera  noun"].map(String::from).into(),
         definitions:[
@@ -109,7 +109,13 @@ impl ServicesPanel {
         }
         label(19., 78., 26., &entry.word, fg);
         label(162., 81., 13.5, &entry.syllables, dim);
-        label(249., 81., 13.5, &entry.pronunciation, accent);
+        label(
+            249.,
+            81.,
+            13.5,
+            &format!("/{}/", entry.pronunciation),
+            accent,
+        );
         label(640., 81., 12.5, "adjective · noun", dim);
         painter.line_segment([point(19., 125.), point(731., 125.)], line);
         if ui.input(|i| i.key_pressed(egui::Key::Tab)) {

@@ -70,6 +70,7 @@ impl Forecast {
             search.request_focus();
         }
         if search.changed() {
+            self.widget_refresh = false;
             self.editing = true;
             self.selected = None;
             self.data = None;

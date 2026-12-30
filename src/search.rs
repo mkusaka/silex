@@ -1,4 +1,6 @@
 //! Search over precomputed fields with optional user-defined overrides.
+mod catalog;
+pub use catalog::Catalog;
 mod matcher;
 mod profile;
 mod receipt;
@@ -126,7 +128,7 @@ impl Index {
         limit: usize,
         kind: Option<&str>,
     ) -> Vec<usize> {
-        self.ranked(query, profile, now, limit, kind, |i, _| i)
+        self.ranked(query, profile, now, limit, (kind, &[]), |i, _| i)
     }
     fn ranked<T>(
         &self,
@@ -134,13 +136,20 @@ impl Index {
         profile: &Profile,
         now: i64,
         limit: usize,
-        kind: Option<&str>,
+        (kind, filters): (Option<&str>, &[(u64, u64)]),
         map: impl Fn(usize, u64) -> T,
     ) -> Vec<T> {
         if limit == 0 {
             return vec![];
         }
         let q = query.trim().to_lowercase();
+        // A matching alias may supply bytes that are absent from the title.
+        let filters = if !filters.is_empty() && profile.aliases.values().any(|a| a.starts_with(&q))
+        {
+            &[][..]
+        } else {
+            filters
+        };
         let terms: Vec<_> = q.split_whitespace().collect();
         let floor = 210 * terms.iter().map(|t| t.len() as i64).sum::<i64>();
         let mut hits = Vec::new();
@@ -173,6 +182,11 @@ impl Index {
         let probe = (terms.len() == 1).then(|| matcher::Probe::new(terms[0]));
         let mut include_files = false;
         for (i, item) in self.0.iter().enumerate() {
+            if let Some(&(mask, pairs)) = filters.get(i)
+                && (mask & required != required || probe.is_some_and(|p| !p.possible(mask, pairs)))
+            {
+                continue;
+            }
             if !in_scope(item) {
                 continue;
             }
@@ -205,9 +219,10 @@ impl Index {
             let alias = profile.aliases.get(id).filter(|a| a.starts_with(&q));
             // Every exact, fuzzy and swap match needs every ASCII byte.
             // Alias and secondary fields may supply missing bytes.
-            if alias.is_none()
+            if filters.is_empty()
+                && alias.is_none()
                 && (item.title.mask & required != required
-                    || probe.is_some_and(|p| !p.possible(item.title.mask)))
+                    || probe.is_some_and(|p| !p.possible(item.title.mask, item.title.pairs)))
                 && item.keywords.is_empty()
                 && item.alternatives.is_empty()
             {
@@ -233,8 +248,9 @@ impl Index {
         }
         if hits.is_empty() && terms.len() == 1 && q.len() >= 4 && !q.contains(['/', '\\']) {
             for (i, item) in self.0.iter().enumerate() {
-                if item.file.is_none()
-                    && (required & !item.title.mask).count_ones() <= 1
+                let mask = filters.get(i).map_or_else(|| item.title.mask, |f| f.0);
+                if (required & !mask).count_ones() <= 1
+                    && item.file.is_none()
                     && in_scope(item)
                     && !profile.hidden.contains(&item.id)
                     && let Some(m) = item.title.typo(&q)

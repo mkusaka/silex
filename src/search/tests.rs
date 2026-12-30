@@ -728,6 +728,7 @@ fn single_term_rejections_preserve_rank_keys_and_fallbacks() {
     let mut reference = Index(filtered.0.clone());
     for item in &mut reference.0 {
         item.title.mask |= u64::MAX << 41;
+        item.title.pairs = u64::MAX;
     }
     let mut queries = vec![
         "e",
@@ -773,7 +774,7 @@ fn single_term_rejections_preserve_rank_keys_and_fallbacks() {
     for q in queries {
         for limit in [1, 10, usize::MAX] {
             let ordered =
-                |index: &Index| index.ranked(q, &profile, 0, limit, None, |i, key| (i, key));
+                |index: &Index| index.ranked(q, &profile, 0, limit, (None, &[]), |i, key| (i, key));
             assert_eq!(ordered(&filtered), ordered(&reference), "{q} / {limit}");
         }
     }

@@ -1,6 +1,6 @@
 # Explicit network lookups
 
-The Weather view and the weather and rate refresh commands contact the providers below. [Translation](translate.md) has a separate opt-in command. Running a search, opening the launcher or expanding a snippet never initiates a weather or rate request.
+The Weather view and the weather and rate refresh commands contact the providers below. [Translation](translate.md) has a separate opt-in command. Search and snippet expansion never initiate a weather or rate request. Root refreshes weather only with [session-specific widget consent](widgets.md#weather-refresh) for a saved city.
 
 ```sh
 silex weather "San Francisco"

@@ -284,3 +284,54 @@ Actions appear over the results without moving the selected row.
 The storage comparison uses a settled frame and does not measure
 intermediate scan changes. See [motion](motion.md) for that test.
 None of these comparisons matched exactly.
+
+## Paired Linux desktop captures
+
+Two debug builds rendered the full view inventory against the same pinned
+release on software Vulkan. The later capture includes the monitor, clipboard,
+history and launcher layout changes through `c289ecfe` and the subsequent IME
+hook. It predates the new agenda and device layouts. Each percentage is the
+fraction of pixels differing by more than eight levels in at least one RGB
+channel. The final column is the mean absolute channel error on a 0–255 scale.
+Times and dynamic sample text can vary. A lower percentage alone does not
+establish interaction parity.
+
+| Scene | Earlier | Later | Later RGB MAE |
+|---|---:|---:|---:|
+| root | 6.81% | 5.34% | 3.29 |
+| clipboard | 13.45% | 8.30% | 8.07 |
+| schedule | 10.84% | 10.85% | 7.77 |
+| weather | 7.29% | 7.29% | 7.25 |
+| storage | 6.95% | 6.95% | 6.18 |
+| monitor | 16.33% | 5.40% | 4.53 |
+| quicklinks | 4.39% | 4.39% | 3.67 |
+| snippets | 3.38% | 3.38% | 2.86 |
+| emoji | 8.11% | 8.11% | 5.72 |
+| translate | 5.22% | 5.22% | 5.63 |
+| timers | 5.69% | 5.70% | 4.49 |
+| contacts | 4.55% | 4.55% | 4.11 |
+| settings | 4.77% | 4.77% | 3.37 |
+| processes | 5.64% | 5.64% | 4.68 |
+| widgets | 7.99% | 7.99% | 6.35 |
+| tabs | 7.45% | 7.45% | 6.53 |
+| windows | 3.45% | 3.45% | 2.75 |
+| menus | 5.19% | 5.19% | 3.50 |
+| dictionary | 7.58% | 7.58% | 7.32 |
+| gif | 5.04% | 5.04% | 3.20 |
+| plugin | 4.14% | 4.14% | 4.36 |
+| ai | 9.20% | 8.54% | 8.84 |
+| history | 14.64% | 4.77% | 3.89 |
+| tour | 3.26% | 3.15% | 3.69 |
+| discount | 3.74% | 2.78% | 2.33 |
+| conversion | 5.45% | 4.09% | 2.68 |
+| search | 5.35% | 4.38% | 3.54 |
+| camera | 2.58% | 2.58% | 1.58 |
+| audio | 9.04% | 9.04% | 6.27 |
+| bluetooth | 7.49% | 7.49% | 5.07 |
+| speedtest | 4.18% | 4.18% | 4.56 |
+| studio3d | 4.15% | 4.15% | 2.84 |
+| actions | 8.61% | 7.62% | 4.69 |
+
+All 33 pairs rendered successfully. Every pair still contained differing
+pixels. Linux CI runs the full comparison in report mode. Render errors
+fail the job, while visual differences remain visible in the JSON report.

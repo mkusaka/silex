@@ -16,6 +16,8 @@ pub struct Forecast {
     city: String,
     home: Option<std::path::PathBuf>,
     saved: bool,
+    widget_refresh: bool,
+    last_request: Option<i64>,
     hour: usize,
     week: bool,
     suggestions: Suggestions,
@@ -28,7 +30,7 @@ pub struct Forecast {
     data: Option<Value>,
     error: Option<String>,
 }
-fn condition(code: &Value) -> &'static str {
+pub(crate) fn condition(code: &Value) -> &'static str {
     match code.as_u64() {
         Some(0) => "Sunny",
         Some(1) => "Mostly Sunny",
@@ -222,6 +224,7 @@ impl Forecast {
         let (tx, rx) = mpsc::sync_channel(1);
         let ctx = ctx.clone();
         self.error = None;
+        self.last_request = Some(chrono::Utc::now().timestamp());
         self.selected = place.clone();
         match std::thread::Builder::new()
             .name("silex-weather".into())
@@ -274,6 +277,45 @@ impl Forecast {
             }
             Err(error) => self.error = Some(error),
         }
+    }
+    fn widget_due(&self, now: i64) -> bool {
+        self.widget_refresh
+            && !self.demo
+            && !self.city.trim().is_empty()
+            && !self.editing
+            && self.searching.is_none()
+            && self.pending.is_none()
+            && self
+                .last_request
+                .is_none_or(|at| now.saturating_sub(at) >= 120)
+            && (self.error.is_some()
+                || self
+                    .data
+                    .as_ref()
+                    .and_then(|d| d["fetched_s"].as_i64())
+                    .is_none_or(|at| now.saturating_sub(at) >= 900))
+    }
+    /// Poll only a saved city shown in an active Root widget. The checkbox
+    /// lives in memory and is cleared when the user changes the location.
+    pub(crate) fn widget_reading(
+        &mut self,
+        app: &silex::Launcher,
+        ctx: &egui::Context,
+        saved_city: &str,
+    ) -> Option<&Value> {
+        if app.demo
+            || self.demo
+            || self.home.as_ref() != Some(&app.home)
+            || saved_city.is_empty()
+            || self.city.trim() != saved_city
+        {
+            return None;
+        }
+        self.poll();
+        if self.widget_due(chrono::Utc::now().timestamp()) {
+            self.request(ctx);
+        }
+        self.data.as_ref()
     }
     pub fn show(&mut self, ui: &mut egui::Ui, app: &silex::Launcher) {
         if app.demo && !self.demo {
@@ -440,6 +482,10 @@ impl Forecast {
                         Ok(()) => self.saved = true,
                         Err(_) => self.error = Some("Could not save this forecast.".into()),
                     }
+                }
+                if self.saved || self.widget_refresh {
+                    ui.checkbox(&mut self.widget_refresh,"Refresh on Root · 15 min")
+                        .on_hover_text("While the weather widget is visible, send this saved location to Open-Meteo every 15 minutes for this session. Retry failures after two minutes.");
                 }
                 if data["cached"] == true {
                     let age = chrono::Utc::now()
@@ -760,6 +806,28 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn widget_requests_need_consent_and_obey_both_intervals() {
+        let mut weather = Forecast {
+            city: "Synthetic".into(),
+            data: Some(json!({"fetched_s":1000})),
+            ..Default::default()
+        };
+        assert!(!weather.widget_due(1900));
+        weather.widget_refresh = true;
+        assert!(!weather.widget_due(1899));
+        assert!(weather.widget_due(1900));
+        weather.error = Some("offline".into());
+        weather.last_request = Some(1500);
+        assert!(!weather.widget_due(1619));
+        assert!(weather.widget_due(1620));
+        weather.demo = true;
+        assert!(!weather.widget_due(3000));
+        weather.demo = false;
+        weather.city.clear();
+        assert!(!weather.widget_due(3000));
+    }
+
     #[test]
     fn demo_and_live_entry_do_not_request_network() {
         let ctx = egui::Context::default();

@@ -31,7 +31,9 @@ impl Launcher {
         let micros = start.elapsed().as_micros();
         let ranked = self
             .index
-            .ranked(query, &self.profile, now, 12, None, |i, key| (i, key));
+            .ranked(query, &self.profile, now, 12, (None, &[]), |i, key| {
+                (i, key)
+            });
         let count = |kind: &str| self.rows.iter().filter(|r| r.kind == kind).count();
         let mut text = format!(
             "silex --explain {query:?}  ({} apps, {} files, {micros} us)\n",

@@ -1,5 +1,5 @@
 //! Opt-in wall-clock measurements. No thresholds on shared runners.
-use silex::search::{FileIndex, Index, Item, Profile};
+use silex::search::{Catalog, FileIndex, Index, Item, Profile};
 use std::{
     hint::black_box,
     time::{Duration, Instant},
@@ -54,6 +54,16 @@ fn latency() {
                     .collect(),
             );
             measure("apps", n, |q| index.search(q, &p, 0, 10).len());
+            let catalog = Catalog::from(index);
+            let start = Instant::now();
+            let first = catalog.search(black_box("e"), &p, 0, 10);
+            let cold = start.elapsed();
+            assert_eq!(first.len(), 10);
+            println!(
+                "launcher_apps N={n} first_query={:.1}us",
+                cold.as_secs_f64() * 1e6
+            );
+            measure("launcher_apps", n, |q| catalog.search(q, &p, 0, 10).len());
         }
         {
             let mut files = FileIndex::default();

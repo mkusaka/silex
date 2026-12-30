@@ -128,7 +128,7 @@ fn handoff(root: &Path, r: &manifest::Release, format: &str) -> Result<String> {
         getrandom::u64().map_err(|_| "Cannot name archive handoff")?
     );
     let dir = root.join(&name);
-    let mut builder = fs::DirBuilder::new();
+    let builder = &mut fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;

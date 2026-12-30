@@ -132,6 +132,7 @@ pub struct People {
     action_index: usize,
     resume: Option<(String, usize, usize, bool)>,
     saved_demo: Vec<Value>,
+    demo_clock: Option<chrono::NaiveDateTime>,
     source: Source,
     mode: String,
     location: String,
@@ -262,17 +263,15 @@ impl People {
         if !self.query.trim().is_empty() {
             args.push(self.query.trim().to_owned());
         }
-        let res = if !app.demo
-            && let Some(snapshot) = &self.source.loaded
-        {
+        let res = if app.demo {
+            let clock = *self
+                .demo_clock
+                .get_or_insert_with(|| chrono::Local::now().naive_local());
+            silex::agenda::desktop_demo(&args, clock)
+        } else if let Some(snapshot) = &self.source.loaded {
             snapshot.search(&args)
         } else {
-            (if app.demo {
-                silex::agenda::demo(&args)
-            } else {
-                silex::agenda::cli(&args, &app.home.join("config"))
-            })
-            .and_then(|s| {
+            silex::agenda::cli(&args, &app.home.join("config")).and_then(|s| {
                 serde_json::from_str::<Value>(&s).map_err(|_| "Could not read records".to_owned())
             })
         };
@@ -314,15 +313,20 @@ impl People {
         if self.rows.is_empty() {
             ui.vertical_centered(|ui| {
                 ui.add_space((ui.available_height() * 0.36).max(0.));
-                ui.heading("No matching events");
-                ui.weak("Try another date or event name");
+                if self.query.is_empty() {
+                    ui.heading("Clear schedule");
+                    ui.weak("No upcoming events in this view");
+                } else {
+                    ui.heading("No matching events");
+                    ui.weak("Try another title or calendar name");
+                }
             });
             ui.add_space((ui.available_height() - 36.).max(0.));
             self.schedule_footer(ui, app);
             return;
         }
         let now = if app.demo {
-            silex::agenda::demo_time()
+            self.demo_clock.unwrap_or_else(silex::agenda::demo_time)
         } else {
             chrono::Local::now().naive_local()
         };
@@ -357,9 +361,9 @@ impl People {
                             _ => start.format("%A, %b %-d").to_string(),
                         };
                         if prior.is_some() {
-                            ui.add_space(8.);
+                            ui.add_space(13.);
                         }
-                        ui.weak(format!("   {label}"));
+                        ui.weak(RichText::new(format!("    {label}")).size(12.5));
                         prior = Some(start.date());
                     }
                     let (rect, response) = ui.allocate_exact_size(
@@ -387,7 +391,14 @@ impl People {
                     let name = field(item, "title");
                     let location = field(item, "location");
                     let provider = field(&item["meeting"], "provider");
-                    let right = if provider.is_empty() { 0. } else { 205. };
+                    let countdown = schedule::relative(start, end, now, item["all_day"] == true);
+                    let right = if !provider.is_empty() {
+                        235.
+                    } else if !countdown.is_empty() {
+                        136.
+                    } else {
+                        0.
+                    };
                     let label_rect = egui::Rect::from_min_max(
                         rect.min + egui::vec2(7., 0.),
                         rect.max - egui::vec2(right, 0.),
@@ -416,7 +427,7 @@ impl People {
                         )
                     };
                     let font = egui::FontId::proportional(12.);
-                    let muted = Color32::from_gray(166);
+                    let muted = Color32::from_gray(if i == self.selected { 180 } else { 145 });
                     let stamp = text.text(
                         label_rect.left_bottom() - egui::vec2(0., 3.),
                         egui::Align2::LEFT_BOTTOM,
@@ -463,48 +474,40 @@ impl People {
                     if !location.is_empty() {
                         response.on_hover_text(location);
                     }
-                    if !provider.is_empty() {
-                        let label = if provider == "Google Meet" {
-                            "Meet"
+                    let button = egui::Rect::from_center_size(
+                        rect.right_center() - egui::vec2(62., 0.),
+                        egui::vec2(110., 24.),
+                    );
+                    if !countdown.is_empty() {
+                        let anchor = if provider.is_empty() {
+                            rect.right_center() - egui::vec2(7., 0.)
                         } else {
-                            provider
-                        };
-                        let url = target(item, app.demo);
-                        let button = egui::Rect::from_center_size(
-                            rect.right_center() - egui::vec2(61., 0.),
-                            egui::vec2(108., 26.),
-                        );
-                        let wait = (start - now).num_minutes();
-                        let countdown = if item["ongoing"] == true {
-                            "Now".into()
-                        } else if wait > 0 && wait < 60 {
-                            format!("In {wait}m")
-                        } else if (60..1440).contains(&wait) {
-                            format!("In {}h {}m", wait / 60, wait % 60)
-                        } else {
-                            String::new()
+                            button.left_center() - egui::vec2(10., 0.)
                         };
                         painter.text(
-                            button.left_center() - egui::vec2(10., 0.),
+                            anchor,
                             egui::Align2::RIGHT_CENTER,
                             countdown,
-                            font,
+                            egui::FontId::proportional(12.5),
                             muted,
                         );
+                    }
+                    if !provider.is_empty() {
+                        let url = target(item, app.demo);
                         let join =
                             ui.interact(button, ui.id().with(("join", i)), egui::Sense::click());
                         painter.rect_filled(
                             button,
                             5.,
-                            Color32::from_gray(if join.hovered() { 68 } else { 54 }),
+                            Color32::from_gray(if join.hovered() {
+                                95
+                            } else if i == self.selected {
+                                79
+                            } else {
+                                54
+                            }),
                         );
-                        painter.text(
-                            button.center(),
-                            egui::Align2::CENTER_CENTER,
-                            format!("Join {label}"),
-                            egui::FontId::proportional(12.),
-                            Color32::from_gray(225),
-                        );
+                        schedule::join_label(&painter, button, provider);
                         if join.clicked() && !self.actions {
                             if app.demo {
                                 self.notice = "Demo · no meeting opened".into();
@@ -548,6 +551,7 @@ impl People {
                 demo: app.demo,
                 focus: true,
                 saved_demo,
+                demo_clock: if carry { self.demo_clock } else { None },
                 resume,
                 source,
                 ..Self::default()
@@ -791,7 +795,7 @@ mod tests {
             let _ = context.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| people.show(ui, &app));
             });
-            assert_eq!(people.rows.len(), if mode == "schedule" { 6 } else { 2 });
+            assert_eq!(people.rows.len(), if mode == "schedule" { 5 } else { 2 });
         }
         app.mode = "join-meeting".into();
         people.refresh(&app);

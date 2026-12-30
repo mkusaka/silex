@@ -2,6 +2,58 @@
 use super::{Launcher, People, egui, field, target};
 use egui::{Align2, FontId, Key, Modifiers, vec2};
 
+pub(super) fn relative(
+    start: chrono::NaiveDateTime,
+    end: chrono::NaiveDateTime,
+    now: chrono::NaiveDateTime,
+    all_day: bool,
+) -> String {
+    let duration = |seconds: i64| {
+        let minutes = (seconds + 59) / 60;
+        if minutes < 60 {
+            format!("{minutes}m")
+        } else if minutes % 60 == 0 {
+            format!("{}h", minutes / 60)
+        } else {
+            format!("{}h {}m", minutes / 60, minutes % 60)
+        }
+    };
+    if all_day {
+        return String::new();
+    }
+    let wait = (start - now).num_seconds();
+    if start <= now && now < end {
+        format!("Now · {} left", duration((end - now).num_seconds()))
+    } else if (1..=14400).contains(&wait) {
+        format!("In {}", duration(wait))
+    } else {
+        String::new()
+    }
+}
+
+fn primary(provider: &str) -> String {
+    match provider {
+        "" => "Open".into(),
+        "Google Meet" => "Join Meet".into(),
+        name => format!("Join {name}"),
+    }
+}
+
+pub(super) fn join_label(painter: &egui::Painter, button: egui::Rect, provider: &str) {
+    let color = egui::Color32::from_gray(225);
+    let text = painter.layout_no_wrap(primary(provider), FontId::proportional(12.5), color);
+    let center = button.center() - vec2(text.size().x / 2. + 3., 0.);
+    let stroke = egui::Stroke::new(1_f32, color);
+    painter.rect_stroke(
+        egui::Rect::from_center_size(center, vec2(7., 6.)),
+        1.,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    painter.line_segment([center + vec2(5., -2.), center + vec2(5., 2.)], stroke);
+    painter.galley(center + vec2(11., -text.size().y / 2.), text, color);
+}
+
 impl People {
     fn start_draft(&mut self) {
         self.resume = Some((
@@ -132,7 +184,7 @@ impl People {
             }
         });
         if app.demo {
-            ui.add_space(13.);
+            ui.add_space(19.);
         }
         if refresh {
             self.refresh(app);
@@ -166,6 +218,7 @@ impl People {
     pub(super) fn schedule_footer(&mut self, ui: &mut egui::Ui, app: &Launcher) {
         let open = self.actions;
         ui.horizontal(|ui| {
+            ui.set_min_height(30.);
             ui.weak(if self.meetings {
                 "  Schedule · Video"
             } else {
@@ -177,20 +230,20 @@ impl People {
                 } else {
                     "Ctrl"
                 };
-                if ui.button(format!("Actions  {modifier} K")).clicked() {
+                use crate::desktop::results::shortcut;
+                ui.visuals_mut().override_text_color = Some(egui::Color32::from_gray(180));
+                if shortcut(ui, "Actions", &[modifier, "K"]).clicked() {
                     self.actions = !self.actions;
                     self.action_index = 0;
                 }
-                if ui.button(format!("Create Event  {modifier} N")).clicked() {
+                if (!app.demo || self.rows.is_empty())
+                    && shortcut(ui, "Create Event", &[modifier, "N"]).clicked()
+                {
                     self.start_draft();
                 }
                 if let Some(item) = self.rows.get(self.selected) {
-                    let label = if item["meeting"]["url"].is_string() {
-                        "Join"
-                    } else {
-                        "Open"
-                    };
-                    if ui.button(format!("{label}  ↵")).clicked() {
+                    let label = primary(field(&item["meeting"], "provider"));
+                    if shortcut(ui, &label, &["Enter"]).clicked() {
                         self.open_selected(app);
                     }
                 }
@@ -265,6 +318,19 @@ mod tests {
     }
 
     #[test]
+    fn schedule_badges_follow_the_four_hour_horizon_and_round_up() {
+        let at = silex::agenda::demo_time();
+        let after = |seconds| at + chrono::Duration::seconds(seconds);
+        assert_eq!(relative(after(61), after(3600), at, false), "In 2m");
+        assert_eq!(relative(after(14400), after(16200), at, false), "In 4h");
+        assert_eq!(relative(after(14401), after(16200), at, false), "");
+        assert_eq!(relative(after(-901), after(61), at, false), "Now · 2m left");
+        assert_eq!(relative(after(-901), after(61), at, true), "");
+        assert_eq!(relative(after(-901), at, at, false), "");
+        assert_eq!(primary("Google Meet"), "Join Meet");
+    }
+
+    #[test]
     fn draft_cancel_restores_filter_and_selection_and_empty_search_can_create() {
         let mut app = Launcher::new(Default::default(), true);
         app.mode = "schedule".into();
@@ -320,7 +386,7 @@ mod tests {
         assert_eq!(people.saved_demo.len(), 1);
         app.mode = "schedule".into();
         draw(&app, &mut people, &ctx, None);
-        assert_eq!(people.rows.len(), 7);
+        assert_eq!(people.rows.len(), 6);
         assert!(
             people
                 .rows

@@ -53,7 +53,7 @@ Demo sessions disable personal source reads.
 
 The default view includes current and future events. An explicit day includes past events on that day and events overlapping it. End times are exclusive. All-day records without an end span one day. UTC timestamps are converted to local time and floating timestamps are taken as local wall time. The reader skips cancelled records, invalid intervals, recurrence rules, durations and unsupported named time zones, reporting the skipped count. It ignores nested alarms. No background reminders or provider synchronization are started.
 
-The desktop groups results by local date. Use the Upcoming menu for day and video filters. Categories are read from CATEGORIES and shown beside the time. The demo uses a fixed 7:50 PM clock and six synthetic events on two days so that counts and countdowns are reproducible.
+The desktop groups results by local date. Use the Upcoming menu for day and video filters. Categories are read from CATEGORIES and shown beside the time. The CLI demo uses a fixed 7:50 PM clock and six synthetic events, including a birthday. The desktop demo starts at the local time when the view opens. Its first two meetings start 15 and 90 minutes later, even across midnight. Relative labels round up to the next minute, show remaining time on ongoing events and disappear beyond four hours.
 
 Search matches all terms across the title, location, category and recognized provider. The reader recognizes HTTPS meeting links for Google Meet, Teams, Zoom and FaceTime. Opening a link requires activating the Join button in a live profile. Demo buttons never launch a browser. URLs and locations can contain private meeting details. Avoid sharing command output.
 
@@ -83,7 +83,7 @@ Command-K opens Actions, including day and video filters. Command-N
 starts a draft even when no event matches. Outside macOS, use Ctrl
 instead of Command.
 
-The demo schedule supplies six synthetic appointments. Creating a demo
+The desktop demo schedule supplies five synthetic appointments. Creating a demo
 event inserts a sorted session-only row. The current demo Schedule and
 Create Event views share this list. Leaving them discards it. Canceling
 a draft restores the filter and row that were selected before the draft.

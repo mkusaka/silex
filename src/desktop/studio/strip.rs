@@ -34,6 +34,8 @@ pub(super) struct Strip {
     until: f64,
     paused: bool,
     muted: bool,
+    turns: usize,
+    weather: Option<(String, String)>,
 }
 
 impl Strip {
@@ -77,6 +79,16 @@ impl Strip {
         self.selected = None;
         Ok(())
     }
+    fn visible(&self, kind: &str) -> bool {
+        self.enabled
+            && self
+                .config
+                .slots
+                .iter()
+                .filter(|s| s.1)
+                .take(3)
+                .any(|s| s.0 == kind)
+    }
     fn resolve(&self, app: &Launcher, k: &'static str) -> Card {
         let mut card = Card {
             kind: k,
@@ -104,17 +116,9 @@ impl Strip {
                     }
                     .into();
                     card.detail = "Partly cloudy · San Francisco".into();
-                } else if let Some(value) = silex::online::weather_cache::load(&app.home).1 {
-                    if let Some(t) = value["current"]["temperature"].as_f64() {
-                        card.title = format!(
-                            "{t:.0}{}",
-                            value["temperature_unit"].as_str().unwrap_or("°")
-                        );
-                    }
-                    card.detail = format!(
-                        "{} · cached",
-                        value["location"].as_str().unwrap_or("Weather")
-                    );
+                } else if let Some((title, detail)) = &self.weather {
+                    card.title = title.clone();
+                    card.detail = detail.clone();
                 } else {
                     card.detail = "Set location".into();
                 }
@@ -129,8 +133,18 @@ impl Strip {
                 card.detail = if app.demo { "2m ago" } else { "Open to reveal" }.into();
             }
             "opencode" => {
-                card.title = "OpenCode".into();
-                card.detail = "Ask anything".into();
+                if self.turns > 0 {
+                    card.title = "OpenCode".into();
+                    card.detail = format!(
+                        "{} turn{}",
+                        self.turns,
+                        if self.turns == 1 { "" } else { "s" }
+                    );
+                    card.button = "Resume";
+                } else {
+                    card.title = "Ask anything".into();
+                    card.detail = "OpenCode".into();
+                }
             }
             "timer" => {
                 if app.demo {
@@ -180,12 +194,46 @@ impl Strip {
         }
         card
     }
-    fn sync(&mut self, app: &Launcher, ctx: &egui::Context) {
+    fn sync(
+        &mut self,
+        app: &Launcher,
+        ctx: &egui::Context,
+        forecast: Option<&mut crate::forecast::Forecast>,
+    ) {
         let now = ctx.input(|i| i.time);
         if self.until > now {
             return;
         }
         self.until = now + 1.;
+        self.weather = None;
+        if !app.demo && self.visible("weather") {
+            let (prefs, cache) = silex::online::weather_cache::load(&app.home);
+            let data = forecast
+                .and_then(|f| f.widget_reading(app, ctx, &prefs.city))
+                .or(cache.as_ref());
+            if let Some(value) = data
+                && let Some(t) = value["current"]["temperature"].as_f64()
+            {
+                let temp = format!(
+                    "{t:.0}{}",
+                    value["temperature_unit"].as_str().unwrap_or("°")
+                );
+                let cond = crate::forecast::condition(&value["current"]["weather_code"]);
+                let city = value["location"]
+                    .as_str()
+                    .unwrap_or(&prefs.city)
+                    .split(',')
+                    .next()
+                    .unwrap_or_default();
+                let suffix = if value["cached"] == true {
+                    " · cached"
+                } else {
+                    ""
+                };
+                self.weather = Some((temp, format!("{cond} · {city}{suffix}")));
+            }
+        }
+
         self.current = self
             .config
             .slots
@@ -237,36 +285,35 @@ impl Strip {
             }
             let p = ui.painter().with_clip_rect(body.shrink2(vec2(5., 0.)));
             let left = rect.left_center();
-            let icon = match card.kind {
-                "schedule" => "▣",
-                "weather" => "☀",
-                "clipboard" => "▤",
-                "timer" => "◷",
-                "now_playing" => "♫",
-                "opencode" => ">_",
-                _ => "$",
+            let tint = match card.kind {
+                "weather" => Color32::from_rgb(255, 205, 110),
+                "timer" => Color32::from_rgb(255, 171, 93),
+                "opencode" => Color32::from_rgb(152, 216, 193),
+                _ => Color32::from_rgb(120, 171, 232),
             };
-            p.text(
-                left + vec2(20., 0.),
-                Align2::CENTER_CENTER,
-                icon,
-                FontId::proportional(15.),
-                Color32::from_rgb(120, 171, 232),
-            );
+            picker::glyph(&p, card.kind, left + vec2(20., 0.), 1., tint);
+            let stacked = !card.detail.is_empty() && body.width() < 305.;
+            let start = left + vec2(38., 0.);
             let title = p.text(
-                left + vec2(38., 0.),
+                start - vec2(0., if stacked { 7. } else { 0. }),
                 Align2::LEFT_CENTER,
                 &card.title,
-                FontId::proportional(14.),
+                FontId::proportional(if stacked { 13. } else { 14. }),
                 strong,
             );
             p.text(
-                title.right_center() + vec2(9., 0.),
+                if stacked {
+                    start + vec2(0., 8.)
+                } else {
+                    title.right_center() + vec2(9., 0.)
+                },
                 Align2::LEFT_CENTER,
                 &card.detail,
-                FontId::proportional(12.),
+                FontId::proportional(if stacked { 11. } else { 12. }),
                 quiet,
             );
+            r.clone()
+                .on_hover_text(format!("{}  {}", card.title, card.detail));
             if r.clicked() {
                 activate = Some((card.clone(), false));
             }
@@ -304,6 +351,25 @@ impl Strip {
 }
 
 impl Panel {
+    pub(crate) fn release_or_park_chat(&mut self, ctx: &egui::Context) {
+        let strip = &mut self.studio.strip;
+        let turns = if self.app.mode == "root" && strip.visible("opencode") {
+            self.services
+                .park_for_widget(&self.app, std::time::Instant::now())
+        } else {
+            0
+        };
+        if turns == 0 {
+            self.services = Default::default();
+        } else {
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
+        if turns != strip.turns {
+            strip.turns = turns;
+            strip.until = 0.;
+        }
+    }
+
     fn strip_visible(&self) -> bool {
         self.app.mode == "root"
             && self.query.is_empty()
@@ -315,7 +381,13 @@ impl Panel {
         strip.until = 0.;
         let mode = match card.kind {
             "schedule" if primary => "join-meeting",
-            "opencode" => "ai",
+            "opencode" => {
+                if primary && strip.turns > 0 {
+                    self.services.resume_widget(&self.app);
+                }
+                strip.turns = 0;
+                "ai"
+            }
             "timer" if primary && !card.button.is_empty() => {
                 if self.app.demo {
                     strip.paused = !strip.paused;
@@ -359,7 +431,7 @@ impl Panel {
             return false;
         }
         let strip = &mut self.studio.strip;
-        strip.sync(&self.app, ui.ctx());
+        strip.sync(&self.app, ui.ctx(), Some(&mut self.forecast));
         if let Some((card, action)) = strip.show(ui, false) {
             self.widget_action(card, action);
             return true;
@@ -378,7 +450,7 @@ impl Panel {
             return false;
         }
         let strip = &mut self.studio.strip;
-        strip.sync(&self.app, ctx);
+        strip.sync(&self.app, ctx, Some(&mut self.forecast));
         if strip.current.is_empty() {
             return false;
         }
@@ -425,6 +497,23 @@ mod tests {
         app.options.insert("_strip".into(), true.into());
         Panel::new(app)
     }
+    #[test]
+    fn recent_chat_widget_only_exposes_the_count_in_a_visible_slot() {
+        let mut app = Launcher::new(Default::default(), true);
+        app.options
+            .insert("_widgets".into(), "chat,timer,price:BTC,weather".into());
+        let mut strip = Strip::load(&app);
+        assert!(strip.visible("opencode"));
+        assert!(!strip.visible("weather"));
+        strip.turns = 2;
+        let card = strip.resolve(&app, "opencode");
+        assert_eq!(card.title, "OpenCode");
+        assert_eq!(card.detail, "2 turns");
+        assert_eq!(card.button, "Resume");
+        strip.turns = 0;
+        assert!(strip.resolve(&app, "opencode").button.is_empty());
+    }
+
     #[test]
     fn strip_navigation_limits_visibility_and_opens_views() {
         let mut panel = demo();

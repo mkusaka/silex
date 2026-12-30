@@ -1,4 +1,6 @@
 //! Enumerate on demand. Device identities never come from a free-form query.
+#[path = "devices/battery.rs"]
+mod battery;
 #[path = "devices/core_audio.rs"]
 mod core_audio;
 #[path = "devices/pulse.rs"]
@@ -21,6 +23,7 @@ pub struct Device {
     pub kind: Kind,
     pub active: bool,
     pub battery: Option<u8>,
+    split: [Option<u8>; 3],
 }
 
 #[derive(Default)]
@@ -95,6 +98,7 @@ impl Snapshot {
             kind,
             active,
             battery,
+            split: [None; 3],
         };
         match key {
             "audio" => Self {
@@ -106,7 +110,6 @@ impl Snapshot {
                     row(Kind::Input, "Shure MV7", true, None),
                     row(Kind::Input, "Studio Display Microphone 1", false, None),
                     row(Kind::Input, "Studio Display Microphone 2", false, None),
-                    row(Kind::Input, "AirPods Pro", false, None),
                 ],
                 volume: Some(65),
                 muted: Some(false),
@@ -114,7 +117,10 @@ impl Snapshot {
             },
             "bluetooth" => Self {
                 devices: vec![
-                    row(Kind::Bluetooth, "AirPods Pro", true, Some(79)),
+                    Device {
+                        split: [Some(82), Some(79), Some(65)],
+                        ..row(Kind::Bluetooth, "AirPods Pro", true, None)
+                    },
                     row(Kind::Bluetooth, "Magic Keyboard", true, Some(64)),
                     row(Kind::Bluetooth, "MX Master 3S", true, Some(24)),
                     row(Kind::Bluetooth, "Sony WH-1000XM5", false, None),
@@ -137,8 +143,10 @@ fn valid(id: &str) -> bool {
     !id.is_empty() && !id.starts_with('-') && id.len() <= 512 && !id.chars().any(char::is_control)
 }
 fn address(id: &str) -> bool {
-    let parts = id.split([':', '-']).collect::<Vec<_>>();
+    let separator = if id.contains(':') { ':' } else { '-' };
+    let parts = id.split(separator).collect::<Vec<_>>();
     parts.len() == 6
+        && parts.iter().any(|part| *part != "00")
         && parts
             .iter()
             .all(|part| part.len() == 2 && part.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -253,6 +261,7 @@ fn linux_audio(snapshot: &mut Snapshot, rows: Vec<Value>, kind: Kind, default: &
             kind,
             active,
             battery: None,
+            split: [None; 3],
         });
     }
 }
@@ -289,6 +298,7 @@ fn windows_audio(snapshot: &mut Snapshot, json: &str) -> Result<()> {
             },
             active: d["Default"] == true,
             battery: None,
+            split: [None; 3],
         });
     }
     Ok(())
@@ -319,26 +329,34 @@ $all = @(Get-AudioDevice -List | Select-Object ID,Name,@{Name="Type";Expression=
     Ok(snapshot)
 }
 fn paired_json(rows: Vec<Value>) -> Vec<Device> {
+    let mut seen = std::collections::HashSet::new();
     rows.iter()
         .filter_map(|d| {
             let id = d["address"].as_str()?;
-            if !address(id) {
+            let label = d["name"].as_str().unwrap_or(id).trim();
+            if label.is_empty() || !address(id) || !seen.insert(battery::identity(id)?) {
                 return None;
             }
             Some(Device {
                 id: id.into(),
-                label: d["name"].as_str().unwrap_or(id).into(),
+                label: label.into(),
                 kind: Kind::Bluetooth,
                 active: d["connected"] == true || d["connected"] == 1,
-                battery: number(&d["battery"]),
+                battery: battery::percent(&d["battery"]),
+                split: [None; 3],
             })
         })
         .collect()
 }
 fn paired_linux(raw: &str, mut describe: impl FnMut(&str) -> String) -> Vec<Device> {
+    let mut seen = std::collections::HashSet::new();
     raw.lines()
         .filter_map(|line| line.strip_prefix("Device ")?.split_once(' '))
-        .filter(|(id, _)| address(id))
+        .filter(|(id, label)| {
+            address(id)
+                && !label.trim().is_empty()
+                && battery::identity(id).is_some_and(|key| seen.insert(key))
+        })
         .take(32)
         .map(|(id, label)| {
             let info = describe(id);
@@ -353,23 +371,28 @@ fn paired_linux(raw: &str, mut describe: impl FnMut(&str) -> String) -> Vec<Devi
                         .parse::<u8>()
                         .ok()
                 })
-                .filter(|v| *v <= 100);
+                .filter(|v| (1..=100).contains(v));
             Device {
                 id: id.into(),
                 label: label.into(),
                 kind: Kind::Bluetooth,
                 active: info.lines().any(|l| l.trim() == "Connected: yes"),
                 battery,
+                split: [None; 3],
             }
         })
         .collect()
 }
 fn bluetooth(os: &str) -> Result<Vec<Device>> {
     match os {
-        "macos" => Ok(paired_json(array(&read(cmd(
-            "blueutil",
-            &["--paired", "--format", "json"],
-        ))?)?)),
+        "macos" => {
+            let mut devices = paired_json(array(&read(cmd(
+                "blueutil",
+                &["--paired", "--format", "json"],
+            ))?)?);
+            battery::enrich(&mut devices, read);
+            Ok(devices)
+        }
         "linux" => {
             let raw = read(cmd("bluetoothctl", &["devices", "Paired"]))
                 .or_else(|_| read(cmd("bluetoothctl", &["paired-devices"])))?;
@@ -423,6 +446,12 @@ mod tests {
     fn paired_defaults_require_one_matching_input_and_output() {
         let mut s = Snapshot::demo("audio");
         let out = s.devices[3].clone();
+        assert_eq!(s.devices.len(), 7);
+        assert!(s.paired(&out).is_none());
+        s.devices.push(Device {
+            kind: Kind::Input,
+            ..out.clone()
+        });
         let input = s.paired(&out).unwrap().clone();
         assert_eq!(input.kind, Kind::Input);
         assert!(s.paired(&input).unwrap().same_endpoint(&out));
@@ -531,6 +560,7 @@ mod tests {
             label: String::new(),
             active: false,
             battery: None,
+            split: [None; 3],
         };
         let win = device.command("windows").unwrap();
         assert!(

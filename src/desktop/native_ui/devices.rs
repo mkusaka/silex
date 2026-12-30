@@ -10,6 +10,7 @@ pub(super) struct Devices {
     message: String,
     volume: Option<u8>,
     pending: Option<Device>,
+    switching: Option<Device>,
     selected: usize,
     actions: bool,
 }
@@ -62,7 +63,12 @@ fn filtered<'a>(data: &'a Snapshot, filter: &str) -> Vec<&'a Device> {
     let mut rows = data
         .devices
         .iter()
-        .filter(|d| d.label.to_lowercase().contains(&filter))
+        .filter(|d| {
+            d.label.to_lowercase().contains(&filter)
+                || (d.kind == Kind::Bluetooth
+                    && "battery".contains(&filter)
+                    && !d.battery_parts().is_empty())
+        })
         .collect::<Vec<_>>();
     rows.sort_by_key(|d| match d.kind {
         Kind::Output => 0,
@@ -256,6 +262,7 @@ impl Devices {
             message: String::new(),
             volume: None,
             pending: None,
+            switching: None,
             selected: 0,
             actions: false,
         };
@@ -306,6 +313,10 @@ impl Devices {
         let ctx = ctx.clone();
         let key = self.key;
         let (tx, rx) = mpsc::sync_channel(1);
+        self.switching = match &task {
+            Task::Switch(device) if device.kind == Kind::Bluetooth => Some(device.clone()),
+            _ => None,
+        };
         self.tasks = Some(rx);
         self.message.clear();
         std::thread::spawn(move || {
@@ -333,6 +344,7 @@ impl Devices {
             }
         }
         self.tasks = None;
+        self.switching = None;
     }
     fn audio(&mut self, ui: &mut egui::Ui, action: &mut Option<Task>) {
         ui.horizontal_wrapped(|ui| {
@@ -444,8 +456,13 @@ impl Devices {
                     return;
                 }
 
+                if ui.visuals().dark_mode {
+                    let visuals = ui.visuals_mut();
+                    visuals.override_text_color = Some(egui::Color32::from_rgb(225, 228, 232));
+                    visuals.weak_text_color = Some(egui::Color32::from_rgb(141, 147, 155));
+                }
                 let ink = ui.visuals().text_color();
-                ui.add_space(3.);
+                ui.add_space(5.);
                 ui.horizontal(|ui| {
                     if ui
                         .add(
@@ -460,11 +477,14 @@ impl Devices {
                     }
                     let search = ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
-                            .hint_text(if audio {
-                                "Search audio devices…"
-                            } else {
-                                "Search Bluetooth devices…"
-                            })
+                            .hint_text(
+                                egui::RichText::new(if audio {
+                                    "Search audio devices…"
+                                } else {
+                                    "Search Bluetooth devices…"
+                                })
+                                .color(ui.visuals().weak_text_color()),
+                            )
                             .font(egui::FontId::proportional(19.))
                             .frame(false)
                             .desired_width(ui.available_width() - 25.),
@@ -479,7 +499,7 @@ impl Devices {
                         ui.spinner();
                     }
                 });
-                ui.add_space(if audio { 14. } else { 12. });
+                ui.add_space(if audio { 15. } else { 12. });
                 if !self.message.is_empty() {
                     ui.label(&self.message);
                 }
@@ -513,8 +533,10 @@ impl Devices {
                                         "Open Settings   Enter"
                                     } else if audio {
                                         "Switch   Enter"
+                                    } else if self.current().is_some_and(|d| d.active) {
+                                        "Disconnect   Enter"
                                     } else {
-                                        "Connect / disconnect   Enter"
+                                        "Connect   Enter"
                                     });
                                     if audio && self.volume.is_some() {
                                         ui.weak(if self.filter.is_empty() {
@@ -618,7 +640,9 @@ impl Devices {
                             };
                             if last != heading && self.filter.is_empty() {
                                 if !last.is_empty() {
-                                    ui.add_space(15.);
+                                    ui.add_space(14.);
+                                } else if audio {
+                                    ui.add_space(4.);
                                 }
                                 ui.weak(format!("  {heading}"));
                                 ui.add_space(4.);
@@ -626,7 +650,7 @@ impl Devices {
                             }
                             let selected = self.selected == index;
                             let (rect, resp) = ui.allocate_exact_size(
-                                egui::vec2(ui.available_width(), if audio { 40. } else { 36. }),
+                                egui::vec2(ui.available_width(), 36.),
                                 egui::Sense::click(),
                             );
                             if selected && (up || down) {
@@ -646,10 +670,10 @@ impl Devices {
                             }
                             let c = rect.left_center() + egui::vec2(18., 0.);
                             let line = egui::Stroke::new(1.4_f32, ink);
-                            let tile = egui::Rect::from_center_size(c, egui::vec2(27., 27.));
+                            let tile = egui::Rect::from_center_size(c, egui::vec2(23., 23.));
                             p.rect_filled(
                                 tile,
-                                7.,
+                                12.,
                                 ink.gamma_multiply(if d.active { 0.18 } else { 0.10 }),
                             );
                             glyph(
@@ -664,9 +688,25 @@ impl Devices {
                                 },
                             );
                             let mut bounds = rect;
-                            bounds.max.x -= if audio { 40. } else { 100. };
+                            let switching =
+                                self.switching.as_ref().is_some_and(|v| v.same_endpoint(d));
+                            let mut parts = if audio || switching {
+                                Vec::new()
+                            } else {
+                                d.battery_parts()
+                            };
+                            if rect.width() < 480. && parts.len() > 1 {
+                                parts.truncate(1);
+                            }
+                            bounds.max.x -= if switching {
+                                137.
+                            } else if parts.is_empty() {
+                                40.
+                            } else {
+                                22. + parts.len() as f32 * 92.
+                            };
                             let label = p.with_clip_rect(bounds).text(
-                                c + egui::vec2(24., 0.),
+                                c + egui::vec2(21., 0.),
                                 egui::Align2::LEFT_CENTER,
                                 &d.label,
                                 egui::FontId::proportional(15.),
@@ -690,7 +730,7 @@ impl Devices {
                                 );
                             }
                             if audio && d.active {
-                                p.circle_stroke(right, 7., line);
+                                p.circle_stroke(right, 6., line);
                                 p.line_segment(
                                     [right - egui::vec2(3., 0.), right + egui::vec2(0., 3.)],
                                     line,
@@ -699,37 +739,53 @@ impl Devices {
                                     [right + egui::vec2(0., 3.), right + egui::vec2(4., -3.)],
                                     line,
                                 );
-                            } else if let Some(b) = d.battery {
-                                let color = if b < 15 {
-                                    egui::Color32::LIGHT_RED
-                                } else if b < 30 {
-                                    egui::Color32::GOLD
-                                } else {
-                                    ink
-                                };
-                                let battery =
-                                    egui::Rect::from_center_size(right, egui::vec2(18., 10.));
-                                p.rect_stroke(
-                                    battery,
-                                    2.,
-                                    egui::Stroke::new(1_f32, color),
-                                    egui::StrokeKind::Inside,
-                                );
-                                p.rect_filled(
-                                    egui::Rect::from_min_size(
-                                        battery.min + egui::vec2(2., 2.),
-                                        egui::vec2(14. * f32::from(b) / 100., 6.),
-                                    ),
-                                    1.,
-                                    color,
-                                );
+                            } else if switching {
                                 p.text(
-                                    right - egui::vec2(14., 0.),
+                                    right,
                                     egui::Align2::RIGHT_CENTER,
-                                    format!("{b}%"),
+                                    if d.active {
+                                        "Disconnecting…"
+                                    } else {
+                                        "Connecting…"
+                                    },
                                     egui::FontId::proportional(14.),
-                                    color,
+                                    ink,
                                 );
+                            } else {
+                                let mut right = right;
+                                for (caption, b) in parts.into_iter().rev() {
+                                    let color = if b < 15 {
+                                        egui::Color32::LIGHT_RED
+                                    } else if b < 30 {
+                                        egui::Color32::GOLD
+                                    } else {
+                                        ink
+                                    };
+                                    let battery =
+                                        egui::Rect::from_center_size(right, egui::vec2(18., 10.));
+                                    p.rect_stroke(
+                                        battery,
+                                        2.,
+                                        egui::Stroke::new(1_f32, color),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    p.rect_filled(
+                                        egui::Rect::from_min_size(
+                                            battery.min + egui::vec2(2., 2.),
+                                            egui::vec2(14. * f32::from(b) / 100., 6.),
+                                        ),
+                                        1.,
+                                        color,
+                                    );
+                                    let text = p.text(
+                                        right - egui::vec2(14., 0.),
+                                        egui::Align2::RIGHT_CENTER,
+                                        caption,
+                                        egui::FontId::proportional(14.),
+                                        color,
+                                    );
+                                    right.x = text.left() - 24.;
+                                }
                             }
                             if resp.clicked() || (selected && enter && ui.is_enabled()) {
                                 self.selected = index;
@@ -785,6 +841,7 @@ mod tests {
         audio.start(&ctx, Task::Settings);
         assert!(audio.tasks.is_none());
         let mut bt = Devices::open("bluetooth", &ctx, true);
+        assert_eq!(filtered(&bt.data, "BATTERY").len(), 4);
         bt.pending = Some(bt.data.devices[0].clone());
         assert!(!bt.show(&ctx, true));
         assert!(bt.data.devices[0].active);
@@ -820,6 +877,13 @@ mod tests {
         let mut panel = Devices::open("audio", &ctx, true);
         press(&mut panel, &ctx, Key::ArrowRight, M::NONE);
         assert_eq!(panel.volume, Some(70));
+        assert_eq!(panel.data.devices.len(), 7);
+        // A duplex device is not part of the upstream seven-row demo.
+        let mut microphone = panel.data.devices[5].clone();
+        microphone.kind = Kind::Input;
+        microphone.label = "AirPods Pro".into();
+        panel.data.devices.push(microphone);
+        assert_eq!(filtered(&panel.data, "air").len(), 2);
         panel.filter = "air".into();
         press(&mut panel, &ctx, Key::ArrowLeft, M::NONE);
         assert_eq!(panel.volume, Some(70));
@@ -890,6 +954,7 @@ mod tests {
             message: String::new(),
             volume: None,
             pending: None,
+            switching: None,
             selected: 0,
             actions: false,
         };

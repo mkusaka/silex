@@ -17,7 +17,7 @@ pub(super) struct Picker {
     message: String,
 }
 
-fn glyph(p: &egui::Painter, kind: &str, c: Pos2, s: f32, ink: Color32) {
+pub(super) fn glyph(p: &egui::Painter, kind: &str, c: Pos2, s: f32, ink: Color32) {
     let pt = |x, y| c + vec2(x, y) * s;
     let stroke = Stroke::new(1.3 * s, ink);
     let line = |x, y, u, v| p.line_segment([pt(x, y), pt(u, v)], stroke);
@@ -80,9 +80,9 @@ fn glyph(p: &egui::Painter, kind: &str, c: Pos2, s: f32, ink: Color32) {
 fn desc(kind: &str) -> &'static str {
     match kind {
         "schedule" => "Your next meeting in the next 30 minutes, with Join",
-        "weather" => "Open Weather to set a location · Latest cached forecast",
+        "weather" => "Save a city in Weather · Optional 15-minute refresh",
         "clipboard" => "Open the clipboard history",
-        "opencode" => "Start an OpenCode chat",
+        "opencode" => "Start a chat or resume it privately for five minutes",
         "timer" => "Active countdown with one-click Pause",
         "now_playing" => "Current track with Play / Pause",
         _ => "Type a stock or crypto symbol above to change it",
@@ -242,7 +242,7 @@ impl Strip {
         }
         text(731., 28., Align2::RIGHT_CENTER, 12., "Up to 3 on Root", dim);
         text(19., 64., Align2::LEFT_CENTER, 11., "Preview", dim);
-        self.sync(app, ui.ctx());
+        self.sync(app, ui.ctx(), None);
         if self.current.is_empty() {
             text(
                 375.,

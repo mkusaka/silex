@@ -29,7 +29,7 @@ pub mod translate;
 pub mod update;
 pub mod widgets;
 pub mod windows;
-use search::{Index, Item, Profile};
+use search::{Catalog, Item, Profile};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -86,7 +86,7 @@ pub struct Launcher {
     pub profile: Profile,
     pub options: serde_json::Map<String, serde_json::Value>,
     rows: Vec<Row>,
-    index: Index,
+    index: Catalog,
     awaiting_catalog: bool,
     pub mode: String,
 }
@@ -165,7 +165,7 @@ impl Launcher {
             demo,
             profile,
             rows: vec![],
-            index: Index::default(),
+            index: Catalog::default(),
             awaiting_catalog: false,
             mode: "root".into(),
         };

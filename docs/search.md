@@ -76,9 +76,10 @@ Keep real reports private because they include the query and display titles.
 
 ## Rejecting impossible matches before reading the full record
 
-The low 41 bits of a folded field's mask retain the existing presence
-test. Eleven high bits summarize possible initial bytes at word starts
-and position zero. The last twelve bits summarize adjacent byte pairs.
+The first implementation kept ASCII presence in the low 41 bits of a
+folded field’s mask. Eleven bits summarized possible initials at word
+starts and position zero. Twelve bits summarized adjacent byte pairs.
+The wider masks described below preserve the same rejection rules.
 For a single term, an accepted match must have at least one of these
 properties.
 
@@ -128,3 +129,97 @@ run. The machine was shared and timings varied substantially between
 runs. These measurements exclude index construction, including the
 additional work to compute hints. Tail latency on dedicated hardware
 and the million-entry workload remain open.
+
+## Reducing the 100,000-application tail
+
+A per-term run pointed to `ed` and `東京`. The old initial hash treated
+digits and letters alike, so a number at a word boundary could pass an
+alphabetic initial test. A UTF-8 term had no ASCII requirements and its
+short pair mask often collided with a purely ASCII title.
+
+The field now owns a boxed folded string and two 64-bit masks. On the
+64-bit test target the string no longer needs a capacity word, leaving
+the total field size at 40 bytes. The first mask contains 41 ASCII
+presence flags, one non-ASCII flag and 22 initial buckets. Digits,
+lowercase ASCII letters, other ASCII and non-ASCII initials have separate
+bucket ranges. The second mask holds adjacent byte pairs. The two byte
+positions use distinct odd multipliers before XOR and reduction modulo
+64. This distributes all 100 decimal pairs over 53 buckets, up from
+36 with the previous path filter. One trial using a multiplicative hash
+of the combined 16-bit pair still admitted every `Document` title for
+`ed` because it collided with `um`.
+
+On the 100,000-application fixture, the number of titles sent to the
+full matcher fell from 31,945 to 12,500 for `e`, from 41,269 to 12,500
+for `ed` and from 47,340 to 12,500 for `東京`. These are first-pass
+counts, before the one-edit fallback. Other datasets can still have
+collisions. The scoring rules are unchanged. The 7,944 ordered lists
+from the mixed catalog comparison matched again.
+
+### Repeated searches
+
+The launcher now uses `Catalog` over the existing `Index` tuple. A
+nonempty search of at least 2,048 rows builds a contiguous snapshot
+of the two masks per item on first use. At 100,000 rows the snapshot
+costs 1,600,000 bytes plus vector overhead. The threshold keeps this
+allocation away from small catalogs. An empty search does not build it.
+Every mutable borrow of the underlying index discards the snapshot.
+It contains no prior queries, rankings or profile state.
+
+Files and entries with alternative names or keywords always pass the
+snapshot. A matching alias prefix bypasses the snapshot for that query.
+Tests compare ordered results after editing a title, adding secondary
+fields, removing and reordering entries, changing usage, hiding results
+and adding aliases. The direct `Index` path remains available for
+single searches.
+
+### Reproduction
+
+```sh
+cargo test --release --locked --no-default-features --test latency -- --ignored --exact latency --nocapture
+```
+
+The `apps` workload exercises the public tuple directly.
+`launcher_apps` reuses the same items through the snapshot and prints
+the first query separately. Both rotate through the same eight terms.
+The launcher measurement covers catalog ranking only. It excludes UI,
+provider evaluation, rendering and filesystem discovery.
+
+### Results on a shared Linux host
+
+Five alternating pairs compared the pre-hint Rust implementation used
+above with the revised code. Both used isolated search modules built
+with Ohm at optimization level 3, one codegen unit and mold. The table
+reports medians of five per-run percentiles in milliseconds. All 50
+timed workloads returned checksum 2,240.
+
+| Workload | Entries | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Original apps | 10,000 | 0.177 | 1.618 | 3.866 |
+| Revised apps | 10,000 | 0.115 | 1.540 | 3.974 |
+| Revised launcher apps | 10,000 | 0.077 | 0.277 | 3.495 |
+| Original files | 10,000 | 0.074 | 0.371 | 1.719 |
+| Revised files | 10,000 | 0.052 | 0.194 | 2.169 |
+| Original apps | 100,000 | 3.799 | 24.116 | 48.047 |
+| Revised apps | 100,000 | 2.116 | 8.557 | 15.533 |
+| Revised launcher apps | 100,000 | 1.099 | 2.965 | 10.935 |
+| Original files | 100,000 | 3.879 | 19.354 | 42.803 |
+| Revised files | 100,000 | 1.098 | 2.147 | 5.298 |
+
+The median first launcher query including snapshot construction cost
+0.223 ms at 10,000 rows and 3.371 ms at 100,000. The five cold 100,000
+runs ranged from 2.801 to 23.693 ms. The first query measured here was
+`e` on an already constructed index.
+
+A separate five-run comparison isolated the 100,000-application workload.
+The intermediate 11-bit initial and 12-bit pair version measured
+3.400 ms p50 and 71.172 ms p99. The revised plain index measured
+2.041 ms p50 and 12.759 ms p99. The revised launcher catalog measured
+1.629 ms p50 and 11.100 ms p99. This run recorded per-term timings as
+well, so it is separate from the table.
+
+The 100,000-application p99 improved within each comparison. The
+10,000-entry direct application and file p99 increased in the paired
+run. Machine contention varied widely and the launcher sample still
+missed both p99 targets. Neither run establishes an idle-host latency
+bound or measures the upstream native executable.

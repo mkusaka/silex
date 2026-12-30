@@ -1,7 +1,7 @@
 //! Disposable Storage demo. Navigation, marks and review never touch the host.
 use super::{Color32, Value, demo_storage, egui, json, palette, storage_chart, storage_size};
+use crate::desktop::navigation::{Page as ListPage, Step};
 use egui::{Align2, FontId, Key, Rect, Sense, vec2};
-use std::collections::BTreeMap;
 
 struct Page {
     path: String,
@@ -92,7 +92,8 @@ impl Default for Page {
 pub(super) struct View {
     page: Page,
     parents: Vec<Page>,
-    marks: BTreeMap<String, u64>,
+    marks: Vec<(String, u64)>,
+    review_cursor: usize,
     review: bool,
     actions: bool,
     message: String,
@@ -157,6 +158,21 @@ pub(super) fn root_switch(ui: &mut egui::Ui, r: Rect, disk: bool, allow_tab: boo
     (allow_tab && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab))).then_some(!disk)
 }
 
+pub(super) fn navigate(
+    ctx: &egui::Context,
+    index: &mut usize,
+    total: usize,
+    page: usize,
+    editing: bool,
+) -> bool {
+    *index = (*index).min(total.saturating_sub(1));
+    if let Some(step) = Step::filtered_list(ctx, editing) {
+        *index = ListPage::fixed(index.saturating_sub(page - 1), page).advance(step, *index, total);
+        return true;
+    }
+    false
+}
+
 impl View {
     pub(super) fn back(&mut self) -> bool {
         self.message.clear();
@@ -201,24 +217,27 @@ impl View {
             }
             Command::Mark(i) => {
                 let path = self.page.name(i);
-                if self.marks.remove(&path).is_none() {
-                    if self
-                        .marks
-                        .keys()
-                        .any(|parent| path.starts_with(&format!("{parent}/")))
-                    {
-                        self.message = "Already covered by a marked folder".into();
-                    } else {
-                        let prefix = format!("{path}/");
-                        self.marks.retain(|key, _| !key.starts_with(&prefix));
-                        self.marks.insert(
-                            path,
-                            self.page.rows()[i]["bytes"].as_u64().unwrap_or_default(),
-                        );
-                    }
+                if let Some(position) = self.marks.iter().position(|(name, _)| *name == path) {
+                    self.marks.remove(position);
+                } else if self
+                    .marks
+                    .iter()
+                    .any(|(parent, _)| path.starts_with(&format!("{parent}/")))
+                {
+                    self.message = "Already covered by a marked folder".into();
+                } else {
+                    let prefix = format!("{path}/");
+                    self.marks.retain(|(key, _)| !key.starts_with(&prefix));
+                    self.marks.push((
+                        path,
+                        self.page.rows()[i]["bytes"].as_u64().unwrap_or_default(),
+                    ));
                 }
             }
-            Command::Review => self.review = !self.marks.is_empty(),
+            Command::Review => {
+                self.review_cursor = 0;
+                self.review = !self.marks.is_empty();
+            }
             Command::Root(path) if self.page.path == path => {}
             Command::Root(path) => {
                 self.parents.clear();
@@ -235,8 +254,25 @@ impl View {
     }
 
     fn review(&mut self, ui: &mut egui::Ui) {
+        let pressed = |key, cmd| {
+            ui.input(|i| i.focused && i.events.iter().any(|e|matches!(e,egui::Event::Key{key:k,pressed:true,repeat:false,modifiers:m,..} if *k==key && m.command==cmd && !m.alt && !m.shift)))
+        };
+        if pressed(Key::ArrowLeft, false) || pressed(Key::L, true) {
+            self.back();
+            return;
+        }
+        let moved = navigate(
+            ui.ctx(),
+            &mut self.review_cursor,
+            self.marks.len(),
+            7,
+            false,
+        );
+        let mut remove =
+            (pressed(Key::Backspace, false) || pressed(Key::D, true)).then_some(self.review_cursor);
+        let simulate = pressed(Key::Enter, true);
         ui.horizontal(|ui| {
-            if ui.button("‹ Back").clicked() {
+            if ui.button("‹ Back").clicked_by(egui::PointerButton::Primary) {
                 self.review = false;
             }
             ui.heading("Review Marked Items");
@@ -245,26 +281,43 @@ impl View {
         ui.label(format!(
             "{} items · {}",
             self.marks.len(),
-            storage_size(self.marks.values().sum())
+            storage_size(self.marks.iter().map(|(_, n)| n).sum())
         ));
-        let mut remove = None;
         egui::ScrollArea::vertical()
+            .id_salt("storage-review-demo")
             .max_height((ui.available_height() - 52.).max(72.))
             .show(ui, |ui| {
-                for (path, size) in &self.marks {
+                for (index, (path, size)) in self.marks.iter().enumerate() {
                     ui.horizontal(|ui| {
-                        if ui.button("Remove").clicked() {
-                            remove = Some(path.clone());
+                        if ui.button("Unmark").clicked_by(egui::PointerButton::Primary) {
+                            remove = Some(index);
                         }
                         ui.label(storage_size(*size));
-                        ui.label(path);
+                        let row = ui.selectable_label(index == self.review_cursor, path);
+                        if row.clicked() {
+                            self.review_cursor = index;
+                        }
+                        if index == self.review_cursor && moved {
+                            row.scroll_to_me(None);
+                        }
                     });
                 }
             });
-        if let Some(path) = remove {
-            self.marks.remove(&path);
-        }
-        if ui.button("Clear demo marks").clicked() {
+        let modifier = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        let clicked = ui
+            .button(format!("Simulate Move to Trash   {modifier}+Enter"))
+            .clicked_by(egui::PointerButton::Primary);
+        if let Some(index) = remove.filter(|i| *i < self.marks.len()) {
+            self.marks.remove(index);
+            self.review_cursor = self.review_cursor.min(self.marks.len().saturating_sub(1));
+        } else if self.review && !moved && (simulate || clicked) {
+            let count = self.marks.len();
+            let noun = if count == 1 { "item" } else { "items" };
+            self.message = format!("Demo: would move {count} {noun} to Trash");
             self.marks.clear();
         }
         self.review = !self.marks.is_empty() && self.review;
@@ -310,9 +363,12 @@ impl View {
         let mark = key(Key::D);
         let reveal = key(Key::Enter);
         let pressed = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
-        let enter = pressed(Key::Enter);
-        let up = pressed(Key::ArrowUp);
-        let down = pressed(Key::ArrowDown);
+        let drill =
+            super::browser::drill_key(ui.ctx(), !self.actions && self.page.filter.is_empty());
+        let enter = !self.actions && (pressed(Key::Enter) || drill == Some(Key::ArrowRight));
+        if matches!(drill, Some(Key::ArrowLeft | Key::Backspace)) {
+            command = Some(Command::Back);
+        }
         let roots = Rect::from_center_size(at(w - 66., 28.), vec2(104., 28.));
         if let Some(disk) = root_switch(
             ui,
@@ -336,12 +392,15 @@ impl View {
                 command = Some(Command::Review);
             }
         }
+        let marks = &self.marks;
+        let marked = |name: String| marks.iter().any(|(path, _)| *path == name);
         let page = &mut self.page;
         let reserved = if self.marks.is_empty() { 126. } else { 230. };
         let edit = Rect::from_min_max(at(48., 15.), at((w - reserved).max(60.), 43.));
         let search = ui.put(
             edit,
             egui::TextEdit::singleline(&mut page.filter)
+                .interactive(!self.actions)
                 .char_limit(256)
                 .font(font(19.5))
                 .hint_text(
@@ -359,8 +418,14 @@ impl View {
             self.message.clear();
         }
         let visible = page.visible();
-        page.cursor = (page.cursor.saturating_sub(usize::from(up)) + usize::from(down))
-            .min(visible.len().saturating_sub(1));
+        let moved = !self.actions
+            && navigate(
+                ui.ctx(),
+                &mut page.cursor,
+                visible.len(),
+                9,
+                !page.filter.is_empty(),
+            );
         let current = visible.get(page.cursor).copied();
         if let Some(i) = current {
             if mark {
@@ -369,7 +434,7 @@ impl View {
             if reveal {
                 command = Some(Command::Reveal(i));
             }
-            if enter {
+            if enter && !search.changed() {
                 command = Some(Command::Explore(i));
             }
         }
@@ -402,20 +467,16 @@ impl View {
                                 Color32::from_gray(if n == cursor { 37 } else { 30 }),
                             );
                         }
-                        if n == cursor && (up || down) {
+                        if n == cursor && (moved || search.changed()) {
                             response.scroll_to_me(None);
                         }
                         let marker = r.left_center() + vec2(16., 0.);
                         row.circle_filled(
                             marker,
-                            if self.marks.contains_key(&page.name(i)) {
-                                7.
-                            } else {
-                                4.
-                            },
+                            if marked(page.name(i)) { 7. } else { 4. },
                             palette(i),
                         );
-                        if self.marks.contains_key(&page.name(i)) {
+                        if marked(page.name(i)) {
                             row.circle_filled(marker, 3., Color32::WHITE);
                         }
                         let label = item["name"].as_str().unwrap_or("Unknown");
@@ -516,7 +577,7 @@ impl View {
             if footer.available_width() > 140.
                 && shortcut(
                     &mut footer,
-                    if self.marks.contains_key(&page.name(i)) {
+                    if marked(page.name(i)) {
                         "Unmark"
                     } else {
                         "Mark"
@@ -574,7 +635,7 @@ impl View {
                                 command = Some(Command::Reveal(i));
                             }
                             if ui
-                                .button(if self.marks.contains_key(&page.name(i)) {
+                                .button(if marked(page.name(i)) {
                                     "Unmark"
                                 } else {
                                     "Mark for Trash"
@@ -607,6 +668,84 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn press(ctx: &egui::Context, v: &mut View, key: Key, modifiers: egui::Modifiers) {
+        let input = egui::RawInput {
+            modifiers,
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(750., 460.))),
+            events: [true, false]
+                .map(|pressed| egui::Event::Key {
+                    key,
+                    pressed,
+                    repeat: false,
+                    modifiers,
+                    physical_key: None,
+                })
+                .into(),
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                assert!(!v.show(ui));
+            });
+        });
+        assert!(output.platform_output.commands.is_empty());
+    }
+
+    #[test]
+    fn review_keeps_mark_order_and_restores_filtered_page() {
+        let ctx = egui::Context::default();
+        let mut v = View::default();
+        let cmd = egui::Modifiers::COMMAND;
+        let plain = egui::Modifiers::NONE;
+        v.apply(Command::Mark(2));
+        v.apply(Command::Mark(0));
+        v.page.filter = "z".into();
+        press(&ctx, &mut v, Key::L, cmd);
+        assert!(v.review);
+        press(&ctx, &mut v, Key::Enter, plain);
+        assert!(v.review && v.marks.len() == 2);
+        press(&ctx, &mut v, Key::ArrowLeft, plain);
+        assert!(!v.review);
+        assert_eq!(v.page.filter, "z");
+        press(&ctx, &mut v, Key::L, cmd);
+        press(&ctx, &mut v, Key::ArrowDown, plain);
+        press(&ctx, &mut v, Key::D, cmd);
+        assert_eq!(v.review_cursor, 0);
+        assert_eq!(v.marks[0].0, "Home/Projects");
+        assert_eq!(v.marks.len(), 1);
+        press(&ctx, &mut v, Key::L, cmd);
+        assert!(!v.review);
+        press(&ctx, &mut v, Key::L, cmd);
+        press(&ctx, &mut v, Key::Enter, cmd);
+        assert!(!v.review && v.marks.is_empty());
+        assert_eq!(v.page.rows().len(), 9);
+        assert_eq!(v.message, "Demo: would move 1 item to Trash");
+        assert_eq!(v.page.filter, "z");
+    }
+
+    #[test]
+    fn keyboard_drill_restores_parent_and_unmarking_last_returns_to_browser() {
+        let ctx = egui::Context::default();
+        let mut v = View::default();
+        let plain = egui::Modifiers::NONE;
+        press(&ctx, &mut v, Key::ArrowRight, plain);
+        assert_eq!(v.page.path, "Home/Library");
+        press(&ctx, &mut v, Key::ArrowDown, plain);
+        press(&ctx, &mut v, Key::ArrowRight, plain);
+        assert_eq!(v.page.path, "Home/Library/Developer");
+        press(&ctx, &mut v, Key::ArrowLeft, plain);
+        assert_eq!(v.page.cursor, 1);
+        press(&ctx, &mut v, Key::Backspace, plain);
+        assert_eq!(v.page.path, "Home");
+        press(&ctx, &mut v, Key::End, plain);
+        assert_eq!(v.page.cursor, 8);
+        v.apply(Command::Mark(8));
+        v.apply(Command::Review);
+        press(&ctx, &mut v, Key::Backspace, plain);
+        assert!(!v.review && v.marks.is_empty());
+        assert_eq!(v.page.cursor, 8);
+    }
+
     #[test]
     fn nested_pages_and_marks_do_not_overlap() {
         let mut v = View::default();
@@ -619,7 +758,11 @@ mod tests {
         assert!(v.back());
         v.apply(Command::Mark(1));
         assert_eq!(v.marks.len(), 1);
-        assert!(v.marks.contains_key("Home/Library/Developer"));
+        assert!(
+            v.marks
+                .iter()
+                .any(|(path, _)| path == "Home/Library/Developer")
+        );
         v.apply(Command::Review);
         assert!(v.back());
         assert_eq!(v.page.path, "Home/Library");

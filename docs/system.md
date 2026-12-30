@@ -65,7 +65,7 @@ Storage waits for an explicit directory and Scan action. The result retains its 
 
 A successful scan reveals the rows and measured sectors together. The zero-bounce response times follow Switchblade v0.1.3 `storage_motion.blood` with 0.32 seconds for opacity and 0.42 seconds for angular growth. Both use elapsed presentation time. A pending worker shows no fabricated byte count. Hit testing follows the painted angles. The live scanner returns one snapshot. The separate `--motion-trace storage_scan` demo feeds the five upstream batches at frames 5, 29, 53, 75 and 87. The wheel uses discovery order and accumulates the spring response of each additional measured sector. A moving label fades out of a closing slot and into an opening slot. Both layout and hit testing use the larger current slot. The rank response is 0.52 seconds. Static screenshots retain the original Home fixture.
 
-Both views have deterministic demo data. The storage demo opens Home, Library and Developer pages with a separate Data volume root in Actions. Use the arrows to select an item and Enter to explore. Clicking a row marker or pressing Ctrl+D toggles a mark. Selecting a parent replaces marks for descendants. Ctrl+L opens the in-memory review list. The demo never sends paths to the system or moves files. On macOS use Command instead of Ctrl.
+Both views have deterministic demo data. The storage demo opens Home, Library and Developer pages with a separate Data volume root in Actions. Use the arrows to select an item and Enter to explore. Clicking a row marker or pressing Ctrl+D toggles a mark. Selecting a parent replaces marks for descendants. Ctrl+L opens the demo review in marking order. Use Up, Down, Home, End or Page Up and Page Down to select a mark. Backspace or Ctrl+D unmarks it. Left, Escape or Ctrl+L restores the same folder, filter and selection. Plain Enter leaves all marks intact. In this demo only, Ctrl+Enter simulates a move by clearing the marks and retaining all entries. The demo never sends paths to the system or moves files. On macOS use Command instead of Ctrl.
 
 The Home chart uses the nine rows and 274 GB total from the reference demo. The monitor shows synthetic 60-sample histories for CPU, memory and both network directions, a 32 GiB machine, disk usage and a charging battery. Demo views never launch a worker. Switching out of demo discards the fixtures. Tests cover the root total, bounded history, demo worker isolation, missing counters, malformed sensor output, partial scans and hard links.
 
@@ -88,6 +88,8 @@ method and its tooltip includes skipped and duplicate counts.
 | Shortcut | Action |
 | --- | --- |
 | Up / Down | Select a visible row after filtering. |
+| Page Up / Page Down | Move a page at a time in the list or review. |
+| Right | Explore a selected folder when the filter is empty. |
 | Enter | Explore a folder or reveal a file. |
 | Ctrl+Enter | Reveal the selected entry. Linux opens the containing directory. |
 | Ctrl+Shift+C | Copy the selected path from the displayed report. |
@@ -97,7 +99,7 @@ method and its tooltip includes skipped and duplicate counts.
 Use Command on macOS. In the macOS desktop panel, **Command+D** marks
 or unmarks a selected entry for Trash. A folder replaces individual marks
 under it. Up to 512 items can be marked. **Command+L** opens the review.
-Remove a mark with Backspace or Command+D. Escape cancels review.
+Remove a mark with Backspace or Command+D. Escape, Left or Command+L cancels review.
 Moving requires a visible, focused review followed by a separate click on
 **Move to Trash** or a fresh **Command+Enter**. Plain Enter and held
 keys cannot confirm. A directory move includes everything inside it,

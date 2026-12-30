@@ -92,18 +92,50 @@ pub(super) fn indices(rows: &[Value], filter: &str) -> Vec<usize> {
         .collect()
 }
 
+// Capture the chord before a Backspace can erase the last filter character.
+pub(super) fn drill_key(ctx: &egui::Context, enabled: bool) -> Option<Key> {
+    if !enabled
+        || ctx
+            .data(|d| d.get_temp::<bool>(egui::Id::new("silex-ime-preedit")))
+            .unwrap_or(false)
+    {
+        return None;
+    }
+    ctx.input(|i| {
+        if !i.focused
+            || i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Ime(_)
+                )
+            })
+        {
+            return None;
+        }
+        i.events.iter().find_map(|e| match e {
+            egui::Event::Key {
+                key: key @ (Key::ArrowLeft | Key::ArrowRight | Key::Backspace),
+                pressed: true,
+                repeat: false,
+                modifiers,
+                ..
+            } if modifiers.is_none() => Some(*key),
+            _ => None,
+        })
+    })
+}
+
 impl Browser {
     pub fn selected(
         &mut self,
         ui: &egui::Ui,
         visible: &[usize],
         path_focus: bool,
+        editing: bool,
     ) -> Option<usize> {
         if !path_focus && !self.actions {
-            let (up, down) =
-                ui.input(|i| (i.key_pressed(Key::ArrowUp), i.key_pressed(Key::ArrowDown)));
-            self.cursor = self.cursor.saturating_sub(usize::from(up)) + usize::from(down);
-            self.reveal |= up || down;
+            self.reveal |=
+                super::storage::navigate(ui.ctx(), &mut self.cursor, visible.len(), 7, editing);
         }
         self.cursor = self.cursor.min(visible.len().saturating_sub(1));
         visible.get(self.cursor).copied()
@@ -297,6 +329,41 @@ mod tests {
         assert!(out.platform_output.commands.iter().any(|cmd|matches!(cmd,egui::OutputCommand::CopyText(s) if Path::new(s)==Path::new("shown").join("Video"))));
         assert!(panel.storage.pending.is_none());
     }
+    #[test]
+    fn drill_requires_an_idle_empty_filter_and_fresh_input() {
+        let key = |key, repeat| egui::Event::Key {
+            key,
+            repeat,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+            physical_key: None,
+        };
+        for (events, enabled, want) in [
+            (vec![key(Key::Backspace, false)], false, None),
+            (vec![key(Key::Backspace, true)], true, None),
+            (
+                vec![key(Key::ArrowRight, false), egui::Event::Text("z".into())],
+                true,
+                None,
+            ),
+            (vec![key(Key::ArrowLeft, false)], true, Some(Key::ArrowLeft)),
+            (
+                vec![key(Key::ArrowRight, false)],
+                true,
+                Some(Key::ArrowRight),
+            ),
+        ] {
+            let ctx = egui::Context::default();
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| assert_eq!(drill_key(ctx, enabled), want),
+            );
+        }
+    }
+
     #[test]
     fn keyboard_uses_visible_order_after_filtering_and_copies_snapshot_path() {
         let mut panel = Inspector {

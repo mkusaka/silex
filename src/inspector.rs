@@ -613,6 +613,10 @@ impl Inspector {
             }
             return;
         };
+        let drill = browser::drill_key(
+            ui.ctx(),
+            !self.demo && !path_focus && !self.browser.actions && self.storage_filter.is_empty(),
+        );
         let search = ui.add(
             egui::TextEdit::singleline(&mut self.storage_filter)
                 .hint_text("Filter files and folders…")
@@ -636,22 +640,25 @@ impl Inspector {
             .on_hover_text(title);
         let needle = self.storage_filter.trim().to_lowercase();
         let visible = browser::indices(rows, &needle);
-        let current = self.browser.selected(ui, &visible, path_focus);
+        let current =
+            self.browser
+                .selected(ui, &visible, path_focus, !self.storage_filter.is_empty());
         let mut action = if self.demo {
             None
         } else {
             self.browser
                 .controls(ui, current, self.cleanup.count(), !path_focus)
         };
-        if !path_focus
-            && !self.demo
-            && self.storage_filter.is_empty()
-            && !self.parents.is_empty()
-            && ui.input(|i| {
-                i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::Backspace)
-            })
-        {
-            action = Some(Action::Parent);
+        if action.is_none() && !search.changed() && !self.browser.actions {
+            action = match drill {
+                Some(egui::Key::ArrowLeft | egui::Key::Backspace) if !self.parents.is_empty() => {
+                    Some(Action::Parent)
+                }
+                Some(egui::Key::ArrowRight) => current
+                    .filter(|&i| rows[i]["folder"] == true)
+                    .map(Action::Explore),
+                _ => None,
+            };
         }
         let mut click = None;
         let mut hover = if self.demo { None } else { current };

@@ -134,16 +134,13 @@ impl Cleanup {
                 })
             })
         };
+        let mut moved = false;
         if !moving {
             if key(Key::ArrowLeft, false) || key(Key::L, true) {
                 self.back();
                 return false;
             }
-            self.selected = (self
-                .selected
-                .saturating_sub(usize::from(key(Key::ArrowUp, false)))
-                + usize::from(key(Key::ArrowDown, false)))
-            .min(self.marks.len().saturating_sub(1));
+            moved = super::storage::navigate(&ctx, &mut self.selected, self.marks.len(), 7, false);
             if key(Key::Backspace, false) || key(Key::D, true) {
                 remove = Some(self.selected);
             }
@@ -165,9 +162,7 @@ impl Cleanup {
                         if row.clicked() {
                             self.selected = i;
                         }
-                        if i == self.selected
-                            && (key(Key::ArrowDown, false) || key(Key::ArrowUp, false))
-                        {
+                        if i == self.selected && moved {
                             row.scroll_to_me(None);
                         }
                     });
@@ -180,6 +175,7 @@ impl Cleanup {
         }
         if let Some(i) = remove.filter(|i| *i < self.marks.len()) {
             self.marks.remove(i);
+            self.selected = self.selected.min(self.marks.len().saturating_sub(1));
             self.review = !self.marks.is_empty();
             self.painted = None;
             return false;
@@ -198,6 +194,7 @@ impl Cleanup {
             {
                 let armed = *self.painted.get_or_insert(frame) < frame;
                 confirmed = armed
+                    && !moved
                     && (button.clicked_by(egui::PointerButton::Primary) || key(Key::Enter, true));
             } else {
                 self.painted = None;
@@ -313,6 +310,49 @@ mod tests {
         assert!(panel.scanned.is_empty() && panel.storage.data.is_none());
         assert!(panel.cleanup.marks.is_empty() && !panel.cleanup.review);
     }
+    #[test]
+    fn review_navigation_never_confirms_and_clamps_after_removal() {
+        let ctx = egui::Context::default();
+        let mut c = Cleanup {
+            review: true,
+            marks: (0..12)
+                .map(|i| Mark {
+                    path: format!("Example {i}"),
+                    id: "synthetic".into(),
+                    bytes: 1,
+                    folder: false,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        for (key, want) in [
+            (Key::PageDown, 7),
+            (Key::End, 11),
+            (Key::Backspace, 10),
+            (Key::PageUp, 3),
+            (Key::Home, 0),
+        ] {
+            let input = egui::RawInput {
+                events: [true, false]
+                    .map(|pressed| egui::Event::Key {
+                        key,
+                        pressed,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                        physical_key: None,
+                    })
+                    .into(),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| assert!(!c.render(ui, "")));
+            });
+            assert_eq!(c.selected, want);
+            assert!(c.review && c.moving.is_none());
+        }
+        assert_eq!(c.count(), 11);
+    }
+
     #[test]
     fn confirmation_needs_a_painted_review_and_fresh_chord() {
         let ctx = egui::Context::default();

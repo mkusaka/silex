@@ -1,17 +1,6 @@
 //! Per-launch overrides. Never write these options to the user's profile.
 use silex::Launcher;
-pub const SETTINGS_TABS: &[&str] = &[
-    "general",
-    "search",
-    "appearance",
-    "hotkeys",
-    "clipboard",
-    "extensions",
-    "opencode",
-    "permissions",
-    "updates",
-    "labs",
-];
+pub use silex::links::SETTINGS_TABS;
 pub const SETTINGS_PAGES: &[&str] = &[
     "ignored-apps",
     "ignored-apps-empty",

@@ -440,9 +440,12 @@ fn run() -> Result<(), String> {
     if let [link] = args.as_slice()
         && link.contains("://")
     {
-        let (mode, q) = silex::links::parse(link)?;
-        app.set_mode(&mode)?;
-        return desktop::show(app, q);
+        let target = silex::links::navigation(link)?;
+        app.set_mode(&target.mode)?;
+        if let Some(tab) = target.settings_tab {
+            app.options.insert("_settings_tab".into(), tab.into());
+        }
+        return desktop::show(app, target.query);
     }
     match args.first().map(String::as_str) {
         Some("--explain") => {

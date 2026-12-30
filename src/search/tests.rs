@@ -922,7 +922,13 @@ fn ranked_masks_keep_winning_title_bytes_across_scoring_paths() {
 fn launcher_masks_follow_displayed_rows_without_changing_wire_results() {
     let app = crate::Launcher::new(Default::default(), true);
     for query in ["", "term", "clip", "2+2", "zzzzzzzzzzzz"] {
-        let (rows, masks) = app.search_with_highlights(query, 5);
+        let mut ranks = vec![1; 20];
+        let (rows, masks) = app.search_with_ranks(query, 5, &mut ranks);
+        assert_eq!(ranks.len(), rows.len());
+        assert_eq!(masks, app.search_with_highlights(query, 5).1);
+        if query == "2+2" {
+            assert_eq!(ranks[0], u64::MAX);
+        }
         assert_eq!(rows.len(), masks.len());
         let keys = |items: &[crate::Row]| items.iter().map(crate::Row::wire).collect::<Vec<_>>();
         assert_eq!(keys(&rows), keys(&app.search(query, 5)));

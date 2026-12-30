@@ -98,6 +98,31 @@ mod tests {
     use crate::search::{Field, Item};
 
     #[test]
+    fn projected_rank_keys_follow_the_same_item_and_mask_across_page_limits() {
+        let items = (0..2100)
+            .map(|i| Item::new(format!("app:{i}"), &format!("Daily Tool {i}")))
+            .collect();
+        let catalog = Catalog::from(Index(items));
+        let mut profile = Profile::default();
+        profile.set_alias("app:2099", "daily").unwrap();
+        for query in ["daily", "tool 22", "da", ""] {
+            let expected =
+                catalog
+                    .index
+                    .ranked_masks(query, &profile, 0, 50, (None, &[]), |i, key, mask| {
+                        (i, key, mask)
+                    });
+            for limit in [0, 1, 3, 50] {
+                let actual = catalog.search_map(query, &profile, 0, limit, None, |i, key, mask| {
+                    (i, key, mask)
+                });
+                assert_eq!(actual, &expected[..expected.len().min(limit)]);
+                assert!(actual.windows(2).all(|pair| pair[0].1 >= pair[1].1));
+            }
+        }
+    }
+
+    #[test]
     fn metadata_masks_reject_impossible_terms_and_preserve_mixed_field_hits() {
         let mut items = Vec::new();
         for i in 0..2100 {

@@ -17,22 +17,40 @@ use items::Routes;
 
 enum Delivery {
     Key(GlobalHotKeyEvent, Arc<Routes>),
-    Changed(Arc<Routes>),
+    Changed(Arc<Routes>, u32),
 }
 
 struct Listener {
     tx: mpsc::Sender<Delivery>,
-    active: Arc<std::sync::atomic::AtomicU32>,
+    active: u32,
     routes: Arc<Routes>,
 }
 static LISTENER: Mutex<Option<Listener>> = Mutex::new(None);
 
 impl Listener {
     fn accepts(&self, snapshot: &Arc<Routes>, key: u32) -> bool {
-        let summon = self.active.load(std::sync::atomic::Ordering::Acquire);
         Arc::ptr_eq(&self.routes, snapshot)
-            && (key == summon || snapshot.dispatch.contains_key(&key))
+            && (key == self.active || snapshot.dispatch.contains_key(&key))
     }
+
+    fn publish(&self) -> Result<(), String> {
+        self.tx
+            .send(Delivery::Changed(self.routes.clone(), self.active))
+            .map_err(|_| "Shortcut listener unavailable".into())
+    }
+
+    fn change_summon(&mut self, key: u32, routes: &mut Arc<Routes>) -> Result<(), String> {
+        // A queued press must not become valid again when A → B → A
+        // happens before the worker runs. Give each change its own snapshot.
+        self.active = key;
+        *routes = Arc::new((**routes).clone());
+        self.routes = routes.clone();
+        self.publish()
+    }
+}
+
+fn retain_held(down: &mut HashSet<u32>, routes: &Routes, summon: u32) {
+    down.retain(|id| *id == summon || routes.dispatch.contains_key(id));
 }
 
 fn current_routes(snapshot: &Arc<Routes>, key: u32) -> bool {
@@ -46,12 +64,14 @@ const RETRY: Duration = Duration::from_millis(80);
 fn grace(mode: &str) -> Duration {
     Duration::from_secs(match mode {
         "ai" | "clipboard" | "emoji" | "gif" | "snippets" | "quicklinks" | "dictionary"
-        | "timers" | "tabs" | "windows" | "menus" | "history" | "translate" | "plugin" | "deck" => {
-            60
-        }
+        | "timers" | "tabs" | "windows" | "menus" | "history" | "app-icon" | "translate"
+        | "plugin" | "deck" => 60,
         "storage" | "weather" | "schedule" | "processes" | "widgets" | "camera" | "audio"
         | "bluetooth" | "settings" | "contacts" | "monitor" | "shell" => 15,
         "tour" => 86_400,
+        // Keep the result until Back, but reject the invalid timestamp
+        // sentinel (Duration::MAX) used by Session::record.
+        "speedtest" => return Duration::from_nanos(u64::MAX),
         _ => 0,
     })
 }
@@ -330,7 +350,6 @@ fn held_chords_debounce_independently_and_pending_items_expire() {
 pub struct Shortcut {
     manager: GlobalHotKeyManager,
     key: HotKey,
-    active: Arc<std::sync::atomic::AtomicU32>,
     items: Vec<HotKey>,
     routes: Arc<Routes>,
     recorder: items::Recorder,
@@ -464,26 +483,22 @@ impl Shortcut {
         let weak = Arc::downgrade(&state);
         let ctx = ctx.clone();
         let (tx, rx) = mpsc::channel();
-        let active = Arc::new(std::sync::atomic::AtomicU32::new(key.id()));
         *LISTENER
             .lock()
             .map_err(|_| "Shortcut listener unavailable")? = Some(Listener {
             tx,
-            active: active.clone(),
+            active: key.id(),
             routes: routes.clone(),
         });
-        let listener_key = active.clone();
         std::thread::spawn(move || {
-            let mut previous = key.id();
             let mut down = HashSet::new();
             for delivery in rx {
-                let current = listener_key.load(std::sync::atomic::Ordering::Acquire);
                 let (event, snapshot) = match delivery {
                     Delivery::Key(event, snapshot) => (event, snapshot),
-                    Delivery::Changed(routes) => {
+                    Delivery::Changed(routes, summon) => {
                         // An unregistered key may never deliver a release.
                         // Keep held state for transfers and the summon key.
-                        down.retain(|id| *id == current || routes.dispatch.contains_key(id));
+                        retain_held(&mut down, &routes, summon);
                         continue;
                     }
                 };
@@ -491,10 +506,6 @@ impl Shortcut {
                 if event.state() != HotKeyState::Pressed {
                     down.remove(&id);
                     continue;
-                }
-                if current != previous {
-                    down.remove(&previous);
-                    previous = current;
                 }
                 if !current_routes(&snapshot, id) {
                     continue;
@@ -509,7 +520,6 @@ impl Shortcut {
         Ok(Self {
             manager,
             key,
-            active,
             items,
             routes,
             recorder: items::Recorder::new(saved),
@@ -635,7 +645,15 @@ mod tests {
     #[test]
     fn resume_grace_boundaries_and_first_frame_only() {
         let now = Instant::now();
-        for (mode, secs) in [("clipboard", 60), ("weather", 15), ("tour", 86400)] {
+        for (mode, secs) in [
+            ("clipboard", 60),
+            ("app-icon", 60),
+            ("weather", 15),
+            ("camera", 15),
+            ("audio", 15),
+            ("bluetooth", 15),
+            ("tour", 86400),
+        ] {
             for (elapsed, reset) in [(secs, false), (secs + 1, true)] {
                 let mut session = Session::new();
                 session.record(false, false, now);
@@ -652,6 +670,18 @@ mod tests {
         session.record(true, true, now);
         assert!(session.reset("clipboard"));
     }
+    #[test]
+    fn speedtest_survives_extended_hiding_but_not_a_backwards_timestamp() {
+        let now = Instant::now();
+        let mut session = Session::new();
+        session.record(false, false, now);
+        session.record(true, true, now + Duration::from_secs(86_401));
+        assert!(!session.reset("speedtest"));
+        session.record(false, false, now + RETRY);
+        session.record(true, true, now);
+        assert!(session.reset("speedtest"));
+    }
+
     #[test]
     fn tray_and_mcp_visibility_update_shortcut_state() {
         let ctx = Context::default();
@@ -715,6 +745,40 @@ mod tests {
     }
 
     #[test]
+    fn rapid_summon_round_trip_rearms_the_key_even_without_a_release() {
+        let first = parse("Alt+Space").unwrap().id();
+        let other = parse("Ctrl+Space").unwrap().id();
+        let item = parse("Ctrl+Shift+V").unwrap().id();
+        let mut routes = Routes::default();
+        routes
+            .dispatch
+            .insert(item, ("clipboard".into(), "Ctrl+Shift+V".into()));
+        let mut routes = Arc::new(routes);
+        let stale = routes.clone();
+        let (tx, rx) = mpsc::channel();
+        let mut listener = Listener {
+            tx,
+            active: first,
+            routes: routes.clone(),
+        };
+        let mut down = HashSet::from([first, item]);
+        listener.change_summon(other, &mut routes).unwrap();
+        listener.change_summon(first, &mut routes).unwrap();
+        assert!(!listener.accepts(&stale, first));
+        assert!(listener.accepts(&routes, first));
+        for expected in [other, first] {
+            let Delivery::Changed(snapshot, summon) = rx.try_recv().unwrap() else {
+                panic!("expected a route change");
+            };
+            assert_eq!(summon, expected);
+            retain_held(&mut down, &snapshot, summon);
+        }
+        assert!(pressed_once(&mut down, first, true));
+        assert!(!pressed_once(&mut down, first, true));
+        assert!(!pressed_once(&mut down, item, true));
+    }
+
+    #[test]
     fn queued_presses_cannot_cross_transfers_or_removals() {
         let summon = parse("Alt+Space").unwrap().id();
         let item = parse("Ctrl+Shift+V").unwrap().id();
@@ -729,7 +793,7 @@ mod tests {
         let (tx, _rx) = mpsc::channel();
         let mut listener = Listener {
             tx,
-            active: Arc::new(std::sync::atomic::AtomicU32::new(summon)),
+            active: summon,
             routes: old.clone(),
         };
         assert!(listener.accepts(&old, item));
@@ -743,9 +807,7 @@ mod tests {
         assert!(listener.accepts(&listener.routes, summon));
         let next = parse("Ctrl+Space").unwrap().id();
         assert!(!listener.accepts(&listener.routes, next));
-        listener
-            .active
-            .store(next, std::sync::atomic::Ordering::Release);
+        listener.active = next;
         assert!(!listener.accepts(&listener.routes, summon));
         assert!(listener.accepts(&listener.routes, next));
     }

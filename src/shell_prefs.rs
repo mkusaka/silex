@@ -343,8 +343,12 @@ impl ShellPrefs {
         Ok(())
     }
 
+    pub(crate) fn showing_icon_picker(&self) -> bool {
+        matches!(self.key.as_str(), "" | "app-icon")
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
-        if matches!(self.key.as_str(), "" | "app-icon") {
+        if self.showing_icon_picker() {
             self.picker(ui, app);
             return;
         }

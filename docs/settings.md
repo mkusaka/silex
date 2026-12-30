@@ -152,7 +152,9 @@ The **Switch Summon Hotkey** command changes the current binding
 immediately on macOS (Command+Space and Option+Space) and Windows
 (Ctrl+Space and Alt+Space). It needs an active shortcut listener.
 Silex reserves the next key before saving the preference, then redirects
-the listener and releases the previous key. An occupied shortcut, an
+the listener and releases the previous key. Each change discards queued
+presses from the old registration. Switching back works even if the system
+never reported a release for the old shortcut. An occupied shortcut, an
 item binding conflict or a failed save keeps the existing key active.
 If releasing the previous key fails, Silex reports it and stops routing
 that key. The command leaves Spotlight preferences intact. Linux uses the
@@ -323,8 +325,12 @@ shortcut.
 
 A fresh root search starts empty. A recently hidden working view such as the
 clipboard or translator resumes for up to 60 seconds. Read-only views such as
-weather or settings resume for 15 seconds. The tour remains resumable for one
-day. A fresh root summon clears pending confirmations. An already confirmed
+weather or settings resume for 15 seconds. Camera, Audio and Bluetooth use
+that same 15-second window regardless of which view opened them. Idle device
+lists dismiss on focus loss. Active device operations and confirmations keep
+the panel open. App Icon resumes for 60 seconds and the tour for one day.
+The bundled Speedtest stays available until Back, even when it finishes
+while hidden. A fresh root summon clears pending confirmations. An already confirmed
 operation can still finish.
 
 On explicit summon the launcher remembers the previous foreground application

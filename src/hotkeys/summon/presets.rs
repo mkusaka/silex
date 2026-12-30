@@ -1,7 +1,6 @@
 //! An explicit launcher action switches the process's active summon key.
 //! Never change system shortcut preferences or silently displace an item key.
 use super::{HotKey, Launcher, Shortcut, bindings, parse};
-use std::sync::atomic::Ordering;
 
 fn next(os: &str, current: HotKey, spotlight: bool) -> Result<&'static str, &'static str> {
     let primary = match os {
@@ -22,7 +21,7 @@ fn next(os: &str, current: HotKey, spotlight: bool) -> Result<&'static str, &'st
 /// listener changes its accepted ID before we release the old registration.
 fn replace(
     current: &mut HotKey,
-    active: &std::sync::atomic::AtomicU32,
+    activate: impl FnOnce(u32),
     new: HotKey,
     register: impl FnOnce(HotKey) -> bool,
     save: impl FnOnce() -> bool,
@@ -40,7 +39,7 @@ fn replace(
     }
     let saved = save();
     let release = if saved {
-        active.store(new.id(), Ordering::Release);
+        activate(new.id());
         std::mem::replace(current, new)
     } else {
         new
@@ -115,9 +114,16 @@ impl Shortcut {
         }
         let mut persisted = false;
         let manager = &self.manager;
+        let mut delivered = true;
         let result = replace(
             &mut self.key,
-            &self.active,
+            |id| {
+                delivered = super::LISTENER.lock().is_ok_and(|mut guard| {
+                    guard.as_mut().is_some_and(|listener| {
+                        listener.change_summon(id, &mut self.routes).is_ok()
+                    })
+                });
+            },
             key,
             |k| manager.register(k).is_ok(),
             || {
@@ -132,6 +138,9 @@ impl Shortcut {
             let registry = silex::settings::registry::overrides(&app.home.join("config"));
             refresh_preference(app, registry)
         };
+        if !delivered {
+            return Err("Shortcut saved · restart to reconnect the listener".into());
+        }
         let warning = if refreshed {
             ""
         } else {
@@ -146,7 +155,7 @@ impl Shortcut {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicU32;
+    use std::cell::Cell;
 
     #[test]
     fn refreshing_welcome_preserves_portable_slugs_and_falls_back_on_read_errors() {
@@ -182,12 +191,12 @@ mod tests {
         let old = parse("Alt+Space").unwrap();
         let new = parse("Ctrl+Space").unwrap();
         let mut current = old;
-        let active = AtomicU32::new(old.id());
+        let active = Cell::new(old.id());
         let mut cleanup = vec![];
         assert!(
             replace(
                 &mut current,
-                &active,
+                |id| active.set(id),
                 new,
                 |_| false,
                 || panic!(),
@@ -199,7 +208,7 @@ mod tests {
         assert!(
             replace(
                 &mut current,
-                &active,
+                |id| active.set(id),
                 new,
                 |_| true,
                 || false,
@@ -209,16 +218,16 @@ mod tests {
             .is_err()
         );
         assert_eq!(current, old);
-        assert_eq!(active.load(Ordering::Acquire), old.id());
+        assert_eq!(active.get(), old.id());
         assert!(cleanup.is_empty());
         replace(
             &mut current,
-            &active,
+            |id| active.set(id),
             new,
             |_| true,
             || true,
             |k| {
-                assert_eq!(active.load(Ordering::Acquire), new.id());
+                assert_eq!(active.get(), new.id());
                 k == old
             },
             &mut cleanup,
@@ -228,7 +237,7 @@ mod tests {
         assert!(
             replace(
                 &mut current,
-                &active,
+                |id| active.set(id),
                 old,
                 |_| true,
                 || true,
@@ -239,19 +248,19 @@ mod tests {
         );
         assert_eq!(cleanup, [new]);
         assert_eq!(current, old);
-        assert_eq!(active.load(Ordering::Acquire), old.id());
+        assert_eq!(active.get(), old.id());
     }
 
     #[test]
     fn saving_the_active_fallback_does_not_register_or_release_it() {
         let key = parse("Alt+Space").unwrap();
-        let active = AtomicU32::new(key.id());
+        let active = Cell::new(key.id());
         let mut current = key;
         let mut cleanup = vec![];
         for saved in [false, true] {
             let result = replace(
                 &mut current,
-                &active,
+                |id| active.set(id),
                 key,
                 |_| panic!("register"),
                 || saved,
@@ -259,7 +268,7 @@ mod tests {
                 &mut cleanup,
             );
             assert_eq!(result.is_ok(), saved);
-            assert_eq!(active.load(Ordering::Acquire), key.id());
+            assert_eq!(active.get(), key.id());
             assert!(cleanup.is_empty());
         }
     }

@@ -297,6 +297,11 @@ impl Devices {
             Task::Both(d.clone(), other)
         })
     }
+    #[cfg(feature = "hotkeys")]
+    pub(super) fn guards_blur(&self) -> bool {
+        self.pending.is_some() || self.tasks.is_some() || self.switching.is_some()
+    }
+
     pub(super) fn open(key: &'static str, ctx: &egui::Context, demo: bool) -> Self {
         let mut panel = Self {
             demo,
@@ -1140,7 +1145,11 @@ mod tests {
             .key;
         bt.request_command(&ctx, key.clone());
         assert!(bt.pending.is_some());
+        #[cfg(feature = "hotkeys")]
+        assert!(bt.guards_blur());
         assert!(!bt.show(&ctx, true, &[]));
+        #[cfg(feature = "hotkeys")]
+        assert!(!bt.guards_blur());
         assert!(bt.data.resolve_command(&key).unwrap().device.active);
         let connect = bt
             .data

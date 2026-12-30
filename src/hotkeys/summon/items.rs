@@ -3,7 +3,7 @@
 use super::{HotKey, Launcher, Shortcut, bindings, parse};
 use std::{collections::HashMap, sync::Arc};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Routes {
     pub dispatch: HashMap<u32, (String, String)>,
     pub labels: HashMap<String, String>,
@@ -155,10 +155,7 @@ impl Shortcut {
             let listener = guard.as_mut().ok_or("Shortcut listener unavailable")?;
             listener.routes = routes;
             if publish {
-                listener
-                    .tx
-                    .send(super::Delivery::Changed(listener.routes.clone()))
-                    .map_err(|_| "Shortcut listener unavailable")?;
+                listener.publish()?;
             }
             Ok(())
         };

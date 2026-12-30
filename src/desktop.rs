@@ -613,13 +613,13 @@ impl Panel {
         if let Some(key) = &self.shortcut
             && key.observe(
                 ctx,
-                &self.app.mode,
+                self.summon_mode(),
                 self.layout.is_none()
                     && self.layout_job.is_none()
                     && self.open_with.is_none()
                     && self.script.is_none()
                     && self.bridge.is_none()
-                    && !self.native.busy()
+                    && !self.native.guards_blur()
                     && !self.app.options.contains_key("_resident")
                     && !self.app.options.contains_key("_pin_dev"),
                 self.inspector.storage_busy(),

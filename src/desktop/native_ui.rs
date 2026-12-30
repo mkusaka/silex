@@ -66,11 +66,23 @@ impl NativeUi {
         }
     }
     pub(super) fn busy(&self) -> bool {
+        self.guarded() || self.devices.is_some()
+    }
+
+    #[cfg(feature = "hotkeys")]
+    pub(super) fn guards_blur(&self) -> bool {
+        self.guarded()
+            || self
+                .devices
+                .as_ref()
+                .is_some_and(devices::Devices::guards_blur)
+    }
+
+    fn guarded(&self) -> bool {
         self.lifecycle.is_some()
             || self.pending.is_some()
             || self.camera.is_some()
             || self.review.is_some()
-            || self.devices.is_some()
             || self.task.is_some()
     }
 }
@@ -82,6 +94,28 @@ impl NativeUi {
     }
 }
 impl Panel {
+    // A native overlay can be opened from any underlying view. The visible
+    // panel determines how long its state survives dismissal.
+    #[cfg(feature = "hotkeys")]
+    pub(super) fn summon_mode(&self) -> &str {
+        if let Some(mode) = self.native.overlay() {
+            return mode;
+        }
+        if self.native.guarded() {
+            return "root";
+        }
+        match self.app.mode.as_str() {
+            "shell" if self.shell.showing_icon_picker() => "app-icon",
+            "plugin"
+                if self.plugin.showing_speedtest()
+                    || self.app.options.contains_key("_speed_demo") =>
+            {
+                "speedtest"
+            }
+            mode => mode,
+        }
+    }
+
     fn exempt_origin(&self) -> Option<(u64, u32)> {
         #[cfg(all(feature = "hotkeys", any(windows, target_os = "macos")))]
         {
@@ -387,6 +421,33 @@ fn confirmation_never_runs_on_enter_or_in_demo() {
         panel.poll_native(ctx, true);
     });
     assert!(panel.native.pending.is_none() && panel.native.task.is_none());
+}
+
+#[cfg(all(test, feature = "hotkeys"))]
+#[test]
+fn summon_uses_visible_panel_and_keeps_device_reviews_guarded() {
+    let ctx = egui::Context::default();
+    let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+    panel.app.set_mode("shell").unwrap();
+    panel.shell.select("app-icon");
+    assert_eq!(panel.summon_mode(), "app-icon");
+    panel.shell.select("dock-icon");
+    assert_eq!(panel.summon_mode(), "shell");
+    panel.app.set_mode("plugin").unwrap();
+    assert_eq!(panel.summon_mode(), "plugin");
+    panel.app.options.insert("_speed_demo".into(), true.into());
+    assert_eq!(panel.summon_mode(), "speedtest");
+    for key in ["audio", "bluetooth", "camera"] {
+        panel.start_native(key, &ctx, false);
+        assert_eq!(panel.summon_mode(), key);
+        assert!(panel.native.busy());
+        assert_eq!(panel.native.guards_blur(), key == "camera");
+        panel.native.reset_review_on_summon();
+        assert_eq!(panel.summon_mode(), "speedtest");
+    }
+    panel.native.pending = Some("empty-trash");
+    assert!(panel.native.guards_blur());
+    assert_eq!(panel.summon_mode(), "root");
 }
 
 #[test]

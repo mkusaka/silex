@@ -2,6 +2,7 @@
 mod demo;
 mod detail;
 mod inline;
+mod navigation;
 mod pack;
 pub use inline::RootPlugins;
 mod speed;
@@ -108,15 +109,9 @@ fn matches(row: &Value, query: &str) -> bool {
         .split_whitespace()
         .all(|word| haystack.contains(&word.to_lowercase()))
 }
-fn actions(
-    ui: &mut egui::Ui,
-    owner: &Value,
-    target: &str,
-    enter: bool,
-) -> Option<(String, Message)> {
+fn actions(ui: &mut egui::Ui, owner: &Value, target: &str) -> Option<(String, Message)> {
     let mut result = None;
     ui.horizontal_wrapped(|ui| {
-        let mut primary = true;
         for a in owner["actions"].as_array().into_iter().flatten() {
             let title = field(a, "title");
             let shortcut = field(a, "shortcut");
@@ -125,20 +120,8 @@ fn actions(
             } else {
                 format!("{title}  ·  {shortcut}")
             };
-            let run = primary && a["destructive"] != true;
-            if run {
-                primary = false;
-            }
-            if ui.button(label).clicked() || (run && enter) {
-                let confirm = field(a, "confirm");
-                let text = if !confirm.is_empty() {
-                    confirm.into()
-                } else if a["destructive"] == true {
-                    format!("Confirm {title}?")
-                } else {
-                    String::new()
-                };
-                result = Some((text, Message::Action(field(a, "id").into(), target.into())));
+            if !field(a, "id").is_empty() && ui.button(label).clicked() {
+                result = Some(navigation::request(a, target));
             }
         }
     });
@@ -210,6 +193,11 @@ fn draw_form(ui: &mut egui::Ui, fields: &mut [Value], label: &str) -> Option<Mes
 }
 
 impl PluginPanel {
+    #[cfg(feature = "hotkeys")]
+    pub(crate) fn showing_speedtest(&self) -> bool {
+        self.pack.is_some() && self.key == "ext:speedtest/run"
+    }
+
     pub fn speed_demo(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
         if app.demo
             && speed::demo(
@@ -526,7 +514,14 @@ impl PluginPanel {
         }
         let host = field(meta, "filter") == "host";
         let mut next = None;
-        let mut enter = false;
+        let search_id = ui.make_persistent_id("plugin-query");
+        let kind = field(&self.view, "view");
+        let key = if matches!(kind, "list" | "grid" | "inline" | "detail") {
+            navigation::key(ui, search_id, kind == "grid")
+        } else {
+            None
+        };
+        let mut enter = key == Some(egui::Key::Enter);
         ui.horizontal(|ui| {
             if meta["back"] == true && ui.button("Back").clicked() {
                 next = Some(Message::Back)
@@ -540,12 +535,12 @@ impl PluginPanel {
         });
         if matches!(field(&self.view, "view"), "list" | "grid" | "inline") {
             ui.horizontal(|ui| {
-                let edit = ui.add(
+                ui.add(
                     egui::TextEdit::singleline(&mut self.query)
+                        .id(search_id)
                         .char_limit(4096)
                         .hint_text(field(meta, "placeholder")),
                 );
-                enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if !host && (ui.button("Search").clicked() || enter) {
                     next = Some(Message::Query(self.query.clone()));
                     enter = false;
@@ -644,7 +639,31 @@ impl PluginPanel {
                         .unwrap_or_default()
                         .into();
                 }
-                action = actions(ui, meta, "", false);
+                let grid = kind == "grid";
+                let columns = if grid {
+                    meta["columns"].as_u64().unwrap_or(5).clamp(2, 8) as usize
+                } else {
+                    1
+                };
+                let mut moved = false;
+                if let Some(key) = key
+                    && let Some(pos) = rows.iter().position(|r| field(r, "id") == self.selected)
+                    && let Some(index) = navigation::destination(key, pos, rows.len(), columns)
+                    && let id = field(rows[index], "id")
+                    && !id.is_empty()
+                {
+                    self.selected = id.into();
+                    next = Some(Message::Select(id.into()));
+                    moved = true;
+                }
+                action = actions(ui, meta, "");
+                if enter && action.is_none() {
+                    let selected = rows
+                        .iter()
+                        .copied()
+                        .find(|r| field(r, "id") == self.selected);
+                    action = navigation::primary(meta, selected);
+                }
                 if rows.is_empty() && meta["loading"] != true {
                     for key in ["empty_title", "empty_message"] {
                         if let Some(text) = meta[key].as_str() {
@@ -662,10 +681,12 @@ impl PluginPanel {
                             }
                             section = name;
                             let id = field(row, "id");
-                            if detail::item(&mut columns[0], row, self.selected == id, false)
-                                .clicked()
-                                && !id.is_empty()
-                            {
+                            let response =
+                                detail::item(&mut columns[0], row, self.selected == id, false);
+                            if moved && self.selected == id {
+                                response.scroll_to_me(None);
+                            }
+                            if response.clicked() && !id.is_empty() {
                                 self.selected = id.into();
                                 next = Some(Message::Select(id.into()));
                             }
@@ -674,17 +695,11 @@ impl PluginPanel {
                         {
                             let detail = &mut columns[1];
                             detail::split(detail, row);
-                            action = actions(detail, row, &self.selected, enter).or(action.take());
+                            action = actions(detail, row, &self.selected).or(action.take());
                         }
                     });
                     return;
                 }
-                let grid = self.view["view"] == "grid";
-                let columns = if grid {
-                    meta["columns"].as_u64().unwrap_or(5).clamp(2, 8) as usize
-                } else {
-                    1
-                };
                 let mut last_section = "";
                 for chunk in rows.chunks(columns) {
                     let section = field(chunk[0], "section");
@@ -695,9 +710,11 @@ impl PluginPanel {
                     ui.columns(columns, |uis| {
                         for (row, ui) in chunk.iter().zip(uis) {
                             let id = field(row, "id");
-                            if detail::item(ui, row, self.selected == id, grid).clicked()
-                                && !id.is_empty()
-                            {
+                            let response = detail::item(ui, row, self.selected == id, grid);
+                            if moved && self.selected == id {
+                                response.scroll_to_me(None);
+                            }
+                            if response.clicked() && !id.is_empty() {
                                 self.selected = id.into();
                                 next = Some(Message::Select(id.into()))
                             }
@@ -707,7 +724,7 @@ impl PluginPanel {
                         if let Some(detail) = row["detail"].as_str() {
                             detail::markdown(ui, detail);
                         }
-                        action = actions(ui, row, &self.selected, enter).or(action.take());
+                        action = actions(ui, row, &self.selected).or(action.take());
                     }
                 }
             });

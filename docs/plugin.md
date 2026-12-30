@@ -85,3 +85,17 @@ The last three checks exercise guest error handling with network and secrets den
 The same reference test installs the UUID guest in a disposable profile. It verifies selection, copy, regeneration and two different inline queries in retained instances. With storage approved, a fresh instance restores the copied count. Revoking permission hides the count on the next launch. An independent Root grant check runs the genuine UUID inline command in the isolated session, tests its copy preview and rejects further queries after revocation.
 
 The [Reference SDK workflow](../.github/workflows/reference-sdk.yml) builds the Rust smoke guest and the pinned Switchblade host, installs the guest in a disposable profile and runs it on Xvfb. [The Linux run](https://github.com/mkusaka/silex/actions/runs/52577157412) reached the guest completion log after both copy and notification requests. This checks the guest ABI independently from Silex’s interpreter.
+
+### Session keyboard navigation
+
+In a list or grid, Up and Down move by one visible row. Page Up and
+Page Down move by six rows. Left and Right move between cards while
+the query editor is unfocused. Host filtering excludes hidden items
+from navigation and action dispatch.
+
+Return in a host-filtered list or grid takes the first non-destructive
+action with an ID on the selected item, falling back to the view actions.
+A detail view uses the same view-level rule. A custom prompt still needs
+confirmation. A guest-managed search box sends a query on Return instead.
+The panel ignores primary-action key repeats and leaves text composition
+and unrelated focused controls alone.

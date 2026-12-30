@@ -50,6 +50,10 @@ impl Panel {
     }
 
     pub(super) fn reindex(&mut self, ctx: &egui::Context, scripts: bool) {
+        self.start_scan(ctx, scripts, false);
+    }
+
+    fn start_scan(&mut self, ctx: &egui::Context, scripts: bool, quiet: bool) {
         if self.rescan.is_some() {
             return;
         }
@@ -67,13 +71,17 @@ impl Panel {
             .is_ok()
         {
             self.rescan = Some(receiver);
+            self.quiet_rescan = quiet;
+            if quiet {
+                return;
+            }
             self.notice = if scripts {
                 "Reloading scripts…"
             } else {
                 "Reindexing apps and files…"
             }
             .into();
-        } else {
+        } else if !quiet {
             self.notice = "Could not start scan".into();
         }
     }
@@ -90,11 +98,18 @@ impl Panel {
                 .and_then(|key| self.rows.iter().position(|row| row.key == key))
                 .unwrap_or_else(|| previous.min(self.rows.len().saturating_sub(1)));
         }
-        self.notice = "Catalog rebuilt".into();
+        if !self.quiet_rescan {
+            self.notice = "Catalog rebuilt".into();
+        }
     }
 
-    pub(super) fn poll_rescan(&mut self) {
-        let Some(receiver) = &self.rescan else { return };
+    pub(super) fn poll_rescan(&mut self, ctx: &egui::Context) {
+        if let Some(watch) = &mut self.catalog_watch {
+            let ctx = ctx.clone();
+            watch.sync(&self.app, move || ctx.request_repaint());
+        } else if self.rescan.is_none() {
+            return;
+        }
         if !matches!(self.app.mode.as_str(), "root" | "file" | "app")
             || self.actions
             || self.alias_editor.is_some()
@@ -110,6 +125,16 @@ impl Panel {
         {
             return;
         }
+        let Some(receiver) = &self.rescan else {
+            if self
+                .catalog_watch
+                .as_ref()
+                .is_some_and(|watch| watch.take_change())
+            {
+                self.start_scan(ctx, false, true);
+            }
+            return;
+        };
         let result = receiver.try_recv();
         if matches!(result, Err(TryRecvError::Empty)) {
             return;
@@ -118,12 +143,20 @@ impl Panel {
         match result {
             Ok(files) => {
                 if self.app.install_scan(files) {
+                    if let Some(watch) = &self.catalog_watch {
+                        watch.update_parents(&self.app);
+                    }
                     self.refresh_results_after_scan();
-                } else {
+                } else if !self.quiet_rescan {
                     self.notice = "Catalog changed during scan. Reindex again.".into();
                 }
             }
-            Err(_) => self.notice = "Scan interrupted".into(),
+            Err(_) if !self.quiet_rescan => self.notice = "Scan interrupted".into(),
+            Err(_) => {}
+        }
+        self.quiet_rescan = false;
+        if self.catalog_watch.is_some() {
+            ctx.request_repaint();
         }
     }
 }
@@ -147,6 +180,9 @@ mod tests {
         let mut panel = Panel::new(silex::Launcher::demo_catalog(Default::default(), true));
         panel.refresh();
         assert!(panel.rows.len() >= 3);
+        assert!(panel.catalog_watch.is_none());
+        panel.quiet_rescan = true;
+        panel.notice = "Existing notice".into();
         let newest = panel.rows[0].key.clone();
         let moved = panel.rows[2].key.clone();
         assert!(!moved.is_empty());
@@ -157,6 +193,7 @@ mod tests {
         panel.refresh_results_after_scan();
         assert_eq!(panel.selected, 0);
         assert_eq!(panel.rows[0].key, newest);
+        assert_eq!(panel.notice, "Existing notice");
 
         // A lower result can move and change title without changing identity.
         panel.rows.remove(0);
@@ -183,10 +220,10 @@ mod tests {
         panel.rescan = Some(receiver);
         drop(sender);
         panel.binding_open = true;
-        panel.poll_rescan();
+        panel.poll_rescan(&egui::Context::default());
         assert!(panel.rescan.is_some());
         panel.binding_open = false;
-        panel.poll_rescan();
+        panel.poll_rescan(&egui::Context::default());
         assert!(panel.rescan.is_none());
         assert_eq!(panel.notice, "Scan interrupted");
     }

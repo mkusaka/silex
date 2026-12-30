@@ -87,6 +87,30 @@ verify the resulting folder window.
 
 In the active configuration directory create roots.txt with one absolute directory per line. Blank lines, comments starting with # and relative paths are ignored. Restart to rebuild the catalog. The scanner queues subdirectories through depth six, beginning at depth zero, with a combined cap of 10,000 returned entries. Dot files, symlinks and common dependency, build and worktree directories are skipped. Hidden file attributes and reparse points are excluded on Windows. Choose only locations whose contents you want to expose in local search results. Application launchers found in these roots can start programs.
 
+## Automatic catalog refresh
+
+A normal interactive desktop session checks modification times of up to 256
+directories in the background every three seconds. Application directories
+and configured file roots take priority over the parent directories of
+indexed items. The check does not walk directory contents. A new or
+removed root also changes its timestamp state. After a change, a quiet
+sample schedules a single background scan. Continuous changes trigger a
+refresh after five samples. The existing scanner serializes manual and
+automatic requests and waits for active editors and reviews before
+installing results.
+
+Root keeps row zero selected for a new top hit. A lower selection follows
+its stable identity after a rename or a ranking change. Removal keeps the
+previous position within the new result range. Automatic updates leave the
+current notice alone. Demo, capture, command-line, development, protocol
+and automation sessions do not start this worker.
+
+A directory timestamp can miss edits made in place, changes inside an
+unindexed subdirectory, and changes outside the bound. Reload Applications
+or Reindex Apps & Files handles those cases. Restart after editing the
+configured root list. This is a bounded polling implementation. It does
+not consume native filesystem event streams.
+
 ## Checks
 
 Headless tests use synthetic desktop entries and temporary file trees. Command-construction checks assert a single literal URL argument and reject control characters, unsupported schemes and relative paths. The API returns once the OS utility starts, so a later failure in the associated application is not reported. Native activation, localized metadata, platform-specific default handlers, directory watchers and continuous indexing still need real-session checks.

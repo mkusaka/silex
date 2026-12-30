@@ -186,7 +186,7 @@ impl Panel {
             self.clips.running = Some((query, rx));
         }
     }
-    pub(super) fn open_private_hit(&mut self, row: &Row) -> bool {
+    pub(super) fn open_private_hit(&mut self, ctx: &egui::Context, row: &Row, copy: bool) -> bool {
         let mode = match row.kind {
             "clipboard" => {
                 if !self.allow_clip_hits() {
@@ -221,6 +221,9 @@ impl Panel {
         if self.app.set_mode(mode).is_ok() {
             self.query.clear();
             self.refresh();
+            if mode == "clipboard" {
+                self.deck.transfer_match(ctx, &self.app, copy);
+            }
         }
         true
     }
@@ -305,4 +308,52 @@ fn saved_link_titles_are_searchable_without_a_provider_request() {
     let row = projected(0, &hits[0]);
     assert_eq!(row.title, "Field notes");
     assert!(row.detail.starts_with("Example Journal · "));
+}
+
+#[test]
+fn copy_revalidates_the_retained_item_and_uses_the_complete_text() {
+    let home = std::env::temp_dir().join(format!("silex-retained-{}", std::process::id()));
+    std::fs::create_dir(&home).unwrap();
+    let dir = home.join("share");
+    let text = "A short introduction. ".repeat(8);
+    clipboard::add_text(&dir, text.clone()).unwrap();
+    let clip = clipboard::snapshot(&dir).unwrap().items.remove(0);
+    let row = projected(0, &clip);
+    assert_ne!(row.title, clip.text);
+    let ctx = egui::Context::default();
+    for stale in [false, true] {
+        let mut panel = Panel::new(silex::Launcher::new(home.clone(), true));
+        panel.app.demo = false;
+        panel.query = "intro".into();
+        panel.clips.matches = vec![clip.clone()];
+        panel.rows = vec![row.clone()];
+        panel.selected = 0;
+        if stale {
+            std::fs::remove_file(dir.join("clipboard.tsv")).unwrap();
+        }
+        let input = egui::RawInput {
+            events: vec![egui::Event::Copy],
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            panel.copy_retained_shortcut(ctx);
+        });
+        let copied: Vec<_> = out
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|item| match item {
+                egui::OutputCommand::CopyText(value) => Some(value.as_str()),
+                _ => None,
+            })
+            .collect();
+        if stale {
+            assert!(copied.is_empty());
+            assert_eq!(panel.app.mode, "root");
+        } else {
+            assert_eq!(copied, [clip.text.as_str()]);
+            assert_eq!(panel.app.mode, "clipboard");
+        }
+    }
+    std::fs::remove_dir_all(home).unwrap();
 }

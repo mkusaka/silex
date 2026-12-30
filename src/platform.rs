@@ -15,7 +15,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-fn application_roots() -> Vec<PathBuf> {
+pub(crate) fn application_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     #[cfg(target_os = "linux")]
     {
@@ -231,12 +231,16 @@ pub fn packaged_app(target: &str) -> bool {
     }
 }
 
-pub(crate) fn ranked_catalog(config: &Path, roots: &[String]) -> Vec<CatalogEntry> {
-    let files = if roots.is_empty() {
+pub(crate) fn file_roots(config: &Path, roots: &[String]) -> String {
+    if roots.is_empty() {
         fs::read_to_string(config.join("roots.txt")).unwrap_or_default()
     } else {
         roots.join("\n")
-    };
+    }
+}
+
+pub(crate) fn ranked_catalog(config: &Path, roots: &[String]) -> Vec<CatalogEntry> {
+    let files = file_roots(config, roots);
     system_entries(&files, true)
 }
 

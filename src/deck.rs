@@ -221,6 +221,21 @@ impl Deck {
         true
     }
 
+    /// Use the same rich-format review and delayed paste as the full view.
+    pub(crate) fn transfer_match(&mut self, ctx: &egui::Context, app: &Launcher, copy: bool) {
+        if app.mode != "clipboard" || self.selected.is_none() {
+            return;
+        }
+        self.run(
+            ctx,
+            app,
+            if copy || !crate::clipboard_os::SUPPORTED {
+                actions::Action::Copy
+            } else {
+                actions::Action::Paste
+            },
+        );
+    }
     pub fn open_queue(&mut self, app: &Launcher) {
         self.navigate(app, Destination::Queue);
     }

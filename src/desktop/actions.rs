@@ -37,6 +37,17 @@ enum Choice {
     Preview,
 }
 type Line = (&'static str, &'static str, &'static str, Choice);
+fn clip_lines(filter: &str, paste: bool) -> Vec<Line> {
+    let needle = filter.trim().to_ascii_lowercase();
+    let mut rows: Vec<Line> = vec![];
+    if paste {
+        rows.push(("↗", "Paste", "Enter", Choice::Activate));
+    }
+    rows.push(("≡", "Copy", "Ctrl  C", Choice::Copy));
+    rows.retain(|line| line.1.to_ascii_lowercase().contains(&needle));
+    rows
+}
+
 fn dictionary_lines(filter: &str) -> Vec<Line> {
     let needle = filter.trim().to_ascii_lowercase();
     [
@@ -215,6 +226,47 @@ fn reveal_notice(demo: bool, target: &str) -> String {
 }
 
 impl Panel {
+    pub(super) fn copy_retained_shortcut(&mut self, ctx: &egui::Context) -> bool {
+        if self.actions
+            || self.inspection.is_some()
+            || self.root_plugins.focused()
+            || self.widget_focused()
+            || self.app.mode != "root"
+            || self
+                .rows
+                .get(self.selected)
+                .is_none_or(|row| row.kind != "clipboard")
+        {
+            return false;
+        }
+        let focused = ctx.memory(|memory| memory.focused());
+        if focused
+            .and_then(|id| egui::TextEdit::load_state(ctx, id))
+            .and_then(|state| state.cursor.char_range())
+            .is_some_and(|range| !range.is_empty())
+        {
+            return false;
+        }
+        let copy = ctx.input_mut(|input| {
+            if input.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_)
+                )
+            }) {
+                return false;
+            }
+            let count = input.events.len();
+            input.events.retain(|event| !copy_answer(event));
+            input.events.len() != count
+        });
+        if copy {
+            let row = self.rows[self.selected].clone();
+            self.open_private_hit(ctx, &row, true);
+        }
+        copy
+    }
+
     pub(super) fn reveal_chord(&mut self, ctx: &egui::Context) -> bool {
         let Some(row) = self.rows.get(self.selected) else {
             return false;
@@ -340,6 +392,8 @@ impl Panel {
             ];
             let filter = self.actions_query.trim().to_lowercase();
             rows.retain(|line| line.1.to_lowercase().contains(&filter));
+        } else if row.kind == "clipboard" {
+            rows = clip_lines(&self.actions_query, crate::clipboard_os::SUPPORTED);
         } else if row.kind == "dictionary" {
             rows = dictionary_lines(&self.actions_query);
         } else if self.app.mode == "root"
@@ -358,7 +412,7 @@ impl Panel {
         if self.actions && was_open {
             ctx.input_mut(|input| {
                 input.events.retain(|event| {
-                    if row.kind == "dictionary"
+                    if matches!(row.kind, "dictionary" | "clipboard")
                         && self.actions_query.is_empty()
                         && copy_answer(event)
                     {
@@ -567,6 +621,10 @@ impl Panel {
                 if let Action::Open(path) = &row.action {
                     ctx.copy_text(path.clone());
                 }
+            }
+            Some(Choice::Copy) if row.kind == "clipboard" => {
+                let selected = row.clone();
+                self.open_private_hit(ctx, &selected, true);
             }
             Some(Choice::Copy) if row.kind != "dictionary" || !self.app.demo => {
                 ctx.copy_text(row.title.clone())
@@ -807,4 +865,15 @@ fn favorite_moves_precede_unpin_follow_the_filter_and_respect_endpoints() {
     pin_moves(&mut none, 0, 1, "");
     pin_moves(&mut none, 1, 3, "unpin");
     assert!(none.is_empty());
+}
+
+#[test]
+fn retained_actions_never_copy_the_shortened_preview_title() {
+    let rows = clip_lines("", true);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].3, Choice::Activate);
+    assert_eq!(rows[1].3, Choice::Copy);
+    assert_eq!(clip_lines(" COPY ", true), [rows[1]]);
+    assert_eq!(clip_lines("", false), [rows[1]]);
+    assert!(clip_lines("paste", false).is_empty());
 }

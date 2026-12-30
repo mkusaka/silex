@@ -339,9 +339,10 @@ It never polls the system clipboard. Queries need three trimmed UTF-8 bytes.
 Every term must match. Terms shorter than five bytes require a word boundary.
 An image contributes only its saved OCR text.
 
-At most two suggestions fit at the end of the current page. Select one to
-review it in Clipboard. The saved item must still match when the view opens.
-A selection alone does not paste. Late replies for another query are ignored.
+At most two suggestions fit at the end of the current page. Activate one to paste on macOS or Windows, or copy on Linux.
+The launcher opens Clipboard and checks that the complete item still matches.
+Ctrl+C or Cmd+C copies the item when no search text is selected.
+Formatted transfers use the same review as the full Clipboard view. Late replies for another query are ignored.
 The launcher also offers up to three previously loaded native contact cards.
 Neither suggestion source is included in CLI or MCP search. Incoming URL
 queries keep these sources off until the search field is edited.

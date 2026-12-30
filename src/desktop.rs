@@ -107,6 +107,10 @@ fn run(
             // and global shortcuts with the user's existing resident process.
             let standalone = p.app.options.contains_key("_incoming_navigation")
                 || p.app.options.contains_key("_celebrate_link");
+            if !cfg!(test) && !standalone && !p.app.demo && transport.is_none() && session.is_none()
+            {
+                p.catalog_watch = Some(Default::default());
+            }
             if !standalone {
                 p.shell.start(&cc.egui_ctx, &mut p.app);
             }
@@ -156,6 +160,8 @@ struct Panel {
     search_view: session::SearchView,
     result_page: navigation::Page,
     rescan: Option<std::sync::mpsc::Receiver<silex::reindex::Update>>,
+    catalog_watch: Option<silex::reindex::CatalogWatch>,
+    quiet_rescan: bool,
     motion: motion::State,
     screen_share: screen_share::ScreenShare,
     app: Launcher,
@@ -257,6 +263,8 @@ impl Panel {
             search_view: Default::default(),
             result_page: Default::default(),
             rescan: None,
+            catalog_watch: None,
+            quiet_rescan: false,
             motion: Default::default(),
             screen_share: Default::default(),
             query: String::new(),
@@ -488,7 +496,7 @@ impl Panel {
     }
     fn activate_row(&mut self, ctx: &egui::Context, row: Row) {
         self.actions = false;
-        if self.open_private_hit(&row) {
+        if self.open_private_hit(ctx, &row, false) {
             return;
         }
         if self.app.mode == "root" && self.query.starts_with("uninstall ") {
@@ -776,7 +784,7 @@ impl Panel {
             self.activate_bound_row(ctx, row);
         }
         crate::hotkeys::guard_ime(ctx);
-        self.poll_rescan();
+        self.poll_rescan(ctx);
         if self.binding_tick(ctx) || self.alias_tick(ctx) || self.mode_keys(ctx) {
             return;
         }
@@ -1217,7 +1225,7 @@ impl Panel {
             self.emoji_ui(ctx);
             return;
         }
-        if self.root_hotkey_chord(ctx) {
+        if self.copy_retained_shortcut(ctx) || self.root_hotkey_chord(ctx) {
             return;
         }
         let pin_step = self.favorite_chord(ctx) || (up || down) && self.pin_keys(ctx);

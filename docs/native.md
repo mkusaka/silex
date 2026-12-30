@@ -205,7 +205,10 @@ the launcher process. Local restrictions on PowerShell or `Add-Type`
 can make the provider unavailable. Use Windows Sound Settings in that case.
 
 The bridge lists active playback and recording endpoints, reads the console
-defaults and keeps a missing volume distinct from zero. A positive slider
+defaults and keeps a missing volume distinct from zero. A COM failure while
+listing one direction preserves the opposite direction and readable controls.
+If the failure leaves no devices or controls, discovery reports an error.
+A positive slider
 setting unmutes playback. Microphone toggle uses the default recording
 endpoint. A selected device ID is passed in the child environment and
 checked against a new inventory in the requested direction. Cycling wraps

@@ -171,10 +171,22 @@ public static class SilexAudio {
     }
 
     public static State Snapshot() {
-        var result = new State();
         var endpoints = (IEndpoints)new Enumerator();
-        Collect(endpoints, 0, result);
-        Collect(endpoints, 1, result);
+        return Inventory((flow, state) => Collect(endpoints, flow, state));
+    }
+
+    // A failed endpoint list or count must not hide the opposite direction.
+    // Only discovery tolerates partial results. Switch still calls Collect directly.
+    internal static State Inventory(Action<int, State> collect) {
+        var result = new State();
+        COMException failure = null;
+        for (int flow = 0; flow < 2; flow++) {
+            try { collect(flow, result); }
+            catch (COMException error) { failure = error; }
+        }
+        if (failure != null && result.Devices.Count == 0 &&
+            !result.Volume.HasValue && !result.Muted.HasValue && !result.Mic.HasValue)
+            throw new InvalidOperationException("No audio endpoints could be read", failure);
         return result;
     }
 

@@ -99,10 +99,15 @@ row lacks that column, Down leaves the selection unchanged. Page keys
 do not move the grid selection. Hidden items are excluded from navigation,
 completion and action dispatch.
 
-Return in a host-filtered list or grid takes the first non-destructive
+In a detail view, Up and Down scroll by 18 points. Shift+Up, Shift+Down,
+Page Up and Page Down scroll by eight such lines.
+
+Return in a list or grid takes the first non-destructive
 action with an ID on the selected item, falling back to the view actions.
 A detail view uses the same view-level rule. A custom prompt still needs
-confirmation. A guest-managed search box sends a query on Return instead.
+confirmation. A guest-filtered list or grid sends committed edits automatically.
+While the guest is busy, unsent edits coalesce into one query. Inline commands
+retain an explicit Search button and submit on Return.
 The panel ignores primary-action key repeats and leaves text composition
 and unrelated focused controls alone.
 

@@ -86,6 +86,41 @@ pub(super) fn complete(
     true
 }
 
+/// Natural scroll deltas move content up for positive row offsets.
+pub(super) fn detail_delta(ui: &egui::Ui, search: egui::Id) -> f32 {
+    use egui::Key::*;
+    if !can_navigate(ui, search) {
+        return 0.0;
+    }
+    let mut points = 0.0;
+    ui.input_mut(|input| {
+        input.events.retain(|event| {
+            let egui::Event::Key {
+                key,
+                modifiers,
+                pressed: true,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            if !modifiers.is_none() && *modifiers != egui::Modifiers::SHIFT {
+                return true;
+            }
+            let lines = match key {
+                ArrowUp if !modifiers.shift => 1.0,
+                ArrowDown if !modifiers.shift => -1.0,
+                PageUp | ArrowUp => 8.0,
+                PageDown | ArrowDown => -8.0,
+                _ => return true,
+            };
+            points += lines * 18.0;
+            false
+        })
+    });
+    points
+}
+
 pub(super) fn key(ui: &egui::Ui, search: egui::Id, grid: bool) -> Option<egui::Key> {
     use egui::Key::*;
     if !can_navigate(ui, search) {
@@ -243,5 +278,39 @@ mod tests {
                 assert_eq!(key(ui, search, true), None);
             });
         });
+    }
+
+    #[test]
+    fn detail_keys_scroll_by_one_or_eight_lines_and_consume_repeats() {
+        use egui::{Key::*, Modifiers};
+        for (pressed, modifiers, delta) in [
+            (ArrowDown, Modifiers::NONE, -18.0),
+            (ArrowUp, Modifiers::NONE, 18.0),
+            (ArrowDown, Modifiers::SHIFT, -144.0),
+            (ArrowUp, Modifiers::SHIFT, 144.0),
+            (PageUp, Modifiers::NONE, 144.0),
+            (PageDown, Modifiers::NONE, -144.0),
+            (PageUp, Modifiers::CTRL, 0.0),
+        ] {
+            let ctx = egui::Context::default();
+            let mut input = egui::RawInput::default();
+            for repeat in [false, true] {
+                input.events.push(egui::Event::Key {
+                    key: pressed,
+                    physical_key: None,
+                    pressed: true,
+                    repeat,
+                    modifiers,
+                });
+            }
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let search = ui.make_persistent_id("query");
+                    assert_eq!(detail_delta(ui, search), delta * 2.0);
+                    assert_eq!(detail_delta(ui, search), 0.0);
+                    assert_eq!(ui.input(|i| i.key_pressed(pressed)), delta == 0.0);
+                });
+            });
+        }
     }
 }

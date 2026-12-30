@@ -2,12 +2,14 @@
 mod confirmation;
 mod demo;
 mod detail;
+mod form;
 mod inline;
 #[cfg(test)]
 mod keyboard_test;
 mod menu;
 mod navigation;
 mod pack;
+mod query;
 pub use inline::RootPlugins;
 mod speed;
 use eframe::egui::{self, Color32};
@@ -90,6 +92,8 @@ pub struct PluginPanel {
     arg: String,
     clipboard: String,
     query: String,
+    query_pending: query::Pending,
+    form: form::Editor,
     selected: String,
     view: Value,
     menu: Option<menu::Menu>,
@@ -140,71 +144,6 @@ fn actions(ui: &mut egui::Ui, owner: &Value, target: &str) -> Option<(String, Me
     });
     result
 }
-fn draw_form(ui: &mut egui::Ui, fields: &mut [Value], label: &str) -> Option<Message> {
-    let mut next = None;
-    let mut denied = false;
-    for row in fields.iter_mut() {
-        ui.push_id(field(row, "id").to_owned(), |ui| {
-            ui.strong(field(row, "label"));
-            let mut text = field(row, "value").to_owned();
-            match field(row, "type") {
-                "check" => {
-                    let mut checked = row["value"].as_bool().unwrap_or(false);
-                    if ui.checkbox(&mut checked, "Enabled").changed() {
-                        row["value"] = Value::Bool(checked)
-                    }
-                }
-                "drop" => {
-                    egui::ComboBox::from_id_salt("option")
-                        .selected_text(&text)
-                        .show_ui(ui, |ui| {
-                            for option in row["options"].as_array().into_iter().flatten() {
-                                ui.selectable_value(
-                                    &mut text,
-                                    field(option, "value").to_owned(),
-                                    field(option, "label"),
-                                );
-                            }
-                        });
-                    row["value"] = Value::String(text);
-                }
-                "text" | "area" => {
-                    let edit = if row["type"] == "area" {
-                        egui::TextEdit::multiline(&mut text).desired_rows(3)
-                    } else {
-                        egui::TextEdit::singleline(&mut text)
-                    };
-                    let response =
-                        ui.add(edit.char_limit(4096).hint_text(field(row, "placeholder")));
-                    if response.gained_focus() {
-                        response.scroll_to_me(None);
-                    }
-                    row["value"] = Value::String(text);
-                }
-                _ => {
-                    ui.weak("Secret fields are unavailable in offline previews.");
-                    denied = true;
-                    return;
-                }
-            }
-            if !field(row, "error").is_empty() {
-                ui.colored_label(Color32::LIGHT_RED, field(row, "error"));
-            }
-            if ui.small_button("Apply field").clicked() {
-                next = Some(Message::Field(row.clone()))
-            }
-        });
-    }
-    if !denied
-        && ui
-            .button(if label.is_empty() { "Submit" } else { label })
-            .clicked()
-    {
-        next = Some(Message::Submit(fields.to_vec()))
-    }
-    next
-}
-
 impl PluginPanel {
     #[cfg(feature = "hotkeys")]
     pub(crate) fn showing_speedtest(&self) -> bool {
@@ -457,6 +396,8 @@ impl PluginPanel {
         }
         if !visible || self.suspend_pending || self.suspended {
             self.clipboard.clear();
+            self.form = Default::default();
+            self.query_pending = Default::default();
             self.paste_receipt = None;
             self.paste_notice.clear();
             self.confirmation = None;
@@ -590,9 +531,26 @@ impl PluginPanel {
             }
             return;
         }
+        if self.view["view"] != "form" {
+            self.form = Default::default();
+        }
+        let guest_query = query::guest(&self.view);
+        if !guest_query {
+            self.query_pending = Default::default();
+        }
+        let search_id = ui.make_persistent_id("plugin-query");
         if self.busy {
             ui.spinner();
             if self.view["metadata"]["streaming"] != true {
+                if guest_query {
+                    let _ = self.query_pending.editor(
+                        ui,
+                        search_id,
+                        &mut self.query,
+                        &self.view["metadata"],
+                        true,
+                    );
+                }
                 return;
             }
             ui.disable();
@@ -672,7 +630,7 @@ impl PluginPanel {
                 && let Some(msg) = egui::ScrollArea::vertical()
                     .id_salt("form")
                     .max_height(ui.available_height() * 0.65)
-                    .show(ui, |ui| draw_form(ui, rows, &label))
+                    .show(ui, |ui| self.form.draw(ui, rows, &label))
                     .inner
             {
                 self.submit(ui.ctx(), msg);
@@ -693,12 +651,17 @@ impl PluginPanel {
         }
         let host = field(meta, "filter") == "host";
         let mut next = None;
-        let search_id = ui.make_persistent_id("plugin-query");
         let kind = field(&self.view, "view");
-        if navigation::complete(ui, search_id, &self.view, &self.selected, &mut self.query) && !host
+        if navigation::complete(ui, search_id, &self.view, &self.selected, &mut self.query)
+            && guest_query
         {
-            next = Some(Message::Query(self.query.clone()));
+            self.query_pending.mark();
         }
+        let detail_delta = if kind == "detail" {
+            navigation::detail_delta(ui, search_id)
+        } else {
+            0.0
+        };
         let key = if matches!(kind, "list" | "grid" | "inline" | "detail") {
             navigation::key(ui, search_id, kind == "grid")
         } else {
@@ -716,7 +679,16 @@ impl PluginPanel {
                 next = Some(Message::End)
             }
         });
-        if matches!(field(&self.view, "view"), "list" | "grid" | "inline") {
+        if guest_query {
+            if let Some(msg) =
+                self.query_pending
+                    .editor(ui, search_id, &mut self.query, meta, self.busy)
+            {
+                // The rows still describe the old query. Do not dispatch actions on them.
+                self.submit(ui.ctx(), msg);
+                return;
+            }
+        } else if matches!(kind, "list" | "grid" | "inline") {
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.query)
@@ -798,6 +770,12 @@ impl PluginPanel {
                     });
                 }
                 if self.view["view"] == "detail" {
+                    if detail_delta != 0.0 {
+                        ui.scroll_with_delta_animation(
+                            egui::vec2(0.0, detail_delta),
+                            egui::style::ScrollAnimation::none(),
+                        );
+                    }
                     detail::document(ui, meta);
                 } else {
                     for key in ["title", "value", "error"] {

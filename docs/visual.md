@@ -13,8 +13,8 @@ python3 tools/visual_compare.py --reference "$SWITCHBLADE_SOURCE" \
   --binary target/debug/silex --tolerance 8 --report-only
 ```
 
-Each run creates a temporary profile and renders the five modes with
-`--demo screenshot`. The tool rejects corrupt or blank PNGs and changed
+Each run creates a temporary home and renders the five modes with
+`--demo --synthetic-catalog screenshot`. The tool rejects corrupt or blank PNGs and changed
 references even with `--report-only`. Removing that flag makes the comparison
 exit unsuccessfully when any view exceeds the allowed changed fraction.
 Both `--max-changed` and `--tolerance` default to zero. The JSON report contains
@@ -84,11 +84,27 @@ This compares fresh 1500 × 920 RGBA frames in sequence. Each command
 receives its own temporary home and profile. Only the shader cache is
 shared between scenes for the same binary. The harness sets UTC, removes
 desktop session variables, disables hotkeys and requests synthetic demo
-data. Both launchers render offscreen. A renderer that takes over 180
+data. Both launchers run with `--demo --synthetic-catalog --headless-render`.
+They receive the same mode, query or overlay flags and an explicit
+`--headless-ticks 16`, the Linux shell default. Text now passes through
+the same headless event path on each side. Earlier Silex measurements
+used positional screenshot queries and two preparation frames. Compare
+those runs with care when measuring motion or typing effects.
+
+The harness rejects creation of the designated profile on either side.
+A renderer that takes over 180
 seconds is killed and reaped. Images and temporary profiles are discarded
 at the end of the run.
 
 The JSON output separates matches, mismatches and rendering errors.
+For each scene, `bands` partitions changed pixels into the top 112 rows,
+middle 720 rows and bottom 88 rows. These are fixed regions corresponding
+to a 56-point header and a 44-point footer on the common 2× layout.
+Some panels use different layouts. Counts must sum to the full-frame
+total and the acceptance threshold always uses the entire image.
+Run `python3 -B tools/test_live_visual.py` to test both argument lists,
+profile checks and pixel boundaries using mocks and synthetic images.
+
 `--report-only` still fails if any scene has a missing or malformed PNG,
 duplicate frame, GPU adapter error or unsuccessful process exit. Repeat
 `--scene` to select a subset, for example `--scene root --scene discount`.

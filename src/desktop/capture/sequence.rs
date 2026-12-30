@@ -29,6 +29,19 @@ impl Sequence {
             && !panel.app.options.contains_key("_card")
             && !panel.app.options.contains_key("_dev_view")
             && panel.inspection.is_none();
+        // A demo event starts with sample text. Replace the sample rather than
+        // appending to it when the screenshot command supplies a draft.
+        if panel.app.demo
+            && panel.app.mode == "create-event"
+            && !panel.app.options.contains_key("_dev_view")
+            && !panel.app.options.contains_key("_event_query")
+            && !panel.query.trim().is_empty()
+        {
+            panel.app.options.insert(
+                "_event_query".into(),
+                crate::startup::capture_text(std::mem::take(&mut panel.query)).into(),
+            );
+        }
         // These modes own an editor separate from the launcher's search bar.
         // Give it one layout pass to acquire focus before posting text.
         let own_editor = matches!(
@@ -42,11 +55,16 @@ impl Sequence {
                 | "contacts"
                 | "schedule"
                 | "ai"
-        ) || panel
-            .app
-            .options
-            .get("_overlay")
-            .is_some_and(|key| key == "audio" || key == "bluetooth");
+                | "weather"
+                | "storage"
+                | "plugin"
+        ) || (panel.app.mode == "settings"
+            && !panel.app.options.contains_key("_settings_page"))
+            || panel
+                .app
+                .options
+                .get("_overlay")
+                .is_some_and(|key| key == "audio" || key == "bluetooth");
         let type_query = own_editor
             || (type_root_query
                 && panel.app.mode == "root"
@@ -213,6 +231,46 @@ mod tests {
                     ..
                 })
             ));
+        }
+    }
+
+    #[test]
+    fn service_filters_receive_capture_text_without_writing_the_root_query() {
+        for mode in ["weather", "settings", "storage", "plugin"] {
+            let mut app = Launcher::demo_catalog(Default::default(), true);
+            app.set_mode(mode).unwrap();
+            let mut panel = Panel::new(app);
+            panel.query = "toK".into();
+            let sequence = Sequence::prepare(&mut panel, 0, false, Some(1), false);
+            assert_eq!(sequence.frames, 5, "{mode}");
+            let ctx = egui::Context::default();
+            for frame in 0..sequence.frames {
+                let input = sequence.input(frame, &panel, false);
+                let output = ctx.run(input, |ctx| panel.draw(ctx));
+                if frame + 1 == sequence.frames {
+                    assert!(
+                        output.shapes.iter().any(|shape| matches!(
+                            &shape.shape,
+                            egui::Shape::Text(text) if text.galley.text() == "toK"
+                        )),
+                        "{mode} filter was not painted"
+                    );
+                }
+            }
+            assert!(panel.query.is_empty());
+        }
+    }
+
+    #[test]
+    fn event_drafts_replace_the_sample_and_preserve_explicit_card_prefills() {
+        let mut app = Launcher::demo_catalog(Default::default(), true);
+        app.set_mode("create-event").unwrap();
+        let mut panel = Panel::new(app);
+        for text in ["Lunch tomorrow 1pm", "Ignored second draft"] {
+            panel.query = text.into();
+            let sequence = Sequence::prepare(&mut panel, 0, false, None, false);
+            assert_eq!(sequence.frames, 2);
+            assert_eq!(panel.app.options["_event_query"], "Lunch tomorrow 1pm");
         }
     }
 

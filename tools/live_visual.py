@@ -13,7 +13,7 @@ from PIL import Image, ImageChops, ImageDraw
 
 sys.dont_write_bytecode = True
 from visual_compare import flatten, metrics
-from visual_smoke import image_digest, require
+from visual_smoke import HEIGHT, WIDTH, image_digest, require
 
 # Silex name -> Switchblade v0.1.3 ViewMode.parse spelling.
 MODES = {name: name for name in (
@@ -28,6 +28,20 @@ OVERLAYS = {name: ["--headless-mode", name] for name in (
 )}
 OVERLAYS["actions"] = ["--headless-actions"]
 QUERIES = {"discount": "20% off 150", "conversion": "72 F to C", "search": "Notes"}
+
+
+TICKS = 16  # Linux headless_next_panel_event default, after all input events.
+
+
+def capture_args(scene):
+    """Use one event path and the same post-input clock for both binaries."""
+    if scene in OVERLAYS:
+        flags = OVERLAYS[scene]
+    elif scene in QUERIES:
+        flags = ["--headless-query", QUERIES[scene]]
+    else:
+        flags = ["--headless-mode", MODES[scene]]
+    return [*flags, "--headless-ticks", str(TICKS)]
 
 
 def frame(binary, reference, scene, stage):
@@ -47,22 +61,17 @@ def frame(binary, reference, scene, stage):
                XDG_DATA_HOME=str(stage / "data"), XDG_STATE_HOME=str(stage / "state"),
                LP_NUM_THREADS="2", TZ="UTC", LANG="C.UTF-8")
     output = stage / "frame.png"
-    if scene in OVERLAYS:
-        argv = [binary, "--demo", "--synthetic-catalog"]
-        argv += ["--headless-render", output, *OVERLAYS[scene]]
-    elif reference:
-        argv = [binary, "--demo", "--synthetic-catalog", "--headless-render", output]
-        argv += (["--headless-query", QUERIES[scene]] if scene in QUERIES
-                 else ["--headless-mode", MODES[scene]])
-    else:
-        argv = [binary, "--demo", "--synthetic-catalog", "screenshot", output]
-        argv += [QUERIES[scene]] if scene in QUERIES else ["--mode", scene]
+    argv = [binary, "--demo", "--synthetic-catalog", "--headless-render", output,
+            *capture_args(scene)]
     try:
         result = subprocess.run(argv, cwd=stage, env=env, timeout=180,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.PIPE)
     except (OSError, subprocess.TimeoutExpired):
         raise ValueError("could not launch or timed out") from None
+    if os.path.lexists(stage / "profile"):
+        side = "reference" if reference else "Silex"
+        raise ValueError(f"{side} demo created a profile")
     if result.returncode:
         raise ValueError(f"renderer exited with {result.returncode}")
     if b"wgpu adapter err" in result.stderr:
@@ -75,6 +84,21 @@ def frame(binary, reference, scene, stage):
         raise ValueError("invalid, empty or incorrectly sized PNG") from None
     output.unlink()
     return rgb
+
+
+def frame_bands(reference, actual, tolerance):
+    """Fixed horizontal bands at 2x. Count every changed pixel exactly once."""
+    peak = ImageChops.difference(reference, actual).split()
+    diff = ImageChops.lighter(ImageChops.lighter(peak[0], peak[1]), peak[2])
+    result = {}
+    for name, top, bottom in [("top", 0, 112), ("middle", 112, HEIGHT - 88),
+                              ("bottom", HEIGHT - 88, HEIGHT)]:
+        histogram = diff.crop((0, top, WIDTH, bottom)).histogram()
+        changed = sum(histogram[tolerance + 1:])
+        pixels = sum(histogram)
+        result[name] = {"pixels": pixels, "changed_pixels": changed,
+                        "changed_fraction": changed / pixels}
+    return result
 
 
 def timer_regions(reference, actual, tolerance):
@@ -126,6 +150,9 @@ def compare(args, stage):
                 errors.setdefault(scene, {})[side] = "filesystem error"
         if len(images) == 2:
             row = metrics(images["reference"], images["silex"], args.tolerance)
+            row["bands"] = frame_bands(images["reference"], images["silex"], args.tolerance)
+            require(sum(b["changed_pixels"] for b in row["bands"].values()) ==
+                    row["changed_pixels"], "Bands must cover the entire frame")
             if scene == "timers":
                 row["regions"] = timer_regions(images["reference"], images["silex"], args.tolerance)
                 require(sum(r["changed_pixels"] for r in row["regions"].values()) ==
@@ -152,7 +179,8 @@ def main():
     mismatches = [scene for scene, row in rows.items()
                   if row["changed_fraction"] > args.max_changed]
     matched = [scene for scene in rows if scene not in mismatches]
-    print(json.dumps({"reference": "v0.1.3", "tolerance": args.tolerance,
+    print(json.dumps({"reference": "v0.1.3", "post_input_ticks": TICKS,
+                      "tolerance": args.tolerance,
                       "max_changed": args.max_changed, "views": rows,
                       "matched": matched, "mismatches": mismatches, "errors": errors}, indent=2))
     if errors or (mismatches and not args.report_only):

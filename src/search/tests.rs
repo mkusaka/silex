@@ -829,3 +829,17 @@ fn bounded_pages_keep_the_exact_sort_prefix_and_full_count() {
         }
     }
 }
+
+#[test]
+fn title_swap_precedes_loose_alignment_but_not_tight_alignment() {
+    for (name, class, score, highlight) in [
+        ("Acbedxxxe", Class::Swap, 1170, 31),
+        ("Acbedxxxxxex", Class::Swap, 1170, 31),
+        ("Acbedxxxxe Studio", Class::Swap, 1170, 31),
+        ("Acbedxe", Class::TightFuzzy, 1150, 87),
+    ] {
+        let item = Item::new("app:fixture", name);
+        let m = item.score(&["acbde"], false).unwrap();
+        assert_eq!((m.class, m.score, m.highlight), (class, score, highlight));
+    }
+}

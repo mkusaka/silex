@@ -244,6 +244,12 @@ def explain(binaries, root):
         cases.extend([stem.lower(), stem.upper(), stem[:-2], f"{stem} edit",
                       f"{stem}studio", f"{stem} suite", f"{stem} studio pro",
                       stem[:4] + stem[5] + stem[4] + stem[6:], stem[:-1] + "z" + stem[-1]])
+    # The first three allow both a swapped prefix and a loose alignment.
+    # The last title has a tight alignment, which takes precedence over a swap.
+    for i, name in enumerate(("Acbedxxxe", "Acbedxxxxxex", "Acbedxxxxe Studio", "Acbedxe")):
+        (apps/f"swap{i}.desktop").write_text(
+            f"[Desktop Entry]\nType=Application\nName={name}\nExec=true\n")
+    cases.append("acbde")
     errors = checked = 0
     fields = "rank title stratum class post pri hlt frc lex aff hl".split()
     for query in cases:

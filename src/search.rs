@@ -109,6 +109,12 @@ impl Item {
             } else {
                 self.title.full(term, false, self.app())
             };
+            // Keep the alignment result, but only consider a loose title
+            // after swaps, alternate names and keyword matches.
+            let deferred = best.filter(|m| m.class == Class::LooseFuzzy);
+            if deferred.is_some() {
+                best = None;
+            }
             if best.is_none() && self.app() && terms.len() == 1 && term.len() >= 5 {
                 best = self.title.swap(term);
             }
@@ -134,6 +140,15 @@ impl Item {
                         best = Some(m)
                     }
                 }
+            }
+            if let Some(candidate) = deferred
+                && best.is_none_or(|m| {
+                    terms.len() == 1
+                        && m.score < 210 * term.len() as i64
+                        && m.score < candidate.score
+                })
+            {
+                best = Some(candidate);
             }
             let m = best?;
             total += m.score;

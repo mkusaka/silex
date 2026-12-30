@@ -267,3 +267,15 @@ keyword matches. The current platform selects the keyword list when several
 variants share an ID. A demo row unique to another platform keeps the first
 declared spelling. This lets queries such as `nudge north` find Move Up and
 `snap left split` find Left Half without changing the command title.
+
+### Swapped prefixes and loose matches
+
+For the query `acbde`, the title `Acbedxxxe` has both a transposed
+prefix and a later matching `e`. The first implementation scored the
+loose match at 1,086 in stratum 2. The pinned executable scored the swap
+at 1,170 in stratum 3, highlighting the first five bytes. That difference
+reversed the order relative to `Acbedxe`, whose tight match scores 1,150.
+Keep a loose alignment until after the prefix, alternate names and
+keywords have been scored. This avoids computing the alignment twice.
+The unit test checks all four fixture receipts and the differential
+suite compares the ordered list from both applications.

@@ -10,6 +10,29 @@ use std::{
     time::Duration,
 };
 
+fn tab_badge(app: &str) -> &str {
+    match app {
+        "Brave Browser" => "Brave",
+        "Brave Browser Beta" => "Brave Beta",
+        "Google Chrome" => "Chrome",
+        "Google Chrome Canary" => "Canary",
+        "Microsoft Edge" => "Edge",
+        "Safari Technology Preview" => "Safari TP",
+        _ => app,
+    }
+}
+
+fn tab_host(raw: &str) -> String {
+    url::Url::parse(raw)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .and_then(|url| {
+            url.host_str()
+                .map(|host| host.strip_prefix("www.").unwrap_or(host).to_owned())
+        })
+        .unwrap_or_default()
+}
+
 enum Outcome {
     Rows(Vec<Item>),
     Applied,
@@ -505,13 +528,42 @@ impl BrowserPanel {
             return;
         }
         if ranked.is_empty() {
+            let (title, help) = if !tabs {
+                ("No matches", "")
+            } else if self.job.is_some() {
+                ("Reading open tabs…", "Checking your active browser windows")
+            } else if !self.search.is_empty() {
+                (
+                    "No matching tabs",
+                    "Try another title, host, or browser name",
+                )
+            } else if cfg!(target_os = "macos") {
+                (
+                    "No open tabs",
+                    "Open a tab in Safari, Brave, or Chrome to see it here",
+                )
+            } else {
+                (
+                    "No open tabs",
+                    "Open a tab in Edge, Chrome, Firefox, or Brave to see it here",
+                )
+            };
             p.text(
                 point(375., 190.),
                 Align2::CENTER_CENTER,
-                "No matches",
+                title,
                 font(14.),
                 dim,
             );
+            if !help.is_empty() {
+                p.text(
+                    point(375., 213.),
+                    Align2::CENTER_CENTER,
+                    help,
+                    font(12.),
+                    dim,
+                );
+            }
         }
         ui.scope_builder(
             egui::UiBuilder::new().max_rect(rect(12., 56., 726., 360.)),
@@ -603,7 +655,7 @@ impl BrowserPanel {
                             }
                             let mut right = r.right_center() - vec2(7. * scale, 0.);
                             let badge = if tabs {
-                                item.app.strip_suffix(" Browser").unwrap_or(&item.app)
+                                tab_badge(&item.app)
                             } else if item.minimized() {
                                 "Minimized"
                             } else {
@@ -612,13 +664,26 @@ impl BrowserPanel {
                             if !badge.is_empty() {
                                 let w = (p.layout_no_wrap(badge.into(), font(11.), dim).size().x
                                     / scale
-                                    + 18.)
-                                    .min(128.);
+                                    + if tabs { 16. } else { 18. })
+                                .ceil()
+                                .min(128.);
                                 let chip = Rect::from_center_size(
                                     right - vec2(w * scale / 2., 0.),
                                     vec2(w, 18.) * scale,
                                 );
-                                p.rect_filled(chip, 9., ink.gamma_multiply(0.10));
+                                p.rect_filled(
+                                    chip,
+                                    9.,
+                                    ink.gamma_multiply(if tabs && active { 0.18 } else { 0.10 }),
+                                );
+                                if tabs {
+                                    p.rect_stroke(
+                                        chip,
+                                        9.,
+                                        Stroke::new(0.5 * scale, ink.gamma_multiply(0.12)),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
                                 p.with_clip_rect(chip.intersect(ui.clip_rect())).text(
                                     chip.center(),
                                     Align2::CENTER_CENTER,
@@ -658,8 +723,12 @@ impl BrowserPanel {
                                     right = chip.left_center() - vec2(3. * scale, 0.);
                                 }
                             }
+                            let host;
                             let title = if menus {
                                 item.title.rsplit(" › ").next().unwrap_or_default()
+                            } else if tabs && item.title.is_empty() {
+                                host = tab_host(&item.url);
+                                host.as_str()
                             } else if item.title.is_empty() {
                                 &item.url
                             } else {
@@ -671,35 +740,46 @@ impl BrowserPanel {
                                 &item.app
                             } else {
                                 item.url
-                                    .split_once("://")
-                                    .map_or(item.url.as_str(), |(_, v)| v)
+                                    .strip_prefix("https://")
+                                    .or_else(|| item.url.strip_prefix("http://"))
+                                    .unwrap_or(&item.url)
                             };
                             let ink = if !item.enabled() {
                                 dim.gamma_multiply(0.5)
                             } else {
                                 ink
                             };
+                            // Two points more than the 6pt gap already left at the pill.
+                            let gap = if tabs {
+                                if item.active { 6. } else { 2. }
+                            } else {
+                                5.
+                            };
                             let text = p.with_clip_rect(
                                 Rect::from_min_max(
                                     r.min,
-                                    egui::pos2((right.x - 5. * scale).max(r.min.x), r.max.y),
+                                    egui::pos2((right.x - gap * scale).max(r.min.x), r.max.y),
                                 )
                                 .intersect(ui.clip_rect()),
                             );
                             text.text(
-                                origin + vec2(39., -6.5) * scale,
+                                origin
+                                    + vec2(39., if tabs && detail.is_empty() { 0. } else { -6.5 })
+                                        * scale,
                                 Align2::LEFT_CENTER,
                                 title,
                                 font(13.85),
                                 ink,
                             );
-                            text.text(
-                                origin + vec2(39., 8.) * scale,
-                                Align2::LEFT_CENTER,
-                                detail,
-                                font(12.25),
-                                dim,
-                            );
+                            if !detail.is_empty() {
+                                text.text(
+                                    origin + vec2(39., 8.) * scale,
+                                    Align2::LEFT_CENTER,
+                                    detail,
+                                    font(12.25),
+                                    dim,
+                                );
+                            }
                             if !item.url.is_empty() {
                                 res.on_hover_text(&item.url);
                             }
@@ -826,6 +906,27 @@ mod tests {
             egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, app));
         });
     }
+    #[test]
+    fn tab_labels_keep_the_browser_identity_and_hide_paths_in_fallback_titles() {
+        for (name, label) in [
+            ("Brave Browser", "Brave"),
+            ("Brave Browser Beta", "Brave Beta"),
+            ("Google Chrome", "Chrome"),
+            ("Google Chrome Canary", "Canary"),
+            ("Microsoft Edge", "Edge"),
+            ("Safari Technology Preview", "Safari TP"),
+            ("Other Browser", "Other Browser"),
+        ] {
+            assert_eq!(tab_badge(name), label);
+        }
+        assert_eq!(
+            tab_host("https://www.example.org:1234/docs?q=example"),
+            "example.org"
+        );
+        assert_eq!(tab_host(""), "");
+        assert_eq!(tab_host("file:///example"), "");
+    }
+
     #[test]
     fn all_demo_modes_are_offline_and_live_waits_for_load() {
         let mut app = Launcher::new(Default::default(), true);

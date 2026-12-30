@@ -85,7 +85,24 @@ pub fn samples(now: i64) -> History {
         "Editor",
         None,
     );
-    history.items[0].html = "<pre>fn clamp_u64</pre>".into();
+    // The editor sample advertises all three formats. Derive both rich
+    // representations from the same static ASCII code as the plain preview.
+    let html = SAMPLE
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replacen("fn", "<b>fn</b>", 1);
+    history.items[0].html = format!(r#"<pre style="font-family: Menlo">{html}</pre>"#);
+    let rtf = SAMPLE
+        .replace('{', r"\{")
+        .replace('}', r"\}")
+        .replace('\n', r"\par ")
+        .replacen("fn", r"{\cf1 fn}", 1);
+    history.items[0].rtf = [
+        r"{\rtf1\ansi\deff0{\fonttbl{\f0 Menlo;}}{\colortbl;\red173\green61\blue164;}\f0\fs22 ",
+        &rtf,
+        "}",
+    ]
+    .concat();
     history
 }
 
@@ -106,4 +123,22 @@ fn synthetic_cards_include_local_metadata_for_each_link_preview() {
     assert_eq!(cards[0].badge, "Merged");
     assert!(cards[1].verified);
     assert_eq!(cards[2].reference, "18:42");
+}
+
+#[test]
+fn editor_rich_formats_preserve_the_three_lines_and_braces() {
+    let history = samples(5000);
+    let clip = &history.items[0];
+    assert_eq!(clip.text, SAMPLE);
+    assert_eq!(clip.html.lines().count(), 3);
+    assert!(
+        clip.html
+            .contains("if v &lt; lo { lo } else if v &gt; hi { hi }")
+    );
+    assert_eq!(clip.rtf.matches(r"\par ").count(), 2);
+    assert!(
+        clip.rtf
+            .contains(r"if v < lo \{ lo \} else if v > hi \{ hi \}")
+    );
+    assert!(clip.rtf.ends_with(r"\}}"));
 }

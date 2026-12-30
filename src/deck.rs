@@ -635,7 +635,10 @@ impl Deck {
                                 let selected = self.selected == Some(id);
                                 if selected || response.hovered() {
                                     p.rect_filled(
-                                        rect.shrink2(egui::vec2(4., 0.)),
+                                        egui::Rect::from_min_max(
+                                            rect.min + egui::vec2(4., 0.),
+                                            rect.max - egui::vec2(1., 0.),
+                                        ),
                                         9.,
                                         Color32::from_gray(if selected { 37 } else { 28 }),
                                     );
@@ -704,7 +707,8 @@ impl Deck {
                                     );
                                 }
                                 let mut badges = Vec::new();
-                                if !badge.is_empty() {
+                                let queue_index = self.queue.iter().position(|&k| k == id);
+                                if !badge.is_empty() && queue_index.is_none() {
                                     badges.push(badge.to_owned());
                                 }
                                 if item.kind == Kind::Image && item.ocr.is_some() {
@@ -713,21 +717,27 @@ impl Deck {
                                 if item.pinned && matches!(item.kind, Kind::Image | Kind::Color) {
                                     badges.push("★".into());
                                 }
-                                if let Some(index) = self.queue.iter().position(|&k| k == id) {
+                                if let Some(index) = queue_index {
                                     badges.push(format!("#{}", index + 1));
                                 }
                                 let badge = badges.join("  ");
                                 let inset = if badge.is_empty() {
-                                    12.
+                                    8.
                                 } else {
                                     let tag = p.text(
-                                        rect.right_center() - egui::vec2(12., 0.),
+                                        rect.right_center() - egui::vec2(8., 0.),
                                         egui::Align2::RIGHT_CENTER,
                                         badge,
                                         egui::FontId::proportional(11.),
                                         Color32::from_gray(145),
                                     );
-                                    rect.right() - tag.left() + 10.
+                                    if metadata.is_some() {
+                                        // Rich rows reserve a 46pt tag and a 6pt gap,
+                                        // including when a queue number replaces it.
+                                        8. + 52.
+                                    } else {
+                                        rect.right() - tag.left() + 10.
+                                    }
                                 };
                                 let text_area = egui::Rect::from_min_max(
                                     rect.min + egui::vec2(43., 0.),
@@ -736,7 +746,11 @@ impl Deck {
                                 let painter = ui.painter_at(text_area);
                                 let (summary, note) = if let Some(card) = &metadata {
                                     (
-                                        card.title.clone(),
+                                        if card.title.is_empty() {
+                                            preview::row_text(&item.text)
+                                        } else {
+                                            card.title.clone()
+                                        },
                                         if card.subtitle.is_empty() {
                                             card.site.as_str()
                                         } else {
@@ -748,11 +762,11 @@ impl Deck {
                                 } else {
                                     (preview::row_text(&item.text), "")
                                 };
-                                let mut pos = text_area.left_center() + egui::vec2(0., 0.5);
-                                if !note.is_empty() {
+                                let mut pos = text_area.left_center();
+                                if metadata.is_some() {
                                     pos.y -= 7.;
                                     painter.text(
-                                        text_area.left_center() + egui::vec2(0., 9.),
+                                        text_area.left_center() + egui::vec2(0., 8.),
                                         egui::Align2::LEFT_CENTER,
                                         note,
                                         egui::FontId::proportional(11.5),
@@ -761,12 +775,14 @@ impl Deck {
                                 }
                                 let mut job = egui::text::LayoutJob::simple_singleline(
                                     summary,
-                                    egui::FontId::proportional(14.),
+                                    egui::FontId::proportional(if metadata.is_some() {
+                                        13.75
+                                    } else {
+                                        13.25
+                                    }),
                                     Color32::from_gray(229),
                                 );
-                                job.wrap.max_width = (text_area.width()
-                                    - if metadata.is_some() { 12. } else { 0. })
-                                .max(1.);
+                                job.wrap.max_width = text_area.width().max(1.);
                                 job.wrap.max_rows = 1;
                                 job.wrap.break_anywhere = true;
                                 let title = painter.layout_job(job);
@@ -924,7 +940,6 @@ mod tests {
                 "feat(clipboard)",
                 "MTLRenderCommandEncoder",
                 "#2E3440",
-                "PR",
                 "Post",
                 "Video",
                 "Clipboard",
@@ -932,15 +947,36 @@ mod tests {
                 "3 lines",
             ];
             if deck.queue.is_empty() {
-                expected.extend(["Copy", "Paste"]);
+                expected.extend(["Copy", "Paste", "PR"]);
             } else {
-                expected.extend(["Paste Next", "Deck", "Stack"]);
+                expected.extend(["Paste Next", "Deck", "Stack", "#1"]);
+                assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::Text(text) if text.galley.text() == "PR"
+                )));
+            }
+            let right = |prefix: &str| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text().starts_with(prefix) => {
+                            Some(shape.clip_rect.right())
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            assert!((right("MTLRenderCommandEncoder") - right("feat(clipboard)") - 52.).abs() < 1.);
+            assert_eq!(right("feat(clipboard)"), right("First light"));
+            assert_eq!(right("feat(clipboard)"), right("Designing 120"));
+            if !deck.queue.is_empty() {
+                assert_eq!(deck.queue, [1]);
             }
             for needle in expected {
                 assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains(needle) && rect.intersect(s.clip_rect).intersects(t.visual_bounding_rect()))),"Missing visible text {needle}");
             }
             if deck.queue.is_empty() {
-                deck.toggle(0);
+                deck.toggle(1);
             }
         }
     }

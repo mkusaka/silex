@@ -412,3 +412,30 @@ the list. Drop slots stay fixed while painted positions move. A headless
 pointer trace covers press, movement, release and settling. The shadow
 approximates the native material. The interaction trace does not establish
 pixel equality or native frame pacing.
+
+### Reference smoke with identical capture arguments
+
+The pinned Linux x86-64 reference above rendered the original 33 scenes
+under Mesa with two software workers and 16 explicit post-input ticks.
+All 33 images were distinct, nonblank 1500 × 920 frames. No renderer
+created its designated profile. The serial run took 390.6 seconds under
+concurrent load. This checks the upstream side of the harness only.
+It provides no new Rust pixel scores or performance comparison.
+
+### Clipboard and Tabs review
+
+The nine Clipboard entries follow `src/clipboard/clipboard.blood`. The
+newest code sample now carries complete HTML and RTF derived from its
+plain text, as in `clip_rich.blood`. The synthetic post and video retain
+inert example URLs. Their displayed titles and subtitles come from local
+metadata. In `src/link_preview/view_link_card.blood` a queued link shows
+its stack number in place of its kind. Both reserve a 46-point label and
+a six-point gap. A regression checks that PR, Post and Video share a text
+boundary 52 points left of an untagged article, including after enqueue.
+
+The six Tabs titles, URLs, browser names and active flags matched
+`tabs_demo_items` in `src/tabs/browser_tabs.blood`. The row renderer now
+uses the short browser labels and measured badge padding from
+`tabs_emit_row`. A tab without a URL centers its title vertically, and
+a tab without a title uses the host. These source-level changes need
+another paired capture to quantify the remaining visual differences.

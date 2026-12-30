@@ -19,7 +19,41 @@ pub(super) struct Nav {
     focus: bool,
     reset_scroll: bool,
     selected_binding: Option<String>,
+    summon: std::sync::OnceLock<Option<SummonOverride>>,
     stepper: super::stepper::Stepper,
+}
+
+// An explicit choice can equal the platform default. Compare both saved
+// sources before clearing them, without looking up a native shortcut.
+#[derive(PartialEq)]
+struct SummonOverride {
+    typed: Option<String>,
+    legacy: String,
+}
+
+impl SummonOverride {
+    fn read(app: &Launcher) -> Option<Self> {
+        if app.demo {
+            return None;
+        }
+        let config = app.home.join("config");
+        let settings = registry::overrides(&config).ok()?;
+        let typed = settings
+            .get("summon_hotkey")
+            .and_then(Value::as_str)
+            .filter(|key| *key != "auto")
+            .map(str::to_owned);
+        let legacy = match std::fs::read_to_string(config.join("hotkey.txt")) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(_) => return None,
+        };
+        (typed.is_some() || !legacy.trim().is_empty()).then_some(Self { typed, legacy })
+    }
+}
+
+fn summon_row(key: &str) -> bool {
+    matches!(key, "Shortcut" | "summon_hotkey")
 }
 
 fn section(key: &str) -> usize {
@@ -117,9 +151,26 @@ fn supported(index: usize) -> bool {
 }
 
 impl Nav {
+    fn removable(
+        &self,
+        app: &Launcher,
+        index: usize,
+        first_binding: usize,
+        key: &str,
+    ) -> Option<String> {
+        (index >= first_binding
+            || (summon_row(key)
+                && self
+                    .summon
+                    .get_or_init(|| SummonOverride::read(app))
+                    .is_some()))
+        .then(|| key.to_owned())
+    }
+
     fn select_tab(&mut self, tab: usize) {
         self.stepper.reset();
         self.tab = tab;
+        let _ = self.summon.take();
         self.selected_binding = None;
         self.needle.clear();
         self.row = 0;
@@ -190,6 +241,8 @@ impl Preferences {
             return true;
         }
         self.page = Page::Overview;
+        let _ = self.nav.summon.take();
+        self.nav.selected_binding = None;
         self.nav.focus = true;
         self.filter.clear();
         self.message.clear();
@@ -326,7 +379,32 @@ impl Preferences {
             _ => self.edit(app, key),
         }
     }
-    pub(super) fn overview(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
+    fn reset_summon(
+        &mut self,
+        app: &mut Launcher,
+        apply: impl FnOnce(&mut Launcher, &str) -> Result<String, String>,
+    ) {
+        let stored = self.nav.summon.take().flatten();
+        if stored.is_none() || stored != SummonOverride::read(app) {
+            self.report(Err("Shortcut changed. Reload before editing".into()), "");
+            return;
+        }
+        match apply(app, "default") {
+            Ok(message) => {
+                app.options.remove("summon_hotkey");
+                self.shortcut = None;
+                self.report(Ok(()), &message);
+            }
+            Err(message) => self.report(Err(message), ""),
+        }
+    }
+
+    pub(super) fn overview(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &mut Launcher,
+        apply: impl FnOnce(&mut Launcher, &str) -> Result<String, String>,
+    ) {
         self.nav.tab_input(ui.ctx());
         // Only a previously displayed binding may claim primary+Backspace.
         // This keeps word deletion available for ordinary settings searches.
@@ -493,8 +571,7 @@ impl Preferences {
         self.nav.viewport.begin(ui.ctx());
         self.nav.selected_binding = rows
             .get(self.nav.row)
-            .filter(|_| self.nav.row >= first_binding)
-            .map(|(key, _, _)| key.clone());
+            .and_then(|(key, _, _)| self.nav.removable(app, self.nav.row, first_binding, key));
         let mut entered = enter;
         if let Some((key, _, value)) = rows.get_mut(self.nav.row) {
             if self.nav.stepper.select(key) {
@@ -549,7 +626,7 @@ impl Preferences {
                     if super::contrast::requested_focus(&response) {
                         self.nav.row = i;
                         self.nav.stepper.select(key);
-                        self.nav.selected_binding = (i >= first_binding).then(|| key.clone());
+                        self.nav.selected_binding = self.nav.removable(app, i, first_binding, key);
                     }
                     let selected = i == self.nav.row;
                     response.widget_info(|| {
@@ -641,15 +718,19 @@ impl Preferences {
                 }
             });
         if let Some(key) = remove {
-            let result = self.bindings.remove_saved(app, &key);
-            self.report(
-                result,
-                if app.demo {
-                    "Preview removed"
-                } else {
-                    "Shortcut removed"
-                },
-            );
+            if summon_row(&key) {
+                self.reset_summon(app, apply);
+            } else {
+                let result = self.bindings.remove_saved(app, &key);
+                self.report(
+                    result,
+                    if app.demo {
+                        "Preview removed"
+                    } else {
+                        "Shortcut removed"
+                    },
+                );
+            }
             self.nav.selected_binding = None;
             self.nav.focus = true;
             ui.ctx().request_repaint();
@@ -664,15 +745,23 @@ impl Preferences {
                 "Settings"
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.weak(if self.nav.selected_binding.is_some() {
-                    if cfg!(target_os = "macos") {
-                        "Remove  Cmd+Backspace      Edit  Enter"
+                ui.weak(
+                    if self.nav.selected_binding.as_deref().is_some_and(summon_row) {
+                        if cfg!(target_os = "macos") {
+                            "Reset  Cmd+Backspace      Edit  Enter"
+                        } else {
+                            "Reset  Ctrl+Backspace      Edit  Enter"
+                        }
+                    } else if self.nav.selected_binding.is_some() {
+                        if cfg!(target_os = "macos") {
+                            "Remove  Cmd+Backspace      Edit  Enter"
+                        } else {
+                            "Remove  Ctrl+Backspace      Edit  Enter"
+                        }
                     } else {
-                        "Remove  Ctrl+Backspace      Edit  Enter"
-                    }
-                } else {
-                    self.nav.stepper.hint()
-                });
+                        self.nav.stepper.hint()
+                    },
+                );
             });
         });
         if let Some(key) = action {

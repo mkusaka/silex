@@ -137,7 +137,7 @@ impl Preferences {
     ) {
         self.init_settings(app);
         if self.page == Page::Overview {
-            self.overview(ui, app);
+            self.overview(ui, app, apply);
             return;
         }
         if self.page == Page::Option {
@@ -906,6 +906,102 @@ mod tests {
         assert!(f.panel.page == Page::Overview);
     }
 
+    fn primary_backspace() -> Vec<Event> {
+        [true, false]
+            .map(|pressed| Event::Key {
+                key: egui::Key::Backspace,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            })
+            .into()
+    }
+
+    #[test]
+    fn summon_reset_uses_live_callback_and_rechecks_both_saved_sources() {
+        let mut f = Fixture::new(false);
+        let config = f.path.join("config");
+        fs::create_dir_all(&config).unwrap();
+        let file = config.join("hotkey.txt");
+        let typed = config.join("control-settings.json");
+        fs::write(&file, "Alt+Space\n").unwrap();
+        fs::write(&typed, r#"{"summon_hotkey":"opt+k"}"#).unwrap();
+        f.app.options.insert("summon_hotkey".into(), "opt+k".into());
+        f.frame(vec![]);
+        f.type_text("shortcut");
+        f.frame(vec![]);
+        let mut calls = Vec::new();
+        let _ = f.ctx.run(
+            RawInput {
+                events: primary_backspace(),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    f.panel.show_with_summon(ui, &mut f.app, |_, spec| {
+                        calls.push(spec.to_owned());
+                        Err("Shortcut unavailable".into())
+                    });
+                });
+            },
+        );
+        assert_eq!(calls, ["default"]);
+        assert!(f.panel.failed);
+        assert_eq!(f.app.options["summon_hotkey"], "opt+k");
+        f.frame(vec![]);
+        fs::write(&file, "Alt+J\n").unwrap();
+        f.frame(primary_backspace());
+        assert!(f.panel.failed);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "Alt+J\n");
+        assert_eq!(
+            settings::registry::hotkey(&config).as_deref(),
+            Some("Alt+K")
+        );
+        f.frame(vec![]);
+        f.frame(primary_backspace());
+        assert!(!f.panel.failed);
+        assert!(settings::registry::hotkey(&config).is_none());
+        assert!(fs::read_to_string(file).unwrap().is_empty());
+        assert!(!f.app.options.contains_key("summon_hotkey"));
+        assert!(f.panel.back());
+    }
+
+    #[test]
+    fn auto_demo_and_ime_do_not_reset_summon() {
+        for (demo, composing, saved) in [
+            (false, false, false),
+            (true, false, true),
+            (false, true, true),
+        ] {
+            let mut f = Fixture::new(demo);
+            let config = f.path.join("config");
+            fs::create_dir_all(&config).unwrap();
+            let file = config.join("hotkey.txt");
+            if saved {
+                fs::write(&file, "Alt+Space\n").unwrap();
+            }
+            f.frame(vec![]);
+            f.type_text("shortcut");
+            f.frame(vec![]);
+            f.ctx
+                .data_mut(|d| d.insert_temp(egui::Id::new("silex-ime-preedit"), composing));
+            let _ = f.ctx.run(
+                RawInput {
+                    events: primary_backspace(),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        f.panel
+                            .show_with_summon(ui, &mut f.app, |_, _| panic!("unexpected reset"));
+                    });
+                },
+            );
+            assert_eq!(file.exists(), saved);
+        }
+    }
+
     #[test]
     fn filtered_binding_removal_keeps_the_filter_and_checks_saved_state() {
         let mut f = Fixture::new(false);
@@ -920,25 +1016,14 @@ mod tests {
         .unwrap();
         f.frame(vec![]);
         f.type_text("clipboard keybind shift");
-        let remove = || {
-            [true, false]
-                .map(|pressed| Event::Key {
-                    key: egui::Key::Backspace,
-                    physical_key: None,
-                    pressed,
-                    repeat: false,
-                    modifiers: egui::Modifiers::COMMAND,
-                })
-                .into()
-        };
         let changed = r#"{"command:clipboard":"Ctrl+Shift+V","command:emoji":"F14"}"#;
         fs::write(&file, changed).unwrap();
-        f.frame(remove());
+        f.frame(primary_backspace());
         assert_eq!(fs::read_to_string(&file).unwrap(), changed);
         assert!(f.panel.failed);
         f.panel.bindings.open(&f.app, "");
         f.frame(vec![]);
-        f.frame(remove());
+        f.frame(primary_backspace());
         let remaining = settings::bindings::load(&config).unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining["command:emoji"], "F14");

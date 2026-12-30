@@ -14,6 +14,7 @@ pub(crate) struct Menu {
 
 fn keywords(action: Action) -> &'static str {
     match action {
+        Action::Together(markdown) => crate::deck::queue::together_keywords(markdown),
         Action::Plain => "plain text unformatted no formatting rich",
         Action::Snippet => "snippet template save keyword",
         Action::Question => "ask ai chat question opencode explain",
@@ -302,6 +303,31 @@ mod tests {
         deck.run(&egui::Context::default(), &app, Action::ClearStack);
         assert!(deck.queue.is_empty());
         assert_eq!(deck.history.items.len(), 9);
+    }
+
+    #[test]
+    fn empty_history_search_keeps_queue_actions_without_clip_actions() {
+        let app = Launcher::new(Default::default(), true);
+        let mut deck = Deck::default();
+        deck.load(&app);
+        deck.query = "this-will-not-match-any-history-entry".into();
+        deck.filter();
+        assert!(deck.selected.is_none() && deck.commands().is_empty());
+        deck.queue = vec![0];
+        assert_eq!(deck.commands().len(), 3);
+        deck.queue.push(1);
+        for (terms, action) in [
+            ("merge bullet", Action::Together(true)),
+            ("join newline", Action::Together(false)),
+            ("clear stack", Action::ClearStack),
+        ] {
+            deck.menu.query = terms.into();
+            let rows = deck.filtered_actions();
+            assert!(rows.len() == 1 && rows[0].0 == action);
+        }
+        deck.menu.query = "delete entry".into();
+        assert!(deck.filtered_actions().is_empty());
+        assert_eq!(deck.queue, [0, 1]);
     }
 
     #[test]

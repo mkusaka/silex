@@ -51,13 +51,31 @@ impl Deck {
         };
         (!text.is_empty()).then_some(text)
     }
+    fn queue_commands(&self, items: &mut Vec<(Action, &'static str)>) {
+        use Action::*;
+        items.push((Review, "Open Paste Deck"));
+        if !self.queue.is_empty() {
+            items.push((Next, "Paste Next from Stack"));
+            if self.queue.len() > 1 {
+                items.extend([
+                    (Together(false), "Paste Together (Newlines)"),
+                    (Together(true), "Paste Together (Markdown List)"),
+                ]);
+            }
+            items.push((ClearStack, "Clear Paste Stack"));
+        }
+    }
+
     fn commands(&self) -> Vec<(Action, &'static str)> {
         use Action::*;
+        let mut items = Vec::new();
         let Some(index) = self.selected else {
-            return vec![];
+            if !self.queue.is_empty() {
+                self.queue_commands(&mut items);
+            }
+            return items;
         };
         let item = &self.history.items[index];
-        let mut items = Vec::new();
         if item.kind != Kind::Image || item.png().is_some() {
             items.extend([
                 (
@@ -119,17 +137,7 @@ impl Deck {
                 },
             ));
         }
-        items.push((Review, "Open Paste Deck"));
-        if !self.queue.is_empty() {
-            items.push((Next, "Paste Next from Stack"));
-            items.push((ClearStack, "Clear Paste Stack"));
-            if self.queue.len() > 1 {
-                items.extend([
-                    (Together(false), "Paste Together…"),
-                    (Together(true), "Paste as Markdown List…"),
-                ]);
-            }
-        }
+        self.queue_commands(&mut items);
         if item.kind != Kind::Image && (!item.html.is_empty() || !item.rtf.is_empty()) {
             items.push((Inspect, "Formats…"));
         }

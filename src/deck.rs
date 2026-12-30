@@ -564,7 +564,9 @@ impl Deck {
             });
         });
         if self.visible.is_empty() {
-            self.actions = false;
+            if self.queue.is_empty() {
+                self.actions = false;
+            }
             self.links.confirming = None;
             let (title, message) = if !self.query.is_empty() {
                 clipboard::empty_search_hint(&self.query)
@@ -590,10 +592,15 @@ impl Deck {
                 ui.heading(title);
                 ui.weak(message);
             });
+            if !self.queue.is_empty() {
+                ui.add_space((ui.available_height() - 34.).max(0.));
+            }
             if let Some(
-                a
-                @ (actions::Action::Review | actions::Action::Next | actions::Action::Together(_)),
-            ) = action
+                a @ (actions::Action::Review
+                | actions::Action::Next
+                | actions::Action::Together(_)
+                | actions::Action::ClearStack),
+            ) = self.footer(ui, was_open, app).or(action)
             {
                 self.run(ui.ctx(), app, a);
             }

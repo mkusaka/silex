@@ -1,8 +1,17 @@
 //! Paste Deck owns a session-local FIFO over the current history snapshot.
 use super::{Deck, Kind, Launcher, egui, media::Image};
 use egui::{Key, Modifiers};
-mod menu;
 use std::sync::mpsc::{Receiver, TryRecvError};
+
+mod menu;
+
+pub(super) fn together_keywords(markdown: bool) -> &'static str {
+    if markdown {
+        "combine join merge all queue stack together markdown bullet list plain"
+    } else {
+        "combine join merge all queue stack together lines newline plain"
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Stack {

@@ -185,7 +185,11 @@ is empty and separates search terms once you start typing.
 
 Click the × on a saved binding or select its row and press Ctrl+Backspace
 (Cmd+Backspace on macOS) to remove it. The filter stays in place.
-A concurrent change to saved bindings cancels removal.
+A concurrent change to saved bindings cancels removal. On **Shortcut** or
+**Summon Hotkey**, the same key combination resets an explicit summon
+override to Auto. The editor checks both the typed preference and legacy
+binding again before applying the reset. With Auto already selected,
+the key remains available for editing filter text.
 
 The main settings search and
 the item shortcut filter match all entered terms across the displayed title,

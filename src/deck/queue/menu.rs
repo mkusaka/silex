@@ -47,7 +47,10 @@ impl Menu {
                 .char_limit(256)
                 .desired_width(f32::INFINITY),
         );
-        let rows = crate::deck::actions::ranked(entries, &self.query, |_| "");
+        let rows = crate::deck::actions::ranked(entries, &self.query, |cmd| match cmd {
+            Together(markdown) => super::together_keywords(markdown),
+            _ => "",
+        });
         if edit.changed() {
             self.index = 0;
         } else if let Some(step) = step {

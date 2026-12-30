@@ -71,7 +71,9 @@ action search first, then closes the menu and restores history search focus.
 Demo mode ignores clipboard pastes into the action filter.
 
 **Paste as Plain Text** (Alt-Shift-Return) sends only the text of a
-non-image clip and skips formatting review. **Clear Paste Stack** empties
+non-image clip and skips formatting review. If a filter hides every
+history item, Command-K still offers the active queue. Search for
+`merge bullet` or `join newline` to select a combined paste format. **Clear Paste Stack** empties
 the session queue and leaves all history entries in place.
 
 ### Paste Deck

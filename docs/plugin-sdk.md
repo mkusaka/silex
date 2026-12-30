@@ -90,6 +90,12 @@ entries. To continue, pass the last returned key as the next cursor.
 The guest enforces the host's 1,024-byte mutation key limit and 4 MiB
 transfer limit before submitting a batch.
 
+The [store example](../sdk/examples/store.rs) reads one synthetic
+marker. An empty store is initialized only at revision zero. Later
+launches read the value without rewriting it. A denied guest reports
+that storage is unavailable. The [manifest](../sdk/store/switchblade.toml)
+requests storage and notifications.
+
 ## Verification
 
 Use the local Ohm toolchain from the repository root. The guest tests
@@ -100,5 +106,19 @@ cargo test --locked --manifest-path sdk/Cargo.toml --lib
 cargo build --locked --manifest-path sdk/Cargo.toml --target wasm32-unknown-unknown --release --examples
 ```
 
-The two examples build as separate modules. Each exports its own ABI
+The three examples build as separate modules. Each exports its own ABI
 functions. Building them makes no HTTP requests.
+
+After building the examples in the default SDK target directory, run
+the host tests from the repository root.
+
+```sh
+cargo test --locked --lib plugin::sdk_store::sdk_store_round_trip -- --ignored --exact
+cargo test --locked --lib plugin::tests::sdk_stream_round_trip -- --ignored --exact
+```
+
+The store test uses a disposable home, installs the compiled guest and
+checks initial denial, grant, persistence across launches, revocation
+and restoration. It verifies that the persisted bytes remain unchanged
+during reads and after revocation. The stream test replays synthetic
+responses without a live HTTP request.

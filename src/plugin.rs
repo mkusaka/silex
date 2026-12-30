@@ -20,6 +20,9 @@ use wasmi::{
     StoreLimitsBuilder, core::ValType,
 };
 
+#[cfg(test)]
+mod sdk_store;
+
 const PAYLOAD: usize = 4 * 1024 * 1024;
 const EVENT: u64 = 5_000_000;
 const VIEW: u64 = 2_000_000;

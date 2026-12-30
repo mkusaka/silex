@@ -1,0 +1,15 @@
+schema = 2
+abi = 1
+slug = "rust-store"
+title = "Rust Store"
+version = "0.1.0"
+wasm = "plugin.wasm"
+
+[capabilities]
+store = true
+notify = true
+
+[[commands]]
+name = "remember"
+title = "Remember a Sample Value"
+mode = "no-view"

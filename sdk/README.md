@@ -25,6 +25,7 @@ permissions, event order, limits and test commands.
 
 ## Local storage
 
+The [store example](examples/store.rs) saves one sample marker.
 The `store` module exposes the plugin-scoped key-value store. It requires
 a manifest declaration and an explicit grant. See the [guest storage
 notes](../docs/plugin-sdk.md#approved-local-storage) for atomic edits,

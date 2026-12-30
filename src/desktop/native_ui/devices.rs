@@ -802,25 +802,8 @@ impl Devices {
                                     switching,
                                 );
                             } else {
-                                let mut bounds = rect;
-                                bounds.max.x -= 40.;
-                                let label = p.with_clip_rect(bounds).text(
-                                    c + egui::vec2(21., 0.),
-                                    egui::Align2::LEFT_CENTER,
-                                    &d.label,
-                                    egui::FontId::proportional(15.),
-                                    ink,
-                                );
-                                if let Some(index) = self.data.ordinal(d) {
-                                    p.with_clip_rect(bounds).text(
-                                        label.right_center() + egui::vec2(4., 0.),
-                                        egui::Align2::LEFT_CENTER,
-                                        index.to_string(),
-                                        egui::FontId::proportional(14.),
-                                        ui.visuals().weak_text_color(),
-                                    );
-                                }
-                                let right = rect.right_center() - egui::vec2(18., 0.);
+                                audio::paint_label(ui, &resp, &self.data, d, selected);
+                                let right = rect.right_center() - egui::vec2(20., 0.);
                                 if d.active {
                                     p.circle_stroke(right, 6., line);
                                     p.line_segment(

@@ -116,6 +116,25 @@ fn audio_label(d: &Device) -> &str {
     }
 }
 
+impl Snapshot {
+    /// Keep duplicate numbering stable across filters. Transport and command
+    /// occurrence keys are intentionally independent of these visual ordinals.
+    pub fn audio_row_label<'a>(&self, device: &'a Device) -> (&'a str, Option<usize>) {
+        let name = audio_label(device);
+        let mut count = 0;
+        let mut ordinal = None;
+        for other in &self.devices {
+            if other.kind == device.kind && audio_label(other) == name {
+                count += 1;
+                if other.same_endpoint(device) {
+                    ordinal = Some(count);
+                }
+            }
+        }
+        (name, ordinal.filter(|_| count > 1))
+    }
+}
+
 fn audio_commands(devices: &[Device], kind: Kind, out: &mut Vec<DeviceCommand>) {
     let (dir, title, words) = if kind == Kind::Input {
         ("in", "Input", "input mic microphone")

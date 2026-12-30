@@ -118,6 +118,12 @@ publisher. See [offline staging](updates.md) for digest verification.
 
 ## Device panels
 
+The Audio list numbers identical names separately for inputs and outputs,
+in device discovery order. Filtering does not renumber them. The dim number
+and default check stay visible when a long name is shortened. Assistive
+technology receives the direction, full name, number and default status.
+The number is for display only. Switching still uses the endpoint identity.
+
 **Audio & Volume** reads the current default devices and available audio
 endpoints in a background worker. Search by display name, select an input
 or output, drag the volume slider or use the microphone and output mute

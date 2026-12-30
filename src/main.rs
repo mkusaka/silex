@@ -437,13 +437,15 @@ fn run() -> Result<(), String> {
     }
     let mut app = start.launcher(home, demo);
     start.apply(&mut app)?;
-    if let [verb, link] = args.as_slice()
+    if !ctl
+        && let [verb, link] = args.as_slice()
         && verb == "run-link"
     {
         return run_link::run(app, link);
     }
     #[cfg(feature = "desktop")]
-    if let [link] = args.as_slice()
+    if !ctl
+        && let [link] = args.as_slice()
         && link.contains("://")
     {
         if silex::links::desktop_stage(link).is_some() {

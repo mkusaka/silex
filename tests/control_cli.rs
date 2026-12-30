@@ -678,6 +678,7 @@ fn link_control_returns_only_the_navigation_receipt_and_requires_one_url() {
         &["--demo", "open_url"][..],
         &["--demo", "open-url", "silex://search", "silex://mode/emoji"],
         &["--demo", "open_url", "silex://command/restart"],
+        &["--demo", "run-link", "silex://command/media_next"],
         &["--demo", "open_url", "silex://command/paste_deck"],
         &["--demo", "open_url", "silex://command/clipboard"],
         &["--demo", "open_url", "silex://mode/clipboard"],

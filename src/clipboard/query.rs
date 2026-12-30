@@ -115,3 +115,51 @@ impl Query {
             .all(|s| hay.contains(s) || more.contains(s))
     }
 }
+
+/// Explain a failed search with the same tokenization as the matcher.
+pub fn empty_search_hint(query: &str) -> (&'static str, &'static str) {
+    let parsed = Query::parse(query);
+    let unknown = parsed
+        .kinds
+        .iter()
+        .any(|kind| !matches!(kind.as_str(), "text" | "link" | "code" | "color" | "image"));
+    let conflicting = parsed.days.contains(&0) && parsed.days.contains(&1);
+    match (unknown, conflicting) {
+        (true, true) => (
+            "Invalid search filters",
+            "Choose text, link, code, color or image and a single day.",
+        ),
+        (true, false) => (
+            "Unknown type filter",
+            "Use type:text, type:link, type:code, type:color or type:image.",
+        ),
+        (false, true) => (
+            "Conflicting date filters",
+            "Choose either today or yesterday.",
+        ),
+        (false, false) => (
+            "No matching clips",
+            "Try from:App, today, type:link or a different word.",
+        ),
+    }
+}
+
+#[test]
+fn hints_do_not_treat_quoted_or_escaped_terms_as_filters() {
+    for query in [
+        r#""type:book" today \yesterday"#,
+        "type:img yesterday yesterday",
+        "type:colour from:Editor",
+    ] {
+        assert_eq!(empty_search_hint(query).0, "No matching clips");
+    }
+    assert_eq!(empty_search_hint("type:book").0, "Unknown type filter");
+    assert_eq!(
+        empty_search_hint("yesterday today").0,
+        "Conflicting date filters"
+    );
+    assert_eq!(
+        empty_search_hint("type:book today yesterday").0,
+        "Invalid search filters"
+    );
+}

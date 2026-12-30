@@ -1,4 +1,6 @@
 //! Non-blocking local tools. Each view owns at most one in-flight request.
+mod browser;
+mod cleanup;
 mod dashboard;
 mod drill;
 mod scan;
@@ -33,7 +35,10 @@ impl Job {
         match std::thread::Builder::new()
             .name("silex-inspector".to_owned())
             .spawn(move || {
-                let result = silex::system::snapshot(&args);
+                let result = match args.as_slice() {
+                    [verb, path] if verb == "storage" => silex::system::inspect_storage(path),
+                    _ => silex::system::snapshot(&args),
+                };
                 let _ = tx.send(result);
                 ctx.request_repaint()
             }) {
@@ -83,7 +88,8 @@ fn demo_monitor() -> Value {
         "cpu_percent":24.6,"memory_total_bytes":34_359_738_368_u64,"memory_used_bytes":21_260_088_115_u64,
         "rx_bytes_per_sec":1_258_291,"tx_bytes_per_sec":188_416,
         "disk_total_bytes":994_662_584_320_u64,"disk_free_bytes":412_400_000_000_u64,
-        "battery_percent":84,"battery_status":"Charging",
+        "battery_percent":84,"battery_status":"Charging","pressure":"Normal",
+        "battery_minutes":52,"battery_cycles":212,"battery_health_percent":94,
         "processes":[
             {"name":"Studio","pid":201,"rss_bytes":921_600_000},
             {"name":"Browser","pid":452,"rss_bytes":725_010_432},
@@ -266,12 +272,16 @@ pub struct Inspector {
     monitor: Job,
     storage: Job,
     last_sample: Option<Instant>,
+    memory_total: Option<u64>,
+    monitor_notice: Option<(&'static str, Instant)>,
     paused: bool,
 
     history: VecDeque<Sample>,
     demo: bool,
     fixture: String,
     parents: Vec<drill::Parent>,
+    browser: browser::Browser,
+    cleanup: cleanup::Cleanup,
     preview: storage::View,
     storage_filter: String,
     path: String,
@@ -389,6 +399,13 @@ impl Inspector {
                 if spikes {
                     data["battery_percent"] = json!(9);
                     data["battery_status"] = json!("Discharging");
+                    for field in [
+                        "battery_minutes",
+                        "battery_cycles",
+                        "battery_health_percent",
+                    ] {
+                        data[field] = Value::Null;
+                    }
                     data["pressure"] = json!("Critical");
                 }
             }
@@ -402,7 +419,14 @@ impl Inspector {
                 .as_f64()
                 .zip(data["memory_total_bytes"].as_f64())
                 .filter(|(_, total)| *total > 0.)
-                .map(|(used, total)| (used / total) as f32);
+                .map(|(used, total)| (used / total).clamp(0., 1.) as f32);
+            let total = data["memory_total_bytes"].as_u64();
+            if self.memory_total.is_some() && self.memory_total != total {
+                for point in &mut self.history {
+                    point[1] = None;
+                }
+            }
+            self.memory_total = total;
             if self.history.len() == 60 {
                 self.history.pop_front();
             }
@@ -425,6 +449,10 @@ impl Inspector {
         }
         if self.monitor.poll() {
             self.remember()
+        } else if self.monitor.error.is_some() {
+            self.monitor.data = None;
+            self.history.clear();
+            self.memory_total = None;
         }
         if !self.demo && !self.paused {
             let delay = self
@@ -443,13 +471,28 @@ impl Inspector {
         if self.demo {
             return self.preview.back();
         }
-        if !self.storage_filter.is_empty() {
-            self.storage_filter.clear();
+        if self.cleanup.back() || std::mem::take(&mut self.browser.actions) {
             return true;
         }
-        self.restore_directory()
+        if !self.storage_filter.is_empty() {
+            self.storage_filter.clear();
+            self.browser.cursor = 0;
+            self.browser.reveal = true;
+            return true;
+        }
+        if self.restore_directory() {
+            return true;
+        }
+        self.cleanup = Default::default();
+        self.browser = Default::default();
+        false
     }
     fn storage(&mut self, ui: &mut egui::Ui) {
+        use browser::Action;
+        if !self.demo && self.cleanup.review {
+            self.review_storage(ui);
+            return;
+        }
         if self.demo && self.scan_started.is_none() {
             self.back = self.preview.show(ui);
             return;
@@ -472,6 +515,7 @@ impl Inspector {
         }
         let busy = self.storage.pending.is_some();
         let mut start = false;
+        let mut path_focus = false;
         if !self.demo {
             ui.horizontal(|ui| {
                 let width = (ui.available_width() - 100.).max(100.);
@@ -481,6 +525,7 @@ impl Inspector {
                         .hint_text("Directory to inspect")
                         .desired_width(width),
                 );
+                path_focus = input.has_focus() || input.lost_focus();
                 let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let can_scan = !busy && !self.path.trim().is_empty();
                 if ui
@@ -496,6 +541,8 @@ impl Inspector {
             });
         }
         if start {
+            self.browser = Default::default();
+            self.cleanup = Default::default();
             self.parents.clear();
             self.storage_filter.clear();
             self.scanned = self.path.clone();
@@ -516,16 +563,32 @@ impl Inspector {
             .map(|s| &s.report)
             .or(self.storage.data.as_ref())
         else {
-            if !busy && !start && self.storage.error.is_none() {
-                ui.weak("Read-only scan. Results stay in this window.");
+            if !busy && !start && !self.demo {
+                ui.weak("Scan results stay in this window.");
+                if !self.browser.message.is_empty() {
+                    ui.label(&self.browser.message);
+                }
+                if ui.button("Scan Home Folder").clicked() {
+                    self.storage_action(ui.ctx(), Action::Home);
+                }
+                if cfg!(target_os = "macos") && ui.button("Scan Data Volume").clicked() {
+                    self.storage_action(ui.ctx(), Action::Disk);
+                }
             }
             return;
         };
-        ui.add(
+        let search = ui.add(
             egui::TextEdit::singleline(&mut self.storage_filter)
                 .hint_text("Filter files and folders…")
                 .desired_width(f32::INFINITY),
         );
+        if search.changed() {
+            self.browser.cursor = 0;
+            self.browser.reveal = true;
+        }
+        if !path_focus && !self.demo && !self.browser.actions {
+            search.request_focus();
+        }
         ui.add_space(5.);
         let rows = report["rows"]
             .as_array()
@@ -536,8 +599,26 @@ impl Inspector {
         ui.add(egui::Label::new(RichText::new(title).size(17.).color(Color32::WHITE)).truncate())
             .on_hover_text(title);
         let needle = self.storage_filter.trim().to_lowercase();
+        let visible = browser::indices(rows, &needle);
+        let current = self.browser.selected(ui, &visible, path_focus);
+        let mut action = if self.demo {
+            None
+        } else {
+            self.browser
+                .controls(ui, current, self.cleanup.count(), !path_focus)
+        };
+        if !path_focus
+            && !self.demo
+            && self.storage_filter.is_empty()
+            && !self.parents.is_empty()
+            && ui.input(|i| {
+                i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::Backspace)
+            })
+        {
+            action = Some(Action::Parent);
+        }
         let mut click = None;
-        let mut hover = None;
+        let mut hover = if self.demo { None } else { current };
         let height = (ui.available_height() - 32.).max(80.);
         if progress == 0. {
             return;
@@ -561,11 +642,9 @@ impl Inspector {
                             ));
                             (sample, stride, bounds)
                         });
-                    for (i, item) in rows.iter().enumerate() {
+                    for (row, &i) in visible.iter().enumerate() {
+                        let item = &rows[i];
                         let name = item["name"].as_str().unwrap_or("Unknown");
-                        if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
-                            continue;
-                        }
                         found = true;
                         let can_enter = item["folder"] == true;
                         let n = item["bytes"].as_u64().unwrap_or_default();
@@ -594,7 +673,11 @@ impl Inspector {
                         };
                         let mut painter = ui.painter_at(rect);
                         painter.multiply_opacity(alpha);
-                        if response.hovered() || (i == 0 && needle.is_empty()) {
+                        if current == Some(i) && self.browser.reveal {
+                            response.scroll_to_me(None);
+                            self.browser.reveal = false;
+                        }
+                        if response.hovered() || current == Some(i) {
                             if response.hovered() {
                                 hover = Some(i);
                             }
@@ -605,9 +688,32 @@ impl Inspector {
                             );
                         }
                         if response.clicked() {
-                            click = Some(i)
+                            self.browser.cursor = row;
+                            if cfg!(target_os = "macos")
+                                && response
+                                    .interact_pointer_pos()
+                                    .is_some_and(|pos| pos.x < rect.left() + 21.)
+                            {
+                                action = Some(Action::Mark(i));
+                            } else {
+                                click = Some(i);
+                            }
                         }
-                        response.on_hover_text(format!("{name}   {}", bytes(n)));
+                        let marked = self.cleanup.count() > 0
+                            && drill::child_path(title, name)
+                                .is_some_and(|p| self.cleanup.marked(&p));
+                        if marked {
+                            painter.circle_stroke(
+                                rect.left_center() + egui::vec2(11., 0.),
+                                7.,
+                                egui::Stroke::new(1.5_f32, MINT),
+                            );
+                        }
+                        response.on_hover_text(format!(
+                            "{name}   {}\n{}",
+                            bytes(n),
+                            browser::details(item)
+                        ));
                         painter.circle_filled(
                             rect.left_center() + egui::vec2(11., 0.),
                             4.,
@@ -662,11 +768,13 @@ impl Inspector {
                 ui.weak("Demo   ·   68.0 GB free   ·   612,942 items");
             } else {
                 ui.weak(format!(
-                    "{} entries   ·   {} links skipped   ·   {} bytes",
+                    "{} entries · {} {} · {} links skipped",
                     report["visited"],
-                    report["links"],
-                    report["accounting"].as_str().unwrap_or_default()
-                ));
+                    storage_size(total),
+                    report["accounting"].as_str().unwrap_or_default(),
+                    report["links"]
+                ))
+                .on_hover_text(browser::details(report));
             }
             if report["scanning"] == true {
                 ui.weak("Scanning…");
@@ -680,7 +788,17 @@ impl Inspector {
             }
         });
         if let Some(i) = click {
-            self.enter_directory(ui.ctx(), i);
+            if let Some(row) = visible.iter().position(|&idx| idx == i) {
+                self.browser.cursor = row;
+            }
+            action = Some(if ui.input(|i| i.modifiers.command) {
+                Action::Reveal(i)
+            } else {
+                Action::Explore(i)
+            });
+        }
+        if let Some(choice) = action {
+            self.storage_action(ui.ctx(), choice);
         }
     }
 }
@@ -769,6 +887,30 @@ mod tests {
             assert!(!output.shapes.is_empty());
         }
         assert!(panel.monitor.pending.is_none() && panel.storage.pending.is_none())
+    }
+    #[test]
+    fn memory_changes_reset_only_memory_and_failed_jobs_clear_stale_readings() {
+        let mut panel = Inspector {
+            paused: true,
+            ..Default::default()
+        };
+        panel.monitor.data = Some(demo_monitor());
+        panel.remember();
+        panel.monitor.data.as_mut().unwrap()["memory_total_bytes"] = json!(1024);
+        panel.remember();
+        assert!(panel.history[0][0].is_some());
+        assert_eq!(panel.history[0][1], None);
+        assert_eq!(panel.history[1][1], Some(1.));
+        let (tx, rx) = mpsc::sync_channel(1);
+        panel.monitor.pending = Some(rx);
+        tx.send(Err("No sample".to_owned())).unwrap();
+        let ctx = egui::Context::default();
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, "monitor", false, ""));
+        });
+        assert!(panel.history.is_empty());
+        assert!(panel.monitor.data.is_none());
+        assert_eq!(panel.monitor.error.as_deref(), Some("No sample"));
     }
     #[test]
     fn worker_poll_is_nonblocking_and_consumes_once() {

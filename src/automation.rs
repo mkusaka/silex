@@ -5,16 +5,48 @@ use std::collections::VecDeque;
 type Capture = fn(&Launcher, &std::path::Path) -> Result<(), String>;
 #[derive(Default)]
 pub struct Session {
+    /// Set by the daemon owner at startup. Remote requests cannot change it.
+    pub socket_policy: Option<bool>,
     pub visible: bool,
     pub quit: bool,
     pub toast: Option<String>,
     pub log: VecDeque<String>,
     pub capture: Option<Capture>,
 }
+pub fn pin_panel(app: &mut Launcher, mode: &str) -> bool {
+    let pinned = match mode.trim().to_ascii_lowercase().as_str() {
+        "on" | "true" | "1" => true,
+        "off" | "false" | "0" => false,
+        _ => !app.options.contains_key("_pin_dev"),
+    };
+    if pinned {
+        app.options.insert("_pin_dev".into(), true.into());
+    } else {
+        app.options.remove("_pin_dev");
+    }
+    pinned
+}
 impl Session {
     pub fn execute(&mut self, app: &mut Launcher, args: &[String]) -> Result<Value, String> {
         let cmd = args.first().ok_or("missing command")?.as_str();
-        let result = self.apply(app, args);
+        let result = self.apply(app, args).map(|mut value| {
+            if self.socket_policy == Some(false) && !app.demo {
+                let rows = if value.is_array() {
+                    value.as_array_mut()
+                } else {
+                    value.get_mut("rows").and_then(Value::as_array_mut)
+                };
+                if let Some(rows) = rows {
+                    rows.retain(|row| {
+                        !matches!(
+                            row["kind"].as_str(),
+                            Some("clipboard" | "snippet" | "contact")
+                        )
+                    });
+                }
+            }
+            value
+        });
         if cmd != "logs.tail" {
             if self.log.len() >= 256 {
                 self.log.pop_front();
@@ -39,16 +71,76 @@ impl Session {
     fn apply(&mut self, app: &mut Launcher, args: &[String]) -> Result<Value, String> {
         let cmd = args[0].as_str();
         let a = &args[1..];
+        let allow = app.demo || self.socket_policy == Some(true);
+        let gate = "privacy_gate: pass --allow-private at daemon startup or use --demo";
+        if !allow
+            && self.socket_policy.is_some()
+            && (cmd == "snippets.list"
+                || matches!(cmd, "inspect" | "tree" | "screenshot")
+                    && matches!(
+                        a.first()
+                            .filter(|_| cmd != "screenshot")
+                            .map_or(app.mode.as_str(), String::as_str),
+                        "clipboard"
+                            | "snippets"
+                            | "history"
+                            | "contacts"
+                            | "ai"
+                            | "schedule"
+                            | "translate"
+                            | "storage"
+                    ))
+        {
+            return Err(gate.into());
+        }
         match cmd {
+            "mode" if allow && a.first().is_some_and(|x| x == "clipboard") => {
+                app.set_mode("clipboard")?;
+                self.visible |= a.get(1).is_some_and(|v| v == "true");
+                Ok(json!({"mode":app.mode}))
+            }
+            "inspect" | "tree" if a.first().unwrap_or(&app.mode) == "clipboard" => {
+                if !allow {
+                    return Err(gate.into());
+                }
+                let rows = if app.options.get("clipboard.enabled") == Some(&Value::Bool(false)) {
+                    Vec::new()
+                } else {
+                    let history = if app.demo {
+                        crate::clipboard::demo::samples(0)
+                    } else {
+                        crate::clipboard::snapshot(&app.home.join("share"))?
+                    };
+                    history
+                        .items
+                        .into_iter()
+                        .take(10)
+                        .map(|clip| {
+                            let title = if clip.kind == crate::clipboard::Kind::Image {
+                                format!("Image · {} × {}", clip.width, clip.height)
+                            } else {
+                                clip.text.chars().take(256).collect()
+                            };
+                            json!({"kind":"clipboard","title":title,"pinned":clip.pinned})
+                        })
+                        .collect()
+                };
+                Ok(json!({"mode":"clipboard","rows":rows}))
+            }
             "status" | "state" => {
                 let mut state = crate::control::dispatch(app, args)?;
                 state["visible"] = json!(self.visible);
+                state["pinned"] = json!(app.options.contains_key("_pin_dev"));
                 state["running"] = json!(!self.quit);
                 state["items"] = json!(app.preference_rows().len());
                 Ok(state)
             }
-            "show" | "hide" => {
-                self.visible = cmd == "show";
+            "pin" if self.socket_policy.is_some() => {
+                let pinned = pin_panel(app, a.first().map_or("", String::as_str));
+                Ok(json!({"pinned":pinned}))
+            }
+            "show" | "hide" | "toggle" => {
+                self.visible = cmd == "show" || (cmd == "toggle" && !self.visible);
                 Ok(json!({"visible":self.visible}))
             }
             "quit" => {

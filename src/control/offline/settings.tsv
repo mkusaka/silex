@@ -1,0 +1,59 @@
+m	setting:login_item	Launch at Login	General	launch at login start startup boot open automatically general
+w	setting:login_item	Start with Windows	General	launch at login start startup boot open automatically general
+m	setting:menu_bar_icon	Show Menu Bar Icon	General	menu bar menubar status item tray icon general
+w	setting:menu_bar_icon	Show Tray Icon	General	tray icon notification area hide show general
+m	setting:dock_icon	Show Dock Icon	General	dock icon app switcher general
+mw	setting:meeting_notifications	Meeting Reminders	General	notifications reminders meetings calendar schedule banners alerts general
+mw	setting:snippets_auto_expand	Auto-Expand Snippets	General	snippets auto expand autocomplete trigger global typing text expansion editor opt in
+lmw	setting:default_currency	Default Currency	General	calculator convert conversion exchange rate money target usd eur idr rupiah general
+lmw	setting:window_gaps	Window Gaps	General	window gaps tile tiling snap margin padding spacing border general
+m	setting:screen_share	Hide from Screen Share	General	privacy recording zoom capture screenshot general
+w	setting:screen_share	Hide from Screen Share	General	privacy screen share recording capture screenshot general
+m	setting:import_launcher	Import from Raycast or Alfred	General	import migrate raycast alfred snippets quicklinks json alfredsnippets general
+lmw	setting:files_in_search	Show Files in Search	Search	files folders documents root search results hide
+lmw	setting:clip_in_search	Show Clipboard Items in Search	Search	clipboard history clips root search results command palette
+lmw	setting:labs_hide_row_types	Hide Row Types	Search	noise labels application command minimal search
+lmw	setting:labs_inline_ghost	Inline Autocomplete	Search	ghost cursor tab completion preview autocomplete search
+lmw	setting:applications	Applications	Search	applications apps app hide hidden unhide show visible alias search root
+lmw	setting:aliases	Aliases	Search	aliases alias nickname abbreviation short name keyword search root
+lmw	setting:fallback_commands	Fallback Commands	Search	fallback fallbacks no results nothing matches search web google github ask ai quicklinks order
+lmw	setting:appearance	Appearance	Appearance	appearance theme dark light mode system auto automatic night day
+mw	setting:glass	Glass	Appearance	theme preset mist dusk obsidian carbon solid custom appearance
+lmw	setting:accent	Accent	Appearance	color colour theme tint sapphire monochrome copper teal appearance
+lmw	setting:ui_scale	Interface Size	Appearance	appearance interface size scale zoom font text bigger larger compact small medium large xl
+lw	setting:default_panel	Default Panel	Appearance	appearance default panel expand expanded open startup focused search compact capsule bar
+m	setting:default_panel	Default Panel	Appearance	appearance default panel expand expanded open startup focused search compact capsule spotlight
+lmw	setting:widgets	Widgets	Appearance	widgets root strip cards customize reorder stock crypto price symbol weather schedule timer clipboard now playing opencode appearance
+mw	setting:app_icon	App Icon	Appearance	edition badge squircle vamp velvet scoop thread icon studio finish appearance
+m	setting:summon_hotkey	Summon Hotkey	Hotkeys	shortcut keybind spotlight cmd command option alt ctrl control space custom record toggle hotkeys
+w	setting:summon_hotkey	Summon Hotkey	Hotkeys	summon hotkey shortcut keybind ctrl alt space hotkeys
+m	setting:cmd_tab_switcher	Replace ⌘Tab Switcher	Hotkeys	cmd tab command window switcher contexts alt tab replace hotkeys
+w	setting:cmd_tab_switcher	Replace Alt+Tab Switcher	Hotkeys	alt tab window switcher app replace hotkeys
+m	setting:hyperkey	Hyperkey	Hotkeys	hyper key caps lock capslock control option command modifier remap chord escape hotkeys
+w	setting:hyperkey	Hyperkey	Hotkeys	hyper key caps lock capslock control alt shift win win key modifier remap chord escape hotkeys
+lmw	setting:clipboard_history	Clipboard History	Clipboard	clipboard record recording pause paste history
+lm	setting:clip_enter_action	Return Key	Clipboard	clipboard enter return paste copy default behavior
+w	setting:clip_enter_action	Enter Key	Clipboard	clipboard enter return paste copy default behavior
+lmw	setting:link_previews	Link Previews	Clipboard	clipboard link preview previews url rich card metadata github fetch unfurl
+lmw	setting:clip_retention	Retention	Clipboard	clipboard keep clips for retention expiry expire prune age days history
+lmw	setting:clip_max_items	History Size	Clipboard	clipboard limit cap size items history
+lmw	setting:clip_max_bytes	Storage Limit	Clipboard	clipboard storage limit cap disk space bytes mb gb images unlimited history
+lmw	setting:clip_ignored_apps	Ignored Apps	Clipboard	clipboard ignore skip exclude bundle id app recording
+lmw	setting:clip_ignored_patterns	Ignored Patterns	Clipboard	clipboard ignored patterns ignore pattern wildcard glob secret token skip exclude recording
+lmw	setting:clip_ignore_secrets	Ignore API Keys & Secrets	Clipboard	clipboard ignore api key keys secret secrets token tokens credential credentials private pem skip exclude recording
+lmw	setting:extensions_folder	Extensions Folder	Extensions	extensions extension packs pack plugins user manifest toml folder add install enable disable
+lmw	setting:ai_commands_model	Default AI Command Model	OpenCode	ai commands model provider llm fix spelling grammar rewrite explain opencode default
+lmw	setting:opencode_url	Server URL	OpenCode	opencode server url host tailscale remote endpoint api port cli
+lmw	setting:opencode_password	Server Password	OpenCode	opencode server password auth basic user secret login credential
+lmw	setting:opencode_cli	Configure via CLI	OpenCode	opencode server url cli command terminal ctl remote configure
+m	setting:accessibility	Accessibility	Permissions	permission paste keystrokes privacy
+mw	setting:camera	Camera	Permissions	permission privacy mirror webcam windows
+m	setting:calendar	Calendar	Permissions	permission privacy schedule events
+mw	setting:contacts	Contacts	Permissions	permission privacy contacts people address book vcard vcf folder birthdays
+lmw	setting:auto_updates	Automatic Updates	Updates	updates automatic download install release version
+lmw	setting:check_updates	Check for Updates	Updates	updates upgrade check version release install
+lmw	setting:send_feedback	Send Feedback	Updates	feedback bug report issue github support updates
+lmw	setting:labs_expand_motion	Expand Motion	Labs	labs experiment animate height spring instant jump morph
+m	setting:glass_knobs	Glass Knobs	Labs	tune blur opacity frost rim appearance labs
+w	setting:glass_knobs	Backdrop	Labs	backdrop mica acrylic tabbed transparency blur glass appearance
+lmw	setting:labs_gif_mode	GIF Mode	Labs	labs experiment gif gifs animated meme reaction convert video

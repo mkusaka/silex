@@ -1,4 +1,4 @@
-# Read-only system tools
+# System tools
 
 ## Monitor
 
@@ -10,9 +10,18 @@ The macOS implementation estimates total CPU usage from process percentages norm
 
 Linux and macOS match counters by interface name between reads. Following the v0.1.3 monitor, they skip loopback, tunnels and virtual bridges, and ignore interfaces that appeared or disappeared. An individual counter reset contributes zero for that direction. Missing readings and intervals outside 50 ms to 5 seconds produce null rates. Interface names stay inside the sampler.
 
- Memory usage counts all pages other than free pages. Windows uses CIM for processor load and visible memory, and working sets for individual processes. Each OS command has a five-second timeout and one MiB output cap. Windows adds per-interface receive and transmit rates from the [formatted network counters](https://learn.microsoft.com/en-us/previous-versions/aa394293(v=vs.85)). It skips the aggregate and loopback rows, strips the temporary readings, and reports missing rates as null. The totals can include virtual adapters. These OS-specific readings can differ from Activity Monitor or Task Manager.
+macOS memory usage counts all pages other than free pages. Windows uses CIM for processor load and visible memory, and working sets for individual processes. Each OS command has a five-second timeout and one MiB output cap. Windows adds per-interface receive and transmit rates from the [formatted network counters](https://learn.microsoft.com/en-us/previous-versions/aa394293(v=vs.85)). It skips the aggregate and loopback rows, strips the temporary readings, and reports missing rates as null. The totals can include virtual adapters. These OS-specific readings can differ from Activity Monitor or Task Manager.
 
 Optional fields report total and free space for the root volume on Linux and macOS or the system drive on Windows. Unix uses POSIX df output in KiB. Windows reads DriveInfo. Battery percentage and status come from BAT0 through BAT2 in Linux power supply data, pmset on macOS or Win32_Battery on Windows. Missing sensors are omitted or null. Each Windows or Unix command is bounded to five seconds.
+
+When available, `battery_minutes` reports estimated time to full while
+charging or remaining runtime while discharging. Linux divides remaining
+energy by power or remaining charge by current. It never mixes these
+two unit families. Linux also reports `battery_health_percent` from the
+full and design capacities, capped at 100, and positive `battery_cycles`.
+macOS accepts a time on the same line as the pmset battery status.
+Windows uses EstimatedRunTime only while discharging. Estimates above 6,000
+minutes, invalid rates, unsupported fields and absent sensors stay unknown.
 
 ## Storage
 
@@ -20,12 +29,26 @@ Optional fields report total and free space for the root volume on Linux and mac
 
 The default limits are 100,000 entries, depth 32 and five seconds of traversal. The time limit is checked between directory entries, so slow filesystem calls may take longer. The result lists at most 512 top-level rows and 16 children of each. Totals include visited files outside those lists. Inspect `partial`, `skipped`, `links` and `duplicate_files` before comparing totals. A scan is a best-effort view of a changing filesystem.
 
-Neither command modifies processes or files. Cleanup and uninstall are separate features.
+Both CLI commands are read-only. The storage report also counts files
+and nested folders per row. The folder count excludes the row itself.
+Repeated hard links do not add another file. A true `truncated` value
+indicates an entry or time limit. The CLI omits cleanup identities.
 
 
 ## Desktop inspector
 
 The Monitor samples while its view is displayed. CPU, memory and network charts retain up to 60 samples. CPU uses a peak scale with 25 percent headroom, bounded between 25 and 100 percent. Network directions share a peak scale with 12.5 percent headroom. Memory uses binary steps, disk and transfer rates use decimal steps. If battery information is absent, the disk meter expands across the view. Use Ctrl+K for actions including Pause and Ctrl+O to open Processes. On macOS use Command instead of Ctrl.
+
+Hover over memory, disk or battery readings for totals or battery detail.
+The dashboard supplies the same descriptions to egui accessibility clients.
+A missing reading interrupts its chart. A change in installed memory starts
+a new memory trace. A failed monitor request removes stale readings.
+
+**Ctrl+R** refreshes the monitor once, even when paused. **Ctrl+C** copies
+a five-line summary with CPU, memory, disk, battery and network values.
+These actions also appear in the menu. The summary excludes individual
+processes, interface names and hardware identifiers. Demo mode never
+launches a sampler or writes this summary to the clipboard.
 
 Storage waits for an explicit directory and Scan action. The result retains its original directory label even while editing the next path. The inner ring shows each top-level entry as a share of the full measured total. The outer ring divides a directory into its largest children. Unreported shares and very small segments leave gaps. Filter the list without changing the chart denominator. Hover a row to highlight its segment. Select a directory row or sector to start a new read-only scan below the displayed location. Parent restores a cached report and filter. The view retains up to twelve parents. Press Escape to clear the filter before returning to the parent. Navigating back while a job runs drops its receiver, so a late response cannot replace the restored snapshot. Storage labels use decimal GB for large values. Hover for binary units.
 
@@ -36,6 +59,49 @@ Both views have deterministic demo data. The storage demo opens Home, Library an
 The Home chart uses the nine rows and 274 GB total from the reference demo. The monitor shows synthetic 60-sample histories for CPU, memory and both network directions, a 32 GiB machine, disk usage and a charging battery. Demo views never launch a worker. Switching out of demo discards the fixtures. Tests cover the root total, bounded history, demo worker isolation, missing counters, malformed sensor output, partial scans and hard links.
 
 Each tool owns one background job at a time. Workers return values through a channel and request a repaint when the result is available. The UI never waits for a worker to finish. Leaving a view stops further scheduling while an already-started job can complete.
+
+## Storage navigation and review
+
+Choose a directory and **Scan**, or click **Scan Home Folder**. macOS
+also offers **Scan Data Volume**. Hover over a row for file and folder
+counts, measured space and logical size. The footer shows the accounting
+method and its tooltip includes skipped and duplicate counts.
+
+| Shortcut | Action |
+| --- | --- |
+| Up / Down | Select a visible row after filtering. |
+| Enter | Explore a folder or reveal a file. |
+| Ctrl+Enter | Reveal the selected entry. Linux opens the containing directory. |
+| Ctrl+Shift+C | Copy the selected path from the displayed report. |
+| Ctrl+K / Ctrl+R | Open Actions or rescan the displayed directory. |
+| Left / Backspace | Restore the previous report when the filter is empty. |
+
+Use Command on macOS. In the macOS desktop panel, **Command+D** marks
+or unmarks a selected entry for Trash. A folder replaces individual marks
+under it. Up to 512 items can be marked. **Command+L** opens the review.
+Remove a mark with Backspace or Command+D. Escape cancels review.
+Moving requires a visible, focused review followed by a separate click on
+**Move to Trash** or a fresh **Command+Enter**. Plain Enter and held
+keys cannot confirm. A directory move includes everything inside it,
+including items outside the displayed list and any skipped links. Review
+the complete path. Concurrent filesystem changes can affect a folder's
+contents after the estimate.
+
+Only complete scans allow new marks. The worker checks the reviewed
+identity and change time again, rejects redirected paths, system flags
+and multiply linked regular files, and requires an item owned by the
+current user on the home volume. The home directory, protected top-level
+folders, dot directories at the home root, Trash and app bundles are
+excluded. Under Library, only descendants of Caches, Logs or Developer
+qualify. Foundation rechecks the owner, type and file reference and uses
+the system Trash. There is no permanent-delete fallback. Successful moves
+invalidate cached reports. Unconfirmed items stay in review. Rescan to
+inspect current contents before retrying. Other platforms remain read-only.
+
+Tests use synthetic reports and a disposable file tree. Run
+`node src/system/mock_storage.cjs` for the isolated Foundation mock.
+Native Trash behavior and file-manager integration require manual checks
+with disposable data on the relevant OS.
 
 ## Processes
 

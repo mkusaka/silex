@@ -19,13 +19,22 @@ Choose Clipboard, filter rows and select a clip to pin, unpin, copy or delete. A
 
 Use Add to deck on text clips or inline PNG images, then switch to Paste Deck to preview, rotate or clear the queue. Lines and Markdown modes use the same formatter as the CLI. Copy combined text copies the complete result. A preview only displays the first 8,192 Unicode scalar values. Images show dimensions and any cached OCR text. Use Paste Together only with text cards. Demo mode uses nine synthetic clips and disables clipboard writes.
 
-The All, Pinned, Links, Code and Images filters combine with the query. Select a row or move with the up and down arrows. The preview supports simple code highlighting, six-digit color swatches, link titles and plain text. The underlying URL stays visible for links. No lookup starts on selection. Hover a row to check its source app. The details area shows the clip type, size and age.
+The All, Pinned, Links, Code and Images filters combine with the query. Select a row or move with the up and down arrows. The preview supports simple code highlighting, color swatches, inline PNGs, link titles and plain text. The color card uses the launcher’s color parser to show hex, RGB, HSL and OKLCH values. The underlying URL stays visible for links. No lookup starts on selection. Hover a row to check its source app. The details area shows the clip type, size and age.
 
 Search accepts `type:txt`, `type:links`, `type:url`, `type:colour`,
 `type:images`, `type:img` and `type:photo` alongside the canonical types.
 In the desktop app, `today` and `yesterday` use local calendar dates,
 including the UTC offset at the time of each nearby copy. Quoting an
-entire operator searches for it as literal text.
+entire operator searches for it as literal text. Unknown types and conflicting
+dates have separate hints when a search returns no rows.
+
+Inline images receive thumbnails in the history list and preview pane.
+The decoder handles one request at a time. It checks the recorded size,
+limits the longest thumbnail side to 480 pixels and keeps at most 16
+thumbnail results in memory. Deletion, refresh and leaving Clipboard
+discard that cache. The OCR badge identifies available image text.
+A trailing number shows a card's position in Paste Deck, including
+pinned clips.
 
 Choose **Clear Unpinned…** in Actions to review the number of affected
 clips across all filters. Confirming checks the entire snapshot under

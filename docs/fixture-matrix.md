@@ -95,6 +95,7 @@ in Dictionary. Blank and unknown view names fail. Remote control access
 checks remain separate. The card runner compares the decoded output for
 `screenshot … --mode QL` with the Quicklinks baseline.
 
-Two upstream switches remain intentionally unavailable. The Silex renderer
+The Silex renderer
 cannot hot-reload Switchblade's Metal include files via `--shader-dir`.
-There is no `--allow-private` override for private views.
+Daemon owners may enable saved clipboard inspection with `--allow-private`.
+Screen captures remain restricted to synthetic scenes.

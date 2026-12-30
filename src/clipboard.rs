@@ -1,8 +1,10 @@
 //! Opt-in clipboard history. Native capture must supply provenance and privacy hints.
 mod codec;
+pub mod demo;
 mod policy;
 mod query;
 pub use policy::Policy;
+pub use query::empty_search_hint;
 
 use std::{
     collections::HashSet,

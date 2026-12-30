@@ -65,7 +65,30 @@ template and its `snip:` key. A quicklink returns a `ql:` key and the URL
 template unless a query argument is present. Arguments are percent-encoded
 once. Configured fallbacks follow the exact result. Desktop activation and
 the dedicated quicklink and snippet views keep their own expansion rules.
-Fuzzy matches for other commands can still differ in rank and metadata.
+
+Plain `silex ctl search` mirrors the offline reference path. It ranks built-in
+commands, settings, snippets and quicklinks alongside inline answers, returning
+up to twelve rows by default. It reads currency and fallback preferences but
+leaves Labs off. Saved pins, hidden rows, aliases, usage and query affinities
+do not affect these offline results. Installed applications, files, emoji and process lists are
+absent from that catalog. A port or shortcode lookup can therefore return an
+empty array. Use `--explain` for installed application rankings. Explicit demo,
+root and socket sessions keep their own catalogs.
+
+An explicit plain offline `ctl search` for `pw`, `password` or `genpass` generates
+a fresh 20-character value with OS randomness. Treat the JSON on stdout as
+sensitive. Both `title` and `copy_text` contain the generated value. Keep it out
+of logs and shared terminals. This command does not copy the result or record
+it in the profile. The desktop, socket and MCP paths do not offer password
+generation. Use `uuid`, `uuid4` or `guid` for a random UUID v4.
+
+The read-only command and settings metadata in `src/control/offline/` comes
+from the MIT-licensed Switchblade v0.1.3 sources. To regenerate the tables
+from a local checkout, run `python3 tools/control_metadata.py CHECKOUT`.
+`tools/differential.py` compares the Linux titles, settings qualifiers,
+typos, configured providers and application omission against a locally
+built reference. This comparison does not cover native macOS and Windows
+ranking or commands whose labels depend on live system state.
 
 Configuration commands accept comma-separated lists or JSON string
 arrays. Quicklink keywords in `search.fallbacks` acquire the `ql:` prefix,
@@ -144,6 +167,20 @@ are limited to 1 MiB. No TCP listener is created. Use `ctl --socket PATH quit`
 to shut down and remove the endpoint. Existing files and sockets are never
 replaced at startup. A stale endpoint after abnormal termination requires
 inspection before reuse.
+
+A capture-enabled demo daemon accepts `ctl --socket PATH screenshot OUTPUT`.
+Use an absolute, unused PNG path. The daemon renders its selected view with
+synthetic data. The client allows up to 30 seconds for renderer startup.
+Live screenshot requests remain disabled.
+
+By default a live daemon hides snippet, clipboard and contact results, and
+rejects snippet listing and private inspection. The daemon owner can opt in
+with `--allow-private` at startup. This grants access to every client that
+can connect to that socket. Clipboard inspection returns at most ten saved
+rows with text limited to 256 characters or the dimensions of an image.
+It does not poll the OS clipboard. Demo inspection uses the same synthetic
+rows as the desktop. Direct offline CLI commands and standard I/O sessions
+do not inherit the daemon flag.
 
 Unix sockets receive mode 0600. Windows requires AF_UNIX support and a fixed
 local drive. Use a short private directory under your profile. The absolute

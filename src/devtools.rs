@@ -225,12 +225,37 @@ fn web(q: &str) -> Option<Row> {
         },
     ))
 }
+/// Used only by the explicit, offline CLI. Never send this result through
+/// desktop copy, history, plugins, socket or notification paths.
+pub(crate) fn offline_password() -> Result<Row, String> {
+    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*-_";
+    const END: usize = 256 / ALPHABET.len() * ALPHABET.len();
+    let mut value = String::with_capacity(20);
+    let mut random = [0; 64];
+    for _ in 0..16 {
+        getrandom::fill(&mut random).map_err(|_| "OS random source unavailable")?;
+        for byte in random {
+            let n = usize::from(byte);
+            if n < END {
+                value.push(char::from(ALPHABET[n % ALPHABET.len()]));
+                if value.len() == 20 {
+                    return Ok(simple(value, "20-char password · press Enter to copy"));
+                }
+            }
+        }
+    }
+    Err("Insufficient random input".into())
+}
+
 pub fn row(q: &str) -> Option<Row> {
     let q = q.trim();
     if q.is_empty() || q.len() > 4096 {
         return None;
     }
-    if q == "uuid" || q == "uuid v4" {
+    if ["uuid", "uuid4", "guid", "uuid v4"]
+        .iter()
+        .any(|alias| q.eq_ignore_ascii_case(alias))
+    {
         let mut bytes = [0u8; 16];
         getrandom::fill(&mut bytes).ok()?;
         bytes[6] = (bytes[6] & 15) | 64;

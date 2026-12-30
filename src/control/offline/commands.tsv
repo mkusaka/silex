@@ -1,0 +1,152 @@
+lmw	cmd:clipboard	Clipboard	Search copied text & images	clipboard clip history pasteboard recent copy
+lmw	cmd:emoji	Emoji	Search and copy emoji	emoji emojis picker emoticon smiley symbols icons
+mw	cmd:camera	Camera	Preview and snap a photo	camera mirror webcam selfie photo snap video
+lmw	cmd:processes	Processes	Inspect processes & listening ports	process processes kill force quit port pid cpu memory lsof
+lmw	cmd:weather	Weather	Current conditions & 7-day forecast	weather forecast temperature rain sun wind humidity
+m	cmd:schedule	Schedule	Upcoming calendar events & meetings	schedule calendar agenda meetings events today tomorrow
+w	cmd:schedule	Schedule	Upcoming Outlook calendar events & meetings	schedule calendar agenda meetings events today tomorrow outlook
+lw	cmd:search_files	Search Files	Browse and fuzzy-search all indexed files	files folder directory document browse scope
+m	cmd:search_files	Search Files	Browse and fuzzy-search all indexed files	files folder finder document browse scope
+lmw	cmd:chat	Ask AI	Quick read-only answer via OpenCode	ask ai chat opencode assistant question
+lmw	cmd:dictionary	Dictionary & Thesaurus	Definitions, synonyms & word origins	dictionary dict define def definition thesaurus thes synonyms syn syns antonyms etymology etym origin word meaning
+lmw	cmd:timers	Timers & Countdowns	Start countdowns & Pomodoro timers	timer timers countdown stopwatch pomodoro alarm clock
+m	cmd:tabs	Browser Tabs	Search & switch open browser tabs	tabs browser tab brave chrome safari arc window url
+w	cmd:tabs	Browser Tabs	Search & switch open browser tabs	tabs browser tab edge chrome brave firefox vivaldi opera window
+m	cmd:windows	Switch Window	Search & switch open application windows	window windows switch switcher cmd tab contexts focus raise alt tab
+w	cmd:windows	Switch Window	Search & switch open application windows	window windows switch switcher alt tab focus
+m	cmd:storage	Storage	Explore disk usage by folder and file	storage disk space usage analyzer large files folders size daisy disk daisydisk free drive
+lw	cmd:media_play_pause	Play / Pause Media	Toggle playback on Spotify, browser or media player	play pause media music spotify song track toggle
+m	cmd:media_play_pause	Play / Pause Media	Toggle playback on Music, Spotify or browser	play pause media music spotify song track toggle
+lmw	cmd:media_next	Next Track	Skip to next track	next skip forward track song music media
+lmw	cmd:media_prev	Previous Track	Go back to previous track	previous back prev track song music media
+lmw	cmd:media_copy	Copy Now Playing	Copy current track title & artist	now playing copy song track music spotify
+lmw	cmd:pick_color	Pick Color	Sample a color from anywhere on screen	color picker eyedropper sampler hex rgb hsl oklch swatch
+mw	cmd:glass_settings	Glass Settings	Tune glass opacity, backdrop, rim, and frost	glass knobs theme appearance blur opacity dark
+lw	cmd:widgets	Widgets	Customize Root widgets and follow a stock or crypto price	widgets root strip customize bar price stock crypto ticker symbol weather timers clipboard dashboard
+m	cmd:widgets	Widgets	Customize Root widgets and follow a stock or crypto price	widgets root strip customize bar price stock crypto ticker symbol weather schedule dashboard
+mw	cmd:sleep_displays	Sleep Displays	Turn off monitors	screen sleep display monitor turn off system
+lw	cmd:lock_screen	Lock Screen	Lock your session	lock computer secure screen session system
+m	cmd:lock_screen	Lock Screen	Lock your Mac	lock computer secure screen system
+m	cmd:screen_saver	Start Screen Saver	Launch macOS screen saver	screensaver screen saver idle system
+w	cmd:screen_saver	Start Screen Saver	Launch your Windows screen saver	screensaver screen saver idle system
+m	cmd:dark_mode	Toggle Dark Mode	Switch macOS appearance	dark mode light mode appearance theme system
+w	cmd:dark_mode	Toggle Dark Mode	Switch app & system theme	dark mode light mode appearance theme system
+m	cmd:empty_trash	Empty Trash	Permanently empty Finder Trash	trash bin delete clean system
+w	cmd:empty_trash	Empty Recycle Bin	Permanently delete items in the Recycle Bin	empty trash recycle bin delete permanently clean
+lmw	cmd:reindex_files	Reindex Apps & Files	Rescan applications and rebuild file index	reindex refresh reload rescan index files apps applications catalog switchblade
+l	cmd:reload_apps	Reload Applications	Rescan desktop application entries	reload refresh rescan apps applications desktop xdg icons
+m	cmd:reload_apps	Reload Applications	Rescan macOS application bundles	reload refresh rescan apps applications bundles plist icons
+w	cmd:reload_apps	Reload Applications	Rescan Start Menu and Store apps	reload refresh rescan apps applications start menu store icons
+lmw	cmd:reset_all_ranking	Reset All Ranking	Clear all learned frecency & query history	reset ranking clear knowledge frecency forget history
+lmw	cmd:unhide_items	Unhide Hidden Items	Restore all hidden apps and excluded files	unhide restore hidden apps excluded
+l	cmd:audio	Audio & Volume	Switch input/output devices & control volume	audio sound volume mute speaker mic microphone input output headphones pipewire pulseaudio
+mw	cmd:audio	Audio & Volume	Switch input/output devices & control volume	audio sound volume mute speaker mic microphone input output headphones airpods
+m	cmd:bluetooth	Bluetooth	Connect & disconnect paired Bluetooth devices	bluetooth bt airpods headphones headset earbuds speaker mouse keyboard trackpad wireless battery connect disconnect
+w	cmd:bluetooth	Bluetooth	View paired devices & battery	bluetooth bt airpods headphones headset earbuds speaker mouse keyboard trackpad wireless battery connect disconnect
+lmw	cmd:audio_mute	Toggle Mute	Mute or unmute system audio	mute unmute silence quiet sound audio volume
+lmw	cmd:audio_vol_up	Volume Up	Increase system volume by 10%	volume up louder sound audio increase
+lmw	cmd:audio_vol_down	Volume Down	Decrease system volume by 10%	volume down quieter softer sound audio decrease
+lmw	cmd:audio_next_output	Next Output Device	Switch to the next audio output	audio sound next cycle switch output speaker speakers headphones airpods
+lmw	cmd:audio_next_input	Next Input Device	Switch to the next audio input	audio sound next cycle switch input mic microphone
+lmw	cmd:screen_ocr	Screen OCR	Select screen region and copy text	ocr screen text capture screenshot copy extract vision read
+lmw	cmd:snippets	Snippets	Search and paste reusable text templates	snippets template text macro expand shorthand
+lmw	cmd:create_snippet	Create Snippet	Save a reusable text template	new add snippet template keyword expansion
+lmw	cmd:paste_deck	Paste Deck	Peel & paste queued clips in FIFO order	paste deck stack queue fifo cards clipboard multi
+m	cmd:import_launcher	Import from Raycast or Alfred	Preview snippets and Quicklinks	migrate import snippets quicklinks json alfredsnippets
+lmw	cmd:edit_quicklinks	Quicklinks	Browse, add, and edit quicklinks in Switchblade	quicklinks edit quicklinks config urls bookmarks shortcuts
+mw	cmd:save_current_page	Save Current Page as Quicklink	Save the active browser tab as a quicklink	save current page website tab browser quicklink bookmark url
+l	cmd:open_scripts	Open Scripts Folder	Open ~/.config/switchblade/scripts	scripts folder commands automation custom
+m	cmd:open_scripts	Open Scripts Folder	Open ~/.config/switchblade/scripts in Finder	scripts folder commands automation custom raycast
+w	cmd:open_scripts	Open Scripts Folder	Open the Switchblade scripts folder in Explorer	scripts folder commands automation custom
+lm	cmd:reload_scripts	Reload Scripts	Rescan ~/.config/switchblade/scripts	reload refresh rescan scripts commands
+w	cmd:reload_scripts	Reload Scripts	Rescan the Switchblade scripts folder	reload refresh rescan scripts commands
+m	cmd:toggle_summon_hotkey	Switch Summon Hotkey	Toggle between ⌘Space and ⌥Space	summon hotkey shortcut use cmd space disable spotlight opt option toggle switch
+w	cmd:toggle_summon_hotkey	Switch Summon Hotkey	Toggle between Ctrl+Space and Alt+Space	summon hotkey shortcut ctrl alt space toggle switch hotkeys
+m	cmd:restore_spotlight_hotkey	Restore Spotlight ⌘Space	Re-enable macOS Spotlight on ⌘Space and switch Switchblade to ⌥Space	restore spotlight cmd space undo enable default hotkey shortcut
+m	cmd:toggle_dock_icon	Toggle Dock Icon	Show or hide Switchblade in the macOS Dock	dock icon hide show app switcher settings appearance
+m	cmd:toggle_menu_bar_icon	Toggle Menu Bar Icon	Show or hide Switchblade in the macOS menu bar	menu bar menubar status icon tray hide show settings appearance
+w	cmd:toggle_menu_bar_icon	Toggle Tray Icon	Show or hide Switchblade in the notification area	tray icon notification area hide show settings appearance
+mw	cmd:app_icon	App Icon	Choose the Vamp or Velvet app icon	app icon vamp velvet thread finish badge squircle studio
+lm	cmd:copy_latest_download	Copy Latest Download	Copy the newest file from ~/Downloads	copy latest download recent file downloads folder
+w	cmd:copy_latest_download	Copy Latest Download	Copy the newest file from Downloads	copy latest download recent file downloads folder
+lm	cmd:open_latest_download	Open Latest Download	Open the newest file in ~/Downloads	open latest download recent file downloads folder launch
+w	cmd:open_latest_download	Open Latest Download	Open the newest file in Downloads	open latest download recent file downloads folder launch
+lw	cmd:settings	Switchblade Settings	Accent, clipboard, updates and labs	settings preferences theme accent clipboard updates labs
+m	cmd:settings	Switchblade Settings	Accent, glass, privacy and permissions	settings preferences theme accent privacy permissions dock
+lmw	cmd:onboarding	Welcome Tour	Replay the interactive first-run walkthrough	welcome tour onboarding intro introduction getting started walkthrough guide first run
+lmw	cmd:update_check	Check for Updates	Updates are off for local builds	update updates upgrade version release new version
+mw	cmd:confetti	Confetti	Flood the screen with blood from the top, then let it drain	confetti celebrate celebration party blood flood drip pour rain sheet drain
+lmw	cmd:send_feedback	Send Feedback	Open the GitHub issue form with version details	feedback bug report issue github support
+lmw	cmd:quit	Quit Switchblade	Exit Switchblade	quit exit close switchblade
+lw	cmd:restart	Restart	Restart your computer	restart reboot computer system power
+m	cmd:restart	Restart	Restart your Mac	restart reboot mac system power
+lw	cmd:shut_down	Shut Down	Power off your computer	shut down shutdown power off poweroff halt turn off computer system
+m	cmd:shut_down	Shut Down	Shut down your Mac	shut down shutdown power off poweroff halt turn off mac system
+l	cmd:log_out	Log Out	End your current desktop session	log out logout sign out signout session user system
+m	cmd:log_out	Log Out	Log out of your current user account	log out logout sign out signout session user system
+w	cmd:log_out	Sign Out	Sign out of your Windows account	log out logout sign out signout session user system
+lw	cmd:sleep	Sleep	Suspend your computer	sleep suspend nap standby power system
+m	cmd:sleep	Sleep	Put your Mac to sleep	sleep suspend nap standby power system
+m	cmd:eject_disks	Eject All Disks	Unmount and eject external drives & disk images	eject all disks unmount drives volumes usb dmg external sd
+w	cmd:eject_disks	Eject All Disks	Unmount and eject removable drives	eject all disks unmount drives volumes usb external sd
+lmw	cmd:mic_mute	Toggle Microphone Mute	Mute or unmute default microphone	microphone mic input mute unmute talk voice audio
+m	cmd:keep_awake	Keep Awake	Your Mac can sleep when idle	keep awake caffeinate coffee prevent sleep stay awake amphetamine
+w	cmd:keep_awake	Keep Awake	Your PC can sleep when idle	keep awake prevent sleep display power
+m	cmd:hidden_files	Toggle Hidden Files	Show or hide hidden files in Finder	toggle hidden files dotfiles finder appleshowallfiles show hide
+w	cmd:hidden_files	Toggle Hidden Files	Show or hide hidden files in Explorer	toggle show hide hidden files explorer dotfiles
+m	cmd:show_desktop	Show Desktop	Reveal desktop via Mission Control	show desktop expose mission control reveal clear stage
+w	cmd:show_desktop	Show Desktop	Show the desktop	show desktop minimize windows reveal clear screen
+mw	cmd:hide_other_apps	Hide All Apps Except Frontmost	Hide every open app except the current one	hide all other apps except frontmost focus clean windows
+m	cmd:unhide_apps	Unhide All Apps	Show windows for all hidden applications	unhide show all apps applications restore windows
+w	cmd:unhide_apps	Unhide All Apps	Restore hidden app windows	unhide show all apps applications restore windows
+mw	cmd:restart_frontmost_app	Restart Frontmost App	Quit and relaunch the active application	restart relaunch frontmost active current app application
+m	cmd:dismiss_notifications	Dismiss Notifications	Clear active Notification Center banners	dismiss clear close notifications banners alerts notification center
+l	cmd:open_trash	Open Trash	Open Trash folder	open trash wastebasket recycle garbage deleted folder
+m	cmd:open_trash	Open Trash	Open Trash in Finder	open trash wastebasket recycle garbage deleted folder
+w	cmd:open_trash	Open Recycle Bin	View deleted files in Explorer	trash recycle bin deleted files restore explorer
+m	cmd:menu_items	Search Menu Items	Search & press menu bar items of the frontmost app	menu items menubar command bar app frontmost press
+w	cmd:menu_items	Search Menu Items	Search & invoke commands in the active window's menus	menu items commands active window invoke
+m	cmd:join_next_meeting	Join Next Meeting	Open the next calendar video call in Meet, Zoom, Teams or FaceTime	join next meeting call video conference google meet zoom teams facetime calendar
+w	cmd:join_next_meeting	Join Next Meeting	Open the next Outlook meeting link in Meet, Zoom or Teams	join next meeting call video conference google meet zoom teams outlook
+m	cmd:create_event	Create Event	Add a calendar event with natural language	create new add calendar event schedule meeting appointment
+w	cmd:create_event	Create Event	Add an Outlook calendar event with natural language	create new add calendar event schedule meeting appointment outlook
+lmw	cmd:calc_history	Calculator History	Browse, copy and paste recent calculations & conversions	calculator history math conversions currency crypto past answers results
+lmw	cmd:window_left_half	Left Half	Tile frontmost window to left half (cycles ½ → ⅔ → ⅓)	window tile snap resize left half split layout rectangle
+lmw	cmd:window_right_half	Right Half	Tile frontmost window to right half (cycles ½ → ⅔ → ⅓)	window tile snap resize right half split layout rectangle
+lmw	cmd:window_top_half	Top Half	Tile frontmost window to top half (cycles ½ → ⅔ → ⅓)	window tile snap resize top half upper split layout rectangle
+lmw	cmd:window_bottom_half	Bottom Half	Tile frontmost window to bottom half (cycles ½ → ⅔ → ⅓)	window tile snap resize bottom half lower split layout rectangle
+lmw	cmd:window_first_third	First Third	Tile frontmost window to leftmost third	window tile snap resize first left third column layout rectangle
+lmw	cmd:window_center_third	Center Third	Tile frontmost window to middle third	window tile snap resize center middle third column layout rectangle
+lmw	cmd:window_last_third	Last Third	Tile frontmost window to rightmost third	window tile snap resize last right third column layout rectangle
+lmw	cmd:window_first_two_thirds	First Two Thirds	Tile frontmost window across left two thirds	window tile snap resize first left two thirds wide layout rectangle
+lmw	cmd:window_last_two_thirds	Last Two Thirds	Tile frontmost window across right two thirds	window tile snap resize last right two thirds wide layout rectangle
+lmw	cmd:window_top_left_quarter	Top-Left Quarter	Tile frontmost window to top-left corner	window tile snap resize top left quarter corner quad layout
+lmw	cmd:window_top_right_quarter	Top-Right Quarter	Tile frontmost window to top-right corner	window tile snap resize top right quarter corner quad layout
+lmw	cmd:window_bottom_left_quarter	Bottom-Left Quarter	Tile frontmost window to bottom-left corner	window tile snap resize bottom left quarter corner quad layout
+lmw	cmd:window_bottom_right_quarter	Bottom-Right Quarter	Tile frontmost window to bottom-right corner	window tile snap resize bottom right quarter corner quad layout
+lmw	cmd:window_maximize	Maximize	Fill usable display area with frontmost window	window tile snap resize maximize full zoom fill expand rectangle
+lmw	cmd:window_almost_maximize	Almost Maximize	Resize frontmost window to 90% centered	window tile snap resize almost maximize ninety centered inset
+lmw	cmd:window_maximize_width	Maximize Width	Stretch frontmost window horizontally across display	window tile snap resize maximize width horizontal wide stretch
+lmw	cmd:window_maximize_height	Maximize Height	Stretch frontmost window vertically across display	window tile snap resize maximize height vertical tall stretch
+lmw	cmd:window_center	Center	Center frontmost window on its display without resizing	window move align center middle position
+lmw	cmd:window_reasonable_size	Reasonable Size	Resize and center frontmost window to comfortable dimensions	window resize reasonable comfortable default standard centered
+lmw	cmd:window_restore	Restore	Restore frontmost window to its previous frame	window restore undo previous back revert frame
+lmw	cmd:window_next_display	Next Display	Move frontmost window to next display	window move throw next display external secondary
+lmw	cmd:window_previous_display	Previous Display	Move frontmost window to previous display	window move throw previous prev display external secondary
+lmw	cmd:window_make_larger	Make Larger	Grow frontmost window symmetrically	window resize make larger bigger grow expand increase
+lmw	cmd:window_make_smaller	Make Smaller	Shrink frontmost window symmetrically	window resize make smaller shrink reduce decrease
+lmw	cmd:window_move_up	Move Up	Nudge frontmost window upward	window move nudge shift slide up north
+lmw	cmd:window_move_down	Move Down	Nudge frontmost window downward	window move nudge shift slide down south
+lmw	cmd:window_move_left	Move Left	Nudge frontmost window left	window move nudge shift slide left west
+lmw	cmd:window_move_right	Move Right	Nudge frontmost window right	window move nudge shift slide right east
+l	cmd:window_toggle_fullscreen	Toggle Fullscreen	Enter or exit fullscreen on frontmost window	window toggle fullscreen native enter exit zoom
+m	cmd:window_toggle_fullscreen	Toggle Fullscreen	Enter or exit native fullscreen on frontmost window	window toggle fullscreen native enter exit zoom
+w	cmd:window_toggle_fullscreen	Toggle Fullscreen	Maximize or restore the active window	window toggle fullscreen native enter exit zoom
+mw	cmd:contacts	Contacts	Search contacts, birthdays & quick actions	contacts people address book phone email vcard vcf folder birthday card facetime imessage
+lmw	cmd:system_monitor	System Monitor	CPU, memory, disk, battery & network	system monitor activity stats usage cpu load memory ram pressure disk storage battery network bandwidth top processes htop
+lmw	cmd:translate	Translate	Translate text side by side	translate translator translation language languages interpret google spanish french german italian japanese chinese english
+lmw	cmd:default_ai_model	Set Default AI Command Model	Edit or reset the default in OpenCode settings	ai model ai commands default change configure reset opencode provider variant llm settings
+lmw	cmd:gif	GIF	Search your GIFs or turn a link into one	gif gifs meme reaction animated convert video x twitter tweet mp4 youtube library
+m	cmd:search_screenshots	Search Screenshots	Find screenshots on disk by name or text	screenshots screenshot capture grab snap png finder spotlight images
+mw	cmd:quit-all-apps	Quit All Apps	Gracefully quit all open applications	quit close exit all apps applications clean shutdown quit-all-apps
+mw	cmd:quit-all-other-apps	Quit All Apps Except Frontmost	Gracefully quit every app except the current one	quit close exit all other apps except frontmost focus clean quit-all-other-apps

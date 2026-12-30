@@ -4,6 +4,9 @@ on:
   push:
     paths:
       - 'src/plugin.rs'
+      - 'src/plugin_http.rs'
+      - 'src/control/offline/*.tsv'
+      - 'tools/control_metadata.py'
       - '.github/workflows/reference.yml'
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -23,6 +26,10 @@ jobs:
           ref: 879c5aacf2e1ba1237c913aee35e36ca29a96b40
           path: upstream
           persist-credentials: false
+      - name: Compare generated control metadata with the pinned source
+        run: |
+          python3 -B tools/control_metadata.py upstream
+          git diff --exit-code -- src/control/offline/commands.tsv src/control/offline/settings.tsv
       - run: sudo apt-get update && sudo apt-get install -y mold lld
       - run: cargo build --locked --no-default-features
       - working-directory: upstream

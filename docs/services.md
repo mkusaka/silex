@@ -6,6 +6,23 @@ Open **Set Default AI Command Model** and choose OpenCode or an OpenAI-compatibl
 
 Type your question in the top line. Press Return or **Send** to submit it. Use the model name to change the provider. Open **Actions** with Ctrl+K or Cmd+K. The arrow keys move through the menu. Return activates the selected action while preserving an unsent draft when switching models. Use the same modifier with N for a new thread, M to switch model, Shift+C to copy the answer, or Enter to paste it on macOS and Windows. For paste, focus the destination within three seconds. Escape dismisses actions or cancels the current request. Headings, bullets, inline code and fenced blocks are rendered as selectable text. Copy an answer or an individual code block without executing it. The offline demo simulates a selection chip. Its paste, copy and Open in OpenCode controls never modify the clipboard or launch another program.
 
+With the composer focused, Up and Down scroll the transcript two lines.
+Page Up, Page Down and Alt with an arrow scroll 85% of the visible height.
+Home and End jump to the two ends. Ctrl with an arrow (Cmd on macOS)
+does the same. **Latest** returns to the newest messages from higher up.
+
+The transcript recognizes headings, nested lists, quotes, emphasis and
+backtick code. Code chips wrap across lines without adding spaces to the
+selected text. A fenced block starts on a line beginning with three
+backticks, after optional indentation. The copy button preserves the
+indentation of code inside it. The language tag selects highlighting
+rules for comments, strings, numbers, keywords and types. For example,
+Python keeps floor division visible before a hash comment, SQL accepts
+lowercase keywords, and shell flags and JSON keys receive distinct
+coloring. Untagged fences use C-style comments.
+The renderer never evaluates the code
+or resolves external content.
+
 **Send** submits the message and up to eight recent exchanges from the current view to `POST /chat/completions`. The request contains no tools, clipboard data, file attachments or authorization headers. Conversation data lives in memory. Leaving chat clears it unless the OpenCode widget is enabled as described below. Switching provider or endpoint or opening a new chat clears the earlier conversation. Returning from the model selector keeps your draft. Limits are 16 KiB per prompt, 64 KiB of message text per request, and 64 KiB per text reply. Server-side history, logging and billing depend on the selected provider. Use a trusted local service or HTTPS gateway. Avoid sensitive information. Server credentials are unsupported.
 
 Remote endpoints require HTTPS. Query strings, fragments and embedded credentials are rejected. Local HTTP is limited to localhost and loopback addresses and bypasses configured proxies. Curl configuration and redirects are disabled. The client accepts successful status codes 200, 201, 202 and 204, limits each JSON body to 1 MiB and suppresses provider diagnostics. **Cancel** terminates an ongoing local transfer and discards pending results. It cannot recall data already received by a server.

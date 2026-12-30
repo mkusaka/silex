@@ -30,13 +30,17 @@ compiled from the corresponding source tag.
 ```sh
 cargo build --locked --no-default-features
 python3 tools/differential.py "$SILEX_REFERENCE" target/debug/silex
+python3 tools/profile_differential.py "$SILEX_REFERENCE" target/debug/silex
 cargo test --locked --no-default-features live_upstream_application_order -- --ignored
 cargo test --locked --no-default-features --test catalog -- --ignored
 cargo test --locked --no-default-features --lib plugin::tests::upstream_samples -- --ignored
 ```
 
 Set `SILEX_REFERENCE` to the binary and `SILEX_PLUGIN_FIXTURES` to the upstream
-plugins directory. The CLI comparison matched 114 ordered result lists containing 141 rows, all 24 MCP tool input schemas, and 11 typed configuration steps across 43 settings. The
+plugins directory. The CLI comparison matched 140 ordered result lists containing 219 rows, all 24 MCP tool input
+schemas, 19 CLI collection operations, 12 MCP collection operations and
+39 typed configuration steps across 43 settings. Migration and rollback
+exercised 24 synthetic profiles, with 1,032 matching setting values. The
 ranking checks matched five queries against seven synthetic applications and 104 queries against 260 Linux desktop entries.
 The guest suite treats permission-denied states as offline outcomes, so
 it does not establish parity of the network-backed features.

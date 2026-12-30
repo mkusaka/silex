@@ -2,7 +2,7 @@
 use crate::{Action, Launcher, Row, productivity};
 use serde_json::Value;
 
-fn link(row: &Row, argument: &str) -> Option<Row> {
+pub(super) fn link(row: &Row, argument: &str, exact: bool) -> Option<Row> {
     let Action::Open(template) = &row.action else {
         return None;
     };
@@ -16,10 +16,19 @@ fn link(row: &Row, argument: &str) -> Option<Row> {
             template.replace("{query}", &productivity::encode(argument)),
         )
     } else {
-        let detail = if template.contains("{query}") {
-            let parsed = url::Url::parse(template).ok()?;
-            let host = parsed.host_str()?;
-            host.strip_prefix("www.").unwrap_or(host).to_owned()
+        let detail = if !exact || template.contains("{query}") {
+            // A title match displays the host, including an explicit port.
+            let rest = template
+                .strip_prefix("https://")
+                .or_else(|| template.strip_prefix("http://"))
+                .unwrap_or(template);
+            rest.strip_prefix("www.")
+                .unwrap_or(rest)
+                .split(['/', '?', '#'])
+                .next()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(template)
+                .to_owned()
         } else {
             template.clone()
         };
@@ -83,7 +92,7 @@ pub(super) fn search(app: &Launcher, query: &str, limit: usize) -> Vec<Value> {
         })
     {
         matched = true;
-        if let Some(link) = link(row, argument)
+        if let Some(link) = link(row, argument, true)
             && !app.profile.hidden().contains(&link.key)
         {
             rows.push(link);

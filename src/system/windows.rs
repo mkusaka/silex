@@ -18,6 +18,7 @@ $net=@(Get-CimInstance Win32_PerfFormattedData_Tcpip_NetworkInterface -ErrorActi
  disk_free_bytes=$drive.AvailableFreeSpace
  battery_percent=$bat.EstimatedChargeRemaining
  battery_code=$bat.BatteryStatus
+ battery_minutes=$bat.EstimatedRunTime
  cpu_percent=$cpu
  memory_total_bytes=1024L*$os.TotalVisibleMemorySize
  memory_used_bytes=1024L*($os.TotalVisibleMemorySize-$os.FreePhysicalMemory)
@@ -52,6 +53,11 @@ pub(super) fn parse(text: &str) -> Result<Value, String> {
         Some(2 | 11) => "Connected",
         _ => "Unknown",
     });
+    let minutes = object
+        .get("battery_minutes")
+        .and_then(Value::as_u64)
+        .filter(|m| status == Some("Discharging") && *m <= 6000);
+    object.insert("battery_minutes".into(), json!(minutes));
     object.insert("battery_percent".into(), json!(pct));
     object.insert("battery_status".into(), json!(status));
     Ok(sample)
@@ -88,6 +94,19 @@ mod tests {
         assert_eq!(s["rx_bytes_per_sec"], 0);
         assert!(s["tx_bytes_per_sec"].is_null());
         assert!(parse("[]").is_err());
+    }
+    #[test]
+    fn estimates_require_discharging_and_ignore_windows_sentinel() {
+        for (status, minutes, expected) in
+            [(1, 125, Some(125)), (1, 71582788, None), (6, 125, None)]
+        {
+            let sample = parse(
+                &json!({"battery_percent":17,"battery_code":status,"battery_minutes":minutes})
+                    .to_string(),
+            )
+            .unwrap();
+            assert_eq!(sample["battery_minutes"], json!(expected));
+        }
     }
     #[test]
     fn battery_codes_and_out_of_range_sensor() {

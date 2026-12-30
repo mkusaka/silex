@@ -179,3 +179,75 @@ fn exact_keywords_preserve_templates_and_do_not_repeat_selected_fallbacks() {
         "https://en.wikipedia.org/w/index.php?search={query}"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn offline_catalog_uses_reference_order_and_excludes_installed_apps() {
+    let h = Home::new();
+    let apps = h.0.join("applications");
+    fs::create_dir(&apps).unwrap();
+    fs::write(
+        apps.join("fixture.desktop"),
+        "[Desktop Entry]\nType=Application\nName=ZanzibarQuartz\nExec=true\nIcon=fixture\n",
+    )
+    .unwrap();
+    let keys = |q| {
+        h.call(&["search", q])["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["key"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        keys("ZanzibarQuartz"),
+        ["dict:zanzibarquartz", "ql:g", "ql:gh"]
+    );
+    assert_eq!(
+        keys("clip"),
+        [
+            "cmd:clipboard",
+            "setting:clipboard_history",
+            "setting:clip_in_search",
+            "dict:clip",
+            "ql:g",
+            "ql:gh"
+        ]
+    );
+    assert_eq!(keys("clipbord")[0], "cmd:clipboard");
+    assert_eq!(keys("gh"), ["ql:gh", "cmd:window_right_half", "ql:g"]);
+    for empty in [":smile:", ":80", "port 80", "PORT 443"] {
+        assert!(keys(empty).is_empty());
+    }
+    assert_eq!(keys("window").len(), 12);
+    assert_eq!(
+        h.call(&["search", "window", "--limit", "2"])["data"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        h.call(&["config", "set", "labs.gif_mode", "true"])["ok"],
+        true
+    );
+    assert_eq!(keys("gif"), ["dict:gif", "ql:g", "ql:gh"]);
+}
+
+#[test]
+fn generated_answers_are_shaped_correctly_and_not_saved() {
+    let h = Home::new();
+    for trigger in ["pw", "PASSWORD", "genpass", "uuid", "UUID4", "guid"] {
+        let response = h.call(&["search", trigger]);
+        let answer = &response["data"][0];
+        let text = answer["title"].as_str().unwrap();
+        // These comparisons must never print the generated values, even on failure.
+        assert!(answer["kind"] == "convert" && answer["copy_text"] == text);
+        if matches!(trigger, "pw" | "PASSWORD" | "genpass") {
+            assert!(text.len() == 20 && text.bytes().all(|b| b.is_ascii_graphic()));
+        } else {
+            assert!(text.len() == 36 && text.as_bytes()[14] == b'4');
+        }
+    }
+    assert!(!h.0.join("config").exists() && !h.0.join("share").exists());
+}

@@ -105,6 +105,7 @@ fn daemon_lifecycle() {
     let p = sock.to_str().unwrap();
     let mut child = h
         .cmd(&["--demo", "--headless-daemon", "--socket", p])
+        .env("XDG_RUNTIME_DIR", &h.0)
         .spawn()
         .unwrap();
     for _ in 0..100 {
@@ -121,6 +122,28 @@ fn daemon_lifecycle() {
         h.run(&["ctl", "--socket", p, "search", "rocket"], "")
             .contains("Rocket")
     );
+    for (cmd, expected) in [("on", true), ("toggle", false), ("1", true), ("off", false)] {
+        let data: Value =
+            serde_json::from_str(&h.run(&["ctl", "--socket", p, "pin", cmd], "")).unwrap();
+        assert_eq!(data["data"]["pinned"], expected);
+    }
+    for (flag, visible) in [("--show", true), ("--toggle", false), ("--toggle", true)] {
+        let data: Value = serde_json::from_str(&h.run(&["--socket", p, flag], "")).unwrap();
+        assert_eq!(data["data"]["visible"], visible);
+    }
+    #[cfg(all(feature = "capture", target_os = "linux"))]
+    {
+        let path = h.0.join("demo.png");
+        let args = ["ctl", "--socket", p, "screenshot", path.to_str().unwrap()];
+        let reply: Value = serde_json::from_str(&h.run(&args, "")).unwrap();
+        assert_eq!(reply["data"]["width"], 1500);
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(&bytes[16..20], &1500_u32.to_be_bytes());
+        assert_eq!(&bytes[20..24], &920_u32.to_be_bytes());
+        assert!(!h.cmd(&args).output().unwrap().status.success());
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
     h.run(&["ctl", "--socket", p, "quit"], "");
     assert!(child.wait().unwrap().success());
     assert!(!sock.exists());
@@ -278,4 +301,49 @@ fn desktop_aliases_and_invalid_modes() {
         assert!(!home.cmd(args).output().unwrap().status.success());
     }
     assert_eq!(std::fs::read_dir(&home.0).unwrap().count(), 0);
+}
+
+#[test]
+fn socket_privacy_is_a_server_choice_and_demo_never_reads_saved_clips() {
+    use silex::{Launcher, automation::Session, clipboard};
+    let h = Home::new("private-control");
+    let mut app = Launcher::new(h.0.clone(), true);
+    let sample = "synthetic clipboard row";
+    clipboard::add_copy(&h.0.join("share"), sample.into(), "Fixture".into(), false).unwrap();
+    let mut session = Session {
+        socket_policy: Some(false),
+        ..Default::default()
+    };
+    let inspect = ["inspect".into(), "clipboard".into()];
+    assert!(
+        !session
+            .execute(&mut app, &inspect)
+            .unwrap()
+            .to_string()
+            .contains(sample)
+    );
+    app.demo = false;
+    assert!(session.execute(&mut app, &inspect).is_err());
+    assert!(
+        session
+            .execute(&mut app, &["snippets.list".into()])
+            .is_err()
+    );
+    assert!(
+        session
+            .execute(&mut app, &["--allow-private".into()])
+            .is_err()
+    );
+    assert!(session.execute(&mut app, &inspect).is_err());
+    session.socket_policy = Some(true);
+    assert_eq!(
+        session.execute(&mut app, &inspect).unwrap()["rows"][0]["title"],
+        sample
+    );
+    app.options.insert("clipboard.enabled".into(), false.into());
+    assert_eq!(
+        session.execute(&mut app, &inspect).unwrap()["rows"],
+        serde_json::json!([])
+    );
+    assert!(!session.log.iter().any(|line| line.contains(sample)));
 }

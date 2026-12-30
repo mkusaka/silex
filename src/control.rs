@@ -1,4 +1,5 @@
 mod config;
+mod offline;
 mod results;
 use crate::Launcher;
 use serde_json::{Value, json};
@@ -46,6 +47,9 @@ fn configuration(
 pub fn offline(home: &std::path::Path, args: &[String]) -> Option<Result<Value, String>> {
     let (cmd, rest) = args.split_first()?;
     let config = home.join("config");
+    if cmd == "search" {
+        return Some(offline::search(home, rest));
+    }
     if typed(cmd, rest) {
         return Some(configuration(&config, false, cmd, rest));
     }
@@ -63,6 +67,16 @@ pub fn offline(home: &std::path::Path, args: &[String]) -> Option<Result<Value, 
         ));
     }
     None
+}
+
+fn query(args: &[String], default: usize) -> Result<(String, usize), String> {
+    if let [words @ .., flag, n] = args
+        && flag == "--limit"
+    {
+        Ok((words.join(" "), n.parse().map_err(|_| "invalid limit")?))
+    } else {
+        Ok((args.join(" "), default))
+    }
 }
 
 pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
@@ -155,14 +169,8 @@ pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
             Ok(response)
         }
         "search" => {
-            let (words, limit) = if let [words @ .., flag, n] = rest
-                && flag == "--limit"
-            {
-                (words, n.parse().map_err(|_| "invalid limit")?)
-            } else {
-                (rest, 10)
-            };
-            Ok(Value::Array(results::search(app, &words.join(" "), limit)))
+            let (text, limit) = query(rest, 10)?;
+            Ok(Value::Array(results::search(app, &text, limit)))
         }
         "mode" => {
             if rest.first().is_some_and(|m| m == "clipboard") {

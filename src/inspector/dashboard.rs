@@ -1,4 +1,5 @@
 //! Bounded sample history, normalized against a common scale for both transfer directions.
+mod readings;
 use super::{AMBER, BLUE, Color32, Inspector, MINT, Sample, Value, egui};
 use egui::{Align2, FontId, Key, Pos2, Rect, Stroke, pos2, vec2};
 use std::collections::VecDeque;
@@ -28,7 +29,13 @@ fn scaled(value: &Value, base: u64, suffix: &str) -> String {
 }
 
 fn scale(history: &VecDeque<Sample>, channel: usize) -> f32 {
-    let peak = |i: usize| history.iter().filter_map(|v| v[i]).fold(0_f32, f32::max);
+    let peak = |i: usize| {
+        history
+            .iter()
+            .rev()
+            .map_while(|v| v[i])
+            .fold(0_f32, f32::max)
+    };
     match channel {
         0 => (peak(0) * 1.25).clamp(0.25, 1.),
         1 => 1.,
@@ -44,7 +51,11 @@ fn plot(
     color: Color32,
     fill: f32,
 ) {
-    if history.len() < 2 || rect.height() <= 0. {
+    let start = history
+        .iter()
+        .rposition(|p| p[channel].is_none())
+        .map_or(0, |i| i + 1);
+    if history.len() - start < 2 || rect.height() <= 0. {
         return;
     }
     let scale = scale(history, channel);
@@ -71,16 +82,16 @@ fn plot(
                 - rect.height() * (history[i][channel].unwrap_or_default() / scale).clamp(0., 1.),
         )
     };
-    let mut a = sample(0);
+    let mut a = sample(start);
     emit(a);
-    for i in 0..history.len() {
+    for i in start..history.len() {
         let point = sample(i);
         let b = if i + 1 == history.len() {
             point
         } else {
             point.lerp(sample(i + 1), 0.5)
         };
-        let bend = if i == 0 || i + 1 == history.len() {
+        let bend = if i == start || i + 1 == history.len() {
             0.
         } else {
             point.y - (a.y + b.y) * 0.5
@@ -183,6 +194,12 @@ impl Inspector {
             self.actions = false;
             self.processes = true;
         }
+        let ready = self.monitor.data.as_ref().is_some_and(|v| {
+            v.get("cpu_percent").is_some() || v.get("memory_total_bytes").is_some()
+        });
+        let mut copy =
+            ready && (key(Key::C) || ui.input(|i| i.events.contains(&egui::Event::Copy)));
+        let mut refresh = key(Key::R);
         if self.actions {
             let popup = egui::Area::new("monitor-actions".into())
                 .anchor(Align2::RIGHT_BOTTOM, vec2(-10., -40.))
@@ -193,6 +210,12 @@ impl Inspector {
                         if ui.button("Open Processes").clicked() {
                             self.processes = true;
                             self.actions = false;
+                        }
+                        if ready && ui.button(format!("Copy Summary  {shortcut}+C")).clicked() {
+                            copy = true;
+                        }
+                        if ui.button(format!("Refresh  {shortcut}+R")).clicked() {
+                            refresh = true;
                         }
                         if !self.demo
                             && ui
@@ -222,6 +245,34 @@ impl Inspector {
                 self.actions = false;
             }
         }
+        if copy && let Some(data) = &self.monitor.data {
+            self.actions = false;
+            let message = if self.demo {
+                "Demo · clipboard disabled"
+            } else {
+                ui.ctx().copy_text(readings::summary(data));
+                "Copied system summary"
+            };
+            self.monitor_notice = Some((message, std::time::Instant::now()));
+        }
+        if refresh {
+            self.actions = false;
+            if !self.demo && self.monitor.pending.is_none() {
+                self.last_sample = Some(std::time::Instant::now());
+                self.monitor.launch(ui.ctx(), vec!["monitor".into()]);
+            }
+        }
+        if let Some((message, at_time)) = self.monitor_notice
+            && self.monitor.error.is_none()
+        {
+            let remaining = std::time::Duration::from_secs(2).saturating_sub(at_time.elapsed());
+            if remaining.is_zero() {
+                self.monitor_notice = None;
+            } else {
+                text(at(w - 20., 28.), Align2::RIGHT_CENTER, message, 12., quiet);
+                ui.ctx().request_repaint_after(remaining);
+            }
+        }
         if let Some(e) = &self.monitor.error {
             text(at(w - 20., 28.), Align2::RIGHT_CENTER, e, 12., AMBER);
         }
@@ -245,6 +296,13 @@ impl Inspector {
                 quiet,
             );
             return;
+        };
+        let describe = |id: &str, r: Rect, description: String| {
+            let response = ui.interact(r, ui.id().with(id), egui::Sense::hover());
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &description)
+            });
+            response.on_hover_text(description);
         };
         let pressure = data["pressure"].as_str().unwrap_or("");
         let (warn, mem) = match pressure {
@@ -305,6 +363,13 @@ impl Inspector {
             );
             let r = Rect::from_min_max(at(left, chart_top + 72.), at(left + width, lower - 36.));
             if r.is_positive() {
+                if i == 1 {
+                    describe(
+                        "monitor-memory",
+                        Rect::from_min_max(at(left, chart_top), r.max),
+                        format!("Memory · {}", readings::memory(data)),
+                    );
+                }
                 p.line_segment(
                     [r.left_bottom(), r.right_bottom()],
                     Stroke::new(1_f32, Color32::from_gray(45)),
@@ -338,8 +403,18 @@ impl Inspector {
             .filter(|(_, total)| *total > 0.)
             .map_or(0., |(n, t)| (n / t) as f32);
         level(19., "Disk Available", &scaled(free, 1000, ""), ratio, BLUE);
+        describe(
+            "monitor-disk",
+            Rect::from_min_size(at(19., lower), vec2(width, 76.)),
+            format!("Disk · {}", readings::disk(data)),
+        );
         if let Some(pct) = battery {
             let x = 47. + width;
+            describe(
+                "monitor-battery",
+                Rect::from_min_size(at(x, lower), vec2(width, 76.)),
+                format!("Battery · {pct}% · {}", readings::battery_note(data)),
+            );
             level(
                 x,
                 "Battery",
@@ -376,10 +451,56 @@ mod tests {
         assert_eq!(scale(&hist, 3), 900.);
     }
     #[test]
+    fn clipboard_command_contains_only_aggregate_text_and_demo_is_offline() {
+        for demo in [true, false] {
+            let ctx = egui::Context::default();
+            let mut panel = Inspector {
+                paused: true,
+                ..Default::default()
+            };
+            panel.monitor.data = Some(super::super::demo_monitor());
+            let input = egui::RawInput {
+                events: vec![egui::Event::Copy],
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, "monitor", demo, ""));
+            });
+            let copies = output
+                .platform_output
+                .commands
+                .iter()
+                .filter_map(|cmd| match cmd {
+                    egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(copies.len(), usize::from(!demo));
+            if !demo {
+                assert_eq!(
+                    copies[0],
+                    readings::summary(panel.monitor.data.as_ref().unwrap())
+                );
+                assert!(!copies[0].contains("Browser"));
+            }
+            assert!(panel.monitor.pending.is_none());
+        }
+    }
+    #[test]
+    fn missing_channels_reset_their_scale_without_disturbing_others() {
+        let history = VecDeque::from([
+            [Some(1.), None, Some(5000.), None],
+            [None, None, None, Some(25.)],
+            [Some(0.1), None, Some(10.), Some(20.)],
+        ]);
+        assert_eq!(scale(&history, 0), 0.25);
+        assert_eq!(scale(&history, 2), 25. * 1.125);
+    }
+    #[test]
     fn shortcuts_are_consumed_in_demo() {
         let ctx = egui::Context::default();
         let mut panel = Inspector::default();
-        for key in [Key::K, Key::O] {
+        for key in [Key::K, Key::C, Key::R, Key::O] {
             let modifiers = egui::Modifiers::COMMAND;
             let input = egui::RawInput {
                 modifiers,

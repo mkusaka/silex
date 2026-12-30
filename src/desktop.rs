@@ -450,6 +450,16 @@ impl Panel {
     }
     fn draw(&mut self, ctx: &egui::Context) {
         self.sync_tour(ctx);
+        if ctx
+            .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::P))
+        {
+            self.notice = if silex::automation::pin_panel(&mut self.app, "toggle") {
+                "Dev panel pinned"
+            } else {
+                "Dev panel unpinned"
+            }
+            .into();
+        }
         #[cfg(feature = "hotkeys")]
         if let Some(key) = &self.shortcut
             && key.observe(
@@ -459,7 +469,8 @@ impl Panel {
                     && self.script.is_none()
                     && self.bridge.is_none()
                     && !self.native.busy()
-                    && !self.app.options.contains_key("_resident"),
+                    && !self.app.options.contains_key("_resident")
+                    && !self.app.options.contains_key("_pin_dev"),
             )
         {
             self.native.reset_review_on_summon();

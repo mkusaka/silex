@@ -66,8 +66,17 @@ impl Drop for Endpoint {
 }
 
 pub fn serve(app: &mut Launcher, path: &Path) -> io::Result<()> {
+    serve_session(app, path, crate::automation::Session::default())
+}
+
+/// The binary supplies renderer callbacks when built with capture support.
+pub fn serve_session(
+    app: &mut Launcher,
+    path: &Path,
+    mut session: crate::automation::Session,
+) -> io::Result<()> {
+    session.socket_policy.get_or_insert(false);
     let (_endpoint, listener) = Endpoint::bind(path)?;
-    let mut session = crate::automation::Session::default();
     for conn in listener.incoming() {
         let mut stream = match conn {
             Ok(stream) => stream,
@@ -124,7 +133,11 @@ pub fn request(path: &Path, args: &[String]) -> io::Result<Value> {
     }
     let mut stream = UnixStream::connect(&path)?;
     let timeout = Some(Duration::from_secs(4));
-    stream.set_read_timeout(timeout)?;
+    stream.set_read_timeout(if args.first().is_some_and(|cmd| cmd == "screenshot") {
+        Some(Duration::from_secs(30))
+    } else {
+        timeout
+    })?;
     stream.set_write_timeout(timeout)?;
     stream.write_all(&body)?;
     stream.write_all(b"\n")?;

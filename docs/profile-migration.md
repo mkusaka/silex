@@ -108,7 +108,10 @@ The first comparison found four differences. Repeated fallbacks and
 patterns survived, ignored app names retained their case and duplicate
 entries, and an OpenCode URL retained its trailing slash. Normalizing
 those values during import produced 731 matches across 17 profiles and
-43 settings per profile. These checks cover stored preferences. They
+43 settings per profile. Seven more profiles exercise incomplete, unknown
+and extended Hyperkey fields. The reader defaults each field independently
+and ignores trailing columns. All 1,032 settings matched in the expanded run.
+These checks cover stored preferences. They
 do not exercise desktop registration or native effects.
 
 ### Launcher targets and shortcuts

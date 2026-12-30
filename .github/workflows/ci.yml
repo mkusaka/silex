@@ -49,6 +49,7 @@ jobs:
           node tools/mock_calendar.cjs
           node tools/mock_browser.cjs
           node src/media/mock_snapshot.cjs
+          node src/system/mock_storage.cjs
           target/debug/silex --motion-trace all
       - if: runner.os == 'Linux'
         name: Compare search and quick answers against the pinned release

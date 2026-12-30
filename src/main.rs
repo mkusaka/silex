@@ -48,6 +48,7 @@ fn run() -> Result<(), String> {
     #[cfg(feature = "desktop")]
     let bare_launch = args.is_empty() && !cfg!(test) && env::var_os("SILEX_NO_HOTKEY").is_none();
     let mut socket = None;
+    let mut allow_private = false;
     let plain_ctl = matches!(args.as_slice(),[cmd,verb,..] if cmd=="ctl" && !verb.starts_with('-'));
     let mut ctl = false;
     let mut demo = false;
@@ -58,6 +59,7 @@ fn run() -> Result<(), String> {
         let flag = args[0].as_str();
         match flag {
             "--dev" | "--demo" | "--synthetic-catalog" => demo = true,
+            "--allow-private" if !ctl => allow_private = true,
             "--socket" if args.len() >= 2 => socket = Some(PathBuf::from(args.remove(1))),
             "ctl" => {
                 ctl = true;
@@ -92,7 +94,7 @@ fn run() -> Result<(), String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "silex [--demo] [COMMAND]\n\nSearch: ctl search QUERY [--limit N], ctl commands, ctl status, ctl inspect\nProfile: migrate-profile SOURCE [--history] [--hotkeys] [--replace] [--apply], settings, clipboard, quicklinks, snippets, import, timers\nSystem: windows, monitor, storage, schedule, contacts\nOnline: weather, rates, translate\nExtensions: ext, plugin\nOffline update rehearsal: update init | init-signed PUBLIC_KEY | stage | stage-signed PROFILE FILE SHA256 SIGNATURE | stage-release PROFILE CHANNEL TARGET MANIFEST MANIFEST_SIG FILE FILE_SIG | status | status-json | prepare | recover PROFILE | rollback\nAutomation: mcp, --headless-daemon --socket PATH, ctl --socket PATH COMMAND\nDev: --demo --dev-session NAME [inspect | clear | set MODE QUERY [BYTE_CURSOR [SELECTED]] ]\nDesktop: --mode MODE, --onboarding-step N, --root DIR, --glass PRESET, --lab-gif, --perf, --hotkey CHORD, --background, --resident\nBenchmark: --motion-trace [NAME|all], --bench, --bench-json, --bench-summon, --bench-screens, --bench-screens-json\nCapture: --demo screenshot OUTPUT.png [QUERY | --mode MODE], --demo --headless-render PNG [--headless-query TEXT] [--headless-downs N] [--headless-pin] [--headless-actions] [--headless-ticks N]\n\nRun without a command to open the launcher. Set SILEX_HOME for an isolated profile."
+                    "silex [--demo] [COMMAND]\n\nSearch: ctl search QUERY [--limit N], ctl commands, ctl status, ctl inspect\nProfile: migrate-profile SOURCE [--history] [--hotkeys] [--replace] [--apply], settings, clipboard, quicklinks, snippets, import, timers\nSystem: windows, monitor, storage, schedule, contacts\nOnline: weather, rates, translate\nExtensions: ext, plugin\nOffline update rehearsal: update init | init-signed PUBLIC_KEY | stage | stage-signed PROFILE FILE SHA256 SIGNATURE | stage-release PROFILE CHANNEL TARGET MANIFEST MANIFEST_SIG FILE FILE_SIG | status | status-json | prepare | recover PROFILE | rollback\nAutomation: mcp, --headless-daemon --socket PATH [--allow-private], ctl --socket PATH COMMAND\nDev: --demo --dev-session NAME [inspect | clear | set MODE QUERY [BYTE_CURSOR [SELECTED]] ]\nDesktop: --mode MODE, --onboarding-step N, --root DIR, --glass PRESET, --lab-gif, --perf, --hotkey CHORD, --background, --resident, --pin-dev, --show, --toggle\nBenchmark: --motion-trace [NAME|all], --bench, --bench-json, --bench-summon, --bench-screens, --bench-screens-json\nCapture: --demo screenshot OUTPUT.png [QUERY | --mode MODE], --demo --headless-render PNG [--headless-query TEXT] [--headless-downs N] [--headless-pin] [--headless-actions] [--headless-ticks N]\n\nRun without a command to open the launcher. Set SILEX_HOME for an isolated profile."
                 );
                 return Ok(());
             }
@@ -123,22 +125,42 @@ fn run() -> Result<(), String> {
     if args.first().is_some_and(|s| s == "--headless-daemon") {
         args.remove(0);
         #[cfg(any(unix, windows))]
-        if args.len() == 2 && args[0] == "--socket" {
-            socket = Some(PathBuf::from(&args[1]));
+        while !args.is_empty() {
+            match args[0].as_str() {
+                "--socket" if args.len() > 1 => socket = Some(PathBuf::from(args.remove(1))),
+                "--allow-private" => allow_private = true,
+                "--demo" => demo = true,
+                _ => return Err("unexpected daemon argument".into()),
+            }
+            args.remove(0);
         }
         #[cfg(any(unix, windows))]
         {
             silex::private_dir(&home).map_err(|e| e.to_string())?;
-            return control::socket::serve(
-                &mut Launcher::with_roots(home.clone(), demo, &start.roots),
+            let mut app = Launcher::with_roots(home.clone(), demo, &start.roots);
+            start.apply(&mut app)?;
+            return control::socket::serve_session(
+                &mut app,
                 &socket.unwrap_or_else(|| home.join("control.sock")),
+                silex::automation::Session {
+                    socket_policy: Some(allow_private),
+                    ..control_session()
+                },
             )
             .map_err(|e| e.to_string());
         }
         #[cfg(not(any(unix, windows)))]
         return Err("daemon requires Unix sockets".into());
     }
+    if allow_private {
+        return Err("--allow-private requires --headless-daemon".into());
+    }
     if let Some(path) = socket {
+        if args.is_empty()
+            && let Some(cmd) = start.visibility
+        {
+            args.push(cmd.into());
+        }
         #[cfg(any(unix, windows))]
         {
             if args == ["mcp"] {

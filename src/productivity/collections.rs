@@ -143,6 +143,20 @@ fn add_link(raw: &str, rows: &[Value], key: &str, args: &[String]) -> Result<Str
     )
 }
 
+pub(crate) fn preview(body: &str) -> String {
+    let line = body
+        .lines()
+        .map(|s| s.replace("{cursor}", ""))
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or_default();
+    let line = line.trim();
+    if line.len() > 80 {
+        format!("{}…", &line[..line.floor_char_boundary(79)])
+    } else {
+        line.into()
+    }
+}
+
 fn generated(rows: &[Value], body: &str) -> String {
     let word: String = body
         .chars()
@@ -242,7 +256,12 @@ pub(crate) fn control(
                     existing["name"].as_str().unwrap_or_default()
                 ));
             }
-            edit(&raw, false, &key, Some((name, &content)))?
+            let title = if name.trim().is_empty() {
+                preview(&content)
+            } else {
+                name.to_owned()
+            };
+            edit(&raw, false, &key, Some((&title, &content)))?
         }
         _ => return Err("invalid collection operation".into()),
     };

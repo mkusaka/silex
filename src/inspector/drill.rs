@@ -5,8 +5,8 @@ use std::path::{Component, Path};
 
 const LEVEL_LIMIT: usize = 12;
 
-fn child_path(parent: &str, name: &str) -> Option<String> {
-    if name.contains(char::REPLACEMENT_CHARACTER) || name.contains('\0') {
+pub(super) fn child_path(parent: &str, name: &str) -> Option<String> {
+    if name.contains(char::REPLACEMENT_CHARACTER) || name.chars().any(char::is_control) {
         return None;
     }
     let path = Path::new(name);
@@ -26,6 +26,7 @@ fn child_path(parent: &str, name: &str) -> Option<String> {
 pub(super) struct Parent {
     path: String,
     filter: String,
+    cursor: usize,
     report: Value,
 }
 
@@ -57,6 +58,7 @@ impl Inspector {
         self.parents.push(Parent {
             path: std::mem::replace(&mut self.scanned, path.clone()),
             filter: std::mem::take(&mut self.storage_filter),
+            cursor: std::mem::take(&mut self.browser.cursor),
             report,
         });
         self.path = path.clone();
@@ -72,6 +74,8 @@ impl Inspector {
         self.path = parent.path.clone();
         self.scanned = parent.path;
         self.storage_filter = parent.filter;
+        self.browser.cursor = parent.cursor;
+        self.browser.reveal = true;
         self.storage = Job {
             data: Some(parent.report),
             ..Default::default()

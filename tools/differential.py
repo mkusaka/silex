@@ -111,6 +111,41 @@ queries += [
 ]
 
 
+def linux_titles(catalog):
+    source = Path(__file__).resolve().parents[1] / "src/control/offline" / f"{catalog}.tsv"
+    return [row[2] for line in source.read_text(encoding="utf-8").splitlines()
+            if "l" in (row := line.split("\t"))[0]]
+
+
+# Probe whole titles as well as weak prefixes, typos and cross-category ties.
+queries += """
+clip clipboard settings pref copy g gh yt rs so x m w window left right bottom
+camera monitor ctrl map clipbord emji wekther weathr audio help calculator calendar
+menu opt color play system history gif tool editor time code hide restart chat panel
+sig todo ;s ;d ;du
+""".split()
+queries += ["settings search", "switchblade settings", "setting clipboard", "settings clip",
+            "settings weather", "file search", "clip hist"]
+queries += linux_titles("commands") + linux_titles("settings")
+queries += ["settings " + title for title in linux_titles("settings")]
+empty_queries = {"", "!", ":", ":smile", ":smile:", ":80", " :80 ", ":65536", "port 80", "PORT 443"}
+queries += sorted(empty_queries) + ["::", "host:1234", "port 65536", ":+1:"]
+queries += ["aa", "  clip  ", "use  weather", "port 0", ":+1",
+            "clipboard settings", "blue tooth", "calc hist", "aa bb", "usage",
+            "日本語", "日本", "Straße", "éé", "Ω", "™", "ß", "á", "😊", "snip", "cal add", "snip ;sig"]
+# Compare prefixes and keyword boundaries as well as full display names.
+for table in ("commands", "settings"):
+    source = Path(__file__).resolve().parents[1] / "src/control/offline" / f"{table}.tsv"
+    for line in source.read_text(encoding="utf-8").splitlines():
+        platforms, _, title, _, keywords = line.split("\t")
+        if "l" in platforms:
+            queries.extend([title[:3].lower(), title.split()[-1].lower(),
+                            keywords.split()[0], keywords.split()[-1]])
+random_queries = {"pw", "password", "genpass", "uuid", "guid", "uuid4"}
+queries += sorted(random_queries) + ["uuid v4", "PASSWORD", "GUID"]
+queries = list(dict.fromkeys(queries))
+
+
 def environment(root):
     return dict(HOME=root, SILEX_HOME=root, SWITCHBLADE_HOME=root, XDG_DATA_DIRS=root,
                 XDG_DATA_HOME=root, XDG_CONFIG_HOME=Path(root)/".config", TZ="UTC",
@@ -164,6 +199,19 @@ def explain(binaries, root):
                        for k, x, y in zip(fields, a, b, strict=True) if x != y}
             print("--explain", query, "counts", len(left), len(right), "changed", sorted(changed))
     print(f"{len(cases)-errors}/{len(cases)} --explain application lists matched ({checked} reference receipts)")
+    # Offline control omits installed apps even when --explain finds them.
+    name = "ZanzibarQuartz"
+    (apps/"fixture.desktop").write_text(
+        f"[Desktop Entry]\nType=Application\nName={name}\nExec=true\nIcon=fixture\n")
+    offline = []
+    for binary in binaries:
+        assert len(receipts(binary, root, name)) == 1
+        result = rows(binary, root, name)
+        assert all(r["kind"] not in ("app", "application") for r in result)
+        offline.append(result)
+    if offline[0] != offline[1]:
+        print("Offline application omission fixture differs")
+        errors += 1
     return errors
 
 
@@ -172,9 +220,58 @@ def rows(binary, root, q):
     env = environment(root)
     result = subprocess.check_output([binary, "ctl", "search", q], env=env, timeout=45)
     rows = json.loads(result)["data"]
-    if not isinstance(rows,list) or not rows:
-        raise ValueError("Expected at least one control row")
+    if not isinstance(rows, list) or (not rows and q not in empty_queries):
+        raise ValueError(f"Unexpected control response for {q!r}")
+    if q.lower() in random_queries:
+        # Validate the shape without printing, persisting or comparing random values.
+        first = rows[0]
+        pattern = (r"[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*_-]{20}"
+                   if q.lower() in ("pw", "password", "genpass") else
+                   r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+        if first["title"] != first["copy_text"] or not re.fullmatch(pattern, first["title"]):
+            raise ValueError("Unexpected generated answer shape")
+        first["title"] = first["copy_text"] = "<generated>"
     return rows
+
+
+def ranked_profile(binaries, root):
+    """An offline query uses neither personal ranking nor the installed catalog."""
+    reference, candidate = (Path(path).resolve() for path in binaries)
+    source, target, fresh = root/"reference", root/"candidate", root/"fresh"
+    (source/"config").mkdir(parents=True)
+    (source/"share").mkdir()
+    target.mkdir()
+    (source/"config/overrides.tsv").write_text(
+        "# switchblade-overrides v2\nP\tcmd:weather\t0\nA\ttestkeys\tcmd:weather\n"
+        "X\tcmd:clipboard\nX\tql:gh\nX\tsnip:;sig\nX\tdict:clip\nGM\t1\n")
+    (source/"share/usage.tsv").write_text(
+        "# switchblade-usage v2\nU\tcmd:widgets\t2000000000\n"
+        "A\tweather\tcmd:widgets\t2000000000\nA\tgh\tcmd:window_right_half\t2000000000\n")
+    env = environment(target)
+    subprocess.run([candidate, "migrate-profile", source, "--history", "--apply"],
+                   env=env, cwd=target, capture_output=True, check=True, timeout=15)
+    assert "command:widgets" in (target/"share/usage.tsv").read_text()
+    cases = ["", "clip", ";sig", "testkeys", "gh", "gif", "weather", "w", "window"]
+    errors = 0
+    for q in cases:
+        baseline = rows(reference, fresh, q)
+        if not (baseline == rows(reference, source, q) == rows(candidate, target, q)):
+            print("Offline personal ranking differs for", repr(q))
+            errors += 1
+    # An explicit root sees the imported alias and hidden command. Demo must
+    # instead see only its own synthetic catalog and no private profile aliases.
+    def keys(flags, query):
+        out = subprocess.check_output([candidate, *flags, "ctl", "search", query],
+                                      env=env, cwd=target, timeout=15)
+        return [r["key"] for r in json.loads(out)["data"]]
+    live = ["--root", target]
+    assert keys(live, "testkeys")[0] == "command:weather"
+    assert "command:clipboard" not in keys(live, "clip")
+    assert "command:weather" not in keys(["--demo"], "testkeys")
+    assert keys(["--demo"], "clip")[0] == "command:clipboard"
+    print(f"{len(cases)-errors}/{len(cases)} offline ranking cases matched with saved profiles")
+    return errors
+
 
 def schemas(binary, root):
     env = environment(root)
@@ -203,7 +300,10 @@ def collections(binary, root):
         ("quicklinks", "remove", "docs2"), ("quicklinks", "remove", "gh"),
         ("quicklinks", "list"), ("quicklinks", "remove", "docs2"),
         ("quicklinks", "add", "handbk", "https://example.invalid/home", "--name", "Handbook"),
-        ("search", "handbk"), ("search", "handbk details"),
+        ("search", "handbk"), ("search", "handbk details"), ("search", "Handbook"),
+        ("search", "Hand"), ("config", "set", "search.fallbacks", "ai,g"),
+        ("search", "Zanzibar"), ("search", "clip"), ("search", "gh"),
+        ("config", "set", "search.fallbacks", "none"), ("search", "Zanzibar"),
     ]
     results = []
     for args in cases:
@@ -283,7 +383,9 @@ def configuration(binary, root):
 
 with tempfile.TemporaryDirectory() as tmp:
     mismatches = explain(sys.argv[1:], Path(tmp)/"ranking")
+    mismatches += ranked_profile(sys.argv[1:], Path(tmp)/"saved")
     checked = 0
+    previous = mismatches
     for query in queries:
         ref, port = [rows(binary, str(Path(tmp)/str(i)), query) for i,binary in enumerate(sys.argv[1:])]
         checked += len(ref)
@@ -293,7 +395,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 if a != b:
                     print("row", i, "changed fields", sorted(k for k in a.keys() | b.keys() if a.get(k)!=b.get(k)))
             mismatches += 1
-    print(f"{len(queries)-mismatches}/{len(queries)} ordered result lists matched ({checked} reference rows)")
+    print(f"{len(queries)-(mismatches-previous)}/{len(queries)} ordered result lists matched ({checked} reference rows)")
     expected, actual = [schemas(binary, str(Path(tmp)/str(i))) for i, binary in enumerate(sys.argv[1:])]
     changed = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))
     if changed:

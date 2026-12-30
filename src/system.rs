@@ -1,5 +1,8 @@
 //! Read-only system counters and bounded storage scans.
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
+mod battery;
+pub mod storage_review;
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 mod telemetry;
 use serde_json::{Value, json};
 use std::{
@@ -39,12 +42,20 @@ struct Part {
     folder: bool,
     bytes: u64,
     logical: u64,
+    files: u64,
+    folders: u64,
+    identity: Option<String>,
     children: Vec<Part>,
 }
 impl Part {
     fn add(&mut self, child: Part, retain: usize) {
         self.bytes = self.bytes.saturating_add(child.bytes);
         self.logical = self.logical.saturating_add(child.logical);
+        self.files = self.files.saturating_add(child.files);
+        self.folders = self
+            .folders
+            .saturating_add(child.folders)
+            .saturating_add(u64::from(child.folder));
         if retain > 0 {
             let at = self.children.partition_point(|item| {
                 item.bytes > child.bytes || (item.bytes == child.bytes && item.name <= child.name)
@@ -56,7 +67,12 @@ impl Part {
         }
     }
     fn json(&self) -> Value {
-        json!({"name":self.name,"folder":self.folder,"bytes":self.bytes,"logical_bytes":self.logical,"children":self.children.iter().map(Part::json).collect::<Vec<_>>()})
+        let mut row = json!({"name":self.name,"folder":self.folder,"bytes":self.bytes,"logical_bytes":self.logical,
+            "files":self.files,"folders":self.folders,"children":self.children.iter().map(Part::json).collect::<Vec<_>>()});
+        if let Some(identity) = &self.identity {
+            row["identity"] = json!(identity);
+        }
+        row
     }
 }
 struct Scan {
@@ -67,6 +83,8 @@ struct Scan {
     links: usize,
     duplicate: usize,
     incomplete: bool,
+    #[cfg(target_os = "macos")]
+    review: bool,
     #[cfg(unix)]
     device: u64,
     #[cfg(unix)]
@@ -95,7 +113,12 @@ impl Scan {
                 return part;
             }
         }
+        #[cfg(target_os = "macos")]
+        if self.review && depth == 1 {
+            part.identity = storage_review::identity(meta);
+        }
         if meta.is_file() {
+            part.files = 1;
             part.bytes = allocation(meta);
             part.logical = meta.len();
             return part;
@@ -145,6 +168,13 @@ impl Scan {
     }
 }
 fn storage(path: &Path, limit: usize) -> Result<Value, String> {
+    scan_directory(path, limit, false)
+}
+/// Internal desktop snapshot. The CLI never includes filesystem identities.
+pub fn inspect_storage(path: &str) -> Result<Value, String> {
+    scan_directory(Path::new(path), MAX_ENTRIES, true)
+}
+fn scan_directory(path: &Path, limit: usize, _review: bool) -> Result<Value, String> {
     let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if is_link(&meta) || !meta.is_dir() {
         return Err("storage requires a directory, excluding links".into());
@@ -157,6 +187,8 @@ fn storage(path: &Path, limit: usize) -> Result<Value, String> {
         links: 0,
         duplicate: 0,
         incomplete: false,
+        #[cfg(target_os = "macos")]
+        review: _review,
         #[cfg(unix)]
         device: std::os::unix::fs::MetadataExt::dev(&meta),
         #[cfg(unix)]
@@ -164,7 +196,8 @@ fn storage(path: &Path, limit: usize) -> Result<Value, String> {
     };
     let result = scan.measure(path, &meta, 0);
     Ok(json!({
-        "bytes":result.bytes,"logical_bytes":result.logical,
+        "bytes":result.bytes,"logical_bytes":result.logical,"files":result.files,"folders":result.folders,
+        "truncated":scan.incomplete,
         "accounting":if cfg!(unix){"allocated"}else{"logical"},
         "visited":scan.visited,"skipped":scan.skipped,"links":scan.links,
         "duplicate_files":scan.duplicate,"partial":scan.incomplete||scan.skipped>0,
@@ -185,16 +218,18 @@ mod platform {
             .ok()?;
         Some(text)
     }
-    pub(super) fn battery() -> Option<(u64, String)> {
+    pub(super) fn battery() -> Option<battery::Reading> {
+        let root = Path::new("/sys/class/power_supply");
         ["BAT0", "BAT1", "BAT2"].into_iter().find_map(|name| {
-            let dir = Path::new("/sys/class/power_supply").join(name);
-            let pct = read(dir.join("capacity"))?.trim().parse::<u64>().ok()?;
-            let status = read(dir.join("status"))?;
-            let status = match status.trim() {
-                "Charging" | "Discharging" | "Full" | "Not charging" => status.trim(),
-                _ => "Unknown",
-            };
-            (pct <= 100).then(|| (pct, status.into()))
+            let dir = root.join(name);
+            battery::linux(
+                |key| read(dir.join(key)),
+                || {
+                    ["AC", "AC0", "ACAD", "ADP0", "ADP1"].iter().any(|id| {
+                        read(root.join(id).join("online")).is_some_and(|v| v.trim() == "1")
+                    })
+                },
+            )
         })
     }
     fn memory(text: &str, key: &str) -> Option<u64> {
@@ -401,19 +436,6 @@ fn volume() -> Option<(u64, u64)> {
         .ok()
         .and_then(|s| parse_volume(&s))
 }
-#[cfg(any(target_os = "macos", test))]
-fn parse_battery(sample: &str) -> Option<(u64, String)> {
-    let (before, after) = sample.split_once("%;")?;
-    let pct = before.split_whitespace().next_back()?.parse::<u64>().ok()?;
-    let state = match after.split(';').next()?.trim() {
-        "charging" => "Charging",
-        "discharging" => "Discharging",
-        "charged" => "Full",
-        _ => "Connected",
-    };
-    (pct <= 100).then(|| (pct, state.into()))
-}
-
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn read_command(program: &str, args: &[&str]) -> Result<String, String> {
     use std::{
@@ -509,10 +531,9 @@ pub fn snapshot(args: &[String]) -> Result<Value, String> {
                 #[cfg(target_os = "macos")]
                 let battery = read_command("/usr/bin/pmset", &["-g", "batt"])
                     .ok()
-                    .and_then(|s| parse_battery(&s));
-                if let Some((pct, status)) = battery {
-                    sample["battery_percent"] = json!(pct);
-                    sample["battery_status"] = json!(status);
+                    .and_then(|s| battery::mac(&s));
+                if let Some(reading) = battery {
+                    reading.insert(&mut sample);
                 }
                 sample
             };
@@ -536,12 +557,6 @@ mod tests {
             Some((102400, 61440))
         );
         assert_eq!(parse_volume("Disk 10 20 30 40% /"), None);
-        assert_eq!(
-            parse_battery("Battery-0 84%; charging; 0:52 remaining"),
-            Some((84, "Charging".into()))
-        );
-        assert_eq!(parse_battery("battery 120%; charging;"), None);
-        assert_eq!(parse_battery("AC Power"), None);
     }
     #[test]
     fn storage_accounting_and_limits() {
@@ -557,6 +572,10 @@ mod tests {
         }
         let data = storage(&root, MAX_ENTRIES).unwrap();
         assert_eq!(data["logical_bytes"], 8);
+        assert_eq!(data["files"], 2);
+        assert_eq!(data["folders"], 1);
+        assert!(!data.to_string().contains("identity"));
+        assert_eq!(data["truncated"], false);
         assert_eq!(data["partial"], false);
         #[cfg(unix)]
         {

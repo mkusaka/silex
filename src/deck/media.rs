@@ -100,15 +100,24 @@ pub(super) struct Image {
     pub(super) pixels: egui::ColorImage,
     pub(super) png: Vec<u8>,
 }
+pub(super) fn pixels(data: &str, expected: [usize; 2]) -> Result<Vec<u8>> {
+    if data.len() > clipboard::PNG_BYTES.div_ceil(3) * 4 {
+        return Err(INVALID.into());
+    }
+    let bytes = STANDARD.decode(data).map_err(|_| INVALID)?;
+    let (size, rgba) = decode(&bytes)?;
+    if size != expected {
+        return Err(INVALID.into());
+    }
+    Ok(rgba)
+}
 impl Image {
     pub(super) fn load(ctx: &egui::Context, clip: &Clip) -> Result<Self> {
-        let bytes = STANDARD
-            .decode(clip.png().ok_or("External image paths are not opened.")?)
-            .map_err(|_| INVALID)?;
-        let (size, rgba) = decode(&bytes)?;
-        if size != [clip.width as usize, clip.height as usize] {
-            return Err(INVALID.into());
-        }
+        let size = [clip.width as usize, clip.height as usize];
+        let rgba = pixels(
+            clip.png().ok_or("External image paths are not opened.")?,
+            size,
+        )?;
         let pixels = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
         if size.into_iter().max().unwrap_or_default() > ctx.input(|i| i.max_texture_side) {
             return Err("Image exceeds the display limit.".into());

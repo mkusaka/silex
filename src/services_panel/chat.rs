@@ -1,4 +1,6 @@
 //! Lightweight transcript formatting. Model output remains selectable, inert text.
+mod highlight;
+mod markdown;
 use super::*;
 use egui::{Align, FontId, Frame, Label, Layout, TextFormat, Ui, vec2};
 
@@ -7,7 +9,7 @@ const FG: Color32 = Color32::from_rgb(223, 225, 228);
 const DIM: Color32 = Color32::from_rgb(174, 181, 190);
 const CARD: Color32 = Color32::from_rgb(33, 34, 35);
 const CHIP: Color32 = Color32::from_gray(52);
-const BLUE: Color32 = Color32::from_rgb(139, 185, 255);
+const BLUE: Color32 = Color32::from_rgb(142, 181, 237);
 const CONTEXT: &str = "Selection · Brave · 137 chars";
 
 pub(super) fn shortcut(ui: &mut Ui, key: &str) {
@@ -37,65 +39,132 @@ pub(super) fn shortcut(ui: &mut Ui, key: &str) {
 }
 
 fn prose(ui: &mut Ui, line: &str) {
-    if line.is_empty() {
+    use markdown::{Line, Style};
+    let (kind, body) = markdown::classify(line);
+    if kind == Line::Gap {
         ui.add_space(10.);
         return;
     }
-    if let Some(title) = line.strip_prefix('#') {
-        ui.label(
-            RichText::new(title.trim_start_matches('#').trim())
-                .strong()
-                .color(FG)
-                .size(14.5),
-        );
-        ui.add_space(7.);
+    if kind == Line::Heading && !body.contains(['*', '`']) {
+        ui.label(RichText::new(body).strong().color(FG).size(14.5));
+        ui.add_space(10.);
         return;
     }
     let mut job = egui::text::LayoutJob::default();
-    let bullet = line.starts_with("- ") || line.starts_with("* ");
-    if bullet {
+    if let Line::List { marker, depth } = kind {
         job.append(
-            " • ",
-            0.,
-            TextFormat::simple(FontId::proportional(14.), DIM),
+            &format!("  {marker}  "),
+            depth as f32 * 16.,
+            TextFormat {
+                valign: Align::Center,
+                ..TextFormat::simple(FontId::proportional(14.), DIM)
+            },
         );
     }
-    for (i, span) in line[if bullet { 2 } else { 0 }..].split('`').enumerate() {
-        let code = i % 2 != 0;
+    let mut spans = Vec::new();
+    let mut last_code = false;
+    for (style, span) in markdown::inline(body) {
+        let code = style == Style::Code;
+        if code {
+            spans.push(job.text.len()..job.text.len() + span.len());
+        }
+        let space = if job.text.is_empty() && kind == Line::Quote {
+            14.
+        } else if code || last_code {
+            5.5
+        } else {
+            0.
+        };
+        last_code = code;
         job.append(
             span,
-            if i == 0 { 0. } else { 3. },
+            space,
             TextFormat {
-                font_id: if code {
-                    FontId::monospace(12.5)
-                } else {
-                    FontId::proportional(14.5)
+                font_id: match style {
+                    Style::Code => FontId::monospace(12.),
+                    Style::Bold => FontId::proportional(15.),
+                    _ => FontId::proportional(14.5),
                 },
-                color: if code {
-                    Color32::from_rgb(187, 211, 246)
-                } else {
-                    FG
+                italics: style == Style::Italic,
+                color: match style {
+                    Style::Code => Color32::from_rgb(187, 211, 246),
+                    Style::Bold => Color32::WHITE,
+                    _ if kind == Line::Quote => DIM,
+                    _ => FG,
                 },
-                background: if code { CHIP } else { Color32::TRANSPARENT },
-                line_height: Some(21.5),
+                line_height: (!code).then_some(22.),
+                valign: Align::Center,
                 ..Default::default()
             },
         );
     }
-    ui.add(Label::new(job).wrap().selectable(true));
+    // Keep the text selectable without inserting padding into copied code.
+    job.wrap.max_width = ui.available_width();
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    let slot = ui.painter().add(egui::Shape::Noop);
+    let response = ui.add(Label::new(galley.clone()).selectable(true));
+    if kind == Line::Heading {
+        ui.add_space(4.);
+    }
+    if !spans.is_empty() && ui.is_rect_visible(response.rect) {
+        let mut backgrounds = Vec::new();
+        let mut offset = 0;
+        let mut ranges = spans.into_iter().peekable();
+        for row in &galley.rows {
+            let center = response.rect.top() + row.rect().center().y - 2.;
+            let mut start = None;
+            for (index, glyph) in row.glyphs.iter().enumerate() {
+                let end = offset + glyph.chr.len_utf8();
+                if let Some(range) = ranges.peek()
+                    && range.contains(&offset)
+                {
+                    let x = response.rect.left() + row.pos.x + glyph.pos.x;
+                    let left = *start.get_or_insert(x);
+                    if end == range.end || index + 1 == row.glyphs.len() {
+                        let right = x + glyph.advance_width;
+                        let rect = egui::Rect::from_center_size(
+                            egui::pos2((left + right) / 2., center),
+                            vec2(right - left + 8., 18.),
+                        );
+                        backgrounds.push(egui::Shape::rect_filled(rect, 4., CHIP));
+                        start = None;
+                    }
+                    if end == range.end {
+                        ranges.next();
+                    }
+                }
+                offset = end;
+            }
+        }
+        ui.painter().set(slot, egui::Shape::Vec(backgrounds));
+    }
 }
 
 fn code_block(ui: &mut Ui, lang: &str, code: &str, demo: bool) {
     Frame::new()
         .fill(CARD)
         .inner_margin(egui::Margin::symmetric(7, 4))
-        .corner_radius(7)
+        .corner_radius(egui::CornerRadius {
+            nw: 7,
+            ne: 7,
+            sw: 0,
+            se: 0,
+        })
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(lang).monospace().size(11.5).color(DIM));
+                ui.label(
+                    RichText::new(lang)
+                        .monospace()
+                        .size(11.)
+                        .color(Color32::from_gray(145)),
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
-                        .add_sized([51., 20.], egui::Button::new("Copy"))
+                        .add_sized(
+                            [51., 20.],
+                            egui::Button::new(RichText::new("Copy").size(11.).color(DIM))
+                                .corner_radius(4.),
+                        )
                         .clicked()
                         && !demo
                     {
@@ -106,43 +175,15 @@ fn code_block(ui: &mut Ui, lang: &str, code: &str, demo: bool) {
         });
     Frame::new()
         .fill(Color32::from_rgb(11, 12, 14))
-        .inner_margin(egui::Margin::symmetric(7, 9))
+        .inner_margin(egui::Margin {
+            left: 7,
+            right: 7,
+            top: 12,
+            bottom: 10,
+        })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let mut job = egui::text::LayoutJob::default();
-            for token in code.split_inclusive(|c: char| !c.is_alphanumeric() && c != '_') {
-                let keyword = matches!(
-                    token.trim_end_matches(|c: char| !c.is_alphanumeric()),
-                    "self"
-                        | "nil"
-                        | "void"
-                        | "NSNotification"
-                        | "fn"
-                        | "let"
-                        | "mut"
-                        | "pub"
-                        | "return"
-                        | "if"
-                        | "else"
-                        | "for"
-                        | "in"
-                        | "def"
-                        | "class"
-                        | "true"
-                        | "false"
-                        | "None"
-                );
-                job.append(
-                    token,
-                    0.,
-                    TextFormat {
-                        font_id: FontId::monospace(12.5),
-                        color: if keyword { BLUE } else { FG },
-                        line_height: Some(20.5),
-                        ..Default::default()
-                    },
-                );
-            }
+            let job = highlight::layout(lang, code);
             ui.add(Label::new(job).wrap().selectable(true));
         });
 }
@@ -150,21 +191,87 @@ fn code_block(ui: &mut Ui, lang: &str, code: &str, demo: bool) {
 fn answer(ui: &mut Ui, body: &str, demo: bool) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.;
-        for (i, part) in body.split("```").enumerate() {
-            if i % 2 == 0 {
-                Frame::new()
-                    .inner_margin(egui::Margin::symmetric(7, 8))
-                    .show(ui, |ui| {
-                        for line in part.lines() {
-                            prose(ui, line);
-                        }
-                    });
-            } else {
-                let (lang, body) = part.split_once('\n').unwrap_or(("", part));
-                code_block(ui, lang, body.trim_end(), demo);
+        for block in markdown::blocks(body) {
+            match block {
+                markdown::Block::Prose(part) => {
+                    Frame::new()
+                        .inner_margin(egui::Margin {
+                            left: 7,
+                            right: 7,
+                            top: 8,
+                            bottom: 5,
+                        })
+                        .show(ui, |ui| {
+                            let mut gap = false;
+                            for line in part.lines() {
+                                if markdown::classify(line).0 == markdown::Line::Gap {
+                                    gap = true;
+                                    continue;
+                                }
+                                if gap {
+                                    ui.add_space(10.);
+                                    gap = false;
+                                }
+                                prose(ui, line);
+                            }
+                        });
+                }
+                markdown::Block::Code { lang, source } => code_block(ui, lang, source, demo),
             }
         }
     });
+}
+
+/// The transcript owns vertical navigation while the composer is focused.
+fn transcript_key(ui: &Ui) -> Option<egui::Key> {
+    use egui::{Key, Modifiers};
+    let hit = |m, k| ui.input_mut(|i| i.consume_key(m, k));
+    for key in [Key::ArrowUp, Key::ArrowDown] {
+        let up = key == Key::ArrowUp;
+        if hit(Modifiers::COMMAND, key) {
+            return Some(if up { Key::Home } else { Key::End });
+        }
+        if hit(Modifiers::ALT, key) {
+            return Some(if up { Key::PageUp } else { Key::PageDown });
+        }
+        let ctrl = if up {
+            [Key::P, Key::K]
+        } else {
+            [Key::N, Key::J]
+        };
+        if hit(Modifiers::NONE, key)
+            || cfg!(target_os = "macos") && ctrl.iter().any(|&k| hit(Modifiers::CTRL, k))
+        {
+            return Some(key);
+        }
+    }
+    [Key::Home, Key::End, Key::PageUp, Key::PageDown]
+        .into_iter()
+        .find(|&key| hit(Modifiers::NONE, key))
+}
+
+#[derive(Default, Clone, Copy)]
+struct Transcript {
+    offset: f32,
+    height: f32,
+    max: f32,
+    latest: bool,
+}
+
+impl Transcript {
+    fn step(&self, key: egui::Key) -> f32 {
+        use egui::Key;
+        match key {
+            Key::ArrowUp => self.offset - 44.,
+            Key::ArrowDown => self.offset + 44.,
+            Key::PageUp => self.offset - 0.85 * self.height,
+            Key::PageDown => self.offset + 0.85 * self.height,
+            Key::Home => 0.,
+            Key::End => self.max,
+            _ => self.offset,
+        }
+        .clamp(0., self.max)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -296,7 +403,15 @@ impl ServicesPanel {
             open = self.can_open() && i.consume_key(cmd, Key::J);
             reset = i.consume_key(cmd, Key::N);
             switch = i.consume_key(cmd, Key::M);
-            copy = i.consume_key(cmd | Modifiers::SHIFT, Key::C);
+            copy = i.consume_key(cmd | Modifiers::SHIFT, Key::C)
+                || (i.modifiers.command
+                    && i.modifiers.shift
+                    && i.events
+                        .iter()
+                        .any(|event| matches!(event, egui::Event::Copy)));
+            if copy {
+                i.events.retain(|event| !matches!(event, egui::Event::Copy));
+            }
             paste = i.consume_key(cmd, Key::Enter);
         });
         if self.chat_actions
@@ -347,6 +462,11 @@ impl ServicesPanel {
                 }
             }
         }
+        let nav = if self.chat_actions || was_open || self.history.is_empty() {
+            None
+        } else {
+            transcript_key(ui)
+        };
         let busy = self.task.is_some();
         ui.visuals_mut().selection.stroke.color = Color32::from_rgb(66, 133, 245);
         ui.visuals_mut().weak_text_color = Some(Color32::from_rgb(139, 145, 154));
@@ -390,17 +510,21 @@ impl ServicesPanel {
         if self.selection {
             ui.add_space(5.);
             if ui
-                .add(
-                    egui::Button::new(
-                        RichText::new(format!("  ≡    {CONTEXT}       ×  "))
-                            .size(12.)
-                            .color(DIM),
+                .horizontal(|ui| {
+                    ui.add_space(4.);
+                    ui.add(
+                        egui::Button::new(
+                            RichText::new(format!("  ≡   {CONTEXT}       ×  "))
+                                .size(12.)
+                                .color(DIM),
+                        )
+                        .fill(CHIP)
+                        .corner_radius(12)
+                        .min_size(vec2(220., 22.)),
                     )
-                    .fill(CHIP)
-                    .corner_radius(12)
-                    .min_size(vec2(220., 22.)),
-                )
-                .clicked()
+                    .clicked()
+                })
+                .inner
             {
                 self.selection = false;
             }
@@ -421,7 +545,7 @@ impl ServicesPanel {
             && !self.query.trim().is_empty()
             && self.query.len() <= 16384;
         egui::TopBottomPanel::bottom("chat_actions")
-            .exact_height(32.)
+            .exact_height(30.)
             .show_separator_line(false)
             .frame(Frame::new())
             .show_inside(ui, |ui| {
@@ -433,19 +557,29 @@ impl ServicesPanel {
                     } else {
                         &self.provider.model
                     };
+                    ui.add_space(12.);
+                    let (r, click) = ui.allocate_exact_size(vec2(11., 16.), egui::Sense::click());
+                    let center = r.center();
+                    let stroke = egui::Stroke::new(1.2_f32, Color32::from_rgb(192, 213, 242));
+                    ui.painter().rect_stroke(
+                        egui::Rect::from_center_size(center - vec2(0., 1.), vec2(9., 7.)),
+                        2.,
+                        stroke,
+                        egui::StrokeKind::Middle,
+                    );
+                    ui.painter()
+                        .line_segment([center + vec2(-1., 2.), center + vec2(-3., 5.)], stroke);
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new(format!(
-                                    "  ◇  {}",
-                                    model.chars().take(35).collect::<String>()
-                                ))
-                                .size(12.)
-                                .color(DIM),
+                                RichText::new(model.chars().take(35).collect::<String>())
+                                    .size(12.5)
+                                    .color(DIM),
                             )
                             .frame(false),
                         )
                         .clicked()
+                        || click.clicked()
                     {
                         let _ = app.set_mode("ai-model");
                     }
@@ -455,6 +589,8 @@ impl ServicesPanel {
                         } else {
                             "Ctrl"
                         };
+                        ui.add_space(9.);
+                        ui.spacing_mut().item_spacing.x = 9.;
                         use crate::desktop::results::shortcut as hint;
                         ui.visuals_mut().override_text_color = Some(DIM);
                         if hint(ui, "Actions", &[ctrl, "K"]).clicked() {
@@ -500,30 +636,62 @@ impl ServicesPanel {
                     });
                 });
             });
-        egui::ScrollArea::vertical()
-            .stick_to_bottom(!self.demo)
-            .show(ui, |ui| {
-                Frame::new()
-                    .inner_margin(egui::Margin::symmetric(4, 0))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        for (q, a) in &self.history {
-                            Frame::new()
-                                .fill(CARD)
-                                .corner_radius(8)
-                                .inner_margin(egui::Margin::symmetric(7, 13))
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    if self.demo {
-                                        ui.label(RichText::new(CONTEXT).size(14.).color(DIM));
-                                    }
-                                    ui.label(RichText::new(q).size(14.5).color(FG));
-                                });
-                            ui.add_space(7.);
-                            answer(ui, a, self.demo);
-                        }
-                    });
-            });
+        let id = ui.id().with("chat-position");
+        let previous = ui
+            .data(|data| data.get_temp::<Transcript>(id))
+            .unwrap_or_default();
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt("chat-transcript")
+            .stick_to_bottom(!self.demo && nav.is_none());
+        if previous.latest {
+            scroll = scroll.vertical_scroll_offset(previous.max);
+        } else if let Some(key) = nav {
+            scroll = scroll.vertical_scroll_offset(previous.step(key));
+        }
+        let transcript = scroll.show(ui, |ui| {
+            Frame::new()
+                .inner_margin(egui::Margin::symmetric(4, 0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for (q, a) in &self.history {
+                        Frame::new()
+                            .fill(CARD)
+                            .corner_radius(8)
+                            .inner_margin(egui::Margin::symmetric(7, 12))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                if self.demo {
+                                    ui.label(RichText::new(CONTEXT).size(14.5).color(DIM));
+                                    ui.add_space(2.);
+                                }
+                                ui.label(RichText::new(q).size(14.7).color(FG));
+                            });
+                        ui.add_space(5.);
+                        answer(ui, a, self.demo);
+                    }
+                });
+        });
+        let height = transcript.inner_rect.height();
+        let mut position = Transcript {
+            offset: transcript.state.offset.y,
+            height,
+            max: (transcript.content_size.y - height).max(0.),
+            latest: false,
+        };
+        if position.max - position.offset > 60. && !self.chat_actions {
+            let area = egui::Rect::from_center_size(
+                transcript.inner_rect.center_bottom() - vec2(0., 18.),
+                vec2(86., 26.),
+            );
+            if ui
+                .put(area, egui::Button::new("↓  Latest").corner_radius(13.))
+                .clicked()
+            {
+                position.latest = true;
+                ui.ctx().request_repaint();
+            }
+        }
+        ui.data_mut(|data| data.insert_temp(id, position));
         if send && self.demo {
             self.notice = "Offline demo · No prompt sent".into();
         }
@@ -540,4 +708,109 @@ impl ServicesPanel {
             });
         }
     }
+}
+
+#[test]
+fn transcript_navigation_matches_two_lines_and_85_percent_pages() {
+    use egui::Key;
+    let position = Transcript {
+        offset: 120.,
+        height: 200.,
+        max: 350.,
+        latest: false,
+    };
+    assert_eq!(position.step(Key::ArrowUp), 76.);
+    assert_eq!(position.step(Key::ArrowDown), 164.);
+    assert_eq!(position.step(Key::PageUp), 0.);
+    assert_eq!(position.step(Key::PageDown), 290.);
+    assert_eq!(position.step(Key::Home), 0.);
+    assert_eq!(position.step(Key::End), 350.);
+}
+
+#[test]
+fn wrapped_code_chips_preserve_selectable_text_and_do_not_emit_commands() {
+    let ctx = egui::Context::default();
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            vec2(116., 300.),
+        )),
+        ..Default::default()
+    };
+    let output = ctx.run(raw, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            prose(ui, "日本語 `wrapped_identifier_with_長い名前` end");
+        });
+    });
+    assert!(output.platform_output.commands.is_empty());
+    let mut found = false;
+    let mut chips = 0;
+    for shape in &output.shapes {
+        match &shape.shape {
+            egui::Shape::Text(t) => {
+                found |= t.galley.text() == "日本語 wrapped_identifier_with_長い名前 end"
+            }
+            egui::Shape::Vec(shapes) => {
+                chips += shapes
+                    .iter()
+                    .filter(|s| matches!(s,egui::Shape::Rect(r) if r.fill==CHIP))
+                    .count()
+            }
+            _ => {}
+        }
+    }
+    assert!(found && chips > 1);
+}
+
+#[test]
+fn transcript_arrows_page_and_home_work_with_a_focused_draft() {
+    use egui::{Key, Modifiers};
+    let app = &mut Launcher::new(Default::default(), true);
+    app.mode = "ai".into();
+    let ctx = egui::Context::default();
+    let mut panel = ServicesPanel::default();
+    panel.enter(app, &ctx);
+    panel.history = vec![("question".into(), SAMPLE.repeat(5))];
+    panel.query = "Unsent".into();
+    let mut frame = |key: Option<Key>, modifiers: Modifiers| {
+        let mut state = Transcript::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                vec2(750., 460.),
+            )),
+            modifiers,
+            events: key
+                .into_iter()
+                .map(|key| egui::Event::Key {
+                    key,
+                    modifiers,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let result = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                panel.chat(ui, app);
+                state = ui
+                    .data(|d| d.get_temp(ui.id().with("chat-position")))
+                    .unwrap();
+            });
+        });
+        assert!(result.platform_output.commands.is_empty());
+        state
+    };
+    let start = frame(None, Modifiers::NONE);
+    assert!(start.max > start.height && start.offset == 0.);
+    assert_eq!(frame(Some(Key::ArrowDown), Modifiers::NONE).offset, 44.);
+    let page = frame(Some(Key::ArrowDown), Modifiers::ALT);
+    assert!((page.offset - 44. - start.height * 0.85).abs() < 1.);
+    let end = frame(Some(Key::End), Modifiers::NONE);
+    assert_eq!(end.offset, end.max);
+    assert_eq!(frame(Some(Key::ArrowUp), Modifiers::COMMAND).offset, 0.);
+    assert_eq!(panel.query, "Unsent");
+    assert!(panel.task.is_none());
 }

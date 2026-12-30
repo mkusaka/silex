@@ -18,7 +18,7 @@ impl Panel {
             return;
         };
         if self.app.demo {
-            self.notice = label.into();
+            self.notice = format!("Demo · media disabled · {label}");
             return;
         }
         if self.native.task.is_some() {
@@ -69,7 +69,7 @@ fn synthetic_actions_disabled_cards_and_busy_workers_never_launch_helpers() {
         ("previous-track", "Previous Track"),
     ] {
         panel.start_media(&ctx, key);
-        assert_eq!(panel.notice, label);
+        assert_eq!(panel.notice, format!("Demo · media disabled · {label}"));
         assert!(panel.native.task.is_none());
     }
     panel.app.demo = false;

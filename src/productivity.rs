@@ -1,8 +1,8 @@
 //! Profile-backed snippets and quicklinks. Template values are inserted once.
 mod collections;
 use chrono::{Datelike, Duration, Local, Months, NaiveDateTime};
-pub(crate) use collections::control;
 pub use collections::starter_snippets;
+pub(crate) use collections::{control, preview};
 use serde_json::json;
 use std::{collections::BTreeMap, fs, path::Path};
 type Entry = (String, String, String);

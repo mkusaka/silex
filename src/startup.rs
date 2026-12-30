@@ -66,6 +66,8 @@ pub struct Start {
     hotkey: Option<String>,
     hidden: bool,
     resident: bool,
+    pin_dev: bool,
+    pub visibility: Option<&'static str>,
     lesson: usize,
     thread: bool,
     settings_tab: Option<String>,
@@ -114,9 +116,17 @@ impl Start {
                     self.mode = "tour".into();
                 }
             }
-            "--show" | "--toggle" => self.hidden = false,
+            "--show" | "--toggle" => {
+                self.hidden = false;
+                self.visibility = Some(if args[0] == "--toggle" {
+                    "toggle"
+                } else {
+                    "show"
+                });
+            }
             "--hidden" | "--background" => self.hidden = true,
-            "--resident" | "--pin-dev" => self.resident = true,
+            "--resident" => self.resident = true,
+            "--pin-dev" => self.pin_dev = true,
             "--knobs" => self.mode = "glass".into(),
             "--hotkey" => self.hotkey = Some(value()?),
             "--glass" => {
@@ -379,7 +389,11 @@ impl Start {
                 app.options.insert(key.into(), v.clone().into());
             }
         }
-        for (key, v) in [("_hidden", self.hidden), ("_resident", self.resident)] {
+        for (key, v) in [
+            ("_hidden", self.hidden),
+            ("_resident", self.resident),
+            ("_pin_dev", self.pin_dev),
+        ] {
             if v {
                 app.options.insert(key.into(), true.into());
             }
@@ -627,4 +641,19 @@ fn numbered_tour_modes_use_the_same_range_as_the_step_flag() {
             );
         }
     }
+}
+
+#[test]
+fn dev_pin_is_independent_of_process_residency() {
+    let mut app = silex::Launcher::new(Default::default(), true);
+    let mut start = Start::default();
+    for flag in ["--resident", "--pin-dev", "--toggle"] {
+        assert!(start.parse(&mut vec![flag.into()]).unwrap());
+    }
+    start.apply(&mut app).unwrap();
+    assert_eq!(start.visibility, Some("toggle"));
+    assert!(app.options.contains_key("_pin_dev"));
+    assert!(!silex::automation::pin_panel(&mut app, "toggle"));
+    assert!(!app.options.contains_key("_pin_dev"));
+    assert!(app.options.contains_key("_resident"));
 }

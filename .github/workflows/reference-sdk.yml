@@ -7,6 +7,8 @@ on:
       - 'sdk/Cargo.*'
       - 'sdk/smoke/**'
       - 'tools/reference_sdk.py'
+      - 'src/extensions/registry.rs'
+      - 'src/extensions/lifecycle.rs'
       - '.github/workflows/reference-sdk.yml'
 permissions:
   contents: read
@@ -41,6 +43,13 @@ jobs:
           curl -fsSL https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip -o "$RUNNER_TEMP/wgpu.zip"
           echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  $RUNNER_TEMP/wgpu.zip" | sha256sum -c -
           unzip -qo "$RUNNER_TEMP/wgpu.zip" -d "$RUNNER_TEMP/wgpu"
+      - name: Generate and build a standalone extension with the checked-in SDK
+        run: |
+          cargo build --locked --no-default-features
+          export SILEX_HOME="$RUNNER_TEMP/silex-fixture"
+          target/debug/silex ext new sample --dir "$RUNNER_TEMP/scaffold"
+          cargo build --manifest-path "$RUNNER_TEMP/scaffold/sample/Cargo.toml" \
+            --offline --locked --target wasm32-unknown-unknown --release
       - name: Build reference launcher
         working-directory: upstream
         run: |
@@ -48,3 +57,9 @@ jobs:
           WGPU_NATIVE_PREFIX="$RUNNER_TEMP/wgpu" bash scripts/build-linux.sh
       - name: Run guest inside isolated reference launcher
         run: python3 tools/reference_sdk.py upstream/.build/switchblade sdk/target/wasm32-unknown-unknown/release/examples/smoke.wasm
+      - name: Validate and install the generated extension in a disposable reference profile
+        run: |
+          sample="$RUNNER_TEMP/scaffold/sample"
+          python3 tools/reference_sdk.py upstream/.build/switchblade \
+            "$sample/target/wasm32-unknown-unknown/release/plugin.wasm" \
+            --template "$sample" --validate-only

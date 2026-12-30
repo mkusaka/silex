@@ -195,6 +195,9 @@ impl Grid {
     }
 }
 impl Panel {
+    pub(in crate::desktop) fn composing_emoji(&self) -> bool {
+        self.studio.emoji.drafting
+    }
     pub(crate) fn emoji_ui(&mut self, ctx: &egui::Context) {
         let mut leave = false;
         egui::CentralPanel::default()

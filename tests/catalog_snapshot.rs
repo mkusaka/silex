@@ -136,12 +136,17 @@ fn aliases_usage_and_hidden_rows_are_never_snapshotted() {
         "U\tapp:4\t123\nA\t東京\tapp:3\t123\nS\tapp:42\t1000000\t123\nU\tbad\tnan\n",
         "P\tapp:4\t1\nP\tapp:4\t2\nX\tapp:3\nA\t東京駅\tapp:3\nA\t東京\tapp:4\nA\t東京\tapp:5\nA\tghost\tapp:absent\n",
     );
-    assert_eq!(same(&catalog, &p, "東", None, 10, 123), [4]);
-    assert_eq!(same(&catalog, &p, "東京", None, 10, 123), [4]);
+    // Replaying a file transfers an alias to its last owner. Interactive
+    // edits still reject a duplicate until that owner clears it.
+    assert!(!p.aliases().contains_key("app:4"));
+    assert_eq!(p.aliases()["app:5"], "東京");
+    assert_eq!(same(&catalog, &p, "東", None, 10, 123), [5]);
+    assert_eq!(same(&catalog, &p, "東京", None, 10, 123), [5]);
     p.hide("app:3", false);
-    assert_eq!(same(&catalog, &p, " 東京 ", Some("app"), 10, 123), [4, 3]);
+    assert_eq!(same(&catalog, &p, " 東京 ", Some("app"), 10, 123), [5, 3]);
     assert!(same(&catalog, &p, "東京", Some("command"), 10, 123).is_empty());
-    p.set_alias("app:4", "").unwrap();
+    assert!(p.set_alias("app:4", "東京").is_err());
+    p.set_alias("app:5", "").unwrap();
     p.set_alias("app:8", "東京").unwrap();
     assert!(p.set_alias("app:9", "東京").is_err());
     p.set_alias("app:11", "  İZ  ").unwrap();

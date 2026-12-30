@@ -8,7 +8,7 @@ use silex::native::devices::{self, Device, Kind, Snapshot};
 
 pub(super) struct Devices {
     demo: bool,
-    key: &'static str,
+    pub(super) key: &'static str,
     data: Snapshot,
     tasks: Option<Receiver<DeviceResult>>,
     filter: String,

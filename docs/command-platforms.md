@@ -133,9 +133,10 @@ route on each of those combinations. Some routes cover only part of the
 reference behavior. The additional Applications and Calculator commands in
 [the demo inventory](coverage.md) have no upstream action in this list.
 
-**Linux** has ten unavailable routes. Browser tabs, saving the active page,
+**Linux** has twelve unavailable routes. Browser tabs, saving the active page,
 application menus, ejecting all disks, hiding other apps, restarting the
-foreground app, dismissing notifications, a tray icon, Dock visibility and
+foreground app, quitting all apps, quitting all except the foreground app,
+dismissing notifications, a tray icon, Dock visibility and
 Spotlight repair have no Linux adapter. Window listing requires X11.
 Positioning also supports sway and Hyprland. The global shortcut and focus
 restore path depends on X11. History recording and timed paste have no Linux

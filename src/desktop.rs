@@ -7,6 +7,7 @@ pub(crate) mod demo_edit;
 mod fonts;
 mod inspect_keys;
 mod layout;
+mod mode_keys;
 pub mod motion;
 mod native_ui;
 mod navigation;
@@ -554,16 +555,6 @@ impl Panel {
     }
     fn draw(&mut self, ctx: &egui::Context) {
         self.sync_tour(ctx);
-        if ctx
-            .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::P))
-        {
-            self.notice = if silex::automation::pin_panel(&mut self.app, "toggle") {
-                "Dev panel pinned"
-            } else {
-                "Dev panel unpinned"
-            }
-            .into();
-        }
         #[cfg(feature = "hotkeys")]
         if let Some(key) = &self.shortcut
             && key.observe(
@@ -601,6 +592,9 @@ impl Panel {
             self.activate_row(ctx, row);
         }
         crate::hotkeys::guard_ime(ctx);
+        if self.mode_keys(ctx) {
+            return;
+        }
         self.monitor.tick(ctx, &self.app);
         if self.app.mode != "root" {
             self.root_plugins = Default::default();

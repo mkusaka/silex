@@ -330,3 +330,29 @@ Incomplete pairs and documents exceeding the 4,096-byte output limit
 return an error before either document is returned. Tests exercise all
 three physical keys against 256 source usages. These checks cover document
 generation only. Native remapping and restoration remain unverified.
+
+## Shortcuts while the launcher has focus
+
+Use Ctrl on Windows or Linux and Cmd on macOS. These commands are local
+to the launcher. They do not register shortcuts with the operating system.
+
+| Key with Ctrl or Cmd | Action |
+| --- | --- |
+| Comma | Toggle Settings |
+| F | Switch between root and file search, keeping the text |
+| Shift+V | Toggle Clipboard |
+| Shift+E | Toggle Emoji |
+| Shift+W | Toggle Weather |
+| Shift+S | Toggle Schedule |
+| Shift+M | Toggle Camera, except in Clipboard where it formats Markdown |
+| Shift+A | Toggle Audio |
+| Shift+B | Toggle Bluetooth |
+| Shift+P | Toggle Processes, or pin and unpin a developer panel |
+
+Backspace in an empty file search removes the file scope. Device shortcuts
+open the same views as the corresponding launcher commands. A second press
+uses the active view's Escape behavior. Native operations and confirmations
+cannot be replaced by a different shortcut. Keyboard recording, template
+forms, emoji drafts and storage reviews keep their own input. Developer
+sessions, shader previews and explicitly pinned panels use Shift+P for the
+developer pin.

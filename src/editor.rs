@@ -108,6 +108,10 @@ impl Editor {
         Ok(())
     }
 
+    pub(crate) fn editing(&self) -> bool {
+        self.draft.is_some() || self.prompt.is_some() || self.confirm.is_some()
+    }
+
     pub(crate) fn finished_root_edit(&self) -> bool {
         self.from_root && self.draft.is_none()
     }

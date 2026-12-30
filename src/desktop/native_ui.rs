@@ -44,6 +44,15 @@ impl NativeUi {
             self.review = None;
         }
     }
+}
+impl NativeUi {
+    pub(super) fn overlay(&self) -> Option<&'static str> {
+        if self.camera.is_some() {
+            Some("camera")
+        } else {
+            self.devices.as_ref().map(|d| d.key)
+        }
+    }
     pub(super) fn busy(&self) -> bool {
         self.lifecycle.is_some()
             || self.pending.is_some()

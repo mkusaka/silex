@@ -285,7 +285,7 @@ mod tests {
         assert!(people.create_event);
         app.mode = "create-event".into();
         draw(&app, &mut people, &ctx, None);
-        assert!(people.from_schedule() && people.query.is_empty());
+        assert!(people.started_in_schedule() && people.query.is_empty());
         draw(
             &app,
             &mut people,

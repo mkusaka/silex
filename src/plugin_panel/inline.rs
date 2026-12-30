@@ -6,9 +6,41 @@ use std::time::Instant;
 #[derive(Default)]
 pub struct RootPlugins {
     scanned: bool,
+    keyboard: Keyboard,
     providers: Vec<Provider>,
     last: String,
     changed: Option<Instant>,
+}
+
+#[derive(Default)]
+struct Keyboard {
+    visible: Vec<(String, String)>,
+    index: Option<usize>,
+    activate: bool,
+    complete: bool,
+}
+impl Keyboard {
+    fn navigate(&mut self, up: bool, down: bool, enter: bool, top: bool, empty: bool) -> bool {
+        self.activate = false;
+
+        if self.visible.is_empty() {
+            self.index = None;
+            return false;
+        }
+        match self.index {
+            None if up && top => self.index = Some(self.visible.len() - 1),
+            None if empty && (down || enter) => {
+                self.index = Some(0);
+                self.activate = enter;
+            }
+            None => return false,
+            Some(i) if up => self.index = Some(i.saturating_sub(1)),
+            Some(i) if down && i + 1 < self.visible.len() => self.index = Some(i + 1),
+            Some(_) if down && !empty => self.index = None,
+            Some(_) => self.activate = enter,
+        }
+        true
+    }
 }
 
 struct Provider {
@@ -46,6 +78,24 @@ impl Provider {
     }
 }
 impl RootPlugins {
+    pub fn has_rows(&self) -> bool {
+        !self.keyboard.visible.is_empty()
+    }
+    pub fn focused(&self) -> bool {
+        self.keyboard.index.is_some()
+    }
+    pub fn reset_selection(&mut self) {
+        self.keyboard = Keyboard::default();
+    }
+    pub fn navigate(&mut self, up: bool, down: bool, enter: bool, top: bool, empty: bool) -> bool {
+        self.keyboard.navigate(up, down, enter, top, empty)
+    }
+    pub fn activate(&mut self) {
+        self.keyboard.activate = true;
+    }
+    pub fn complete(&mut self) {
+        self.keyboard.complete = true;
+    }
     fn scan(&mut self, app: &Launcher) {
         self.scanned = true;
         let mut counts = [0; 2];
@@ -94,6 +144,7 @@ impl RootPlugins {
         }
         let now = Instant::now();
         if self.last != *query {
+            self.reset_selection();
             self.last = query.clone();
             self.changed = Some(now);
         }
@@ -111,6 +162,12 @@ impl RootPlugins {
             }
         }
         let mut remaining = 10;
+        let keys = &mut self.keyboard;
+        let requested = keys.index.and_then(|n| keys.visible.get(n)).cloned();
+        let activate = std::mem::take(&mut keys.activate);
+        let fill = std::mem::take(&mut keys.complete);
+        keys.visible.clear();
+        keys.index = None;
         for provider in self.providers.iter_mut().filter(|p| p.widget == empty) {
             provider.tick(ui, app, query, now);
             let guest = &mut provider.panel;
@@ -149,16 +206,29 @@ impl RootPlugins {
                 .take(remaining.min(5))
             {
                 remaining -= 1;
-                let mut open = false;
-                let mut complete = false;
+
                 let completion = field(row, "completion");
                 let id = field(row, "id");
-                ui.horizontal(|ui| {
-                    open = ui.button(field(row, "title")).clicked();
-                    ui.weak(field(row, "subtitle"));
-                    if !completion.is_empty() {
-                        complete = ui.button("Complete").clicked();
-                    }
+                let identity = (provider.key.clone(), id.to_owned());
+                let focused = keys.index.is_none() && requested.as_ref() == Some(&identity);
+                if focused {
+                    keys.index = Some(keys.visible.len());
+                }
+                keys.visible.push(identity);
+                let mut open = focused && activate;
+                let mut complete = focused && fill && !completion.is_empty();
+                ui.push_id(keys.visible.len(), |ui| {
+                    ui.horizontal(|ui| {
+                        let button = ui.selectable_label(focused, field(row, "title"));
+                        if focused {
+                            button.scroll_to_me(None);
+                        }
+                        open |= button.clicked();
+                        ui.weak(field(row, "subtitle"));
+                        if !completion.is_empty() {
+                            complete |= ui.button("Complete").clicked();
+                        }
+                    })
                 });
                 if complete {
                     *query = completion.to_owned();
@@ -186,5 +256,30 @@ impl RootPlugins {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn crossing_regular_boundary_and_fallback_activation() {
+        let mut p = RootPlugins::default();
+        p.keyboard.visible = vec![("one".into(), "a".into()), ("two".into(), "a".into())];
+        assert!(!p.navigate(true, false, false, false, false));
+        assert!(p.navigate(true, false, false, true, false));
+        assert_eq!(p.keyboard.index, Some(1));
+        assert!(p.navigate(true, false, false, true, false));
+        assert_eq!(p.keyboard.index, Some(0));
+        for _ in 0..2 {
+            assert!(p.navigate(false, true, false, true, false));
+        }
+        assert!(!p.focused());
+        assert!(!p.navigate(false, false, true, true, false));
+        assert!(p.navigate(false, false, true, true, true));
+        assert!(p.keyboard.activate);
+        assert_eq!(p.keyboard.index, Some(0));
+        p.reset_selection();
+        assert!(!p.navigate(false, false, true, true, true));
     }
 }

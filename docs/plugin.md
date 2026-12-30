@@ -28,7 +28,14 @@ While Root is visible, up to eight approved inline providers may receive each no
 
 An empty query can show up to three approved widgets. Refresh intervals use the declared seconds, with a minimum of one minute. Silex releases each widget instance after rendering, retaining its last view. A click opens the requested command in the plugin. The ordinary Extensions catalog remains available for manual launch and revocation. Demo mode never executes installed providers.
 
-The current implementation displays inline results separately from the ordinary keyboard selection. It retains static launch rows for manual activation. Root widgets cannot issue HTTP requests. Secret storage and unrestricted HTTP remain unsupported. A successful validation covers the supported execution subset.
+From the first ordinary result, press Up to select the last inline result.
+Use Up and Down to navigate, Tab to accept a completion and Enter to run
+the same action as a click. Escape returns to ordinary results. If only
+fallback results remain, Enter selects the first one. An updated query
+clears selection. During an asynchronous refresh the same provider and
+row ID must still be visible to receive the pending action.
+
+Static launch rows remain available for manual activation. Root widgets cannot issue HTTP requests. Secret storage and unrestricted HTTP remain unsupported. A successful validation covers the supported execution subset.
 
 Focused tests cover the four imports and CBOR view, denied notification permission, memory growth, fuel exhaustion, payload size, incorrect exports and view purity. Use trusted local samples while the interpreter integration is being tested.
 

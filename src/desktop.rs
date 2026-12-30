@@ -199,6 +199,7 @@ impl Panel {
         }
     }
     fn refresh(&mut self) {
+        self.root_plugins.reset_selection();
         self.motion.retain_pins(self.app.profile.pins());
         self.inspection = None;
         self.selected = 0;
@@ -432,7 +433,7 @@ impl Panel {
             "clipboard" => self.deck.back(),
             "history" => self.calc_history.back(),
             "schedule" => self.people.dismiss_actions(),
-            "create-event" if self.people.from_schedule() => {
+            "create-event" if self.people.started_in_schedule() => {
                 let _ = self.app.set_mode("schedule");
                 self.refresh();
                 true
@@ -573,13 +574,19 @@ impl Panel {
         if esc && self.app.mode == "shell" && self.shell.dismiss_actions() {
             return;
         }
+        if esc && self.root_plugins.focused() {
+            self.root_plugins.reset_selection();
+            return;
+        }
         if esc && self.inspection.take().is_some() {
             return;
         }
         if self.app.mode == "root"
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab))
         {
-            if self.inspection.is_some() {
+            if self.root_plugins.focused() {
+                self.root_plugins.complete();
+            } else if self.inspection.is_some() {
                 self.inspection = None;
             } else if let Some(row) = self.rows.get(self.selected)
                 && matches!(row.kind, "convert" | "transform" | "color" | "datetime")
@@ -878,8 +885,18 @@ impl Panel {
             self.emoji_ui(ctx);
             return;
         }
-        let strip_input = !self.actions && self.strip_input(ctx, up, down, enter);
-        if menu {
+        let inline_input = self.app.mode == "root"
+            && !self.actions
+            && self.inspection.is_none()
+            && self.root_plugins.navigate(
+                up,
+                down,
+                enter,
+                self.selected == 0,
+                self.rows.is_empty(),
+            );
+        let strip_input = inline_input || (!self.actions && self.strip_input(ctx, up, down, enter));
+        if menu && !inline_input {
             self.menu_index = 0;
             self.actions_query.clear();
             self.actions = !self.actions
@@ -908,6 +925,7 @@ impl Panel {
             .take(self.rows.len())
             .position(|&k| ctx.input(|i| i.key_pressed(k)))
         {
+            self.root_plugins.reset_selection();
             self.selected = n;
             activate = true;
         }
@@ -1010,6 +1028,12 @@ impl Panel {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
+                                    if self.root_plugins.focused() {
+                                        if ui.button("Run   Enter").clicked() {
+                                            self.root_plugins.activate();
+                                        }
+                                        return;
+                                    }
                                     let chord = if cfg!(target_os = "macos") {
                                         "Cmd K"
                                     } else {
@@ -1072,7 +1096,9 @@ impl Panel {
                     return;
                 }
                 if self.rows.is_empty() {
-                    ui.centered_and_justified(|ui| ui.weak("No results"));
+                    if !self.root_plugins.has_rows() {
+                        ui.centered_and_justified(|ui| ui.weak("No results"));
+                    }
                     return;
                 }
                 if let Some(fields) = &self.inspection {
@@ -1125,7 +1151,7 @@ impl Panel {
                                 );
                                 ui.add_space(3.);
                             }
-                            let selected = i == self.selected;
+                            let selected = i == self.selected && !self.root_plugins.focused();
                             let types = self
                                 .app
                                 .options
@@ -1164,6 +1190,7 @@ impl Panel {
                                 response.scroll_to_me(None);
                             }
                             if response.clicked() && !self.actions {
+                                self.root_plugins.reset_selection();
                                 self.selected = i;
                                 activate = true
                             }

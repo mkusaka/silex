@@ -140,7 +140,7 @@ fn glyph(p: &egui::Painter, c: egui::Pos2, kind: Kind, muted: bool, ink: egui::C
 
 impl Devices {
     fn volume_bar(&mut self, ui: &mut egui::Ui, action: &mut Option<Task>) {
-        use egui::{Align2, Color32, FontId, Rect, Sense, vec2};
+        use egui::{Align2, FontId, Rect, Sense, vec2};
         let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
         let track = Rect::from_min_max(
             bar.left_center() + vec2(42., -3.),

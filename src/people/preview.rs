@@ -56,7 +56,7 @@ impl People {
         let mut cancel = false;
         let submit = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         if self.query.is_empty()
-            && self.from_schedule()
+            && self.started_in_schedule()
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Backspace))
         {
             self.return_schedule = true;
@@ -161,7 +161,7 @@ impl People {
             });
         });
         if cancel {
-            self.return_schedule = self.from_schedule();
+            self.return_schedule = self.started_in_schedule();
             self.back = !self.return_schedule;
         }
     }

@@ -186,7 +186,7 @@ fn contact_values(item: &Value) -> Vec<(&'static str, &str)> {
 }
 
 impl People {
-    pub fn from_schedule(&self) -> bool {
+    pub fn started_in_schedule(&self) -> bool {
         self.resume.is_some()
     }
     pub fn dismiss_actions(&mut self) -> bool {
@@ -562,7 +562,7 @@ impl People {
             }
         }
         if app.mode == "create-event" {
-            if first && app.demo && !self.from_schedule() {
+            if first && app.demo && !self.started_in_schedule() {
                 self.query = app
                     .options
                     .get("_event_query")

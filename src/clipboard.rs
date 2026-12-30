@@ -471,12 +471,7 @@ enum Expected<'a> {
     All(&'a History),
 }
 
-fn operation(
-    args: &[String],
-    root: &Path,
-    expected: Option<Expected<'_>>,
-    input: Option<Clip>,
-) -> Result<String, String> {
+fn write_lock(root: &Path) -> Result<ClipboardLock, String> {
     let mut dirs = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -492,7 +487,42 @@ fn operation(
         .open(root.join("clipboard.lock"))
         .map_err(|_| "cannot lock clipboard")?;
     lock.try_lock().map_err(|_| "clipboard busy")?;
-    let _held = ClipboardLock(lock);
+    Ok(ClipboardLock(lock))
+}
+
+/// Persist an explicitly saved limit change. Never create a history just
+/// because a setting changed. Re-read both inputs after locking so a stale
+/// settings panel cannot replace an intervening clipboard write.
+pub(crate) fn apply_saved_limits(root: &Path) -> Result<(), String> {
+    let path = root.join("clipboard.tsv");
+    if !path
+        .try_exists()
+        .map_err(|_| "clipboard metadata unavailable")?
+    {
+        return Ok(());
+    }
+    let _held = write_lock(root)?;
+    let mut history = load(&path)?;
+    let before = history.items.len();
+    let (_, age, max, bytes) = rules(root)?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    history.prune(now, age, max, bytes);
+    if history.items.len() != before {
+        save(&path, &history)?;
+    }
+    Ok(())
+}
+
+fn operation(
+    args: &[String],
+    root: &Path,
+    expected: Option<Expected<'_>>,
+    input: Option<Clip>,
+) -> Result<String, String> {
+    let _held = write_lock(root)?;
     let path = root.join("clipboard.tsv");
     let mut h = load(&path)?;
     let now = SystemTime::now()

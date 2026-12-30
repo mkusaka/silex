@@ -256,3 +256,97 @@ fn clear_requires_fresh_confirmation_and_preserves_pins() {
     assert_eq!(after.items[0].text, "pinned note");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn retention_save_prunes_disk_once_and_later_expansion_cannot_restore_rows() {
+    use crate::settings::registry::command;
+    let home = std::env::temp_dir().join(format!("silex-caps-{}", getrandom::u64().unwrap()));
+    let config = home.join("config");
+    let share = home.join("share");
+    let path = share.join("clipboard.tsv");
+    let set = |key: &str, value: &str| {
+        command(&config, false, "set", &[key.into(), value.into()]).unwrap()
+    };
+    set("clipboard.retention", "forever");
+    assert!(!share.exists());
+    fs::create_dir(&share).unwrap();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let mut history = History::default();
+    history
+        .items
+        .extend((0..501).map(|i| Clip::text(format!("row {i}"), now - i)));
+    history
+        .items
+        .push(Clip::text("expired".into(), now - 8 * 86400));
+    let mut pin = Clip::text("pin".into(), 1);
+    pin.pinned = true;
+    history.items.push(pin);
+    save(&path, &history).unwrap();
+    assert!(
+        command(
+            &config,
+            true,
+            "set",
+            &["clipboard.retention".into(), "7d".into()]
+        )
+        .is_err()
+    );
+    assert_eq!(load(&path).unwrap().items.len(), 503);
+    let report = set("clipboard.retention", "7d");
+    assert!(report.get("warning").is_none());
+    assert_eq!(load(&path).unwrap().items.len(), 502);
+    set("clipboard.max_items", "500");
+    let limited = load(&path).unwrap();
+    assert_eq!(limited.items.len(), 501);
+    assert_eq!(limited.items[499].text, "row 499");
+    assert!(limited.items[500].pinned);
+    set("clipboard.max_items", "unlimited");
+    set("clipboard.retention", "forever");
+    assert_eq!(load(&path).unwrap().items, limited.items);
+    history
+        .items
+        .push(Clip::text("older than a quarter".into(), 2));
+    save(&path, &history).unwrap();
+    command(&config, false, "reset", &["--all".into()]).unwrap();
+    assert_eq!(load(&path).unwrap().items.len(), 503);
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn failed_cleanup_reports_saved_config_and_leaves_history_untouched() {
+    use crate::settings::registry::command;
+    let home = std::env::temp_dir().join(format!("silex-caps-error-{}", getrandom::u64().unwrap()));
+    let config = home.join("config");
+    let share = home.join("share");
+    fs::create_dir_all(&share).unwrap();
+    let path = share.join("clipboard.tsv");
+    let original = History::decode("0\t1\t0\t0\t0\t\tsynthetic\n").encode();
+    fs::write(&path, &original).unwrap();
+    let set = |key: &str, value: &str| {
+        command(&config, false, "set", &[key.into(), value.into()]).unwrap()
+    };
+    set("clipboard.enter_action", "copy");
+    set("clipboard.retention", "3m");
+    assert!(snapshot(&share).unwrap().items.is_empty());
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    let lock = write_lock(&share).unwrap();
+    let report = set("clipboard.retention", "7d");
+    assert!(
+        report["warning"]
+            .as_str()
+            .unwrap()
+            .contains("cleanup failed")
+    );
+    assert_eq!(report["value"], "7d");
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    drop(lock);
+    let damaged = format!("{original}malformed\n");
+    fs::write(&path, &damaged).unwrap();
+    let report = set("clipboard.retention", "30d");
+    assert!(report["warning"].is_string());
+    assert_eq!(fs::read_to_string(&path).unwrap(), damaged);
+    fs::remove_dir_all(home).unwrap();
+}

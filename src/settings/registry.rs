@@ -335,6 +335,28 @@ pub fn command(config: &Path, demo: bool, op: &str, args: &[String]) -> Result<V
         }
         serde_json::to_string_pretty(&m).map_err(|e| e.to_string())
     })?;
+    // The configuration edit and its lock have completed. Keep history
+    // maintenance separate so clipboard and settings locks never nest.
+    let limit = |key: &str| {
+        matches!(
+            key,
+            "clipboard.retention" | "clipboard.max_items" | "clipboard.max_bytes"
+        )
+    };
+    let changed = report["changed"] == true
+        && (report["key"].as_str().is_some_and(limit)
+            || report["changed_keys"]
+                .as_array()
+                .is_some_and(|keys| keys.iter().filter_map(Value::as_str).any(limit)));
+    if changed
+        && config.ends_with("config")
+        && let Some(home) = config.parent()
+        && crate::clipboard::apply_saved_limits(&home.join("share")).is_err()
+    {
+        report["warning"] = json!(
+            "Settings saved. Clipboard cleanup failed. Unpruned entries may still be on disk."
+        );
+    }
     Ok(report)
 }
 type Rules = (bool, Vec<String>, Vec<String>, i64, usize, u64);

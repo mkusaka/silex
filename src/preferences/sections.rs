@@ -1,4 +1,5 @@
 //! Settings tabs, typed preference editors and deterministic demo subviews.
+mod presets;
 use super::{Launcher, Page, Preferences, egui};
 use crate::desktop::navigation;
 use crate::startup::SETTINGS_TABS;
@@ -19,6 +20,7 @@ pub(super) struct Nav {
     focus: bool,
     reset_scroll: bool,
     selected_binding: Option<String>,
+    presets: Option<usize>,
     summon: std::sync::OnceLock<Option<SummonOverride>>,
     stepper: super::stepper::Stepper,
 }
@@ -223,6 +225,10 @@ impl Nav {
 
 impl Preferences {
     pub fn back(&mut self) -> bool {
+        if self.nav.presets.take().is_some() {
+            self.nav.focus = true;
+            return true;
+        }
         if (self.page == Page::Proof && std::mem::take(&mut self.editing_alias))
             || (self.page == Page::Shortcut && std::mem::take(&mut self.recording))
             || (self.page == Page::Bindings && self.bindings.cancel_recording())
@@ -405,6 +411,10 @@ impl Preferences {
         app: &mut Launcher,
         apply: impl FnOnce(&mut Launcher, &str) -> Result<String, String>,
     ) {
+        if self.nav.presets.is_some() {
+            self.preset_menu(ui, app, apply);
+            return;
+        }
         self.nav.tab_input(ui.ctx());
         // Only a previously displayed binding may claim primary+Backspace.
         // This keeps word deletion available for ordinary settings searches.
@@ -523,7 +533,8 @@ impl Preferences {
             if (term.is_empty() && self.nav.tab == tab)
                 || (!term.is_empty()
                     && (label.to_ascii_lowercase().contains(&term)
-                        || key.to_ascii_lowercase().contains(&term)))
+                        || key.to_ascii_lowercase().contains(&term)
+                        || (key == "Shortcut" && ("summon_hotkey".contains(&term) || "summon hotkey".contains(&term)))))
             {
                 rows.push((key.to_owned(), label, value));
             }
@@ -536,10 +547,24 @@ impl Preferences {
             (3, "Shortcut"),
             (3, "Item shortcuts"),
         ] {
-            push(tab, label, label.into(), String::new());
+            let value = if label == "Shortcut" {
+                if let Some(owner) = self.bindings.owner(app, None) {
+                    format!("Conflict with {owner}")
+                } else if cfg!(any(target_os = "macos", windows)) {
+                    summary("summon_hotkey", &current(app, "summon_hotkey"))
+                } else {
+                    String::new()
+                }
+            } else {
+                String::new()
+            };
+            push(tab, label, label.into(), value);
         }
         for spec in registry::specs() {
             let key = spec["key"].as_str().unwrap_or_default();
+            if key == "summon_hotkey" {
+                continue;
+            }
             if key == "launch_at_login" {
                 if cfg!(any(target_os = "macos", windows)) {
                     push(0, "Login", "Login".into(), String::new());
@@ -572,6 +597,13 @@ impl Preferences {
         self.nav.selected_binding = rows
             .get(self.nav.row)
             .and_then(|(key, _, _)| self.nav.removable(app, self.nav.row, first_binding, key));
+        let preset_row = cfg!(any(target_os = "macos", windows))
+            && rows.get(self.nav.row).is_some_and(|(key,_,_)| summon_row(key));
+        if preset_row && !query.changed() && presets::toggle(ui) {
+            self.nav.presets = Some(0);
+            ui.ctx().request_repaint();
+            return;
+        }
         let mut entered = enter;
         if let Some((key, _, value)) = rows.get_mut(self.nav.row) {
             if self.nav.stepper.select(key) {
@@ -700,7 +732,13 @@ impl Preferences {
                         egui::FontId::proportional(13.),
                         ink.unwrap_or_else(|| ui.visuals().text_color()),
                     );
-                    if binding
+                    if cfg!(any(target_os = "macos", windows)) && summon_row(key)
+                        && response.secondary_clicked() {
+                        self.nav.row = i;
+                        self.nav.selected_binding = self.nav.removable(app, i, first_binding, key);
+                        self.nav.presets = Some(0);
+                        ui.ctx().request_repaint();
+                    } else if binding
                         && response.clicked_by(egui::PointerButton::Primary)
                         && response
                             .interact_pointer_pos()
@@ -746,7 +784,14 @@ impl Preferences {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.weak(
-                    if self.nav.selected_binding.as_deref().is_some_and(summon_row) {
+                    if preset_row {
+                        match (cfg!(target_os = "macos"), self.nav.selected_binding.is_some()) {
+                            (true, true) => "Reset  Cmd+Backspace      Actions  Cmd+K",
+                            (false, true) => "Reset  Ctrl+Backspace      Actions  Ctrl+K",
+                            (true, false) => "Actions  Cmd+K      Edit  Enter",
+                            (false, false) => "Actions  Ctrl+K      Edit  Enter",
+                        }
+                    } else if self.nav.selected_binding.as_deref().is_some_and(summon_row) {
                         if cfg!(target_os = "macos") {
                             "Reset  Cmd+Backspace      Edit  Enter"
                         } else {
@@ -971,6 +1016,7 @@ impl Preferences {
                 self.nav.draft.clone()
             },
         )?;
+        let mut warning = None;
         if !app.demo {
             let args = [key.to_owned(), value.to_string()];
             let report = if reset {
@@ -978,6 +1024,7 @@ impl Preferences {
             } else {
                 registry::command(&app.home.join("config"), false, "set-json", &args)?
             };
+            warning = report["warning"].as_str().map(str::to_owned);
             value = report["value"].clone();
         }
         if value == spec["default"] {
@@ -986,6 +1033,9 @@ impl Preferences {
             app.options.insert(key.clone(), value.clone());
         }
         self.nav.draft = value;
+        if let Some(message) = warning {
+            return Err(message);
+        }
         Ok(())
     }
     pub(super) fn option(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {

@@ -22,7 +22,10 @@ Arrows save ordinary presets immediately. The reference also applies
 clipboard limits immediately, which can permanently prune history.
 Silex shows the proposed retention, item cap or byte cap until Enter
 confirms it. Escape, changing rows or editing the filter cancels the
-proposal. Demo presets affect memory only.
+proposal. Confirming a changed limit also removes expired and excess unpinned
+entries from disk. Resetting a changed limit applies the restored cap. A
+cleanup warning means the preference was saved but the history file may
+still contain older entries. Demo presets affect memory only.
 
 In **Search → Applications** or **Search → Commands**, type a name or alias, then use the arrow keys or click a row. Save an alias with Enter or **Save alias**. The item editor also lets you clear the alias, pin the item first, unpin it, change its visibility, or reset its learned usage. Hidden items remain visible here so you can restore them. If the Preferences command itself is hidden, run `silex settings unhide command:settings` while the launcher is closed.
 

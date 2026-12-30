@@ -428,7 +428,14 @@ impl Launcher {
             .cloned()
     }
 
+    fn gif_enabled(&self) -> bool {
+        self.demo || self.options.get("labs.gif_mode").is_some_and(|v| v == true)
+    }
+
     pub fn set_mode(&mut self, mode: &str) -> Result<(), String> {
+        if mode == "gif" && !self.gif_enabled() {
+            return Err("Enable GIF Mode in Settings > Labs first".into());
+        }
         if !matches!(
             mode,
             "root"
@@ -514,7 +521,10 @@ impl Launcher {
         }
         let folded = q.trim().to_lowercase();
         self.profile.aliases().iter().find_map(|(key, alias)| {
-            (alias == &folded && !self.profile.hidden().contains(key)).then_some(key.as_str())
+            (alias == &folded
+                && !self.profile.hidden().contains(key)
+                && (key != "command:gif" || self.gif_enabled()))
+            .then_some(key.as_str())
         })
     }
 
@@ -613,13 +623,21 @@ impl Launcher {
         let root = self.mode == "root";
         let kind = (!root).then(|| self.mode.trim_end_matches('s'));
         hits.truncate(limit);
+        // The Labs switch can change without rebuilding the catalog. Reserve
+        // one replacement so filtering the GIF command never shortens a page.
+        let skip_gif = root && !self.gif_enabled();
         let mut first = true;
-        for (i, mask) in
-            self.index
-                .search_map(query, &self.profile, now(), limit, kind, |i, mask| {
-                    (i, mask)
-                })
-        {
+        for (i, mask) in self.index.search_map(
+            query,
+            &self.profile,
+            now(),
+            limit + usize::from(skip_gif),
+            kind,
+            |i, mask| (i, mask),
+        ) {
+            if skip_gif && self.rows[i].key == "command:gif" {
+                continue;
+            }
             // A unique exact alias wins tier six. Promote the first ranked
             // owner before counting inline answers against the result limit.
             let promote = first && exact_alias == Some(self.rows[i].key.as_str());
@@ -891,4 +909,30 @@ fn desktop_favorites_append_and_persist_without_recording_dynamic_answers() {
     assert!(app.set_favorite(&first, false).is_err());
     assert_eq!(app.profile.pins(), [first.key, second.key]);
     std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn gif_lab_controls_live_aliases_and_navigation_without_rebuilding() {
+    let mut app = Launcher::new(Default::default(), true);
+    app.demo = false;
+    app.profile.set_alias("command:gif", "giflab").unwrap();
+    for enabled in [false, true, false] {
+        app.options.insert("labs.gif_mode".into(), enabled.into());
+        assert_eq!(app.exact_root_alias("giflab").is_some(), enabled);
+        assert_eq!(
+            app.search("giflab", 1)
+                .iter()
+                .any(|r| r.key == "command:gif"),
+            enabled
+        );
+        for url in ["switchblade://mode/gifs?q=cat", "switchblade://command/gif"] {
+            let target = links::navigation(url).unwrap();
+            assert_eq!(
+                control::enter_navigation(&mut app, &target).is_ok(),
+                enabled
+            );
+            assert_eq!(app.mode, if enabled { "gif" } else { "root" });
+            app.set_mode("root").unwrap();
+        }
+    }
 }

@@ -24,6 +24,10 @@ explicit input. Live `switchblade://` commands and views must be listed for
 the current platform. This includes aliases. The Permissions tab requires
 macOS or Windows, and Storage requires macOS. The Silex scheme can reach
 additional portable implementations. Demo lookup covers all platforms.
+In live profiles, enable GIF Mode in Settings > Labs to expose the GIF
+command in search and accept GIF links. Disabling it preserves aliases
+and hides the command again. Demo profiles keep the view available.
+
 Scheme, route and mode names are case insensitive.
 `search` selects the root. `mode/NAME` selects one of the views below.
 A single trailing slash is optional. Each alias inherits the same query

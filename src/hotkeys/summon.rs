@@ -38,6 +38,8 @@ enum FocusChange {
 struct Session {
     visible: bool,
     focused: bool,
+    blur_deferred: bool,
+    storage_awaiting_focus: bool,
     shown: Instant,
     hidden: Option<Instant>,
     hide_sent: bool,
@@ -54,6 +56,8 @@ impl Session {
         Self {
             visible: true,
             focused: false,
+            blur_deferred: false,
+            storage_awaiting_focus: false,
             shown: Instant::now(),
             hidden: None,
             hide_sent: false,
@@ -69,6 +73,8 @@ impl Session {
     fn record(&mut self, show: bool, summoned: bool, now: Instant) {
         self.generation = self.generation.wrapping_add(1);
         self.visible = show;
+        self.blur_deferred = false;
+        self.storage_awaiting_focus = false;
         #[cfg(target_os = "macos")]
         {
             self.summoned = show && summoned;
@@ -93,6 +99,18 @@ impl Session {
             self.previous = None;
         }
     }
+    fn protected(&mut self, mode: &str, focused: bool, storage_busy: bool) -> bool {
+        // A native privacy sheet can outlive the final storage read. Never
+        // reclaim focus from it, even if the request finishes immediately.
+        self.storage_awaiting_focus =
+            mode == "storage" && !focused && (storage_busy || self.storage_awaiting_focus);
+        if self.storage_awaiting_focus {
+            self.retry = None
+        }
+        matches!(mode, "tour" | "camera")
+            || self.storage_awaiting_focus
+            || (mode == "storage" && storage_busy)
+    }
     fn focus_change(
         &mut self,
         now: Instant,
@@ -107,16 +125,18 @@ impl Session {
             self.summoned = false;
         }
         if focused {
+            self.blur_deferred = false;
             self.retry = None;
             return FocusChange::Keep;
         }
+        self.blur_deferred |= was_focused;
         if let Some(at) = self.retry {
             if now < at {
                 return FocusChange::Wait(at - now);
             }
             self.retry = None;
             // A delayed event loop must not reclaim a new foreground app.
-            if native.is_none_or(|fg| {
+            if native.is_some_and(|fg| {
                 fg.retry && now.duration_since(self.shown) < Duration::from_secs(2)
             }) {
                 return FocusChange::Retry;
@@ -135,9 +155,10 @@ impl Session {
             if fg.hold {
                 return FocusChange::Wait(RETRY);
             }
-        } else if !was_focused {
+        } else if !self.blur_deferred {
             return FocusChange::Keep;
         }
+        self.blur_deferred = false;
         FocusChange::Dismiss
     }
 
@@ -454,7 +475,7 @@ impl Shortcut {
         })
     }
 
-    pub fn observe(&self, ctx: &Context, mode: &str, allow_blur: bool) -> bool {
+    pub fn observe(&self, ctx: &Context, mode: &str, allow_blur: bool, storage_busy: bool) -> bool {
         let focused = ctx.input(|i| i.focused);
         let now = Instant::now();
         let reset;
@@ -476,13 +497,18 @@ impl Shortcut {
                 return false;
             }
             reset = s.reset(mode);
-            let allow_blur = allow_blur && !matches!(mode, "tour" | "camera" | "storage");
+            let protected = s.protected(mode, focused, storage_busy);
+            let allow_blur = allow_blur && !protected;
             let native = if !focused && (allow_blur || s.retry.is_some()) {
                 focus::foreground(s.previous.as_ref())
             } else {
                 None
             };
             change = s.focus_change(now, focused, allow_blur, native);
+            if protected {
+                // Exempt modes discard a blur instead of deferring it.
+                s.blur_deferred = false;
+            }
         }
         match change {
             FocusChange::Wait(delay) => ctx.request_repaint_after(delay),
@@ -630,6 +656,56 @@ mod tests {
         let now = state.lock().unwrap().generation;
         assert!(claim_hide(&state, now));
         assert!(!claim_hide(&state, now));
+    }
+
+    #[test]
+    fn privacy_sheet_outliving_scan_does_not_trigger_retry_or_deferred_dismiss() {
+        let mut s = Session::new();
+        let now = Instant::now();
+        s.record(true, true, now);
+        assert!(s.protected("storage", false, true));
+        assert_eq!(s.focus_change(now, false, false, None), FocusChange::Keep);
+        assert!(s.retry.is_none());
+        assert!(s.protected("storage", false, false));
+        assert!(s.protected("storage", false, false));
+        assert!(!s.protected("storage", true, false));
+        assert_eq!(s.focus_change(now, true, true, None), FocusChange::Keep);
+        assert!(!s.protected("storage", false, false));
+        assert_eq!(s.focus_change(now, false, true, None), FocusChange::Dismiss);
+        assert!(s.protected("storage", false, true));
+        assert!(!s.protected("root", false, false));
+        assert!(s.protected("tour", false, false));
+        assert!(s.protected("camera", false, false));
+    }
+
+    #[test]
+    fn deferred_blur_rechecks_without_a_second_event_and_cancels_on_refocus() {
+        let mut s = Session::new();
+        let now = Instant::now();
+        s.record(true, true, now);
+        assert_eq!(
+            s.focus_change(now + RETRY, false, true, None),
+            FocusChange::Keep
+        );
+        for regain in [true, false] {
+            assert_eq!(s.focus_change(now, true, true, None), FocusChange::Keep);
+            assert_eq!(s.focus_change(now, false, false, None), FocusChange::Keep);
+            assert_eq!(s.focus_change(now, false, false, None), FocusChange::Keep);
+            assert_eq!(
+                s.focus_change(now, regain, true, None),
+                if regain {
+                    FocusChange::Keep
+                } else {
+                    FocusChange::Dismiss
+                }
+            );
+            assert!(!s.blur_deferred);
+        }
+        s.focus_change(now, true, true, None);
+        s.focus_change(now, false, false, None);
+        s.record(false, false, now);
+        s.record(true, true, now);
+        assert!(!s.blur_deferred);
     }
 
     #[test]

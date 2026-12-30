@@ -198,19 +198,14 @@ end tell"#,
             osascript(r#"tell application "Finder" to eject every disk whose ejectable is true"#)
         }
         "keep-awake" => cmd("/usr/bin/caffeinate", &["-di", "/bin/cat"]),
-        "dismiss-notifications" => osascript(
-            r#"tell application "System Events" to tell process "NotificationCenter"
-set dismissed to 0
-repeat with entry in (entire contents of window 1)
-try
-if description of entry is "Close" or description of entry is "Clear All" then
-click entry
-set dismissed to dismissed + 1
-end if
-end try
-end repeat
-if dismissed is 0 then error "No notification controls"
-end tell"#,
+        "dismiss-notifications" => cmd(
+            "/usr/bin/osascript",
+            &[
+                "-l",
+                "JavaScript",
+                "-e",
+                include_str!("native/notifications.js"),
+            ],
         ),
         _ => return Err(UNAVAILABLE.into()),
     })
@@ -685,6 +680,20 @@ pub fn run_confirmed(key: &str) -> Result<String> {
     dispatch(env::consts::OS, key)
 }
 
+fn dismissal_status(raw: &str) -> Result<String> {
+    let count = raw
+        .trim()
+        .parse::<u16>()
+        .ok()
+        .filter(|n| *n <= 256)
+        .ok_or("Invalid notification response")?;
+    Ok(match count {
+        0 => "No dismissible notifications".into(),
+        1 => "Dismissed one notification or group".into(),
+        n => format!("Dismissed {n} notifications or groups"),
+    })
+}
+
 fn dispatch(os: &str, key: &str) -> Result<String> {
     match key {
         "camera" | "audio" | "bluetooth" if os == "linux" => linux_settings::open(
@@ -700,6 +709,7 @@ fn dispatch(os: &str, key: &str) -> Result<String> {
         "audio-next-input" | "audio-next-output" => cycle(os, key),
         "keep-awake" => toggle_awake(os),
         "copy-now-playing" => playing(crate::media::snapshot()?),
+        "dismiss-notifications" if os == "macos" => dismissal_status(&read(plan(os, key)?)?),
         "pick-color" => color(os, &execute(plan(os, key)?, None, true, 120)?),
         "dark-mode" | "hidden-files" if os == "linux" => {
             let (schema, name, enabled, disabled) = if key == "dark-mode" {
@@ -814,6 +824,27 @@ mod tests {
             args("windows", "open-trash"),
             ["explorer.exe", "shell:RecycleBinFolder"]
         );
+    }
+
+    #[test]
+    fn dismissal_is_confirmed_and_reports_only_bounded_counts() {
+        assert!(requires_confirmation("dismiss-notifications"));
+        let script = args("macos", "dismiss-notifications");
+        assert!(
+            script
+                .last()
+                .unwrap()
+                .contains("com.apple.notificationcenterui")
+        );
+        assert_eq!(
+            dismissal_status("0\n").unwrap(),
+            "No dismissible notifications"
+        );
+        assert!(dismissal_status("1").unwrap().contains("one"));
+        assert!(dismissal_status("256").unwrap().contains("256"));
+        for bad in ["", "-1", "257", "1\n2", "title"] {
+            assert!(dismissal_status(bad).is_err());
+        }
     }
 
     #[test]

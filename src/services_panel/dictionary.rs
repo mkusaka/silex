@@ -35,9 +35,11 @@ impl ServicesPanel {
             .clamp(0.5, 1.7);
         let point =
             |x: f32, y: f32| rect.min + vec2(rect.width() * x / 750., rect.height() * y / 460.);
+        let has_history = self.previous_word().is_some();
+        let query_right = if has_history { 660. } else { 722. };
         crate::desktop::demo_edit::field(
             ui,
-            Rect::from_min_max(point(51., 16.), point(722., 46.)),
+            Rect::from_min_max(point(51., 16.), point(query_right, 46.)),
             "dictionary-search",
             &mut self.query,
             &mut self.editing,
@@ -90,10 +92,29 @@ impl ServicesPanel {
             let _ = app.set_mode("root");
             return;
         }
+        if has_history {
+            let pill = Rect::from_min_max(point(676., 14.), point(736., 42.));
+            let back = ui.interact(
+                pill.expand(3. * scale),
+                ui.id().with("dictionary-history"),
+                Sense::click(),
+            );
+            painter.rect_filled(
+                pill,
+                14. * scale,
+                Color32::from_gray(if back.hovered() { 56 } else { 37 }),
+            );
+            label(683., 28., 13., "←", dim);
+            label(700., 28., 13., "Back", fg);
+            if back.clicked() && self.navigation.menu.is_none() {
+                self.dictionary_back();
+                return;
+            }
+        }
         if !self.editing {
             let selection =
                 painter.layout_no_wrap(self.query.clone(), FontId::proportional(19. * scale), fg);
-            let right = (53. + selection.size().x / scale).min(722.);
+            let right = (53. + selection.size().x / scale).min(query_right);
             painter.rect_filled(
                 Rect::from_min_max(point(49., 15.), point(right, 41.)),
                 5,
@@ -212,6 +233,15 @@ impl ServicesPanel {
             if self.tab == i {
                 painter.line_segment([point(x, 125.), point(x + w, 125.)], Stroke::new(2_f32, fg));
             }
+        }
+        if let Some(previous) = self.previous_word() {
+            painter.text(
+                point(731., 110.),
+                Align2::RIGHT_CENTER,
+                format!("{previous}  ›  {}", entry.word),
+                FontId::proportional(13. * scale),
+                dim,
+            );
         }
         match self.tab {
             1 if entry.synonyms.is_empty() && entry.antonyms.is_empty() => {
@@ -419,6 +449,7 @@ fn miss_pills_consume_pointer_clicks_and_drop_copy_hints() {
                     _ => None,
                 })
                 .collect();
+            assert!(!labels.contains(&"Back"));
             assert!(labels.contains(&"Look Up"));
             assert!(labels.contains(&"Actions"));
             assert!(!labels.contains(&"Copy Def"));
@@ -427,4 +458,45 @@ fn miss_pills_consume_pointer_clicks_and_drop_copy_hints() {
     }
     assert_eq!(panel.query, "ephemeral");
     assert!(panel.task.is_none());
+}
+
+#[test]
+fn trailing_back_replaces_the_breadcrumb_with_the_previous_entry() {
+    let mut app = Launcher::new(Default::default(), true);
+    let mut panel = ServicesPanel {
+        query: "ephemeral".into(),
+        dictionary: Some(sample()),
+        demo: true,
+        ..Default::default()
+    };
+    panel.follow_word(&app, "serendipity".into());
+    let ctx = egui::Context::default();
+    let pos = egui::pos2(704., 28.);
+    for pressed in [None, Some(true), Some(false)] {
+        let mut input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(750., 460.))),
+            ..Default::default()
+        };
+        if let Some(pressed) = pressed {
+            input.events = vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ];
+        }
+        let result = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| panel.dictionary_demo(ui, &mut app));
+        });
+        if pressed.is_none() {
+            for expected in ["Back", "ephemeral  ›  serendipity"] {
+                assert!(result.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == expected)));
+            }
+        }
+    }
+    assert_eq!(panel.query, "ephemeral");
+    assert!(panel.previous_word().is_none() && panel.task.is_none());
 }

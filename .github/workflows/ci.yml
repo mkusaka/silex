@@ -55,6 +55,7 @@ jobs:
           node src/native/open_with/mock.cjs
           node src/platform/mock_macos.cjs
           node src/native/open_dialog/mock.cjs
+          node src/native/notifications_mock.cjs
           target/debug/silex --motion-trace all
       - if: runner.os == 'Linux'
         name: Compare search and quick answers against the pinned release

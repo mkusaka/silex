@@ -57,7 +57,7 @@ mod platform {
     }
     pub(super) fn foreground(previous: Option<&Target>) -> super::Foreground {
         let Some(current) = NSWorkspace::sharedWorkspace().frontmostApplication() else {
-            return super::classify(false, true, None);
+            return super::classify(false, false, None);
         };
         super::classify(
             current == NSRunningApplication::currentApplication(),
@@ -95,7 +95,7 @@ mod platform {
     }
     pub(super) fn foreground(previous: Option<&Target>) -> super::Foreground {
         let Some(window) = HWND::GetForegroundWindow() else {
-            return super::classify(false, true, None);
+            return super::classify(false, false, None);
         };
         let owner = window.GetWindowThreadProcessId();
         super::classify(
@@ -107,7 +107,7 @@ mod platform {
 
     pub fn restore(target: Target) {
         let current = HWND::GetForegroundWindow();
-        if current.is_none_or(|window| window.GetWindowThreadProcessId().1 == std::process::id())
+        if current.is_some_and(|window| window.GetWindowThreadProcessId().1 == std::process::id())
             && target.window.IsWindow()
             && target.window.GetWindowThreadProcessId() == target.owner
         {

@@ -108,7 +108,9 @@ python3 tools/profile_differential.py "$REFERENCE" "$SILEX"
 Before the settings matrix, the script compares 24 offline shortcut edits
 including aliases, function keys and punctuation. It migrates the 23
 non-automatic preferences from the reference, checks the saved value and
-rolls back after each one. No global shortcut is registered.
+rolls back after each one. Seven additional profiles pair numeric summon
+codes with an independently checked item shortcut. No global shortcut is
+registered.
 
 The script also imports a synthetic mixed export
 with the reference launcher. It migrates both collections, compares their

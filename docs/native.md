@@ -40,7 +40,7 @@ command line or restore a previous document.
 | Hide All Apps Except Frontmost, Restart Frontmost App | Unavailable | System Events, AppKit | Desktop window APIs |
 | Open Trash, Empty Trash | xdg-open and GIO | Finder | Recycle Bin |
 | Eject All Disks | Unavailable | Finder ejectable disks | Removable logical disks |
-| Dismiss Notifications | Unavailable | Notification Center accessibility controls in English | Unavailable |
+| Dismiss Notifications | Unavailable | Notification Center actions and close buttons | Unavailable |
 | Restart, Shut Down, Sleep, Log Out | systemd, GNOME session | System Events | Windows session commands |
 | Copy Latest Download | wl-copy or xclip | Finder file reference | File drop clipboard |
 | Open Latest Download | xdg-open | open | Explorer |
@@ -250,3 +250,20 @@ Bluetooth keys include hardware addresses. Use only demo keys in public
 test reports. Tests exercise synthetic duplicate names, both directions,
 non-ASCII labels, renamed devices, stale targets, malformed keys and
 connection state changes without starting a device provider.
+
+### Notification Center
+
+Dismiss Notifications requires confirmation. The macOS helper checks
+Accessibility trust and resolves Notification Center by its bundle ID
+and process identity. It traverses at most 256 elements across the
+available windows, to depth six, preferring Clear to Close. A successful
+group action skips its descendants. If an explicit dismissal action is
+missing, only a close-button subrole or a button labeled Close or Clear
+All can qualify for AXPress. Notification text and default actions are
+ignored. The returned count measures successful actions, including group
+actions, rather than individual messages. Changes during traversal may
+leave some notifications visible. The helper has an eight-second limit.
+
+Run `node src/native/notifications_mock.cjs` to test stale ownership,
+group handling, depth and count limits, and localized close buttons using
+mock controls only.

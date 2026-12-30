@@ -519,6 +519,7 @@ impl Panel {
                     && !self.native.busy()
                     && !self.app.options.contains_key("_resident")
                     && !self.app.options.contains_key("_pin_dev"),
+                self.inspector.storage_busy(),
             )
         {
             self.native.reset_review_on_summon();

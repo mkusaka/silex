@@ -89,7 +89,7 @@ The first column contains the exact keys registered in [native](../src/native.rs
 | `sleep` | systemctl suspend | System Events | Windows Forms | Confirm |
 | `eject-all` | Unavailable | Finder ejectable disks | Removable logical disks | Confirm |
 | `restart-frontmost` | Unavailable | AppKit | Foreground process window | Confirm |
-| `dismiss-notifications` | Unavailable | English Notification Center accessibility controls | Unavailable | Confirm |
+| `dismiss-notifications` | Unavailable | Notification Center actions and close buttons | Unavailable | Confirm |
 | `play-pause` `next-track` `previous-track` | playerctl MPRIS | Music or Spotify | Shell app command | Direct |
 | `volume-up` `volume-down` `toggle-mute` | wpctl | System output volume | Shell app command | Direct |
 | `left-half` `right-half` `top-half` `bottom-half` | X11, sway, Hyprland | AppKit and System Events | User32 | Direct |

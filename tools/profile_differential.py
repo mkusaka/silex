@@ -84,7 +84,7 @@ def collection_round_trip(reference, candidate):
         print("Both imported collections matched byte-for-byte and across six control requests")
 
 
-def shortcut_round_trip(reference, candidate, *, migrate=True):
+def shortcut_round_trip(reference, candidate):
     # Only exercise offline configuration and migration. Never start a desktop.
     chords = [
         "Ctrl+Alt+K", "alt+ctrl+k", "Ctrl+Alt+enter", "ctrl+opt+return",
@@ -103,7 +103,7 @@ def shortcut_round_trip(reference, candidate, *, migrate=True):
             expected = invoke(reference, source, *args)
             if invoke(candidate, direct, *args) != expected:
                 raise SystemExit(f"Shortcut assignment {i} differs")
-            if migrate and spec != "auto":
+            if spec != "auto":
                 previous = (source / "config/overrides.tsv").read_bytes()
                 report = invoke(candidate, target, "migrate-profile", source, "--hotkeys", "--apply")
                 if not report["hotkeys"]["summon"] or report["hotkeys"]["conflicts"]:
@@ -118,6 +118,29 @@ def shortcut_round_trip(reference, candidate, *, migrate=True):
                     raise SystemExit("Rollback retained the imported shortcut")
                 migrated += 1
         print(f"All {len(chords)} shortcut assignments and {migrated} migration rollbacks matched")
+        hardware = [
+            (8, 123, "Ctrl+Left"), (4, 116, "Alt+PageUp"), (0, 105, "F13"),
+            (2, 122, "Shift+F1"), (13, 40, "Ctrl+Alt+Super+K"),
+            (8, 42, "Ctrl+\\"), (8, 41, "Ctrl+;"),
+        ]
+        items = target / "config/item-hotkeys.json"
+        get = ("ctl", "config", "get", "summon_hotkey")
+        for i, (mods, code, _) in enumerate(hardware):
+            alt_mods, alt_code, expected = hardware[(i + 1) % len(hardware)]
+            raw = (f"# switchblade-overrides v2\nK\tcustom\t{mods}\t{code}\n"
+                   f"H\tcmd:emoji\t{alt_mods}\t{alt_code}\tfixture-label\n")
+            (source / "config/overrides.tsv").write_text(raw, encoding="utf-8")
+            report = invoke(candidate, target, "migrate-profile", source, "--hotkeys", "--apply")
+            if "fixture-label" in json.dumps(report) or report["hotkeys"]["items"] != 1:
+                raise SystemExit(f"Unexpected shortcut report at hardware step {i}")
+            if invoke(candidate, target, *get) != invoke(reference, source, *get):
+                raise SystemExit(f"Numeric shortcut mismatch at step {i}")
+            if json.loads(items.read_text(encoding="utf-8")) != {"command:emoji": expected}:
+                raise SystemExit(f"Item binding mismatch at step {i}")
+            invoke(candidate, target, "migrate-profile", "--rollback")
+            if items.exists():
+                raise SystemExit("Rollback retained imported item bindings")
+        print(f"All {len(hardware)} hardware shortcut pairs passed with rollback")
 
 
 def main(reference, candidate):

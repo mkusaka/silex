@@ -314,6 +314,10 @@ fn scan_spring(start: Option<f64>, now: f64, response: f64) -> f32 {
     }
 }
 impl Inspector {
+    #[cfg(feature = "hotkeys")]
+    pub(crate) fn storage_busy(&self) -> bool {
+        self.storage.pending.is_some() || self.cleanup.review
+    }
     pub fn start_scan_animation(&mut self, now: f64) {
         self.scan_started = now.is_finite().then_some(now);
     }

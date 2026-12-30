@@ -60,6 +60,13 @@ fn open(word: &str) -> bool {
 }
 
 impl ServicesPanel {
+    pub(in crate::services_panel) fn previous_word(&self) -> Option<&str> {
+        self.navigation
+            .history
+            .back()
+            .map(|(entry, _, _)| entry.word.as_str())
+    }
+
     pub(crate) fn dictionary_back(&mut self) -> bool {
         if self.navigation.menu.take().is_some() {
             return true;
@@ -130,6 +137,9 @@ impl ServicesPanel {
     }
 
     pub(in crate::services_panel) fn cached_edit(&mut self) {
+        // Drop the previous request's receiver before consulting the cache.
+        // A late worker can neither replace this result nor clear its notice.
+        self.task = None;
         let (tab, term) = services::dictionary_query(&self.query);
         if term != self.query.trim() {
             self.tab = tab;
@@ -480,6 +490,40 @@ mod tests {
         assert!(
             matches!(out.platform_output.commands.as_slice(),[egui::OutputCommand::CopyText(s)] if s=="ephemeral: lasting for a very short time")
         );
+    }
+
+    #[test]
+    fn typing_during_lookup_cancels_the_worker_and_disconnects_late_replies() {
+        let mut app = Launcher::new(Default::default(), false);
+        app.mode = "dictionary".into();
+        let mut panel = ServicesPanel::default();
+        let ctx = egui::Context::default();
+        let mut draw = |panel: &mut ServicesPanel, events| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
+                },
+            );
+        };
+        draw(&mut panel, vec![]);
+        panel.remember(sample());
+        let (reply, incoming) = mpsc::sync_channel(1);
+        let cancel = Cancel::default();
+        panel.task = Some(Task {
+            prompt: None,
+            cancel: cancel.clone(),
+            incoming,
+        });
+        draw(&mut panel, vec![egui::Event::Text("ephemeral".into())]);
+        assert!(cancel.load(Ordering::Relaxed));
+        assert!(reply.send(Err("stale".into())).is_err());
+        panel.poll();
+        assert_eq!(panel.dictionary.as_ref().unwrap().word, "ephemeral");
+        assert!(panel.notice.is_empty() && panel.task.is_none());
     }
 
     #[test]

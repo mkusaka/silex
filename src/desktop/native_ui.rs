@@ -250,6 +250,7 @@ impl Panel {
                     ui.strong(c.name());
                 }
                 ui.label(match key {
+                    "dismiss-notifications" => "Dismiss visible notifications and notification groups in Notification Center.",
                     "empty-trash" => "All items in the trash will be permanently removed.",
                     "latest-open" => "Open the most recent download using its default application.",
                     "eject-all" => {

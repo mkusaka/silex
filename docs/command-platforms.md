@@ -81,7 +81,7 @@ without claiming the device, permissions or operating system were tested.
 | `HideOtherApps` | `command:hide-others` | MacAndWindows | Unavailable | System Events | Foreground window and minimize | [native](../src/native.rs) |
 | `UnhideAllApps` | `command:unhide-all` | MacAndWindows | X11 wmctrl | F11 or System Events | Shell minimize or undo | [native](../src/native.rs) |
 | `RestartFrontmostApp` | `command:restart-frontmost` | MacAndWindows | Unavailable | AppKit | Foreground process window | [native](../src/native.rs) |
-| `DismissNotifications` | `command:dismiss-notifications` | MacOnly | Unavailable | English Notification Center accessibility controls | Unavailable | [native](../src/native.rs) |
+| `DismissNotifications` | `command:dismiss-notifications` | MacOnly | Unavailable | Notification Center actions and close buttons | Unavailable | [native](../src/native.rs) |
 | `OpenTrash` | `command:open-trash` | All | xdg-open trash URI | Finder | Recycle Bin | [native](../src/native.rs) |
 | `OpenMenuItems` | `command:menus` | MacAndWindows | Unavailable | System Events menu leaves | Invokable UI Automation entries | [browser](../src/browser.rs) |
 | `JoinNextMeeting` | `command:join-meeting` | MacAndWindows | Local invitation links | Calendar exports or automation | Calendar exports or open Outlook | [agenda](../src/agenda.rs) |
@@ -146,7 +146,7 @@ requires an already running classic Outlook session.
 
 **macOS** has a route for every listed action. Browser and menu commands
 depend on supported applications and Accessibility or Automation permission.
-The notification controls depend on English accessibility labels. The
+Notification dismissal prefers Accessibility actions and close-button roles, with English button labels as a fallback. The
 calendar and contact readers use app automation. Storage and import use
 explicit local paths.
 

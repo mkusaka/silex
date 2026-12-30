@@ -99,12 +99,16 @@ shows the actual registered chord on macOS and Windows.
 
 Use **Hotkeys → Shortcut → Record** to capture a summon key, or
 **Hotkeys → Item shortcuts → Record** for an item. Press Escape to
-cancel recording without leaving the page. Recording changes a draft.
+cancel recording without leaving the page. The summon editor includes
+Alt+Space and Ctrl+Space presets, plus Super+Space outside Windows.
+Recording and choosing presets change a draft. Silex leaves Spotlight
+preferences untouched.
 Choose **Save shortcut** or **Assign shortcut** to persist it, then
 restart to request registration. The hotkeys feature and a free OS
 binding are required.
 
-The item shortcut filter matches all entered terms across the displayed title,
+The Hotkeys tab lists saved item shortcuts. The main settings search and
+the item shortcut filter match all entered terms across the displayed title,
 shortcut, item type and saved alias. Unavailable applications show their
 filename without parent directories. Other missing targets hide the internal
 identifier.
@@ -178,16 +182,25 @@ The first command removes a single query affinity while preserving overall launc
 
 Press the global shortcut to show and focus the launcher. Press it again while
 focused to hide it. Escape dismisses the panel after closing any secondary
-view or clearing the current search. The launcher requests focus once more
-after 80 ms if the first attempt fails. On macOS and Windows it checks the
-foreground application or window before retrying. Switching to a third
+view or clearing the current search. On macOS and Windows the launcher
+requests focus once more after 80 ms if the first attempt fails and the
+foreground window still belongs to Silex or the captured application.
+An unknown foreground owner suppresses retry. On Linux the compositor
+handles the initial focus request without a second attempt. Switching to a third
 application cancels that retry, as does a delayed check arriving after
 two seconds. The first 180 ms after a show allow the native focus
 transition to settle. Losing focus normally hides the panel. A foreground
 child window or Windows IME candidate window defers dismissal until a
 later focus check. An active native confirmation, script or window transfer keeps the
-panel available. The keyboard listener only runs in live sessions with a
-registered shortcut.
+panel available. Losing focus during a temporary guard triggers another
+check when it ends. Regaining focus or a new summon discards that loss.
+
+Onboarding and camera views stay open across focus changes. Storage also
+stays open while a scan or cleanup review is active. If focus moves to a
+privacy sheet, the launcher waits for focus to return even when the scan
+finishes first. The next ordinary focus loss dismisses an idle storage
+view. The keyboard listener only runs in live sessions with a registered
+shortcut.
 
 A fresh root search starts empty. A recently hidden working view such as the
 clipboard or translator resumes for up to 60 seconds. Read-only views such as

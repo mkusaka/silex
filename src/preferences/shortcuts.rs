@@ -34,7 +34,7 @@ fn matches_filter(label: &str, alias: &str, key: &str, terms: &[&str]) -> bool {
         "command"
     };
     let haystack = format!(
-        "{} {} {kind} hotkey shortcut keybind",
+        "{} {} {kind} hotkeys shortcut keybind",
         label.to_lowercase(),
         alias.to_lowercase()
     );
@@ -105,7 +105,11 @@ pub(super) fn capture(ui: &egui::Ui) -> Option<Result<String, String>> {
 
 impl ItemShortcuts {
     pub(super) fn cancel_recording(&mut self) -> bool {
-        std::mem::take(&mut self.recording)
+        let active = std::mem::take(&mut self.recording);
+        if active {
+            self.message.clear();
+        }
+        active
     }
     pub(super) fn open(&mut self, app: &Launcher, selection: &str) {
         self.filter.clear();
@@ -211,6 +215,23 @@ impl ItemShortcuts {
         self.draft = self.saved.get(key).cloned().unwrap_or_default();
         Ok(())
     }
+    pub(super) fn saved_rows(
+        &self,
+        app: &Launcher,
+        terms: &[&str],
+    ) -> Vec<(String, String, String)> {
+        let mut rows = Vec::new();
+        for (key, binding) in &self.saved {
+            let name =
+                bindings::target(app, key).map_or_else(|| unavailable(key), |r| r.title.clone());
+            let alias = app.profile.aliases().get(key).map_or("", String::as_str);
+            if terms.is_empty() || matches_filter(&format!("{name} {binding}"), alias, key, terms) {
+                rows.push((key.clone(), name, binding.clone()));
+            }
+        }
+        rows.sort_by_cached_key(|(_, label, _)| label.to_lowercase());
+        rows
+    }
     pub(super) fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
         ui.heading("Item shortcuts");
         ui.weak(if app.demo {
@@ -227,25 +248,24 @@ impl ItemShortcuts {
         );
         let needle = self.filter.trim().to_lowercase();
         let terms = needle.split_whitespace().collect::<Vec<_>>();
-        let mut rows = Vec::new();
-        for (key, binding) in &self.saved {
-            let name =
-                bindings::target(app, key).map_or_else(|| unavailable(key), |r| r.title.clone());
-            rows.push((key.clone(), format!("{name}     {binding}")));
-        }
-        rows.sort_by_cached_key(|(_, label)| label.to_lowercase());
+        let mut rows = self
+            .saved_rows(app, &terms)
+            .into_iter()
+            .map(|(key, name, binding)| (key, format!("{name}     {binding}")))
+            .collect::<Vec<_>>();
         for row in app.preference_rows().iter().filter(|r| {
             bindings::eligible(r)
                 && !app.profile.hidden().contains(&r.key)
                 && !self.saved.contains_key(&r.key)
         }) {
-            rows.push((row.key.clone(), row.title.clone()));
-        }
-        if !terms.is_empty() {
-            rows.retain(|(key, label)| {
-                let alias = app.profile.aliases().get(key).map_or("", String::as_str);
-                matches_filter(label, alias, key, &terms)
-            });
+            let alias = app
+                .profile
+                .aliases()
+                .get(&row.key)
+                .map_or("", String::as_str);
+            if matches_filter(&row.title, alias, &row.key, &terms) {
+                rows.push((row.key.clone(), row.title.clone()));
+            }
         }
         if !rows.iter().any(|(key, _)| key == &self.selected) {
             self.select(rows.first().map_or("", |(key, _)| key.as_str()));
@@ -316,6 +336,7 @@ impl ItemShortcuts {
                         .clicked()
                 {
                     self.recording = !self.recording;
+                    self.message.clear();
                     self.transfer = None;
                 }
                 let assign = row.is_some()

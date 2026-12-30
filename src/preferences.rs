@@ -453,6 +453,7 @@ impl Preferences {
             ui.label("Press a shortcut. Escape cancels recording.");
             if ui.button("Stop recording").clicked() {
                 self.recording = false;
+                self.message.clear();
             } else if let Some(next) = shortcuts::capture(ui) {
                 match next {
                     Ok(value) => {
@@ -475,6 +476,22 @@ impl Preferences {
                 self.message.clear();
             }
         });
+        ui.horizontal_wrapped(|ui| {
+            let presets: &[&str] = if cfg!(windows) {
+                &["Alt+Space", "Ctrl+Space"]
+            } else {
+                &["Super+Space", "Alt+Space", "Ctrl+Space"]
+            };
+            for &preset in presets {
+                if ui.button(format!("Use {preset}")).clicked() {
+                    *spec = preset.into();
+                    self.message.clear();
+                }
+            }
+        });
+        if cfg!(target_os = "macos") && spec == "Super+Space" {
+            ui.weak("If Spotlight uses this shortcut, change it in System Settings first.");
+        }
         let mut save = ui.button("Save shortcut").clicked();
         if ui.button("Restore default").clicked() {
             *spec = "default".into();
@@ -620,6 +637,46 @@ mod tests {
         let mut f = Fixture::new(false);
         assert!(start.apply(&mut f.app).is_err());
         assert_eq!(f.path.read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn overview_filters_saved_shortcuts_and_opens_the_matching_item() {
+        let mut f = Fixture::new(false);
+        let config = f.path.join("config");
+        fs::create_dir_all(&config).unwrap();
+        let file = config.join("item-hotkeys.json");
+        fs::write(
+            &file,
+            r#"{"command:clipboard":"Ctrl+Shift+V","command:emoji":"F13"}"#,
+        )
+        .unwrap();
+        f.frame(Vec::new());
+        f.type_text("clipboard keybind shift");
+        f.click("Clipboard");
+        assert!(f.panel.page == Page::Bindings);
+        f.click("Remove shortcut");
+        let data = settings::bindings::load(&config).unwrap();
+        assert_eq!(data.len(), 1);
+        assert_eq!(data["command:emoji"], "F13");
+    }
+
+    #[test]
+    fn space_presets_change_only_the_draft() {
+        let mut f = Fixture::new(false);
+        f.click("Hotkeys");
+        f.click("Shortcut");
+        if !cfg!(windows) {
+            f.click("Use Super+Space");
+            assert_eq!(f.panel.shortcut.as_deref(), Some("Super+Space"));
+        }
+        f.click("Use Alt+Space");
+        assert_eq!(f.panel.shortcut.as_deref(), Some("Alt+Space"));
+        f.click("Use Ctrl+Space");
+        assert_eq!(f.panel.shortcut.as_deref(), Some("Ctrl+Space"));
+        let path = f.path.join("config/hotkey.txt");
+        assert!(!path.exists());
+        f.click("Save shortcut");
+        assert_eq!(fs::read_to_string(path).unwrap().trim(), "Ctrl+Space");
     }
 
     #[test]

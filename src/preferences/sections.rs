@@ -148,6 +148,7 @@ impl Preferences {
             return;
         }
         self.nav.loaded = true;
+        self.bindings.open(app, "");
         self.nav.focus = true;
         if let Some(key) = app.options.remove("_settings_tab")
             && let Some(tab) = SETTINGS_TABS.iter().position(|slug| key == *slug)
@@ -245,8 +246,9 @@ impl Preferences {
                 self.nav.example = "aliases".into();
             }
             "Ranking" => self.page = Page::Ranking,
-            "Item shortcuts" => {
-                self.bindings.open(app, "");
+            id if id == "Item shortcuts" || id.contains(':') => {
+                self.bindings
+                    .open(app, if id == "Item shortcuts" { "" } else { id });
                 self.page = Page::Bindings;
             }
             "Shortcut" => self.page = Page::Shortcut,
@@ -296,7 +298,7 @@ impl Preferences {
             }
         });
         ui.add_space(6.);
-        let term = self.nav.needle.trim().to_ascii_lowercase();
+        let term = self.nav.needle.trim().to_lowercase();
         let mut rows = Vec::new();
         let mut push = |tab, key: &'static str, label: String, value: String| {
             if (term.is_empty() && self.nav.tab == tab)
@@ -304,7 +306,7 @@ impl Preferences {
                     && (label.to_ascii_lowercase().contains(&term)
                         || key.to_ascii_lowercase().contains(&term)))
             {
-                rows.push((key, label, value));
+                rows.push((key.to_owned(), label, value));
             }
         };
         for (tab, label) in [
@@ -336,6 +338,10 @@ impl Preferences {
                     .unwrap_or(key),
             );
             push(section(key), key, label, summary(key, &current(app, key)));
+        }
+        if self.nav.tab == 3 || !term.is_empty() {
+            let terms = term.split_whitespace().collect::<Vec<_>>();
+            rows.extend(self.bindings.saved_rows(app, &terms));
         }
         let end = rows.len().saturating_sub(1);
         self.nav.row = self.nav.row.min(end);
@@ -409,7 +415,7 @@ impl Preferences {
                     );
                     if response.clicked() || (selected && enter) {
                         self.nav.row = i;
-                        action = Some(*key);
+                        action = Some(key.as_str());
                     }
                     if selected && (up || down) {
                         response.scroll_to_me(None);

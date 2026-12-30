@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+const DICTIONARY_INPUT: &str = "dictionary-live-query";
 const ACCENT: Color32 = Color32::from_rgb(139, 226, 201);
 const AMBER: Color32 = Color32::from_rgb(255, 202, 133);
 enum Reply {
@@ -232,6 +233,7 @@ impl ServicesPanel {
                     .unwrap_or(0)
                     .min(2) as usize;
                 if !self.demo {
+                    ctx.memory_mut(|m| m.request_focus(egui::Id::new(DICTIONARY_INPUT)));
                     return;
                 }
                 self.query = "ephemeral".into();
@@ -411,11 +413,14 @@ impl ServicesPanel {
             ui.colored_label(AMBER, &self.notice);
         }
         ui.add_space(6.);
-        ui.add_enabled_ui(self.task.is_none(), |ui| match self.mode.as_str() {
-            "ai-model" => self.settings(ui, app),
-            "gif" => self.library(ui, app),
-            _ => self.word(ui, app),
-        });
+        ui.add_enabled_ui(
+            self.task.is_none() || self.mode == "dictionary",
+            |ui| match self.mode.as_str() {
+                "ai-model" => self.settings(ui, app),
+                "gif" => self.library(ui, app),
+                _ => self.word(ui, app),
+            },
+        );
     }
     fn settings(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
         ui.horizontal(|ui| {
@@ -537,11 +542,21 @@ impl ServicesPanel {
         ui.horizontal_wrapped(|ui| {
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
+                    .id(egui::Id::new(DICTIONARY_INPUT))
                     .hint_text("Word, syn … or etym …")
                     .char_limit(96),
             );
             if edit.changed() {
                 self.cached_edit();
+            }
+            if let Some(previous) = self.previous_word()
+                && ui.button("← Back").on_hover_text(previous).clicked()
+            {
+                self.dictionary_back();
+                return;
+            }
+            if self.task.is_some() {
+                ui.disable();
             }
             if ui.button("Local lookup").clicked() {
                 self.local_lookup(app);
@@ -561,6 +576,9 @@ impl ServicesPanel {
                 });
             }
         });
+        if self.task.is_some() {
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             ui.weak("Send to");
             for (flag, name) in

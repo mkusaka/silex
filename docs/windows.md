@@ -153,10 +153,14 @@ with Ctrl+K or Command+K. All operations use the same three eligible
 synthetic windows and a fourth minimized fixture. Demo changes stay in
 memory.
 
-- **Save layout** captures up to eight eligible windows in front-to-back
-  order. The proposed name uses the first two distinct application names.
-  The store accepts 16 names of up to 48 UTF-8 bytes. Names are unique
-  after trimming and case folding.
+- **Save Window Layout** also opens directly from Switch Window with
+  Command+S on macOS or Ctrl+S in the Linux and Windows demos. It reads
+  the first eight eligible windows in front-to-back order and summarizes
+  the app names and display count. Type to replace the selected suggestion
+  or press Enter to save it. Command+Backspace (Ctrl+Backspace on other
+  platforms) clears the draft and Escape cancels. A rejected duplicate
+  stays editable. The store accepts 16 names of up to 48 UTF-8 bytes.
+  Names are unique after trimming and case folding.
 - **Review** shows proposed positions, missing windows and fixed windows.
   Choosing **Apply positions** sends only the reviewed moves.
   Existing applications stay open. Missing applications are never launched.

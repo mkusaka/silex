@@ -182,9 +182,23 @@ impl BrowserPanel {
             }
         }
         self.poll(ui.ctx());
-        if self.mode == "windows" && self.layouts.visible {
-            self.layouts.show(ui, app);
-            return;
+        if self.mode == "windows" && (self.demo || cfg!(target_os = "macos")) {
+            if !self.layouts.visible
+                && self.job.is_none()
+                && self.confirm.is_none()
+                && !self.actions
+                && ui.input(|i|i.events.iter().any(|event|matches!(event,
+                    egui::Event::Key{key:Key::S,pressed:true,repeat:false,modifiers,..}
+                    if modifiers.matches_exact(egui::Modifiers::COMMAND) && !(modifiers.ctrl && modifiers.mac_cmd)
+                )))
+            {
+                self.layouts.open_save(ui, app);
+            }
+            if self.layouts.visible {
+                self.layouts.show(ui, app);
+                self.focus = !self.layouts.visible;
+                return;
+            }
         }
         if self.demo
             && let Some(serde_json::Value::String(q)) = app.options.remove("_browser_query")
@@ -811,6 +825,7 @@ impl BrowserPanel {
                 choices.push(("minimize", "Minimize"));
             }
             if !tabs && !menus && (self.demo || cfg!(target_os = "macos")) {
+                choices.push(("save-layout", "Save Window Layout…"));
                 choices.push(("layouts", "Window Layouts…"));
             }
             choices.push(("refresh", if tabs { "Refresh Tabs" } else { "Refresh" }));
@@ -877,7 +892,9 @@ impl BrowserPanel {
         if let Some(op) = op {
             self.actions = false;
             self.focus = true;
-            if op == "layouts" && self.job.is_none() {
+            if op == "save-layout" && self.job.is_none() {
+                self.layouts.open_save(ui, app);
+            } else if op == "layouts" && self.job.is_none() {
                 self.layouts.open(ui, app);
             } else if op == "refresh" && self.job.is_none() {
                 self.refresh(&ctx);

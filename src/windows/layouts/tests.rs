@@ -5,6 +5,10 @@ fn snapshot_and_named_profile_preserve_relative_geometry_only() {
     assert_eq!(state.windows().len(), 3);
     assert_eq!(state.skipped(), 1);
     assert_eq!(state.suggest(), "Terminal + Safari + 1");
+    assert_eq!(
+        state.capture_summary(),
+        "Terminal, Safari, Notes · 1 display"
+    );
     state.save("Desk").unwrap();
     assert!(state.save(" DESK ").is_err());
     assert!(state.source.starts_with("SWITCHBLADE_WIN_LAYOUTS_V1\nL\tDesk\t1\nS\tcom.apple.Terminal\tTerminal\t0\t0\t0\t0\t5000\t10000\n"));
@@ -109,4 +113,29 @@ fn name_cap_duplicate_checks_and_rescaling_across_signed_displays() {
     }
     let clipped = relative(Rect::checked([-1900, -510, 1100, 910]).unwrap(), display);
     assert_eq!(clipped, Rect::checked([0, 0, 5000, 10000]).unwrap());
+}
+
+#[test]
+fn capture_labels_and_suffixes_respect_utf8_limits_and_skip_minimized_windows() {
+    let mut state = Layouts::demo();
+    let mut sample = state.snapshot.windows[0].clone();
+    for index in 4..=7 {
+        sample.wid += 100;
+        sample.pid += 100;
+        sample.app = format!("App {index}");
+        sample.bundle = format!("org.example.app{index}");
+        state.snapshot.windows.push(sample.clone());
+    }
+    assert_eq!(
+        state.capture_summary(),
+        "Terminal, Safari, Notes, App 4 +3 · 1 display"
+    );
+    state.snapshot.windows[0].app = "X".repeat(60);
+    state.save(&"X".repeat(48)).unwrap();
+    assert_eq!(state.suggest(), format!("{} 2", "X".repeat(45)));
+    state.snapshot.windows[0].app = "語".repeat(31);
+    let name = state.suggest();
+    assert_eq!(name.len(), 48);
+    state.save(&name).unwrap();
+    assert_eq!(state.suggest(), format!("{} 2", "語".repeat(15)));
 }

@@ -156,13 +156,36 @@ impl Layouts {
     pub fn names(&self) -> Vec<String> {
         self.saved.iter().map(|l| l.name.clone()).collect()
     }
-    pub fn suggest(&self) -> String {
+    fn captured_apps(&self) -> Vec<String> {
         let mut names = Vec::new();
         for slot in self.snapshot.capture() {
             if !names.contains(&slot.app) {
                 names.push(slot.app);
             }
         }
+        names
+    }
+
+    /// Show only labels that will be stored in the layout, never window titles.
+    pub fn capture_summary(&self) -> String {
+        let names = self.captured_apps();
+        let mut summary = names[..names.len().min(4)].join(", ");
+        if names.len() > 4 {
+            let _ = write!(summary, " +{}", names.len() - 4);
+        }
+        if !summary.is_empty() {
+            summary.push_str(" · ");
+        }
+        let count = self.snapshot.screens.len();
+        let _ = write!(
+            summary,
+            "{count} display{}",
+            if count == 1 { "" } else { "s" }
+        );
+        summary
+    }
+    pub fn suggest(&self) -> String {
+        let names = self.captured_apps();
         let base = match names.as_slice() {
             [] => "Layout".into(),
             [a] => a.clone(),
@@ -175,11 +198,10 @@ impl Layouts {
             } else {
                 format!(" {i}")
             };
-            let name = format!(
-                "{}{}",
-                &base[..base.floor_char_boundary(48 - suffix.len())],
-                suffix
-            );
+            // Match the reference's fixed three-byte reservation for
+            // numbered variants, including the one-digit suffixes.
+            let end = base.floor_char_boundary(if i == 1 { 48 } else { 45 });
+            let name = format!("{}{}", &base[..end], suffix).trim().to_owned();
             if !self
                 .saved
                 .iter()

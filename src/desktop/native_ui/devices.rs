@@ -1,6 +1,7 @@
 mod actions;
 mod audio;
 mod bluetooth;
+mod bluetooth_row;
 pub(super) mod favorites;
 mod icons;
 use super::{Receiver, egui, mpsc};
@@ -789,104 +790,47 @@ impl Devices {
                                 ink.gamma_multiply(if d.active { 0.18 } else { 0.10 }),
                             );
                             icons::paint(p, c, d, ink);
-                            let mut bounds = rect;
-                            let switching = !audio
-                                && self.switching.as_ref().is_some_and(|v| v.same_endpoint(d));
-                            let mut parts = if audio || switching {
-                                Vec::new()
+                            if !audio {
+                                let switching =
+                                    self.switching.as_ref().is_some_and(|v| v.same_endpoint(d));
+                                bluetooth_row::paint(
+                                    ui,
+                                    &resp,
+                                    d,
+                                    self.data.ordinal(d),
+                                    selected,
+                                    switching,
+                                );
                             } else {
-                                d.battery_parts()
-                            };
-                            if rect.width() < 480. && parts.len() > 1 {
-                                parts.truncate(1);
-                            }
-                            bounds.max.x -= if switching {
-                                137.
-                            } else if parts.is_empty() {
-                                40.
-                            } else {
-                                22. + parts.len() as f32 * 92.
-                            };
-                            let label = p.with_clip_rect(bounds).text(
-                                c + egui::vec2(21., 0.),
-                                egui::Align2::LEFT_CENTER,
-                                &d.label,
-                                egui::FontId::proportional(15.),
-                                ink,
-                            );
-                            if let Some(index) = self.data.ordinal(d) {
-                                p.with_clip_rect(bounds).text(
-                                    label.right_center() + egui::vec2(4., 0.),
+                                let mut bounds = rect;
+                                bounds.max.x -= 40.;
+                                let label = p.with_clip_rect(bounds).text(
+                                    c + egui::vec2(21., 0.),
                                     egui::Align2::LEFT_CENTER,
-                                    index.to_string(),
-                                    egui::FontId::proportional(14.),
-                                    ui.visuals().weak_text_color(),
-                                );
-                            }
-                            let right = rect.right_center() - egui::vec2(18., 0.);
-                            if d.active && !audio {
-                                p.circle_filled(
-                                    label.right_center() + egui::vec2(12., 0.),
-                                    3.,
-                                    egui::Color32::from_rgb(150, 225, 178),
-                                );
-                            }
-                            if audio && d.active {
-                                p.circle_stroke(right, 6., line);
-                                p.line_segment(
-                                    [right - egui::vec2(3., 0.), right + egui::vec2(0., 3.)],
-                                    line,
-                                );
-                                p.line_segment(
-                                    [right + egui::vec2(0., 3.), right + egui::vec2(4., -3.)],
-                                    line,
-                                );
-                            } else if switching {
-                                p.text(
-                                    right,
-                                    egui::Align2::RIGHT_CENTER,
-                                    if d.active {
-                                        "Disconnecting…"
-                                    } else {
-                                        "Connecting…"
-                                    },
-                                    egui::FontId::proportional(14.),
+                                    &d.label,
+                                    egui::FontId::proportional(15.),
                                     ink,
                                 );
-                            } else {
-                                let mut right = right;
-                                for (caption, b) in parts.into_iter().rev() {
-                                    let color = if b < 15 {
-                                        egui::Color32::LIGHT_RED
-                                    } else if b < 30 {
-                                        egui::Color32::GOLD
-                                    } else {
-                                        ink
-                                    };
-                                    let battery =
-                                        egui::Rect::from_center_size(right, egui::vec2(18., 10.));
-                                    p.rect_stroke(
-                                        battery,
-                                        2.,
-                                        egui::Stroke::new(1_f32, color),
-                                        egui::StrokeKind::Inside,
-                                    );
-                                    p.rect_filled(
-                                        egui::Rect::from_min_size(
-                                            battery.min + egui::vec2(2., 2.),
-                                            egui::vec2(14. * f32::from(b) / 100., 6.),
-                                        ),
-                                        1.,
-                                        color,
-                                    );
-                                    let text = p.text(
-                                        right - egui::vec2(14., 0.),
-                                        egui::Align2::RIGHT_CENTER,
-                                        caption,
+                                if let Some(index) = self.data.ordinal(d) {
+                                    p.with_clip_rect(bounds).text(
+                                        label.right_center() + egui::vec2(4., 0.),
+                                        egui::Align2::LEFT_CENTER,
+                                        index.to_string(),
                                         egui::FontId::proportional(14.),
-                                        color,
+                                        ui.visuals().weak_text_color(),
                                     );
-                                    right.x = text.left() - 24.;
+                                }
+                                let right = rect.right_center() - egui::vec2(18., 0.);
+                                if d.active {
+                                    p.circle_stroke(right, 6., line);
+                                    p.line_segment(
+                                        [right - egui::vec2(3., 0.), right + egui::vec2(0., 3.)],
+                                        line,
+                                    );
+                                    p.line_segment(
+                                        [right + egui::vec2(0., 3.), right + egui::vec2(4., -3.)],
+                                        line,
+                                    );
                                 }
                             }
                             if resp.clicked() || (selected && enter && ui.is_enabled()) {

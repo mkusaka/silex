@@ -227,6 +227,13 @@ a row, select a device by name or change the original switch target.
 A failed or oversized response leaves the paired list usable. Linux and
 Windows continue to display their providers' combined readings.
 
+Bluetooth rows measure the reported components from the right edge.
+A long name truncates before the connection dot. Compact panels keep
+left, right and case percentages while omitting gauges when necessary.
+Pending operations temporarily replace battery data with the connection
+status. The accessible row label includes the visible state and percentages
+without a hardware identifier.
+
 Synthetic tests cover duplicate addresses, identical labels, inactive
 devices, invalid readings, single versus fractional HID values and missing
 provider data. Hardware verification still requires a Mac with paired

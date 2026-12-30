@@ -1,4 +1,4 @@
-# Rust guest HTTP events
+# Rust guest services
 
 The [guest SDK](../sdk/README.md) implements schema 2, ABI 1 with no
 external crates. The generated Rust template includes this module.
@@ -50,6 +50,45 @@ lists to 256 entries. It rejects duplicate keys, truncated fields,
 oversized frames and an ambiguous terminal event with both success and
 failure fields. Return `Ok(())` after handling a host-reported failure.
 Returning a guest error aborts the update.
+
+## Approved local storage
+
+Declare `store = true` under `[capabilities]`. The host still requires
+approval for the installed plugin. The package scope and grant lifetime
+are described in [permission boundaries](plugin.md#permission-boundaries).
+Use the store for ordinary application data. Keep credentials out of it.
+
+| Rust operation | Result |
+| --- | --- |
+| `store::get(key)` | An optional byte vector, preserving the distinction between absent and empty |
+| `store::get_text(key)` | An optional string with replacement characters for invalid UTF-8 |
+| `store::set(key, bytes)`, `set_text(key, text)`, `delete(key)` | The revision after one edit |
+| `store::commit(ops, expect_rev)` | The revision after an atomic batch |
+| `store::scan(prefix, after, limit)` | Matching keys and values in order, strictly after the supplied cursor |
+| `store::clear_prefix(prefix)` | The revision after clearing matching entries. An empty prefix clears the entire store |
+| `store::usage()` | Used bytes and byte limit for the current plugin |
+
+Use the last successful write's revision to guard related changes.
+This example stores a present empty value and removes a separate key
+in a single commit.
+
+```rust
+use silex_sdk::{Result, store::{self, Mutation}};
+
+fn update(previous: u64) -> Result<u64> {
+    store::commit(&[
+        Mutation { key: "draft/current", value: Some(b"") },
+        Mutation { key: "draft/previous", value: None },
+    ], Some(previous))
+}
+```
+
+On `Error::Host(FailureKind::Conflict)`, reload the relevant entries
+before deciding whether to submit another batch. Passing `None` for
+the expected revision skips that check. Silex caps one scan at 512
+entries. To continue, pass the last returned key as the next cursor.
+The guest enforces the host's 1,024-byte mutation key limit and 4 MiB
+transfer limit before submitting a batch.
 
 ## Verification
 

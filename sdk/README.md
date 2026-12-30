@@ -23,6 +23,13 @@ The [stream example](examples/stream.rs) counts bytes without retaining
 the body. See the [guest protocol notes](../docs/plugin-sdk.md) for
 permissions, event order, limits and test commands.
 
+## Local storage
+
+The `store` module exposes the plugin-scoped key-value store. It requires
+a manifest declaration and an explicit grant. See the [guest storage
+notes](../docs/plugin-sdk.md#approved-local-storage) for atomic edits,
+revision conflicts and prefix scans.
+
 ## Smoke check
 
 From the repository root, use the local Ohm distribution with its WASM standard library installed. CI uses Cargo. With a nondefault target directory, adjust the copy source accordingly.

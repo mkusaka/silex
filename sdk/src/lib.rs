@@ -10,6 +10,8 @@ pub enum Error {
     TooLarge,
     Transfer,
     Rejected,
+    /// A host service reported a typed failure.
+    Host(FailureKind),
 }
 pub type Result<T = ()> = std::result::Result<T, Error>;
 
@@ -205,6 +207,151 @@ mod tests {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct Failure<'a> {
+    pub kind: FailureKind,
+    pub detail: &'a str,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum FailureKind {
+    Denied,
+    NotFound,
+    Timeout,
+    RateLimited,
+    InvalidInput,
+    Tls,
+    Network,
+    Quota,
+    Conflict,
+    Io,
+}
+
+// Decode definite-length CBOR from the host. Fields borrow input spans
+// so a chunk never needs a second body allocation.
+#[derive(Clone, Copy)]
+struct Reader<'a>(&'a [u8]);
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
+        let (head, rest) = self.0.split_at_checked(n).ok_or(Error::Transfer)?;
+        self.0 = rest;
+        Ok(head)
+    }
+    fn count(&mut self, major: u8) -> Result<u64> {
+        let first = self.take(1)?[0];
+        if first >> 5 != major {
+            return Err(Error::Transfer);
+        }
+        let n = first & 31;
+        match n {
+            0..=23 => Ok(n.into()),
+            24..=27 => Ok(self
+                .take(1 << (n - 24))?
+                .iter()
+                .fold(0, |acc, &b| (acc << 8) | u64::from(b))),
+            _ => Err(Error::Transfer),
+        }
+    }
+    fn size(&mut self, major: u8) -> Result<usize> {
+        self.count(major)?.try_into().map_err(|_| Error::TooLarge)
+    }
+    fn data(&mut self, major: u8) -> Result<&'a [u8]> {
+        let n = self.size(major)?;
+        self.take(n)
+    }
+    fn text(&mut self) -> Result<&'a str> {
+        std::str::from_utf8(self.data(3)?).map_err(|_| Error::Transfer)
+    }
+    fn skip(&mut self, depth: u8) -> Result {
+        if depth == 0 {
+            return Err(Error::TooLarge);
+        }
+        let major = self.0.first().ok_or(Error::Transfer)? >> 5;
+        match major {
+            2 | 3 => {
+                self.data(major)?;
+            }
+            4 | 5 => {
+                let n = self.size(major)?;
+                if n > self.0.len() {
+                    return Err(Error::Transfer);
+                }
+                for _ in 0..n {
+                    self.skip(depth - 1)?;
+                    if major == 5 {
+                        self.skip(depth - 1)?;
+                    }
+                }
+            }
+            6 => {
+                self.count(major)?;
+                self.skip(depth - 1)?;
+            }
+            _ => {
+                self.count(major)?;
+            }
+        }
+        Ok(())
+    }
+    fn fields(&mut self) -> Result<Fields<'a>> {
+        let n = self.size(5)?;
+        if n > 32 {
+            return Err(Error::TooLarge);
+        }
+        let mut entries = Fields(Vec::with_capacity(n));
+        for _ in 0..n {
+            let key = self.text()?;
+            if entries.get(key).is_some() {
+                return Err(Error::Transfer);
+            }
+            let start = self.0;
+            self.skip(12)?;
+            entries
+                .0
+                .push((key, Reader(&start[..start.len() - self.0.len()])));
+        }
+        Ok(entries)
+    }
+}
+struct Fields<'a>(Vec<(&'a str, Reader<'a>)>);
+impl<'a> Fields<'a> {
+    fn get(&self, key: &str) -> Option<Reader<'a>> {
+        self.0.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+    }
+    fn required(&self, key: &str) -> Result<Reader<'a>> {
+        self.get(key).ok_or(Error::Transfer)
+    }
+}
+fn frame(bytes: &[u8]) -> Result<Fields<'_>> {
+    if bytes.len() > MAX + 64 {
+        return Err(Error::TooLarge);
+    }
+    let mut reader = Reader(bytes);
+    let values = reader.fields()?;
+    if !reader.0.is_empty() {
+        return Err(Error::Transfer);
+    }
+    Ok(values)
+}
+fn failure(fields: Fields<'_>) -> Result<Failure<'_>> {
+    let kind = match fields.required("k")?.text()? {
+        "denied" => FailureKind::Denied,
+        "not_found" => FailureKind::NotFound,
+        "timeout" => FailureKind::Timeout,
+        "rate_limited" => FailureKind::RateLimited,
+        "invalid_input" => FailureKind::InvalidInput,
+        "tls" => FailureKind::Tls,
+        "network" => FailureKind::Network,
+        "quota" => FailureKind::Quota,
+        "conflict" => FailureKind::Conflict,
+        "io" => FailureKind::Io,
+        _ => return Err(Error::Transfer),
+    };
+    Ok(Failure {
+        kind,
+        detail: fields.get("d").map_or(Ok(""), |mut v| v.text())?,
+    })
+}
+
 /// HTTP events in the schema 2, ABI 1 guest protocol.
 /// The host controls the domain list, user approval and transport.
 pub mod http {
@@ -238,119 +385,10 @@ pub mod http {
         pub body: &'a [u8],
         pub streamed: bool,
     }
-    #[derive(Debug, PartialEq, Eq)]
-    pub struct Failure<'a> {
-        pub kind: FailureKind,
-        pub detail: &'a str,
-    }
-    #[derive(Debug, PartialEq, Eq)]
-    pub enum FailureKind {
-        Denied,
-        NotFound,
-        Timeout,
-        RateLimited,
-        InvalidInput,
-        Tls,
-        Network,
-        Quota,
-        Conflict,
-        Io,
-    }
+    pub use super::{Failure, FailureKind};
+    use super::{Fields, failure, frame};
 
-    // Decode definite-length CBOR from the host. Fields borrow input spans
-    // so a chunk never needs a second body allocation.
-    #[derive(Clone, Copy)]
-    struct Reader<'a>(&'a [u8]);
-    impl<'a> Reader<'a> {
-        fn take(&mut self, n: usize) -> Result<&'a [u8]> {
-            let (head, rest) = self.0.split_at_checked(n).ok_or(Error::Transfer)?;
-            self.0 = rest;
-            Ok(head)
-        }
-        fn count(&mut self, major: u8) -> Result<u64> {
-            let first = self.take(1)?[0];
-            if first >> 5 != major {
-                return Err(Error::Transfer);
-            }
-            let n = first & 31;
-            match n {
-                0..=23 => Ok(n.into()),
-                24..=27 => Ok(self
-                    .take(1 << (n - 24))?
-                    .iter()
-                    .fold(0, |acc, &b| (acc << 8) | u64::from(b))),
-                _ => Err(Error::Transfer),
-            }
-        }
-        fn size(&mut self, major: u8) -> Result<usize> {
-            self.count(major)?.try_into().map_err(|_| Error::TooLarge)
-        }
-        fn data(&mut self, major: u8) -> Result<&'a [u8]> {
-            let n = self.size(major)?;
-            self.take(n)
-        }
-        fn text(&mut self) -> Result<&'a str> {
-            std::str::from_utf8(self.data(3)?).map_err(|_| Error::Transfer)
-        }
-        fn skip(&mut self, depth: u8) -> Result {
-            if depth == 0 {
-                return Err(Error::TooLarge);
-            }
-            let major = self.0.first().ok_or(Error::Transfer)? >> 5;
-            match major {
-                2 | 3 => {
-                    self.data(major)?;
-                }
-                4 | 5 => {
-                    let n = self.size(major)?;
-                    if n > self.0.len() {
-                        return Err(Error::Transfer);
-                    }
-                    for _ in 0..n {
-                        self.skip(depth - 1)?;
-                        if major == 5 {
-                            self.skip(depth - 1)?;
-                        }
-                    }
-                }
-                6 => {
-                    self.count(major)?;
-                    self.skip(depth - 1)?;
-                }
-                _ => {
-                    self.count(major)?;
-                }
-            }
-            Ok(())
-        }
-        fn fields(&mut self) -> Result<Fields<'a>> {
-            let n = self.size(5)?;
-            if n > 32 {
-                return Err(Error::TooLarge);
-            }
-            let mut entries = Fields(Vec::with_capacity(n));
-            for _ in 0..n {
-                let key = self.text()?;
-                if entries.get(key).is_some() {
-                    return Err(Error::Transfer);
-                }
-                let start = self.0;
-                self.skip(12)?;
-                entries
-                    .0
-                    .push((key, Reader(&start[..start.len() - self.0.len()])));
-            }
-            Ok(entries)
-        }
-    }
-    struct Fields<'a>(Vec<(&'a str, Reader<'a>)>);
     impl<'a> Fields<'a> {
-        fn get(&self, key: &str) -> Option<Reader<'a>> {
-            self.0.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
-        }
-        fn required(&self, key: &str) -> Result<Reader<'a>> {
-            self.get(key).ok_or(Error::Transfer)
-        }
         fn status(&self) -> Result<u16> {
             self.required("s")?
                 .count(0)?
@@ -383,37 +421,6 @@ pub mod http {
             Ok(out)
         }
     }
-    fn frame(bytes: &[u8]) -> Result<Fields<'_>> {
-        if bytes.len() > MAX + 64 {
-            return Err(Error::TooLarge);
-        }
-        let mut reader = Reader(bytes);
-        let values = reader.fields()?;
-        if !reader.0.is_empty() {
-            return Err(Error::Transfer);
-        }
-        Ok(values)
-    }
-    fn failure(fields: Fields<'_>) -> Result<Failure<'_>> {
-        let kind = match fields.required("k")?.text()? {
-            "denied" => FailureKind::Denied,
-            "not_found" => FailureKind::NotFound,
-            "timeout" => FailureKind::Timeout,
-            "rate_limited" => FailureKind::RateLimited,
-            "invalid_input" => FailureKind::InvalidInput,
-            "tls" => FailureKind::Tls,
-            "network" => FailureKind::Network,
-            "quota" => FailureKind::Quota,
-            "conflict" => FailureKind::Conflict,
-            "io" => FailureKind::Io,
-            _ => return Err(Error::Transfer),
-        };
-        Ok(Failure {
-            kind,
-            detail: fields.get("d").map_or(Ok(""), |mut v| v.text())?,
-        })
-    }
-
     /// Decode an update. Other event tags return `Ok(None)`.
     pub fn decode(bytes: &[u8]) -> Result<Option<Event<'_>>> {
         let fields = frame(bytes)?;
@@ -641,6 +648,261 @@ pub mod http {
                 raw.resize(raw.len() + size as usize, 0);
                 assert_eq!(decode(&raw).is_ok(), size == 32768);
             }
+        }
+    }
+}
+
+/// Key-value operations for the current plugin's approved, local store.
+/// The host owns the storage location, grant checks, quotas and revision.
+pub mod store {
+    use super::{Error, Fields, MAX, Result, abi, failure, frame, header};
+
+    /// A missing value deletes the key. An empty slice stores a present empty value.
+    pub struct Mutation<'a> {
+        pub key: &'a str,
+        pub value: Option<&'a [u8]>,
+    }
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct Entry {
+        pub key: String,
+        pub value: Vec<u8>,
+    }
+
+    fn append(out: &mut Vec<u8>, major: u8, bytes: &[u8]) -> Result {
+        if bytes.len() > MAX {
+            return Err(Error::TooLarge);
+        }
+        header(out, major, bytes.len() as u32);
+        if out.len() + bytes.len() > MAX {
+            return Err(Error::TooLarge);
+        }
+        out.extend_from_slice(bytes);
+        Ok(())
+    }
+    fn key(out: &mut Vec<u8>, key: &str) -> Result {
+        if key.is_empty() || key.len() > 1024 {
+            return Err(Error::Rejected);
+        }
+        out.extend_from_slice(b"\x61k");
+        append(out, 0x60, key.as_bytes())
+    }
+    fn batch(ops: &[Mutation<'_>], expect_rev: Option<u64>) -> Result<Vec<u8>> {
+        if ops.len() > 65536 {
+            return Err(Error::TooLarge);
+        }
+        let mut out = vec![if expect_rev.is_some() { 0xa2 } else { 0xa1 }, 0x61, b'o'];
+        header(&mut out, 0x80, ops.len() as u32);
+        for op in ops {
+            out.push(if op.value.is_some() { 0xa2 } else { 0xa1 });
+            key(&mut out, op.key)?;
+            if let Some(value) = op.value {
+                out.extend_from_slice(b"\x61v");
+                append(&mut out, 0x40, value)?;
+            }
+        }
+        if let Some(rev) = expect_rev {
+            out.extend_from_slice(b"\x61r");
+            if let Ok(short) = u32::try_from(rev) {
+                header(&mut out, 0, short);
+            } else {
+                out.push(0x1b);
+                out.extend_from_slice(&rev.to_be_bytes());
+            }
+        }
+        if out.len() > MAX {
+            return Err(Error::TooLarge);
+        }
+        Ok(out)
+    }
+    fn range(prefix: &str, after: &str, limit: Option<u32>) -> Result<Vec<u8>> {
+        let mut out = vec![0xa0];
+        for (tag, name) in [(b'p', prefix), (b'a', after)] {
+            if !name.is_empty() {
+                out[0] += 1;
+                out.extend_from_slice(&[0x61, tag]);
+                append(&mut out, 0x60, name.as_bytes())?;
+            }
+        }
+        if let Some(limit) = limit {
+            out[0] += 1;
+            out.extend_from_slice(b"\x61l");
+            header(&mut out, 0, limit);
+        }
+        if out.len() > MAX {
+            return Err(Error::TooLarge);
+        }
+        Ok(out)
+    }
+
+    fn reply<'a>(raw: &'a [u8], expected: &str) -> Result<Fields<'a>> {
+        let fields = frame(raw)?;
+        match fields.required("t")?.text()? {
+            "err" => Err(Error::Host(failure(fields.required("e")?.fields()?)?.kind)),
+            tag if tag == expected => Ok(fields),
+            _ => Err(Error::Transfer),
+        }
+    }
+    fn revision(raw: &[u8]) -> Result<u64> {
+        reply(raw, "rev")?.required("v")?.count(0)
+    }
+    fn optional_bytes(raw: &[u8]) -> Result<Option<Vec<u8>>> {
+        reply(raw, "ob")?
+            .get("v")
+            .map(|mut v| v.data(2).map(<[u8]>::to_vec))
+            .transpose()
+    }
+    fn entries(raw: &[u8]) -> Result<Vec<Entry>> {
+        let mut items = reply(raw, "ent")?.required("v")?;
+        let n = items.size(4)?;
+        if n > 512 {
+            return Err(Error::TooLarge);
+        }
+        let mut entries = Vec::with_capacity(n);
+        for _ in 0..n {
+            let item = items.fields()?;
+            entries.push(Entry {
+                key: item.required("k")?.text()?.into(),
+                value: item.required("v")?.data(2)?.to_vec(),
+            });
+        }
+        Ok(entries)
+    }
+    fn sizes(raw: &[u8]) -> Result<(u64, u64)> {
+        let fields = reply(raw, "use")?;
+        Ok((
+            fields.required("u")?.count(0)?,
+            fields.required("l")?.count(0)?,
+        ))
+    }
+
+    pub fn get(name: &str) -> Result<Option<Vec<u8>>> {
+        let mut out = vec![0xa1];
+        key(&mut out, name)?;
+        optional_bytes(&abi::request(20, &out)?)
+    }
+    /// Decode as UTF-8 with replacement for invalid sequences, matching Store.get_text.
+    pub fn get_text(name: &str) -> Result<Option<String>> {
+        Ok(get(name)?.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+    }
+    /// Submit one atomic batch. A revision mismatch returns a host conflict.
+    pub fn commit(ops: &[Mutation<'_>], expect_rev: Option<u64>) -> Result<u64> {
+        revision(&abi::request(21, &batch(ops, expect_rev)?)?)
+    }
+    pub fn set(key: &str, value: &[u8]) -> Result<u64> {
+        commit(
+            &[Mutation {
+                key,
+                value: Some(value),
+            }],
+            None,
+        )
+    }
+    pub fn set_text(key: &str, value: &str) -> Result<u64> {
+        set(key, value.as_bytes())
+    }
+    pub fn delete(key: &str) -> Result<u64> {
+        commit(&[Mutation { key, value: None }], None)
+    }
+    /// Read keys in order, strictly after the cursor. Silex returns at most 512 entries.
+    pub fn scan(prefix: &str, after: &str, limit: u32) -> Result<Vec<Entry>> {
+        entries(&abi::request(22, &range(prefix, after, Some(limit))?)?)
+    }
+    /// Delete all matching keys. An empty prefix deletes the entire plugin store.
+    pub fn clear_prefix(prefix: &str) -> Result<u64> {
+        revision(&abi::request(23, &range(prefix, "", None)?)?)
+    }
+    /// Returns the used byte count and byte limit.
+    pub fn usage() -> Result<(u64, u64)> {
+        sizes(&abi::request(24, b"\xa0")?)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::FailureKind;
+        #[test]
+        fn conditional_commit_distinguishes_deletion_from_empty_data() {
+            let changes = [
+                Mutation {
+                    key: "x",
+                    value: Some(&[]),
+                },
+                Mutation {
+                    key: "y",
+                    value: None,
+                },
+                Mutation {
+                    key: "z",
+                    value: Some(&[0xff]),
+                },
+            ];
+            assert_eq!(batch(&changes,Some(0)).unwrap(),b"\xa2\x61o\x83\xa2\x61k\x61x\x61v\x40\xa1\x61k\x61y\xa2\x61k\x61z\x61v\x41\xff\x61r\x00");
+            assert_eq!(
+                batch(&[], Some(u64::MAX)).unwrap(),
+                b"\xa2\x61o\x80\x61r\x1b\xff\xff\xff\xff\xff\xff\xff\xff"
+            );
+            assert_eq!(revision(b"\xa2\x61t\x63rev\x61v\x19\x01\x00"), Ok(256));
+            assert_eq!(
+                revision(b"\xa2\x61t\x63err\x61e\xa1\x61k\x68conflict"),
+                Err(Error::Host(FailureKind::Conflict))
+            );
+            assert_eq!(
+                revision(b"\xa2\x61t\x63err\x61e\xa1\x61k\x66denied"),
+                Err(Error::Host(FailureKind::Denied))
+            );
+        }
+        #[test]
+        fn scan_and_usage_follow_the_pinned_store_codec() {
+            assert_eq!(range("", "a", Some(2)).unwrap(), b"\xa2\x61a\x61a\x61l\x02");
+            assert_eq!(range("a", "", None).unwrap(), b"\xa1\x61p\x61a");
+            assert_eq!(range("", "", None).unwrap(), b"\xa0");
+            assert_eq!(
+                entries(b"\xa2\x61t\x63ent\x61v\x81\xa2\x61k\x61b\x61v\x41B").unwrap(),
+                [Entry {
+                    key: "b".into(),
+                    value: vec![b'B']
+                }]
+            );
+            assert_eq!(optional_bytes(b"\xa1\x61t\x62ob"), Ok(None));
+            assert_eq!(
+                optional_bytes(b"\xa2\x61t\x62ob\x61v\x40"),
+                Ok(Some(vec![]))
+            );
+            assert_eq!(
+                sizes(b"\xa3\x61t\x63use\x61u\x04\x61l\x1a\x00\x40\x00\x00"),
+                Ok((4, MAX as u64))
+            );
+        }
+        #[test]
+        fn invalid_storage_requests_and_replies_do_not_cross_boundaries() {
+            assert_eq!(
+                batch(
+                    &[Mutation {
+                        key: "",
+                        value: None
+                    }],
+                    None
+                ),
+                Err(Error::Rejected)
+            );
+            assert_eq!(
+                batch(
+                    &[Mutation {
+                        key: "x",
+                        value: Some(&vec![0; MAX])
+                    }],
+                    None
+                ),
+                Err(Error::TooLarge)
+            );
+            assert_eq!(
+                entries(b"\xa2\x61t\x63ent\x61v\x81\xa1\x61k\x61x"),
+                Err(Error::Transfer)
+            );
+            assert_eq!(
+                optional_bytes(b"\xa2\x61t\x62ob\x61v\x61x"),
+                Err(Error::Transfer)
+            );
         }
     }
 }

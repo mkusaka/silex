@@ -710,18 +710,33 @@ mod tests {
             let stored = fs::read_to_string(dir.join("config/hotkey.txt")).unwrap();
             assert_eq!(stored.trim(), if changed { "Alt+Space" } else { input });
         }
-        silex::settings::registry::command(
-            &config,
-            false,
-            "set",
-            &["summon_hotkey".into(), "Cmd+Space".into()],
-        )
-        .unwrap();
-        assert!(move_conflict(&dir).unwrap());
-        assert_eq!(
-            silex::settings::registry::hotkey(&config).as_deref(),
-            Some("Alt+Space")
-        );
+        // Spotlight conflicts with native Super+Space. Portable profiles
+        // swap Command and Control on Windows.
+        let (command, control) = if cfg!(windows) {
+            ("Ctrl+Space", "Super+Space")
+        } else {
+            ("Super+Space", "Ctrl+Space")
+        };
+        for (portable, native) in [("cmd+space", command), ("ctrl+space", control)] {
+            silex::settings::registry::command(
+                &config,
+                false,
+                "set",
+                &["summon_hotkey".into(), portable.into()],
+            )
+            .unwrap();
+            assert_eq!(
+                silex::settings::registry::hotkey(&config).as_deref(),
+                Some(native)
+            );
+            let conflict = native == "Super+Space";
+            assert_eq!(move_conflict(&dir).unwrap(), conflict);
+            let expected = if conflict { "Alt+Space" } else { native };
+            assert_eq!(
+                silex::settings::registry::hotkey(&config).as_deref(),
+                Some(expected)
+            );
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 }

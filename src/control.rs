@@ -161,6 +161,9 @@ pub(crate) fn open_url(app: &mut Launcher, args: &[String]) -> Result<(Value, St
     let [url] = args else {
         return Err("expected exactly one navigation link".into());
     };
+    if !app.demo {
+        crate::links::check_platform(url)?;
+    }
     let target = crate::links::navigation(url)?;
     if matches!(target.mode.as_str(), "clipboard" | "deck") {
         return Err("private view requires desktop".into());

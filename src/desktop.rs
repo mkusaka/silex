@@ -351,6 +351,7 @@ impl Panel {
             }
         }
         match self.app.mode.as_str() {
+            "shell" => self.shell.select("app-icon"),
             "ai" | "dictionary" => self.services.navigation_query(&self.app, query),
             "translate" => self.translator.navigation_query(&self.app, query),
             "weather" => self.forecast.navigation_query(&self.app, query),

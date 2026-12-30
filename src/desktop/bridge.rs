@@ -223,6 +223,11 @@ fn navigation_reveals_and_refilters_the_live_panel_without_dispatching_a_result(
         rx.recv().unwrap()
     };
     crate::hotkeys::set_visible(&ctx, false);
+    panel.shell.select("dock-icon");
+    assert!(!panel.shell.showing_icon_picker());
+    send("silex://command/app_icon", &mut panel).unwrap();
+    assert!(panel.shell.showing_icon_picker());
+    crate::hotkeys::set_visible(&ctx, false);
     assert!(send("silex://command/restart", &mut panel).is_err());
     assert_eq!(crate::hotkeys::visibility(&ctx), Some(false));
     panel.actions = true;

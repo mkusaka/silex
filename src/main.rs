@@ -448,6 +448,9 @@ fn run() -> Result<(), String> {
         && let [link] = args.as_slice()
         && link.contains("://")
     {
+        if !app.demo {
+            silex::links::check_platform(link)?;
+        }
         if silex::links::desktop_stage(link).is_some() {
             app.set_mode("root")?;
             if app.staged_command(link).is_none() {

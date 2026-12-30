@@ -73,6 +73,70 @@ fn split(input: &str) -> Result<(String, &str), String> {
     Ok((route, args))
 }
 
+/// Check reference command availability independently of the URL policy.
+/// Silex's own scheme can additionally reach portable implementations.
+pub fn check_platform(input: &str) -> Result<(), String> {
+    let (route, _) = split(input)?;
+    if let Some(name) = route.strip_prefix("command/")
+        && input
+            .split_once("://")
+            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("switchblade"))
+    {
+        let platform = if cfg!(windows) {
+            'w'
+        } else if cfg!(target_os = "macos") {
+            'm'
+        } else {
+            'l'
+        };
+        if !available(name, platform) {
+            return Err("command unavailable on this platform".into());
+        }
+    }
+    Ok(())
+}
+
+fn available(name: &str, platform: char) -> bool {
+    include_str!("control/offline/commands.tsv")
+        .lines()
+        .any(|line| {
+            let mut fields = line.split('\t');
+            fields.next().is_some_and(|mask| mask.contains(platform))
+                && fields.next().and_then(|id| id.strip_prefix("cmd:")) == Some(name)
+        })
+}
+
+#[test]
+fn platform_counts_include_denied_commands_without_authorizing_them() {
+    for (platform, expected) in [
+        ('l', [21, 18, 39, 1]),
+        ('m', [33, 31, 46, 3]),
+        ('w', [31, 27, 46, 3]),
+    ] {
+        let mut counts = [0; 4];
+        for line in include_str!("control/offline/discovery.tsv").lines() {
+            let mut fields = line.split('\t');
+            if fields.nth(1) != Some("action") {
+                continue;
+            }
+            let id = fields.next().unwrap().strip_prefix("cmd:").unwrap();
+            if available(id, platform) {
+                let slot = ["open", "stage", "run", "deny"]
+                    .iter()
+                    .position(|p| Some(*p) == line.split('\t').next_back())
+                    .unwrap();
+                counts[slot] += 1;
+            }
+        }
+        assert_eq!(counts, expected);
+    }
+    assert_eq!(
+        check_platform("SWITCHBLADE://COMMAND/CAMERA/").is_ok(),
+        cfg!(any(windows, target_os = "macos"))
+    );
+    assert!(check_platform("silex://command/camera").is_ok());
+}
+
 /// Only a direct desktop launch can select an action for later review.
 /// Return a catalog identifier, never a query assembled from user input.
 pub fn desktop_stage(input: &str) -> Option<&'static str> {

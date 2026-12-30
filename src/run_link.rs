@@ -3,6 +3,9 @@
 use silex::{Action, Launcher};
 
 pub fn run(mut app: Launcher, url: &str) -> Result<(), String> {
+    if !app.demo {
+        silex::links::check_platform(url)?;
+    }
     let row = app
         .background_command(url)
         .ok_or("not an available background command")?;

@@ -96,6 +96,7 @@ jobs:
           python3 -B tools/import_differential.py "$ref" target/debug/silex
           python3 -B tools/collection_state.py "$ref" target/debug/silex
           python3 tools/coverage.py --check
+          python3 -B tools/command_platforms.py --check
       - if: runner.os == 'Linux'
         name: Build and execute Rust guest
         run: |

@@ -20,7 +20,10 @@ visibility without showing a window. See [automation](automation.md).
 ## Routing
 
 Silex accepts `silex://` and the reference `switchblade://` scheme in
-explicit input. Scheme, route and mode names are case insensitive.
+explicit input. For a live `switchblade://command/` request the action must
+also be listed for the current platform. The Silex scheme can reach
+additional portable implementations. Demo lookup covers all platforms.
+Scheme, route and mode names are case insensitive.
 `search` selects the root. `mode/NAME` selects one of the views below.
 A single trailing slash is optional. Each alias inherits the same query
 rules as its destination. This follows the v0.1.3 mode parser in

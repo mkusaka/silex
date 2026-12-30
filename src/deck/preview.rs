@@ -72,6 +72,9 @@ pub(super) fn show(
                     }
                     if let Some(card) = links.lookup(clip) {
                         ui.strong(&card.title);
+                        if card.verified && !card.author.is_empty() {
+                            ui.weak("Verified author");
+                        }
                         ui.weak(if card.subtitle.is_empty() {
                             &card.site
                         } else {
@@ -79,6 +82,7 @@ pub(super) fn show(
                         });
                         let meta = [
                             &card.author,
+                            &card.reference,
                             &card.badge,
                             &card.stats[0],
                             &card.stats[1],
@@ -100,27 +104,11 @@ pub(super) fn show(
                     }
                     let snippet = body.chars().take(8192).collect::<String>();
                     if clip.kind == Kind::Code {
-                        let mut job = egui::text::LayoutJob::default();
-                        for word in snippet
-                            .split_inclusive(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                        {
-                            let key = word
-                                .trim_end_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_');
-                            let ink = match key {
-                                "fn" | "if" | "else" | "let" | "struct" | "SELECT" | "FROM"
-                                | "WHERE" | "LIMIT" => Color32::from_rgb(238, 141, 115),
-                                "u64" | "i32" | "usize" | "true" | "false" => {
-                                    Color32::from_rgb(139, 191, 228)
-                                }
-                                _ => Color32::from_gray(221),
-                            };
-                            job.append(
-                                word,
-                                0.,
-                                egui::TextFormat::simple(egui::FontId::monospace(12.), ink),
-                            );
-                        }
-                        ui.add(egui::Label::new(job).wrap());
+                        ui.add(
+                            egui::Label::new(crate::highlight::clipboard(&snippet))
+                                .wrap()
+                                .selectable(true),
+                        );
                     } else {
                         ui.add(egui::Label::new(&snippet).wrap());
                     }
@@ -133,7 +121,7 @@ pub(super) fn show(
                     }
                 });
         });
-    ui.add_space(12.);
+    ui.add_space(10.);
     let details = if image {
         format!("{} × {} px", clip.width, clip.height)
     } else if body.lines().count() <= 1 {

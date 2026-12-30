@@ -45,8 +45,7 @@ impl Countdown {
             };
             return self.session.execute(args, now);
         }
-        let json = timers::cli(args, &app.home.join("share"))?;
-        serde_json::from_str(&json).map_err(|_| "Invalid timer response".into())
+        timers::interact(args, &app.home.join("share"), &self.rows)
     }
 
     fn refresh(&mut self, app: &Launcher) {
@@ -76,9 +75,15 @@ impl Countdown {
                 rows.iter()
                     .position(|r| r["id"] == current["id"])
                     .unwrap_or_else(|| {
+                        let retained = rows
+                            .iter()
+                            .filter_map(|r| r["id"].as_u64())
+                            .collect::<std::collections::HashSet<_>>();
                         self.rows[..index]
                             .iter()
-                            .filter(|old| rows.iter().any(|new| old["id"] == new["id"]))
+                            .filter(|old| {
+                                old["id"].as_u64().is_some_and(|id| retained.contains(&id))
+                            })
                             .count()
                             .min(rows.len().saturating_sub(1))
                     })
@@ -301,4 +306,23 @@ mod tests {
         assert_eq!(panel.rows.len(), 2);
         assert!(!home.join("share/timers.tsv").exists());
     }
+}
+
+#[test]
+fn root_start_and_panel_share_demo_with_local_expiry_and_stable_preset() {
+    let mut app = Launcher::new(Default::default(), true);
+    app.options.insert("_timers".into(), "empty".into());
+    let mut panel = Countdown::default();
+    assert_eq!(panel.start(&app, "countdown 10s Tea"), "Started 10s · Tea");
+    panel.prepare(&app);
+    assert_eq!(panel.rows[0]["label"], "Tea");
+    assert_eq!(panel.selected, 0);
+    panel.apply(&app, &["add".into(), "1".into(), "-10".into()]);
+    assert_eq!(panel.toast.take().unwrap().0, "Tea finished");
+    panel.refresh(&app);
+    assert!(panel.toast.is_none());
+    panel.selected = 4;
+    panel.apply(&app, &["clear-done".into()]);
+    assert_eq!(panel.selected, 3);
+    assert!(panel.rows.is_empty());
 }

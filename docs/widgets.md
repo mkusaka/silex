@@ -20,7 +20,9 @@ Demo edits are local to the preview session. The preferences use the Switchblade
 Press Up or Home from the first result to enter the strip. Left and
 Right move between cards. Down returns to the first result and End
 moves to the last. Enter takes the selected card's primary action. The timer pill pauses, resumes or dismisses the
-selected countdown. Its body opens Timers. Weather shows the latest available
+displayed countdown. It prefers the first timer due, then the first paused
+timer, then the first completed timer. Stale actions leave the profile
+unchanged. Its body opens Timers. Weather shows the latest available
 conditions and saved city.
 Price displays a matching local `share/price-cache.tsv` quote when present
 and opens a cashtag query. The strip does not fetch prices.

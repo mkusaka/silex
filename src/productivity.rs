@@ -2,7 +2,7 @@
 mod collections;
 use chrono::{Datelike, Duration, Local, Months, NaiveDateTime};
 pub use collections::starter_snippets;
-pub(crate) use collections::{control, preview};
+pub(crate) use collections::{control, initial_snippets, preview, records};
 use serde_json::json;
 use std::{collections::BTreeMap, fs, path::Path};
 type Entry = (String, String, String);
@@ -262,6 +262,60 @@ fn closing_brace(s: &str) -> Option<usize> {
     }
     None
 }
+/// Validate placeholders without substituting clipboard, selection or user inputs.
+pub(crate) fn import_template(mut text: &str) -> Result<(), String> {
+    let mut fields = std::collections::BTreeSet::new();
+    while let Some((_, tail)) = text.split_once('{') {
+        let i = closing_brace(tail).ok_or("Unclosed placeholder")?;
+        let tag = &tail[..i];
+        text = &tail[i + 1..];
+        if matches!(
+            tag,
+            "cursor" | "clipboard" | "selection" | "clipboard | trim"
+        ) {
+            continue;
+        }
+        if date(tag, NaiveDateTime::default()).is_some() {
+            if let Some(pattern) = tag
+                .split_once([' ', '\t'])
+                .and_then(|(kind, _)| attrs(&tag[kind.len()..]))
+                .and_then(|mut a| a.remove("format"))
+            {
+                let mut quoted = false;
+                for c in pattern.chars() {
+                    if c == '\'' {
+                        quoted = !quoted;
+                    } else if !quoted && c.is_ascii_alphabetic() && !"yMdEHhmsa".contains(c) {
+                        return Err("Unsupported date or time format".into());
+                    }
+                }
+                if quoted {
+                    return Err("Unclosed quote in date or time format".into());
+                }
+            }
+            continue;
+        }
+        if argument(tag, &Fields::new()).is_none() {
+            // Never put arbitrary template text in a diagnostic.
+            if tag.len() <= 32
+                && tag
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b':'))
+            {
+                return Err(format!("unsupported placeholder {{{tag}}}"));
+            }
+            return Err("unsupported placeholder".into());
+        }
+        if let Some(name) = attrs(&tag["argument".len()..]).and_then(|mut a| a.remove("name")) {
+            fields.insert(name);
+            if fields.len() > 3 {
+                return Err("More than three input fields".into());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn expand(
     mut s: &str,
     dt: NaiveDateTime,
@@ -554,7 +608,7 @@ fn customize_link(
     result.push_str(if text.ends_with("\r\n") { "\r\n" } else { "\n" });
     Ok(result)
 }
-fn lock(config: &Path) -> Result<fs::File, String> {
+pub(crate) fn lock(config: &Path) -> Result<fs::File, String> {
     crate::private_dir(config).map_err(|_| "Cannot prepare collection")?;
     let file = fs::OpenOptions::new()
         .read(true)

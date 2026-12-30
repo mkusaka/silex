@@ -219,3 +219,29 @@ mod tests {
         }
     }
 }
+
+#[test]
+fn labels_fit_utf8_notification_limits_and_deadlines_reschedule() {
+    use crate::timers::Timer;
+    assert_eq!(clean_label("\r\t\u{0}"), "Timer");
+    let text = clean_label(&"🫖".repeat(200));
+    assert!(text.len() + " finished".len() <= 512);
+    assert!(text.ends_with("🫖"));
+    let mut alarm = Alarm::default();
+    let mut store = Store::default();
+    for (i, label) in ["Tea", "Coffee", "Biscuits"].iter().enumerate() {
+        store.items.push(Timer::new(
+            (i + 1) as u32,
+            if i == 2 { 60 } else { 30 },
+            label,
+            0,
+        ));
+    }
+    let sample = |now| Store::decode(&store.encode(), now).unwrap();
+    assert!(alarm.advance(sample(0), 0).is_empty());
+    assert_eq!(alarm.next, Some(30));
+    assert_eq!(alarm.advance(sample(30), 30), ["Tea", "Coffee"]);
+    assert_eq!(alarm.next, Some(60));
+    assert_eq!(alarm.advance(sample(65), 65), ["Biscuits"]);
+    assert_eq!(alarm.next, None);
+}

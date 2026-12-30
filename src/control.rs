@@ -50,6 +50,9 @@ pub fn offline(home: &std::path::Path, args: &[String]) -> Option<Result<Value, 
     if cmd == "commands" && (rest.is_empty() || rest == ["--json"]) {
         return Some(Ok(offline::discovery::describe()));
     }
+    if cmd == "import" {
+        return Some(crate::migration::import(rest, &config));
+    }
     if cmd == "opencode-url" {
         return Some(config::opencode_url(&config, rest));
     }
@@ -138,10 +141,8 @@ pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
             if app.demo {
                 return Err("profile writes disabled in demo".into());
             }
-            let report: Value =
-                serde_json::from_str(&crate::migration::cli(rest, &app.home.join("config"))?)
-                    .map_err(|_| "invalid import report")?;
-            if report["applied"] == true {
+            let report = crate::migration::import(rest, &app.home.join("config"))?;
+            if report["dry_run"] == false && report["imported"] != 0 {
                 let mode = app.mode.clone();
                 *app = Launcher::new(app.home.clone(), false);
                 app.set_mode(&mode)?;

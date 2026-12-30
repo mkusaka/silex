@@ -67,6 +67,7 @@ jobs:
           cargo +stable build --locked --no-default-features
           python3 tools/differential.py "$ref" target/debug/silex
           python3 -B tools/profile_differential.py "$ref" target/debug/silex
+          python3 -B tools/import_differential.py "$ref" target/debug/silex
           python3 tools/coverage.py --check
       - if: runner.os == 'Linux'
         name: Build and execute Rust guest

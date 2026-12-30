@@ -15,7 +15,7 @@ pub fn starter_snippets() -> Vec<Entry> {
             ].into_iter().map(|(k,n,v)|(k.into(),n.into(),v.into())).collect()
 }
 
-fn initial_snippets() -> String {
+pub(crate) fn initial_snippets() -> String {
     let mut raw = format!("{HEADER}\n");
     for ((k, n, v), symbol) in starter_snippets().into_iter().zip([
         "calendar",
@@ -30,7 +30,7 @@ fn initial_snippets() -> String {
     raw
 }
 
-fn records(raw: &str, links: bool) -> Vec<Value> {
+pub(crate) fn records(raw: &str, links: bool) -> Vec<Value> {
     if !links {
         return raw
             .lines()

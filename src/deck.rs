@@ -464,7 +464,7 @@ impl Deck {
         let was_open = self.actions;
         let mut action = self.input(ui, app);
         if app.demo {
-            ui.add_space(6.);
+            ui.add_space(7.);
         }
         let response = ui
             .horizontal(|ui| {
@@ -474,7 +474,7 @@ impl Deck {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.query)
                         .desired_width(f32::INFINITY)
-                        .font(egui::FontId::proportional(19.))
+                        .font(egui::FontId::proportional(19.5))
                         .frame(false)
                         .hint_text(
                             egui::RichText::new("Search clipboard…").color(Color32::from_gray(143)),
@@ -583,7 +583,7 @@ impl Deck {
             }
             return;
         }
-        ui.add_space(8.);
+        ui.add_space(if app.demo { 6. } else { 8. });
         let height = (ui.available_height() - 34.).max(110.);
         let width = ui.available_width() - 11.;
         self.thumbnails.poll(ui.ctx());
@@ -595,7 +595,7 @@ impl Deck {
         let reveal = std::mem::take(&mut self.scroll);
         ui.horizontal_top(|ui| {
             ui.set_max_height(height);
-            ui.spacing_mut().item_spacing.x = 12.;
+            ui.spacing_mut().item_spacing.x = 10.5;
             ui.allocate_ui_with_layout(
                 egui::vec2(width * 0.43, height),
                 egui::Layout::top_down(egui::Align::Min),
@@ -661,8 +661,19 @@ impl Deck {
                                         4.,
                                         ink,
                                     );
+                                    p.rect_stroke(
+                                        egui::Rect::from_center_size(spot, egui::Vec2::splat(21.)),
+                                        4.,
+                                        egui::Stroke::new(1_f32, Color32::from_white_alpha(60)),
+                                        egui::StrokeKind::Middle,
+                                    );
                                 } else {
-                                    p.circle_filled(spot, 11., Color32::from_gray(59));
+                                    p.circle(
+                                        spot,
+                                        10.5,
+                                        Color32::from_gray(if selected { 86 } else { 48 }),
+                                        egui::Stroke::new(1_f32, Color32::from_white_alpha(35)),
+                                    );
                                     let tag = if item.pinned {
                                         "★".to_owned()
                                     } else {
@@ -737,18 +748,18 @@ impl Deck {
                                 };
                                 let mut pos = text_area.left_center();
                                 if !note.is_empty() {
-                                    pos.y -= 6.;
+                                    pos.y -= 7.;
                                     painter.text(
                                         text_area.left_center() + egui::vec2(0., 8.),
                                         egui::Align2::LEFT_CENTER,
                                         note,
-                                        egui::FontId::proportional(11.),
+                                        egui::FontId::proportional(11.5),
                                         Color32::from_gray(154),
                                     );
                                 }
                                 let mut job = egui::text::LayoutJob::simple_singleline(
                                     summary,
-                                    egui::FontId::proportional(13.5),
+                                    egui::FontId::proportional(13.7),
                                     Color32::from_gray(229),
                                 );
                                 job.wrap.max_width = text_area.width().max(1.);
@@ -778,7 +789,10 @@ impl Deck {
                     self.search_view.offset(list.state.offset.y);
                 },
             );
-            ui.separator();
+            ui.scope(|ui| {
+                ui.visuals_mut().widgets.noninteractive.bg_stroke.color = Color32::from_gray(29);
+                ui.separator();
+            });
             ui.vertical(|ui| {
                 ui.set_width((ui.available_width() - 11.).max(60.));
                 if let Some(i) = self.selected {

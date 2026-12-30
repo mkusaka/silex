@@ -18,6 +18,9 @@ mod editor;
 #[cfg(feature = "desktop")]
 mod forecast;
 #[cfg(feature = "desktop")]
+#[path = "services_panel/chat/highlight.rs"]
+mod highlight;
+#[cfg(feature = "desktop")]
 mod hotkeys;
 #[cfg(feature = "desktop")]
 mod import_panel;

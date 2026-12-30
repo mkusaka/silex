@@ -2,6 +2,9 @@
 use serde_json::{Value, json};
 #[path = "migration/alfred.rs"]
 mod alfred;
+#[path = "migration/control.rs"]
+mod control;
+pub(crate) use control::import;
 use std::{collections::HashSet, fs, io::Read, path::Path};
 
 const MAX: usize = 1024 * 1024;
@@ -641,7 +644,11 @@ fn rows(path: &Path, format: &str) -> Res<Vec<Value>> {
                 .ok_or_else(|| "invalid or oversized Alfred archive".into());
         }
     }
-    match read(path, &mut budget, format)? {
+    flatten(read(path, &mut budget, format)?)
+}
+
+fn flatten(value: Value) -> Res<Vec<Value>> {
+    match value {
         Value::Array(a) => Ok(a),
         Value::Object(mut m) => {
             let mut out = Vec::new();
@@ -651,6 +658,7 @@ fn rows(path: &Path, format: &str) -> Res<Vec<Value>> {
                 "quicklinks",
                 "quickLinks",
                 "NSUserReplacementItems",
+                "NSUserDictionaryReplacementItems",
             ] {
                 if let Some(v) = m.remove(key) {
                     wrapped = true;
@@ -753,17 +761,9 @@ fn entry(v: &Value) -> Option<Entry> {
         if text.contains('\0') {
             return None;
         }
-        let mut rest = text;
-        while let Some((_, tail)) = rest.split_once('{') {
-            let (tag, end) = tail.split_once('}')?;
-            if !matches!(tag, "date" | "day" | "time" | "clipboard" | "cursor")
-                && !tag.starts_with("argument name=\"")
-            {
-                return None;
-            }
-            rest = end;
-        }
-        text.to_owned()
+        let normalized = text.replace("{datetime}", "{date} {time}");
+        crate::productivity::import_template(&normalized).ok()?;
+        normalized
     };
     Some(Entry {
         link,

@@ -1,0 +1,90 @@
+"""Compare isolated, synthetic control imports with Switchblade v0.1.3."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def examples():
+    yield "mixed.json", {
+        "snippets": [{"keyword": ";fresh", "name": "Fresh", "text": "New {date}"}],
+        "quicklinks": [{"keyword": "tools", "name": "Docs", "link": "https://example.invalid/?q={Query}"}],
+    }, []
+    yield "raycast.json", [
+        {"keyword": ";start", "name": "Start", "text": '{date format="yyyy-MM-dd"} {time} {cursor} {clipboard}'},
+        {"name": "Manual", "text": "No keyword"},
+        {"name": "Unsupported", "text": "{unknown}"},
+    ], ["--format=raycast"]
+    yield "templates.json", [
+        {"name": "Fresh", "keyword": ";fields", "text": '{datetime} {argument name="subject"}'},
+    ], []
+    yield "alfred.json", {"alfredsnippet": {"keyword": ";alf", "name": "Greeting", "snippet": "Hi {cursor}"}}, []
+    yield "alfred-skip.json", {"alfredsnippet": {"keyword": ";bad", "name": "Bad date", "snippet": "{date:yyyy-MM-dd}"}}, []
+    yield "tiny.json", [
+        {"name": "First", "url": "https://example.invalid/?q={query}"},
+        {"name": "Second", "url": "https://example.invalid/about"},
+        {"keyword": "info", "title": "Info", "link": "https://sample.invalid/", "openWith": "Browser"},
+    ], []
+    yield "plain.csv", "keyword,text\n;xy,Hello\n;xy,Conflict\n;sig,Overlap\n", []
+    yield "sample.tsv", "keyword\tname\tcontent\n;foo\tGreeting\tHello\n", []
+    yield "macos.json", {"NSUserReplacementItems": [
+        {"replace": "hi", "with": "Hello"}, {"replace": "hey", "with": "There", "on": False}
+    ]}, []
+    yield "dictionary.json", {"NSUserDictionaryReplacementItems": [{"shortcut": "sig", "phrase": "See you"}]}, []
+    yield "base.yml", 'matches:\n  - trigger: ":hi"\n    replace: "Hello $|$"\n', []
+    yield "vars.yaml", 'matches:\n  - trigger: ":hi"\n    replace: "Hello"\n  - trigger: ":no"\n    replace: "{{custom}}"\n', []
+    yield "xml.plist", ('<?xml version="1.0"?><plist version="1.0"><array><dict>'
+                        '<key>replace</key><string>;legacy</string><key>with</key>'
+                        '<string>Snow &amp; 雪</string></dict></array></plist>'), []
+    yield "group.textexpander", ('<?xml version="1.0"?><plist version="1.0"><dict>'
+                                 '<key>snippetPlists</key><array><dict>'
+                                 '<key>label</key><string>Thanks</string>'
+                                 '<key>abbreviation</key><string>;ty</string>'
+                                 '<key>plainText</key><string>Thank you %|</string>'
+                                 '</dict></array></dict></plist>'), []
+
+
+def workflow(binary, root, source, flags):
+    root.mkdir()
+    env = dict(HOME=root, SILEX_HOME=root, SWITCHBLADE_HOME=root,
+               XDG_DATA_DIRS=root, XDG_DATA_HOME=root, XDG_CONFIG_HOME=root / ".config",
+               TZ="UTC", LANG="C.UTF-8", PATH=os.defpath,
+               LD_LIBRARY_PATH=os.environ.get("LD_LIBRARY_PATH", ""))
+
+    def call(*args):
+        result = subprocess.run([binary, "ctl", *args], env=env, cwd=root,
+                                capture_output=True, timeout=30)
+        if result.returncode:
+            raise SystemExit(f"Import fixture {source.name} failed during {args[0]}")
+        return json.loads(result.stdout)["data"]
+
+    preview = call("import", "--dry-run", source, *flags)
+    if any((root / "config" / name).exists() for name in ("snippets.tsv", "quicklinks.tsv")):
+        raise SystemExit("A dry run wrote a collection")
+    applied = call("import", source, *flags)
+    if applied != dict(preview, dry_run=False):
+        raise SystemExit(f"Preview changed during {source.name}")
+    return [preview, applied, call("snippets", "list"), call("quicklinks", "list"),
+            call("import", source, "--dry-run", *flags)]
+
+
+def main(reference, candidate):
+    count = 0
+    for name, data, flags in examples():
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / name
+            source.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+            expected = workflow(reference, root / "reference", source, flags)
+            actual = workflow(candidate, root / "candidate", source, flags)
+            changed = [i for i, (a, b) in enumerate(zip(expected, actual, strict=True)) if a != b]
+            if changed:
+                raise SystemExit(f"Import fixture {name} differs in steps {changed}")
+            count += len(expected)
+    print(f"All {count} control import steps matched using disposable exports")
+
+
+if __name__ == "__main__":
+    main(*(Path(path).resolve() for path in sys.argv[1:]))

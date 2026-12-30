@@ -312,3 +312,66 @@ fn endpoint_edits_are_local_and_rejected_values_never_enter_receipts_or_storage(
     );
     assert_eq!(h.call(&["opencode-url", "reset"])["data"]["configured"], "");
 }
+
+#[test]
+fn import_preview_is_read_only_and_plain_control_appends_both_collections() {
+    let h = Home::new();
+    let source = h.0.join("example export.json");
+    fs::write(
+        &source,
+        json!([
+          {"name":"Message","keyword":";custom","content":"Hello {datetime} {cursor}"},
+          {"name":"Example","link":"https://example.invalid/?q={Query}","openWith":"Browser"},
+          {"name":"No action","url":"file:///unsupported"}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let path = source.to_str().unwrap();
+    let preview = h.call(&["import", "--dry-run", path, "--format=json"]);
+    assert_eq!(preview["data"]["dry_run"], true);
+    assert_eq!(preview["data"]["imported"], 2);
+    assert_eq!(preview["data"]["skipped"], 1);
+    assert!(!preview.to_string().contains("Hello"));
+    assert!(!h.0.join("config").exists());
+    assert_eq!(
+        h.call(&["import", path, "--apply", "--dry-run"])["ok"],
+        false
+    );
+    assert!(!h.0.join("config").exists());
+    let applied = h.call(&["import", path]);
+    assert_eq!(applied["data"]["dry_run"], false);
+    assert_eq!(applied["data"]["imported"], 2);
+    let snippets = h.call(&["snippets", "list"]);
+    assert_eq!(snippets["data"].as_array().unwrap().len(), 7);
+    assert_eq!(
+        snippets["data"][6]["content"],
+        "Hello {date} {time} {cursor}"
+    );
+    let links = h.call(&["quicklinks", "list"]);
+    assert_eq!(links["data"][10]["keyword"], "example");
+    assert_eq!(links["data"][10]["app"], "Browser");
+    assert_eq!(h.call(&["import", path])["data"]["imported"], 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn import_rejects_links_and_keeps_existing_target_bytes() {
+    use std::os::unix::fs::symlink;
+    let home = Home::new();
+    let source = home.0.join("fixture.csv");
+    let link = home.0.join("link.csv");
+    let config = home.0.join("config");
+    let bytes = "keyword,text\n;hello,Welcome\n";
+    fs::write(&source, bytes).unwrap();
+    symlink(&source, &link).unwrap();
+    assert_eq!(home.call(&["import", link.to_str().unwrap()])["ok"], false);
+    assert!(!config.exists());
+    fs::create_dir(&config).unwrap();
+    symlink(&source, config.join("snippets.tsv")).unwrap();
+    assert_eq!(
+        home.call(&["import", source.to_str().unwrap()])["ok"],
+        false
+    );
+    assert_eq!(fs::read_to_string(source).unwrap(), bytes);
+}

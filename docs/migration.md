@@ -26,20 +26,60 @@ Run `silex import FILE` for a read-only preview. Review the accepted titles, key
 
 Use `silex import FILE --format FORMAT --dry-run` to override detection. Formats are `auto`, `json`, `raycast`, `alfred`, `macos-plist` (`macos`, `plist`), `textexpander` (`te`), `espanso` (`yaml`, `yml`), `csv` and `tsv`. Replace `--dry-run` with `--apply` after reviewing the report. An explicit format selects the decoder. The JSON-based formats share the same field rules. The desktop uses automatic detection.
 
+## Control protocol
+
+**Plain `silex ctl import FILE` appends immediately.** Use `--dry-run` for a
+preview. The standalone `silex import FILE` and desktop review still wait for
+confirmation. The MCP tool `switchblade_import` accepts an absolute path,
+optional `format` and Boolean `dry_run`. Omitting `dry_run` applies the import.
+Demo sessions reject import requests.
+
+```sh
+silex ctl import --dry-run examples.json
+silex ctl import examples.json --format=json
+```
+
+Control requests accept regular files only. They share the bounded text and
+Alfred archive decoders with the standalone importer. Up to 2,000 source
+entries are considered. The control reply contains the resolved format,
+preview flag, total and per-collection counts, skipped count and up to 32
+warnings plus an omission notice. Warnings can contain names, keywords
+and short placeholder identifiers. Treat them as private.
+
+A first control import preserves the six starter snippets. An existing empty
+file remains empty until a snippet is accepted. Comparisons use stored
+template text without clipboard or date expansion. Entries already saved
+under the same name and body are skipped. A missing Quicklink keyword is
+derived from the hostname, URL segment or title, with a numeric suffix on
+collision. Safe application names are stored as metadata. Import does not
+start an application, open a URL or evaluate a script.
+
+The control importer plans both collections under one advisory lock and
+checks each destination again before replacing it. If saving snippets fails
+after Quicklinks changed, it attempts to restore the previous Quicklinks
+bytes. A concurrent external edit blocks rollback. Review both files after
+a reported persistence failure. This does not guarantee crash atomicity
+across the two files.
+
+Run `python3 tools/import_differential.py REFERENCE SILEX` to compare preview,
+apply, both collection lists and repeated import previews for 14 disposable
+exports. The test reports only the synthetic filename and mismatched step
+numbers. It does not use personal profiles.
+
 ## Supported formats
 
 | Source | Accepted fields |
 | --- | --- |
 | Raycast JSON | Single objects, arrays and wrappers named snippets, quicklinks or quickLinks. Name or title, text or content, link or url, keyword or alias. |
 | Alfred | A single alfredsnippet JSON object, a .alfredsnippets archive or a directory of extracted JSON files. Optional info.plist supplies snippetkeywordprefix and snippetkeywordsuffix. The dontautoexpand flag clears the keyword. |
-| macOS replacements | Arrays or NSUserReplacementItems in JSON or XML plist. Accept shortcut and phrase, or replace and with. Disabled rows are skipped. |
+| macOS replacements | Arrays, NSUserReplacementItems or NSUserDictionaryReplacementItems in JSON or XML plist. Accept shortcut and phrase, or replace and with. Disabled rows are skipped. |
 | Espanso YAML | A top-level matches list. Single triggers and multiple triggers in inline or indented lists, labels, quoted and plain text and literal or folded blocks. Each trigger produces one snippet. |
 | CSV and TSV | Headers for title, keyword, text, URL or app with common aliases including label, trigger, abbreviation, body, content and link. Quoted fields can contain a delimiter, doubled quote or newline. Two-column files without headers map to keyword and text. |
 | TextExpander XML | Modern snippetPlists and legacy snippetsTE2 arrays. Plain text with an abbreviation or label. Type zero or omitted. Percent escapes, cursor and clipboard markers are converted. |
 
 The Espanso reader handles a limited YAML subset. It does not evaluate variables or invoke programs. Unsupported fields, computed replacements, forms, aliases and scripts cause the affected match to be skipped. Espanso cursor, clipboard, date and time markers are converted. TextExpander fill-ins, nested snippets, script types and key actions are skipped. Spreadsheet formulas in text remain literal text.
 
-Quicklinks require HTTP or HTTPS without credentials. The importer normalizes the Query placeholder and derives a missing keyword from up to 24 ASCII letters or digits of the title. Named browser overrides, unsupported placeholders and ambiguous field aliases are skipped. Snippets accept date, day, time, cursor, clipboard and basic named argument templates. Clipboard expansion requires a supplied value. Unrecognized brace syntax can cause a row to be skipped. Empty snippet keywords remain searchable by name. Keywords containing whitespace or exceeding 32 UTF-16 units are rejected.
+Quicklinks require HTTP or HTTPS without credentials. The standalone importer normalizes the Query placeholder and derives a missing keyword from up to 24 ASCII letters or digits of the title. Named browser overrides, unsupported placeholders and ambiguous field aliases are skipped. Snippets support formatted dates and times, day, cursor, clipboard, selection and up to three distinct named inputs. The datetime placeholder expands to consecutive date and time placeholders separated by a space. Clipboard expansion requires a supplied value. Unrecognized brace syntax can cause a row to be skipped. Empty snippet keywords remain searchable by name. Keywords containing whitespace or exceeding 32 UTF-16 units are rejected.
 
 For non-archive inputs, limits are 1 MiB total input, 4,096 records (2,000 for tables, Espanso and TextExpander), 64 table columns, 1 MiB of expanded Espanso text and labels, 24 levels of plist nesting, and regular input files. XML supports dictionaries, arrays, strings, integers and booleans. DTD subsets and custom entities are unsupported. Standalone binary plists, encrypted Raycast backups, scripts and automatic undo are outside this importer.
 

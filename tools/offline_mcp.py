@@ -181,8 +181,9 @@ def check_collections(data, present):
 
 
 def check_import(report, applied):
-    row = {"row": 1, "kind": "snippet", "title": IMPORTED["name"], "keyword": IMPORTED["keyword"]}
-    require(report["applied"] is applied and report["accepted"] == [row] and not report["skipped"],
+    require(report == {"format": "json", "dry_run": not applied, "imported": 1,
+                       "imported_snippets": 1, "imported_quicklinks": 0,
+                       "skipped": 0, "warnings": []},
             "Unexpected migration report")
 
 

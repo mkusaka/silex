@@ -21,7 +21,7 @@ The add operation accepts a signed number of seconds. Commands return JSON. List
 
 ## Persistence
 
-The shared profile's `timers.tsv` uses `SWITCHBLADE_TIMERS_V1` and reads the legacy `KNIFE_TIMERS_V1` header. Fields preserve tabs, line breaks and literal backslashes. A file lock serializes state changes and profile writes use the launcher's atomic save routine. Invalid records block writes to preserve existing data.
+The shared profile's `timers.tsv` uses `SWITCHBLADE_TIMERS_V1` and reads the legacy `KNIFE_TIMERS_V1` header. Fields preserve tabs, line breaks and literal backslashes. A file lock serializes state changes and profile writes use the launcher's atomic save routine. Invalid records block writes to preserve existing data. The profile has a 1 MiB limit. The panel reads the stored selection and rows together without creating an empty profile. Desktop writes use a nonblocking lock and recheck the displayed timer ID, start, duration, label, state and deadline. A paused timer must also have the same remaining time. A busy profile or stale target leaves the file unchanged. CLI writers still serialize with a blocking lock.
 
 The state machine reports an expiration once while running. Expirations during downtime reopen as completed without stale alerts. The CLI itself does not run a background notification service. The tests advance an injected clock and exercise persistence across separate command calls.
 
@@ -50,6 +50,13 @@ Use Command on macOS and Control elsewhere for these shortcuts.
 | Shift and Backspace | Clear finished timers |
 | K | Toggle the action menu |
 
+Up and Down move through the action menu independently of timer selection.
+Enter runs the highlighted command. The menu tracks the command and timer ID
+across refreshes, so a disappearing action cannot redirect the same Enter
+to the next timer. Removing timers retains focus on the same remaining
+timer or preset whenever possible. Starts, pauses, resumes, adjustments,
+restarts and removals leave short-lived footer messages.
+
 The action menu also accepts a signed adjustment in seconds for the
 selected running or paused timer and lists individual controls for all
 timers. Back closes the menu first, clears a draft or error next, then
@@ -57,7 +64,7 @@ returns to search. Changed digits in the selected countdown roll together for 32
 Changing the timer, pausing, editing the deadline, skipping a tick, crossing
 an hour-width boundary or disabling animation uses the new time directly.
 
-Demo mode starts four synthetic timers in memory. Espresso is complete, Roast is paused, and Pasta and Tea are running. It shares parsing and transitions with the live profile and never opens the timer store. Changes survive navigation within the demo session and disappear on exit.
+Demo mode starts four synthetic timers in memory. Espresso is complete, Roast is paused, and Pasta and Tea are running. It shares parsing and transitions with the live profile and never opens the timer store. The root start action and Timers panel share the session. Completion messages appear in the panel without posting native notifications. Changes survive navigation within the demo session and disappear on exit.
 
 
 ### Timer captures
@@ -86,8 +93,9 @@ error 2.0756. Wall clock labels and countdown seconds remained dynamic.
 
 ## Desktop expiry alerts
 
-The live window watches the timer profile and requests a repaint for the
-next known deadline. It sends a local, silent notification for each timer
+The live window checks timer metadata during updates and requests a
+repaint once per second to pick up edits from another frontend. It rereads
+the file on metadata changes or at a known deadline. It sends a local, silent notification for each timer
 observed running that reaches its deadline. Timers that expired before
 startup are excluded. Changing a deadline, pausing or removing a timer
 replaces its pending alert. A shell notification service or permission may
@@ -95,7 +103,18 @@ be unavailable. The launcher also reports a completion in its footer.
 No separate alarm process is installed. Multiple independent launchers
 may each alert on the same observed expiry. An external timer edit is
 noticed on the next window update, which can be later than a short timer
-started entirely outside the launcher.
+started entirely outside the launcher. Alert text is bounded to 512 UTF-8
+bytes and strips control characters. Simultaneous expirations share a
+footer count and each has a separate native notification.
+
+The root strip shows the earliest running deadline, falling back to the
+first paused timer and then the first completed timer. Its independent
+demo card keeps its fixed Focus fixture. The optional macOS menu bar button
+shows only the remaining clock for the earliest running timer and restores
+its icon when no timer is running. The existing AppKit polling callback
+updates the clock while the window is hidden. A live start, pause, resume
+or reset requests AppKit's alignment feedback where supported. macOS
+hardware behavior remains unverified.
 
 Tests check state transitions and the constructed Linux, macOS and Windows
 notification arguments without starting any desktop notification program.

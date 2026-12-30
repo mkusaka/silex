@@ -1,5 +1,5 @@
 //! Lightweight transcript formatting. Model output remains selectable, inert text.
-mod highlight;
+use crate::highlight;
 mod markdown;
 use super::*;
 use egui::{Align, FontId, Frame, Label, Layout, TextFormat, Ui, vec2};
@@ -9,7 +9,6 @@ const FG: Color32 = Color32::from_rgb(223, 225, 228);
 const DIM: Color32 = Color32::from_rgb(174, 181, 190);
 const CARD: Color32 = Color32::from_rgb(33, 34, 35);
 const CHIP: Color32 = Color32::from_gray(52);
-const BLUE: Color32 = Color32::from_rgb(142, 181, 237);
 const CONTEXT: &str = "Selection · Brave · 137 chars";
 
 pub(super) fn shortcut(ui: &mut Ui, key: &str) {

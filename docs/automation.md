@@ -50,6 +50,10 @@ silex ctl quicklinks list
 silex ctl quicklinks remove example
 ```
 
+Use [`ctl import FILE --dry-run`](migration.md#control-protocol) to review
+counts and warnings. Omitting `--dry-run` appends immediately, matching the
+MCP import default. The standalone `silex import FILE` remains preview-first.
+
 Plain `ctl commands` returns the pinned reference discovery manifest for
 the current platform. The `switchblade://` URLs and policies in this JSON
 describe Switchblade v0.1.3. Silex accepts a restricted set of navigation

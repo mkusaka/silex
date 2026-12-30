@@ -129,10 +129,10 @@ impl Cache {
         ink: egui::Color32,
     ) {
         let parts = parts(s);
-        let w = size.min((rect.width() - 4.) / parts.len().max(1) as f32);
-        let left = rect.center().x - w * parts.len() as f32 / 2.;
+        let (w, pitch) = run_size(rect.width(), size, parts.len());
+        let left = rect.center().x - pitch * parts.len() as f32 / 2.;
         for (i, s) in parts.into_iter().enumerate() {
-            let center = egui::pos2(left + (0.5 + i as f32) * w, rect.center().y);
+            let center = egui::pos2(left + (0.5 + i as f32) * pitch, rect.center().y);
             if let Some(texture) = self.get(p.ctx(), s) {
                 let dims = texture.size_vec2();
                 let size = dims * (w / dims.y.max(1.));
@@ -170,5 +170,27 @@ fn installed_linux_bitmap_strikes() {
     for icon in ["😀", "👨‍🚀", "🇯🇵", "👍🏼"] {
         let image = bitmap(icon).unwrap_or_else(|| panic!("missing strike for {icon}"));
         assert!(image.pixels.iter().any(|p| p.r() != p.b()));
+    }
+}
+
+// A combo advances by 1.12 em per cluster. Only shrink when the complete
+// run would exceed the available slot, keeping joined marks together.
+fn run_size(width: f32, size: f32, count: usize) -> (f32, f32) {
+    if count < 2 {
+        let side = size.min(width.max(0.));
+        return (side, side);
+    }
+    let pitch = (1.12 * size).min(width.max(0.) / count as f32);
+    (pitch / 1.12, pitch)
+}
+
+#[test]
+fn combo_pitch_is_bounded_and_independent_of_codepoint_count() {
+    assert_eq!(run_size(73.5, 38.5, 1), (38.5, 38.5));
+    for s in ["🇯🇵👍🏼", "🌍👨‍🚀🔫👨‍🚀"] {
+        let n = parts(s).len();
+        let (size, pitch) = run_size(73.5, 38.5, n);
+        assert!((pitch * n as f32 - 73.5).abs() < 0.01);
+        assert!((size * 1.12 - pitch).abs() < 0.01);
     }
 }

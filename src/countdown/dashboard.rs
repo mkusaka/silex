@@ -703,3 +703,37 @@ mod tests {
         assert!(!panel.back());
     }
 }
+#[test]
+fn action_menu_navigation_never_moves_timer_selection() {
+    let mut app = Launcher::new(Default::default(), true);
+    app.options.insert("_timers".into(), "single".into());
+    let ctx = egui::Context::default();
+    let mut panel = Countdown::default();
+    let mut press = |key, modifiers| {
+        let events = [true, false]
+            .map(|pressed| egui::Event::Key {
+                key,
+                pressed,
+                physical_key: None,
+                repeat: false,
+                modifiers,
+            })
+            .into();
+        let _ = ctx.run(
+            egui::RawInput {
+                events,
+                modifiers,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
+            },
+        );
+    };
+    press(Key::K, Modifiers::COMMAND);
+    press(Key::ArrowDown, Modifiers::NONE);
+    press(Key::Enter, Modifiers::NONE);
+    assert_eq!(panel.selected, 0);
+    assert_eq!(panel.rows[0]["left_s"], 522);
+    assert!(!panel.menu);
+}

@@ -214,6 +214,18 @@ impl Timer {
         self.tick(now);
         Ok(())
     }
+    fn snapshot(&self) -> Value {
+        let mut v = self.value();
+        v["started_s"] = self.started.into();
+        v
+    }
+    fn matches(&self, observed: &Value) -> bool {
+        let current = self.snapshot();
+        ["id", "started_s", "label", "total_s", "state", "ends_s"]
+            .iter()
+            .all(|&key| current[key] == observed[key])
+            && (self.state == State::Running || current["left_s"] == observed["left_s"])
+    }
     fn value(&self) -> Value {
         let state = match self.state {
             State::Running => "running",
@@ -263,7 +275,10 @@ impl Store {
         })
     }
     fn view(&self) -> (usize, Vec<Value>) {
-        (self.selected, self.items.iter().map(Timer::value).collect())
+        (
+            self.selected,
+            self.items.iter().map(Timer::snapshot).collect(),
+        )
     }
 
     fn encode(&self) -> String {
@@ -389,7 +404,7 @@ impl Store {
             .iter()
             .position(|t| Some(t.id) == selected)
             .unwrap_or_else(|| self.selected.min(self.items.len().saturating_sub(1)));
-        Ok(Value::Array(self.view().1))
+        Ok(Value::Array(self.items.iter().map(Timer::value).collect()))
     }
 }
 
@@ -443,7 +458,7 @@ pub fn dashboard(root: &Path) -> Option<Value> {
         load(&root.join("timers.tsv"), crate::now())
             .ok()?
             .widget()?
-            .value(),
+            .snapshot(),
     )
 }
 
@@ -451,6 +466,16 @@ pub fn cli(args: &[String], root: &Path) -> Result<String, String> {
     if args.len() == 1 && args[0] == "presets" {
         return Ok(presets().to_string());
     }
+    Ok(transaction(args, root, None)?.to_string())
+}
+
+/// UI operations never wait on a busy CLI writer. The observed timer must still
+/// identify the same action target after acquiring the writer lock.
+pub fn interact(args: &[String], root: &Path, rows: &[Value]) -> Result<Value, String> {
+    transaction(args, root, Some(rows))
+}
+
+fn transaction(args: &[String], root: &Path, observed: Option<&[Value]>) -> Result<Value, String> {
     crate::private_dir(root).map_err(|e| e.to_string())?;
     let lock = OpenOptions::new()
         .create(true)
@@ -459,10 +484,43 @@ pub fn cli(args: &[String], root: &Path) -> Result<String, String> {
         .write(true)
         .open(root.join("timers.lock"))
         .map_err(|e| e.to_string())?;
-    lock.lock().map_err(|e| e.to_string())?;
+    if observed.is_some() {
+        lock.try_lock().map_err(|_| "Timers are busy. Try again.")?;
+    } else {
+        lock.lock().map_err(|e| e.to_string())?;
+    }
     let path = root.join("timers.tsv");
     let now = crate::now();
     let mut store = load(&path, now)?;
+    if let Some(rows) = observed {
+        let unchanged = match args.first().map(String::as_str) {
+            Some("start") => true,
+            Some("clear-done") => {
+                let mut old = rows.iter().filter(|r| r["state"] == "done");
+                store
+                    .items
+                    .iter()
+                    .filter(|t| t.state == State::Done)
+                    .all(|t| old.next().is_some_and(|v| t.matches(v)))
+                    && old.next().is_none()
+            }
+            Some("pause" | "resume" | "reset" | "add" | "remove") => args
+                .get(1)
+                .and_then(|s| s.parse::<u32>().ok())
+                .is_some_and(|id| {
+                    store
+                        .items
+                        .iter()
+                        .find(|t| t.id == id)
+                        .zip(rows.iter().find(|r| r["id"] == id))
+                        .is_some_and(|(t, v)| t.matches(v))
+                }),
+            _ => false,
+        };
+        if !unchanged {
+            return Err("Timer changed. Review the current list.".into());
+        }
+    }
     let result = store.execute(args, now)?;
     if !args.is_empty() && args[0] != "list" {
         let raw = store.encode();
@@ -471,7 +529,7 @@ pub fn cli(args: &[String], root: &Path) -> Result<String, String> {
         }
         crate::save(&path, &raw).map_err(|e| e.to_string())?
     }
-    Ok(result.to_string())
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -581,4 +639,52 @@ mod tests {
         assert_eq!(run(&["reset", "1"], 70)["left_s"], 7);
         assert_eq!(run(&["clear-done"], 80), json!([]));
     }
+}
+
+#[test]
+fn dashboard_prefers_first_soonest_then_paused_then_done() {
+    let mut store = Store::default();
+    for (id, duration) in [(1, 1), (2, 300), (3, 60), (4, 60)] {
+        let mut t = Timer::new(id, duration, "Timer", 0);
+        t.tick(10);
+        store.items.push(t);
+    }
+    assert_eq!(store.widget().unwrap().id, 3);
+    store.items[2].apply("pause", 0, 12).unwrap();
+    assert_eq!(store.widget().unwrap().id, 4);
+    for item in &mut store.items {
+        item.tick(400);
+    }
+    assert_eq!(store.widget().unwrap().id, 3);
+    store.items.remove(2);
+    assert_eq!(store.widget().unwrap().id, 1);
+}
+
+#[test]
+fn ui_reads_without_creating_and_refuses_reused_or_busy_records() {
+    let root = std::env::temp_dir().join(format!("silex-timers-ui-{}", std::process::id()));
+    assert!(!root.exists());
+    assert!(view(&root).unwrap().1.is_empty());
+    assert!(!root.exists());
+    let start = |text: &str| interact(&["start".into(), text.into()], &root, &[]).unwrap();
+    start("10m Tea");
+    start("12m Pasta");
+    let (selected, old) = view(&root).unwrap();
+    assert_eq!(selected, 1);
+    let remove = ["remove".into(), "2".into()];
+    interact(&remove, &root, &old).unwrap();
+    assert_eq!(start("15m Rice")["id"], 2);
+    assert!(interact(&remove, &root, &old).is_err());
+    let (_, new) = view(&root).unwrap();
+    assert_eq!(new[1]["label"], "Rice");
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(root.join("timers.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    assert!(interact(&remove, &root, &new).is_err());
+    drop(lock);
+    assert!(interact(&remove, &root, &new).is_ok());
+    fs::remove_dir_all(root).unwrap();
 }

@@ -220,12 +220,12 @@ impl Grid {
             None
         };
         let input = ui.put(
-            rect(48., 11., 538., 34.),
+            rect(48., 15., 538., 30.),
             egui::TextEdit::singleline(query)
                 .interactive(!self.menu)
                 .char_limit(256)
-                .font(FontId::proportional(19. * scale))
-                .hint_text(RichText::new("Search emoji...").color(dim))
+                .font(FontId::proportional(19.5 * scale))
+                .hint_text(RichText::new("Search emoji…").color(dim))
                 .frame(false),
         );
         if !self.menu {
@@ -401,7 +401,13 @@ impl Grid {
                     },
                 );
             }
-            self.cache.paint(&grid, area, glyph, 36. * scale, ink);
+            self.cache.paint(
+                &grid,
+                area.shrink2(vec2(6., 10.) * scale),
+                glyph,
+                38.5 * scale,
+                ink,
+            );
             if hit.clicked() && !self.menu {
                 *selected = i;
                 action = Some(
@@ -417,21 +423,29 @@ impl Grid {
             let saved = self.store.name(&glyph).is_some();
             let w = if saved { 72. } else { 23. };
             self.cache
-                .paint(&p, rect(17., 423., w, 28.), &glyph, 17. * scale, ink);
+                .paint(&p, rect(17., 424., w, 28.), &glyph, 17. * scale, ink);
             let title = if !self.message.is_empty() {
                 self.message.clone()
-            } else if saved {
-                format!("{title}   ·   Combo")
             } else {
                 title
             };
-            p.with_clip_rect(rect(21. + w, 417., 321. - w, 40.)).text(
-                pos(23. + w, 438.),
+            let info = p.with_clip_rect(rect(21. + w, 417., 321. - w, 40.));
+            let name = info.text(
+                pos(20. + w, 438.),
                 Align2::LEFT_CENTER,
                 title,
-                FontId::proportional(12. * scale),
-                dim,
+                FontId::proportional(13. * scale),
+                ink,
             );
+            if saved && self.message.is_empty() {
+                info.text(
+                    name.right_center(),
+                    Align2::LEFT_CENTER,
+                    "   ·   Combo",
+                    FontId::proportional(13. * scale),
+                    dim,
+                );
+            }
         } else if !self.message.is_empty() {
             text(17., 438., Align2::LEFT_CENTER, 12., &self.message, dim);
         }
@@ -441,7 +455,7 @@ impl Grid {
             if hit.hovered() {
                 p.rect_filled(r, 6., tile);
             }
-            text(x + w / 2., 438., Align2::CENTER_CENTER, 12., label, color);
+            text(x + w / 2., 438., Align2::CENTER_CENTER, 13., label, color);
             hit.clicked()
         };
         if self.drafting {
@@ -454,29 +468,42 @@ impl Grid {
             if button(484., 64., "Save…", dim) {
                 action = Some(Action::Save)
             }
-            if button(548., 75., "Add  Enter", ink) {
-                action = Some(Action::Add)
-            }
-        } else {
-            if button(420., 122., "Make a Combo...", dim) {
-                action = Some(Action::Make)
-            }
-            if !self.hits.is_empty() && button(548., 75., "Copy  Enter", ink) {
-                action = Some(Action::Copy)
-            }
+        } else if button(420., 122., "Make a Combo…", dim) {
+            action = Some(Action::Make);
         }
-        if button(
-            627.,
-            105.,
-            if cfg!(target_os = "macos") {
-                "Actions  Cmd K"
-            } else {
-                "Actions  Ctrl K"
-            },
-            dim,
-        ) {
+        use crate::desktop::results::shortcut;
+        let mut footer = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect(540., 423., 194., 30.))
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        footer.spacing_mut().item_spacing.x = 8.;
+        footer.visuals_mut().override_text_color = Some(dim);
+        let modifier = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        if shortcut(&mut footer, "Actions", &[modifier, "K"]).clicked() {
             self.menu = !self.menu;
             self.menu_index = 0;
+        }
+        if self.drafting || !self.hits.is_empty() {
+            footer.visuals_mut().override_text_color = Some(ink);
+            let label = if self.drafting {
+                "Add"
+            } else if app.demo {
+                "Paste"
+            } else {
+                "Copy"
+            };
+            if shortcut(&mut footer, label, &["Enter"]).clicked() {
+                action = Some(if self.drafting {
+                    Action::Add
+                } else {
+                    Action::Copy
+                });
+            }
         }
         if self.menu && was_menu && action != Some(Action::Favorite) {
             action = self.popup(ui, app, query, *selected);

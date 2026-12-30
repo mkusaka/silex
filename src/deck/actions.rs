@@ -266,6 +266,7 @@ impl Deck {
             .options
             .get("clipboard.enter_action")
             .is_some_and(|v| v == "copy");
+        ui.add_space(2.);
         ui.horizontal_wrapped(|ui| {
             ui.set_min_height(30.);
             ui.weak("   Clipboard");
@@ -303,6 +304,7 @@ impl Deck {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 use crate::desktop::results::shortcut;
                 ui.visuals_mut().override_text_color = Some(egui::Color32::from_gray(175));
+                ui.add_space(9.);
                 if shortcut(ui, "Actions", &[modifier, "K"]).clicked() {
                     self.actions = !self.actions;
                     self.cursor = 0;
@@ -583,6 +585,8 @@ fn contextual_actions_preserve_markup_boundaries_and_use_ocr_instead_of_pixels()
     );
     let link = &mut deck.history.items[1];
     let mut meta = silex::link_preview::Card::decode(&link.link).unwrap();
+    meta.body.clear();
+    link.link = meta.encode();
     assert_eq!(
         deck.details(&deck.history.items[1]),
         Some(meta.title.clone())

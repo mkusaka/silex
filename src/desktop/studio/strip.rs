@@ -12,7 +12,7 @@ struct Card {
     title: String,
     detail: String,
     button: &'static str,
-    timer: Option<u64>,
+    timer: Option<serde_json::Value>,
     time: String,
     progress: Option<f32>,
     artwork: Option<Arc<Artwork>>,
@@ -171,7 +171,7 @@ impl Strip {
                         item["clock"].as_str().unwrap_or_default(),
                         item["label"].as_str().unwrap_or("Timer")
                     );
-                    card.timer = item["id"].as_u64();
+                    card.timer = Some(item.clone());
                     card.button = match item["state"].as_str() {
                         Some("running") => "Pause",
                         Some("paused") => "Resume",
@@ -532,14 +532,16 @@ impl Panel {
             "timer" if primary && !card.button.is_empty() => {
                 if self.app.demo {
                     strip.paused = !strip.paused;
-                } else if let Some(id) = card.timer {
+                } else if let Some(item) = card.timer {
                     let command = match card.button {
                         "Pause" => "pause",
                         "Resume" => "resume",
                         _ => "remove",
                     };
-                    let args = [command.to_owned(), id.to_string()];
-                    if silex::timers::cli(&args, &self.app.home.join("share")).is_err() {
+                    let args = [command.to_owned(), item["id"].to_string()];
+                    if silex::timers::interact(&args, &self.app.home.join("share"), &[item])
+                        .is_err()
+                    {
                         self.notice = "Timer changed. Open Timers to review.".into();
                     } else {
                         crate::countdown::feedback(self.app.demo, command);

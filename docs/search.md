@@ -240,3 +240,21 @@ Command+K opens Actions. Windows and Linux use Ctrl+K for Actions.
 The reference XKB backend exposes Super+Ctrl as a separate modifier.
 The current Linux egui backend drops Super, so Silex cannot distinguish
 that chord from plain Ctrl.
+
+## Reindexing from the launcher
+
+Ctrl+R (Cmd+R on macOS) refreshes apps and files in root and file
+search. It keeps the query and the selected result when its key still
+exists. The Reindex Apps & Files command uses the same worker. The
+worker indexes explicit launch roots when supplied and otherwise uses
+the configured roots. It replaces only app and file entries. Usage,
+favorites, options and the rest of the command catalog remain live.
+An outstanding review delays the swap. A replaced profile or a change
+to file visibility discards a stale result. Demo refreshes only rerun
+the current search over synthetic entries.
+
+The selected Price widget handles its own refresh first. When platform
+metadata marks the selected app as running, Ctrl+R opens restart review
+and Ctrl+H opens hide review. Neither shortcut confirms an operation.
+Ctrl+Q closes the launcher except in Switch Window, which reserves that
+key while its actions menu is closed. On macOS use Cmd for these keys.

@@ -1,6 +1,9 @@
 //! Explicit offline migration. Never enumerate a home directory or run a provider.
 pub mod calculation;
+#[cfg(test)]
+mod command_actions;
 mod commands;
+pub(crate) use commands::command_keywords;
 mod convert;
 mod hotkeys;
 mod legacy_extensions;

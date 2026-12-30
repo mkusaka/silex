@@ -7,6 +7,9 @@ enum Target {
     Overlay(&'static str),
     Files,
     PinDev,
+    Quit,
+    Reload,
+    Hide,
 }
 
 fn chord(
@@ -25,6 +28,9 @@ fn chord(
         return None;
     }
     Some(match (key, m.shift) {
+        (Key::Q, false) if mode != "windows" || actions => Quit,
+        (Key::R, false) if !actions && matches!(mode, "root" | "file") => Reload,
+        (Key::H, false) if !actions && mode == "root" => Hide,
         (Key::Comma, false) => View("settings"),
         (Key::F, false) if !actions && matches!(mode, "root" | "file" | "screenshots") => Files,
         (Key::V, true) => View("clipboard"),
@@ -150,6 +156,8 @@ impl Panel {
             return false;
         }
         match target {
+            Target::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Target::Hide | Target::Reload => self.root_reload_key(ctx, target == Target::Hide),
             Target::PinDev => {
                 self.app.options.insert("_dev_toggled".into(), true.into());
                 self.notice = if silex::automation::pin_panel(&mut self.app, "toggle") {
@@ -196,6 +204,11 @@ mod tests {
         let shift = cmd | Modifiers::SHIFT;
         let target = |key, m, mode, dev| chord(key, m, mode, dev, false, false);
         assert_eq!(target(Key::M, shift, "clipboard", false), None);
+        assert_eq!(target(Key::Q, cmd, "windows", false), None);
+        assert_eq!(target(Key::Q, cmd, "root", false), Some(Target::Quit));
+        assert_eq!(target(Key::R, cmd, "root", false), Some(Target::Reload));
+        assert_eq!(target(Key::H, cmd, "root", false), Some(Target::Hide));
+        assert_eq!(chord(Key::R, cmd, "root", false, false, true), None);
         assert_eq!(
             target(Key::M, shift, "root", false),
             Some(Target::Overlay("camera"))

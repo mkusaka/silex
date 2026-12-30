@@ -177,9 +177,6 @@ impl State {
         }
         let target = match cmd {
             "next-display" | "previous-display" => {
-                if screens.len() == 1 {
-                    return Err("A second display is required".into());
-                }
                 let n = screens.len();
                 let i = if cmd == "next-display" {
                     (current + 1) % n
@@ -363,10 +360,45 @@ mod tests {
             h.change("a", "restore", &screens, moved, 0, |_| Ok(()))
                 .is_err()
         );
-        assert!(
-            h.change("a", "next-display", &[SCREEN], WINDOW, 0, |_| Ok(()))
-                .is_err()
-        );
+    }
+    #[test]
+    fn single_display_steps_wrap_in_place_and_respect_the_gap() {
+        for cmd in ["next-display", "previous-display"] {
+            let mut state = State::default();
+            assert_eq!(
+                state
+                    .change("a", cmd, &[SCREEN], WINDOW, 0, |_| Ok(()))
+                    .unwrap(),
+                WINDOW
+            );
+            assert!(state.stack.is_empty());
+            let inset = Rect {
+                x: 12,
+                y: 12,
+                w: 1176,
+                h: 876,
+            };
+            assert_eq!(
+                state
+                    .change("b", cmd, &[SCREEN], SCREEN, 12, |frame| {
+                        assert_eq!(frame, inset);
+                        Ok(())
+                    })
+                    .unwrap(),
+                inset
+            );
+            assert_eq!(
+                state
+                    .change("b", "restore", &[SCREEN], inset, 12, |_| Ok(()))
+                    .unwrap(),
+                SCREEN
+            );
+            assert!(
+                state
+                    .change("c", cmd, &[], WINDOW, 0, |_| panic!("no display"))
+                    .is_err()
+            );
+        }
     }
     #[test]
     fn all_four_halves_cycle_without_mutating_the_grid_planner() {

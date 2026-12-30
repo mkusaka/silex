@@ -249,6 +249,7 @@ fn context(home: &Path) -> Launcher {
         rows,
         index: Default::default(),
         awaiting_catalog: false,
+        catalog_roots: Default::default(),
         mode: "root".into(),
     }
 }

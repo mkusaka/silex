@@ -13,6 +13,7 @@ mod native_ui;
 mod navigation;
 mod pin_keys;
 mod quicklink;
+mod rescan;
 pub(crate) mod results;
 mod script_ui;
 pub(crate) mod session;
@@ -132,6 +133,7 @@ struct Panel {
     session: Option<silex::dev_session::Session>,
     search_view: session::SearchView,
     result_page: navigation::Page,
+    rescan: Option<std::sync::mpsc::Receiver<silex::reindex::Files>>,
     motion: motion::State,
     app: Launcher,
     query: String,
@@ -195,6 +197,7 @@ impl Panel {
             session: None,
             search_view: Default::default(),
             result_page: Default::default(),
+            rescan: None,
             motion: Default::default(),
             query: String::new(),
             rows,
@@ -446,10 +449,7 @@ impl Panel {
                 return;
             }
             Action::Reload => {
-                self.app = Launcher::new(self.app.home.clone(), self.app.demo);
-                self.query.clear();
-                self.refresh();
-                self.notice = "Catalog rebuilt".into();
+                self.reindex(ctx);
                 return;
             }
             Action::Layout(cmd) => {
@@ -592,6 +592,7 @@ impl Panel {
             self.activate_row(ctx, row);
         }
         crate::hotkeys::guard_ime(ctx);
+        self.poll_rescan();
         if self.mode_keys(ctx) {
             return;
         }

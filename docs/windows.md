@@ -76,6 +76,11 @@ windows and avoids activation or Z-order changes.
 Next Display and Previous Display preserve relative position and size across
 different work areas. The source display is selected by greatest overlap,
 then nearest center. Adapters sort monitors by their left and top edges. Navigation wraps at each end.
+With a single display, both commands reapply the working-area and inset
+constraints on that display. An empty display list cannot accept a move.
+The geometry CLI accepts the catalog ID `cmd:window_left_half`, the launcher
+ID `command:window_left-half` and the short name `left-half`. The same
+mapping applies to all 29 commands.
 X11 intersects each monitor with the active desktop work area and keeps
 the physical rectangle for disjoint monitors. Without RandR 1.5 the native
 adapter uses the root screen. The fallback uses the wmctrl work area

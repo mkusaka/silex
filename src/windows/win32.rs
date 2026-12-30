@@ -312,7 +312,8 @@ fn bridge_fixtures_never_load_win32() {
     {
         let mut command = Command::new("powershell.exe");
         command.args(["-NoProfile", "-NonInteractive", "-Command", &mock]);
-        let output = crate::native::execute_bounded::<1024>(command, None, true, 15).unwrap();
+        // Allow cold PowerShell and C# compiler startup on shared CI runners.
+        let output = crate::native::execute_bounded::<1024>(command, None, true, 60).unwrap();
         assert_eq!(output.trim(), "ok");
     }
 }

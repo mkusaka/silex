@@ -132,6 +132,47 @@ pub(super) fn target(id: &str) -> Option<&'static str> {
     })
 }
 
+fn platform_tag() -> char {
+    if cfg!(windows) {
+        'w'
+    } else if cfg!(target_os = "macos") {
+        'm'
+    } else {
+        'l'
+    }
+}
+
+/// Resolve a local command to the keyword field in the pinned catalog.
+/// Platform visibility is decided by the caller when it registers the row.
+pub(crate) fn command_keywords(key: &str) -> &'static str {
+    use std::{collections::BTreeMap, sync::OnceLock};
+    static KEYWORDS: OnceLock<BTreeMap<&str, &str>> = OnceLock::new();
+    KEYWORDS
+        .get_or_init(|| {
+            let mut result = BTreeMap::new();
+            for line in include_str!("../control/offline/commands.tsv").lines() {
+                let mut fields = line.split('\t');
+                let (Some(os), Some(id)) = (fields.next(), fields.next()) else {
+                    continue;
+                };
+                let (Some(key), Some(words)) = (target(id), fields.nth(2)) else {
+                    continue;
+                };
+                // Demo rows include platform-exclusive actions. Keep their first
+                // spelling unless there is a platform-specific override.
+                if os.contains(platform_tag()) {
+                    result.insert(key, words);
+                } else {
+                    result.entry(key).or_insert(words);
+                }
+            }
+            result
+        })
+        .get(key)
+        .copied()
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +190,29 @@ mod tests {
         for id in source {
             let key = target(id).unwrap_or_else(|| panic!("Missing migration for {id}"));
             assert!(mapped.insert(key), "{id}");
+            let mut variants = include_str!("../control/offline/commands.tsv")
+                .lines()
+                .filter(|line| line.split('\t').nth(1) == Some(id));
+            let metadata = variants
+                .clone()
+                .find(|row| row.split('\t').next().unwrap().contains(platform_tag()))
+                .or_else(|| variants.next())
+                .unwrap();
+            let keywords = metadata.split('\t').nth(4).unwrap();
+            assert_eq!(command_keywords(key), keywords);
+            let indexed = launcher.index.0.iter().find(|item| item.id == key).unwrap();
+            assert_eq!(
+                indexed.keywords.len(),
+                keywords.split_whitespace().count(),
+                "{key}"
+            );
+            for (field, word) in indexed.keywords.iter().zip(keywords.split_whitespace()) {
+                assert_eq!(
+                    field.contiguous(&word.to_lowercase()).map(|hit| hit.class),
+                    Some(crate::search::Class::Exact),
+                    "{key} {word}"
+                );
+            }
             let row = launcher
                 .preference_rows()
                 .iter()

@@ -249,6 +249,26 @@ mod win32;
 #[cfg(windows)]
 use win32 as native;
 
+// Accept copied catalog and launcher keys only within the window namespace.
+// Legacy short names can use either underscore or hyphen separators.
+fn positioning_command(raw: &str) -> Result<&'static str, String> {
+    let name = if let Some(slug) = raw.strip_prefix("cmd:window_") {
+        if slug.contains('-') {
+            return Err("unknown positioning command".into());
+        }
+        slug.replace('_', "-")
+    } else if let Some(slug) = raw.strip_prefix("command:window_") {
+        slug.to_owned()
+    } else {
+        raw.strip_prefix("window_").unwrap_or(raw).replace('_', "-")
+    };
+    COMMANDS
+        .iter()
+        .copied()
+        .find(|&cmd| cmd == name)
+        .ok_or_else(|| "unknown positioning command".into())
+}
+
 pub fn cli(args: &[String]) -> Result<String, String> {
     if args == ["list"] {
         return Ok(json!(COMMANDS).to_string());
@@ -272,13 +292,10 @@ pub fn cli(args: &[String]) -> Result<String, String> {
                     .into(),
             ),
         };
-    let name = raw.strip_prefix("window_").unwrap_or(raw).replace('_', "-");
-    if !COMMANDS.contains(&name.as_str()) {
-        return Err("unknown positioning command".into());
-    }
+    let name = positioning_command(raw)?;
     let rect = if let Some(values) = geometry {
         if matches!(
-            name.as_str(),
+            name,
             "restore" | "toggle-fullscreen" | "next-display" | "previous-display"
         ) {
             return Err("This action needs live window history or a display session".into());
@@ -289,11 +306,11 @@ pub fn cli(args: &[String]) -> Result<String, String> {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| "invalid rectangle")?;
         let (v, w) = frames(&nums)?;
-        plan(&name, v, w, gap)?
+        plan(name, v, w, gap)?
     } else {
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         {
-            native::apply(&name, gap)?
+            native::apply(name, gap)?
         }
         #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         {
@@ -320,6 +337,58 @@ mod tests {
         w: 960,
         h: 640,
     };
+    #[test]
+    fn catalog_and_launcher_keys_resolve_to_the_same_presets() {
+        for &name in COMMANDS {
+            let slug = name.replace('-', "_");
+            for key in [
+                format!("cmd:window_{slug}"),
+                format!("command:window_{name}"),
+                format!("window_{slug}"),
+                slug,
+                name.to_owned(),
+            ] {
+                assert_eq!(positioning_command(&key).unwrap(), name);
+            }
+        }
+        for key in [
+            "cmd:left_half",
+            "command:left-half",
+            "app:window_left_half",
+            "cmd:window_left-half",
+            "command:window_left_half",
+            "cmd:window_left_half\n",
+            "command:window_quit",
+        ] {
+            assert!(positioning_command(key).is_err(), "{key}");
+        }
+        for key in ["cmd:window_left_half", "command:window_left-half"] {
+            let args = [
+                "plan", key, "0", "25", "1440", "805", "180", "110", "960", "640",
+            ]
+            .map(str::to_owned);
+            assert_eq!(
+                cli(&args).unwrap(),
+                plan("left-half", V, W, 0).unwrap().json().to_string()
+            );
+        }
+    }
+    #[test]
+    fn launcher_finds_layouts_by_reference_keywords() {
+        let app = crate::Launcher::new(Default::default(), true);
+        for (query, name) in [
+            ("nudge north", "move-up"),
+            ("throw secondary prev", "previous-display"),
+            ("comfortable standard", "reasonable-size"),
+            ("snap left split", "left-half"),
+        ] {
+            let key = format!("command:window_{name}");
+            assert!(
+                app.search(query, 10).iter().any(|row| row.key == key),
+                "{query}"
+            );
+        }
+    }
     #[test]
     fn reference_frames() {
         for (cmd, want) in [

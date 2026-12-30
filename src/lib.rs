@@ -20,6 +20,7 @@ pub mod platform;
 pub mod plugin;
 pub mod productivity;
 pub mod profile_migration;
+pub mod reindex;
 pub mod scripts;
 pub mod search;
 pub mod services;
@@ -89,6 +90,7 @@ pub struct Launcher {
     rows: Vec<Row>,
     index: Catalog,
     awaiting_catalog: bool,
+    catalog_roots: std::sync::Arc<[String]>,
     pub mode: String,
 }
 fn now() -> i64 {
@@ -168,6 +170,7 @@ impl Launcher {
             rows: vec![],
             index: Catalog::default(),
             awaiting_catalog: false,
+            catalog_roots: roots.into(),
             mode: "root".into(),
         };
         if interactive {
@@ -188,56 +191,7 @@ impl Launcher {
         let s = self;
         let config = s.home.join("config");
         let demo = s.demo;
-        let apps = if demo {
-            [
-                "Notes",
-                "Terminal",
-                "System Settings",
-                "Activity Monitor",
-                "Calendar",
-                "Calculator",
-                "Clock",
-                "Preview",
-                "Safari",
-                "Mail",
-                "Music",
-                "Messages",
-                "Settings",
-                "Maps",
-            ]
-            .into_iter()
-            .map(|a| (a.into(), format!("{a}.app"), false))
-            .collect()
-        } else {
-            platform::ranked_catalog(&config, roots)
-        };
-        for (title, path, icon) in apps {
-            let kind = if platform::packaged_app(&path)
-                || path.ends_with(".app")
-                || path.ends_with(".desktop")
-                || Path::new(&path)
-                    .extension()
-                    .and_then(|x| x.to_str())
-                    .is_some_and(|x| x.eq_ignore_ascii_case("lnk") || x.eq_ignore_ascii_case("exe"))
-            {
-                "app"
-            } else {
-                "file"
-            };
-            if kind == "file"
-                && s.options.get("search.files").and_then(|v| v.as_bool()) == Some(false)
-            {
-                continue;
-            }
-            s.add(kind, &title, &path, Action::Open(path.clone()), "");
-            if let Some(item) = s.index.0.last_mut() {
-                item.icon = icon;
-            }
-        }
-        #[cfg(target_os = "macos")]
-        if !demo {
-            platform::macos::enrich(&mut s.index.0);
-        }
+        s.populate_files(roots);
         if demo {
             s.profile.pin("app:Notes.app", 0);
             s.profile.pin("app:Terminal.app", 1);
@@ -325,6 +279,11 @@ impl Launcher {
         }
         s.add("command", "Confetti", "confetti", Action::Celebrate, "");
         for &(key, title) in native::COMMANDS {
+            let title = match (cfg!(windows) && !demo, key) {
+                (true, "open-trash") => "Open Recycle Bin",
+                (true, "empty-trash") => "Empty Recycle Bin",
+                _ => title,
+            };
             s.add("command", title, key, Action::Native(key), "");
         }
         s.add(
@@ -450,6 +409,13 @@ impl Launcher {
             format!("{kind}:{detail}")
         };
         let mut item = Item::new(&key, title);
+        if kind == "command" {
+            item.keywords.extend(
+                profile_migration::command_keywords(&key)
+                    .split_whitespace()
+                    .map(search::Field::new),
+            );
+        }
         if !kw.is_empty() {
             item.alternatives.push(search::Field::new(kw));
         }

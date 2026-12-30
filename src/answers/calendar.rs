@@ -159,19 +159,30 @@ fn magnitude(u: &str, a: i64, b: i64) -> Option<String> {
 pub(super) fn query(q: &str, today: i64) -> Option<Row> {
     if let Some(year) = q
         .strip_prefix("is ")
-        .and_then(|s| s.strip_suffix(" a leap year"))
+        .and_then(|s| {
+            s.strip_suffix(" a leap year")
+                .or_else(|| s.strip_suffix(" leap year"))
+        })
+        .or_else(|| q.strip_prefix("leap year "))
     {
         let y = year.parse::<i64>().ok()?;
-        if !(1..=9999).contains(&y) {
+        if !year.bytes().all(|b| b.is_ascii_digit()) || !(1..=9999).contains(&y) {
             return None;
         }
         let leap = length(y, 2) == 29;
         return Some(detail(
             if leap { "Yes" } else { "No" }.into(),
-            format!("{y} is {}a leap year", if leap { "" } else { "not " }),
+            if leap {
+                format!("{y} is a leap year  ·  366 days (Feb 29)")
+            } else {
+                format!("{y} is not a leap year  ·  365 days")
+            },
         ));
     }
-    if matches!(q, "week number" | "current week" | "week of year") {
+    if matches!(
+        q,
+        "week number" | "current week" | "iso week" | "what week is it"
+    ) {
         let (y, w) = week(today);
         let d = monday(today);
         return Some(detail(
@@ -183,12 +194,28 @@ pub(super) fn query(q: &str, today: i64) -> Option<Row> {
             ),
         ));
     }
-    if q == "day of year" || q.starts_with("day of year ") {
-        let d = if q == "day of year" {
-            today
-        } else {
-            date_operand(&q[12..], today)?
-        };
+    if let Some(text) = ["week number ", "week of ", "iso week "]
+        .into_iter()
+        .find_map(|p| q.strip_prefix(p))
+    {
+        let d = date_operand(text, today)?;
+        let (y, w) = week(d);
+        return Some(detail(
+            format!("Week {w}"),
+            format!("{}  ·  ISO week {w} of {y}", long(d)),
+        ));
+    }
+    if let Some(d) = ["day of year", "day of the year"]
+        .into_iter()
+        .find_map(|prefix| {
+            let rest = q.strip_prefix(prefix)?;
+            if rest.is_empty() {
+                Some(today)
+            } else {
+                date_operand(rest.strip_prefix(' ')?, today)
+            }
+        })
+    {
         let y = civil(d).0;
         let n = d - day(y, 1, 1) + 1;
         let total = day(y + 1, 1, 1) - day(y, 1, 1);
@@ -201,11 +228,20 @@ pub(super) fn query(q: &str, today: i64) -> Option<Row> {
             ),
         ));
     }
-    if let Some(text) = ["what day is ", "day of week ", "weekday of "]
-        .into_iter()
-        .find_map(|p| q.strip_prefix(p))
+    if let Some(text) = [
+        "what day of the week is ",
+        "what day of week is ",
+        "what day is ",
+        "what day was ",
+        "what day will ",
+        "day of the week ",
+        "day of week for ",
+        "day of week ",
+    ]
+    .into_iter()
+    .find_map(|p| q.strip_prefix(p))
     {
-        let z = date_operand(text, today)?;
+        let z = date_operand(text.strip_suffix(" be").unwrap_or(text), today)?;
         let (y, m, d) = civil(z);
         return Some(detail(
             WEEKDAY[weekday(z) as usize].into(),

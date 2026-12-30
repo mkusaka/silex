@@ -193,6 +193,12 @@ queries += [
     "increase 150 by 10 percent", "decrease 150 by 10 percent", "percent change from 1 to 10 percent",
     "25 is what percent of 200", "25 as a percentage of 200", "percent increase from 80 to 100",
 ]
+# Keep date operands absolute here. Current-week aliases use a frozen clock in Rust.
+queries += [prefix + date for prefix in ("week number ", "iso week ", "week of ", "day of the year ")
+            for date in ("2021-01-01", "2021-01-04", "2024-02-29", "2025-12-31")]
+queries += ["what day will 2024-02-29 be?", "what day was 2000-02-29",
+            "day of week for 2024-12-30", "what day of the week is 2024-12-31",
+            "is 1900 leap year", "is 2000 a leap year", "leap year 2100", "leap year 2400"]
 queries = list(dict.fromkeys(queries))
 
 

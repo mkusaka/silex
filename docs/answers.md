@@ -91,3 +91,16 @@ Three queries incorrectly accepted the word `percent` inside operands,
 including `increase 150 by 10 percent`. That word is now recognized
 only within the question grammar. The rerun matched all 231 answer
 decisions and fields. The calculator table now contains 386 cases.
+
+### ISO week and leap year questions
+
+The fixed clock tests include January 1, 2021 (ISO week 53 of 2020) and
+December 31, 2025 (ISO week 1 of 2026). Current-week answers show the
+Monday and Sunday dates. Questions with an explicit date show that date
+and its ISO week year. Leap year answers include the year length.
+
+The first 180-query date comparison found ten missing week answers and
+ten incomplete leap year subtitles. After the change the Rust answer
+module matched all 180 pinned first answers or non-answers. The 24
+absolute queries added to the CLI runner also matched in the isolated
+module. The full CLI comparison checks fallback rows and order separately.

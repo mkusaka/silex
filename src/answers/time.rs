@@ -837,6 +837,64 @@ mod tests {
         }
     }
     #[test]
+    fn week_year_boundaries_and_calendar_details() {
+        let now = day(2021, 1, 1) * DAY;
+        for (q, title, subtitle) in [
+            (
+                "iso week",
+                "Week 53",
+                "ISO week 53 of 2020  ·  2020-12-28 → 2021-01-03",
+            ),
+            (
+                "what week is it?",
+                "Week 53",
+                "ISO week 53 of 2020  ·  2020-12-28 → 2021-01-03",
+            ),
+            (
+                "week number 2025-12-31",
+                "Week 1",
+                "Wed Dec 31, 2025  ·  ISO week 1 of 2026",
+            ),
+            (
+                "week of 2021-01-01",
+                "Week 53",
+                "Fri Jan 1, 2021  ·  ISO week 53 of 2020",
+            ),
+            (
+                "iso week 2021-01-04",
+                "Week 1",
+                "Mon Jan 4, 2021  ·  ISO week 1 of 2021",
+            ),
+            (
+                "day of the year 2024-12-30",
+                "Day 365 of 366",
+                "Mon Dec 30, 2024  ·  1 day remaining in 2024",
+            ),
+            (
+                "what day will 2024-02-29 be?",
+                "Thursday",
+                "February 29, 2024  ·  Week 9",
+            ),
+            (
+                "is 1900 leap year",
+                "No",
+                "1900 is not a leap year  ·  365 days",
+            ),
+            (
+                "leap year 2000",
+                "Yes",
+                "2000 is a leap year  ·  366 days (Feb 29)",
+            ),
+        ] {
+            let row = evaluate(q, now, Some(0)).unwrap_or_else(|| panic!("{q}"));
+            assert_eq!(
+                (row.1.as_str(), row.2.as_str(), row.3.as_str()),
+                (title, subtitle, title),
+                "{q}"
+            );
+        }
+    }
+    #[test]
     fn civil_round_trip() {
         for d in -73048..73049 {
             let (y, m, n) = civil(d);

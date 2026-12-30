@@ -142,18 +142,22 @@ rewriting it. A denied guest reports
 that storage is unavailable. The [manifest](../sdk/store/switchblade.toml)
 requests storage and notifications.
 
-## Leaving a desktop session
+## Suspending a desktop session
 
-When the panel releases its worker, the worker discards queued input and
-gives a running guest one final Suspend event. The event uses the normal
-update fuel limit. It has no clipboard snapshot. Existing storage grants
-still govern writes. The worker discards effect previews, timers and pending
-requests without rendering a new view. Session memory is cleared and later
-events are rejected. A stopped guest cannot run a second cleanup turn.
+When a resident plugin panel observes a hide request, it clears its
+clipboard draft, form view and pending confirmation. The worker serializes
+Suspend after the current turn. A suspended guest rejects normal input.
+Showing the panel again requests one Resume and a fresh view. Pending
+timers remain attached to the same guest. No hidden frame forwards new
+effects to the user. The host clears the guest's clipboard snapshot on
+Suspend. Guests remain responsible for any copies in their own memory.
 
-This covers teardown when the desktop drops the worker. A fresh invocation
-initializes a new instance. Keeping an instance alive across hide and resume
-is a separate lifecycle case.
+When the panel releases its worker, the worker discards queued input.
+A running guest receives Suspend before retirement. A suspended or stopped
+guest does not receive a second cleanup turn. The host enforces the normal
+update budget and existing storage permissions. Retirement discards pending
+requests and timers, clears linear memory and rejects subsequent events.
+Opening a different command creates a fresh instance.
 
 ## Timers and cooperative work
 

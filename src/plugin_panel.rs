@@ -32,6 +32,8 @@ enum Message {
     Refresh,
     Back,
     End,
+    Suspend,
+    Resume,
 }
 
 impl Message {
@@ -47,6 +49,8 @@ impl Message {
             Self::Refresh => Event::Refresh,
             Self::Back => Event::Back,
             Self::End => Event::End,
+            Self::Suspend => Event::Suspend,
+            Self::Resume => Event::Resume,
         }
     }
 }
@@ -74,6 +78,7 @@ pub struct PluginPanel {
     root_permission: Option<(plugin::Storage, bool)>,
     permission: Option<(plugin::Storage, bool)>,
     busy: bool,
+    suspended: bool,
     wake: Option<std::time::Instant>,
     error: String,
     key: String,
@@ -285,7 +290,7 @@ impl PluginPanel {
             let mut initial = initial;
             initial["logs"] = serde_json::json!(session.logs().collect::<Vec<_>>());
             if tx.send(Ok(initial)).is_err() {
-                let _ = session.send(Event::Suspend);
+                session.retire();
                 return;
             }
             for message in rx {
@@ -311,7 +316,7 @@ impl PluginPanel {
             }
             // Send on the worker after disconnect, never in Drop on the UI
             // thread. A stopped or revoked session rejects further calls.
-            let _ = session.send(Event::Suspend);
+            session.retire();
         });
     }
     fn poll(&mut self, ui: &egui::Ui) {
@@ -389,6 +394,35 @@ impl PluginPanel {
             }
         }
     }
+    fn sync_visibility(&mut self, ctx: &egui::Context, visible: bool) -> bool {
+        if self.worker.is_none() {
+            self.suspended = false;
+            return visible;
+        }
+        if !visible {
+            self.clipboard.clear();
+            self.confirmation = None;
+            self.menu = None;
+            self.wake = None;
+            self.reset_pending = false;
+            self.view = Value::Null;
+        }
+        if visible == self.suspended && !self.busy {
+            self.submit(
+                ctx,
+                if visible {
+                    Message::Resume
+                } else {
+                    Message::Suspend
+                },
+            );
+            if self.busy {
+                self.suspended = !visible;
+            }
+        }
+        visible && !self.suspended
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
         if app.demo {
             if self.worker.is_some() || self.pack.is_some() {
@@ -397,6 +431,11 @@ impl PluginPanel {
             if self.stories.show(ui) {
                 let _ = app.set_mode("root");
             }
+            return;
+        }
+        let visible = crate::hotkeys::visibility(ui.ctx()) != Some(false);
+        self.poll(ui);
+        if !self.sync_visibility(ui.ctx(), visible) {
             return;
         }
         ui.heading("Extensions");
@@ -436,7 +475,6 @@ impl PluginPanel {
             return;
         }
         ui.weak("Review each request before sending data or changing your clipboard.");
-        self.poll(ui);
         if !self.busy
             && let Some((permission, enabled)) = &mut self.root_permission
         {

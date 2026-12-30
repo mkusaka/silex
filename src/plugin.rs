@@ -1464,8 +1464,8 @@ pub enum Event<'a> {
     Back,
     Refresh,
     End,
-    /// Terminal event for a desktop session that will not be retained.
     Suspend,
+    Resume,
 }
 impl Event<'_> {
     fn payload(&self) -> Wasm<Vec<u8>> {
@@ -1509,6 +1509,7 @@ impl Event<'_> {
             Self::Refresh => &[("t", "refresh"), ("r", "user")],
             Self::End => &[("t", "end")],
             Self::Suspend => &[("t", "suspend")],
+            Self::Resume => &[("t", "resume")],
         };
         e.map(fields.len() as u64).unwrap();
         for (key, s) in fields {
@@ -1534,6 +1535,7 @@ pub struct Session {
     slug: String,
     used: u64,
     stopped: bool,
+    suspended: bool,
     root_grant: Option<Storage>,
 }
 impl Drop for Session {
@@ -1626,6 +1628,7 @@ impl Session {
                 style: p.style.clone(),
                 used,
                 stopped: false,
+                suspended: false,
                 root_grant: p.root_grant.clone(),
             }),
             Err(e) => {
@@ -1701,11 +1704,10 @@ impl Session {
         store.data_mut().reply.clear();
         store.data_mut().output.clear();
         if suspending {
-            // A final guest turn can flush granted storage and logs. Never
+            // The guest can flush granted storage and logs. Never
             // render a hidden view or forward new effects to the next panel.
             store.data_mut().effects.clear();
-            store.data_mut().queue.pending.clear();
-            store.data_mut().schedule = Schedule::default();
+
             return Ok(Json::Null);
         }
         store.set_fuel(VIEW)?;
@@ -1825,6 +1827,9 @@ impl Session {
             self.stopped = true;
             return Err("Plugin stopped.".into());
         }
+        if self.suspended != matches!(event, Event::Resume) {
+            return Err("Unexpected plugin lifecycle transition.".into());
+        }
         let suspending = matches!(event, Event::Suspend);
         if suspending {
             self.store.data_mut().clipboard = None;
@@ -1836,12 +1841,24 @@ impl Session {
         let result = self
             .step(Some(event))
             .map_err(|e| format!("plugin stopped: {e}"));
-        if suspending || result.is_err() {
+        self.suspended = suspending && result.is_ok();
+        if result.is_err() {
             self.stopped = true;
             self.mem.data_mut(&mut self.store).fill(0);
         }
         result
     }
+    /// Finalize a desktop session. Do not wake a guest already suspended.
+    pub fn retire(&mut self) {
+        if !self.stopped && !self.suspended {
+            let _ = self.send(Event::Suspend);
+        }
+        self.stopped = true;
+        self.store.data_mut().queue.pending.clear();
+        self.store.data_mut().schedule = Schedule::default();
+        self.mem.data_mut(&mut self.store).fill(0);
+    }
+
     pub fn open(home: &Path, key: &str) -> Result<(Self, Json), String> {
         Self::prepare(home, key)?.launch()
     }
@@ -2406,6 +2423,13 @@ mode="no-view"
         assert_eq!(Event::Suspend.payload().unwrap(), b"\xa1\x61t\x67suspend");
         assert_eq!(leaving.send(Event::Suspend).unwrap(), Json::Null);
         assert!(leaving.store.data().effects.is_empty());
+        assert!(leaving.send(Event::Refresh).is_err());
+        assert!(leaving.send(Event::Suspend).is_err());
+        assert_eq!(Event::Resume.payload().unwrap(), b"\xa1\x61t\x66resume");
+        assert!(leaving.send(Event::Resume).is_ok());
+        assert!(leaving.send(Event::Resume).is_err());
+        assert!(leaving.send(Event::Refresh).is_ok());
+        leaving.retire();
         assert!(leaving.mem.data(&leaving.store).iter().all(|b| *b == 0));
         assert!(leaving.send(Event::Refresh).is_err());
         assert!(leaving.send(Event::Suspend).is_err());

@@ -93,3 +93,34 @@ fn choices_keyboard_round_trip() {
     assert_eq!(panel.selected, "venus");
     assert!(!panel.back(&ctx));
 }
+
+#[test]
+fn visibility_transitions_are_once_only_and_clear_pending_edits() {
+    let ctx = egui::Context::default();
+    let (input, rx) = mpsc::sync_channel(1);
+    let (_, output) = mpsc::sync_channel(1);
+    let (_, grant) = mpsc::sync_channel(2);
+    let mut panel = PluginPanel::with_test_confirmation();
+    panel.worker = Some(Worker {
+        stop: Default::default(),
+        grant,
+        input,
+        output,
+    });
+    panel.clipboard = "temporary".into();
+    panel.view = serde_json::json!({"view":"form","items":[{"value":"unsaved"}]});
+    assert!(panel.sync_visibility(&ctx, true));
+    assert!(rx.try_recv().is_err());
+    assert!(!panel.sync_visibility(&ctx, false));
+    assert!(matches!(rx.try_recv(), Ok(Message::Suspend)));
+    assert!(panel.confirmation.is_none() && panel.clipboard.is_empty() && panel.view.is_null());
+    assert!(!panel.sync_visibility(&ctx, true));
+    panel.busy = false;
+    assert!(!panel.sync_visibility(&ctx, false));
+    assert!(rx.try_recv().is_err());
+    assert!(panel.sync_visibility(&ctx, true));
+    assert!(matches!(rx.try_recv(), Ok(Message::Resume)));
+    panel.busy = false;
+    assert!(panel.sync_visibility(&ctx, true));
+    assert!(rx.try_recv().is_err());
+}

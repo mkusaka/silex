@@ -17,6 +17,16 @@ silex quicklinks remove search
 
 Each list row is a JSON array containing keyword, title and raw template. Expand prints the resolved text or URL. For a Quicklink the first value after the keyword is the query. Additional values take the form `Name=value`. The CLI never opens a browser as part of expansion.
 
+## Entering a Quicklink argument
+
+Type a keyword such as `gh` in the launcher and press Tab, or select a
+Quicklink with a `{query}` placeholder and click **Enter Argument**. The
+search field now accepts the argument alone. Escape cancels. Tab on an
+empty field returns to root. Enter or Tab on a search term opens the
+resolved URL, except that a leading `?` followed by Tab stages an AI
+draft. Demo mode never opens the browser. A query is encoded once from
+the original template each time it changes.
+
 ## Trigger storage
 
 The standalone `snippets set` command and standalone importer limit new
@@ -36,7 +46,7 @@ and remove compare Unicode lowercase forms. For example, `DÖcs` and
 * Snippets use the four Switchblade TSV fields. The decoder recognizes escaped tabs, newlines, carriage returns and backslashes and preserves literal tabs in the body. Updates leave unrelated records, comments, legacy headers and CRLF intact. Duplicate snippet keywords cannot be edited ambiguously.
 * Quicklinks merge the ten built-ins with per-profile additions, overrides and `-keyword` removals. An edit retains existing symbol and browser metadata. URLs use HTTP or HTTPS. Substitution percent-encodes UTF-8 bytes using the RFC 3986 unreserved set. Replacements are never parsed again.
 * Date, time and weekday placeholders accept signed offsets in minutes, hours, days, weeks, months and years. Uppercase M means calendar months and lowercase m means minutes. Month-end offsets clamp to the last valid date. Formatting uses the English Gregorian pattern subset from the reference.
-* User-supplied clipboard and selection fields may be passed explicitly during expansion. The module never reads a live clipboard. Unset values expand to empty strings. The cursor token is removed without moving the caret. Required named arguments must be provided to the expand command. The launcher keeps unresolved required templates intact until a form is available.
+* User-supplied clipboard and selection fields may be passed explicitly during expansion. The module never reads a live clipboard. Unset values expand to empty strings. The cursor token is removed without moving the caret. Required named arguments must be provided to the expand command. Selecting a snippet or Quicklink with named arguments at root opens a form. Tab and Shift+Tab cycle through the query and up to three distinct named fields. Repeated names share a value. Additional names stay literal. Escape discards the draft. Enter copies a snippet or opens the resolved link. **Copy URL** resolves without opening. Submission checks that the saved source still matches and rejects stale edits or deletions.
 
 Writes are serialized under a profile lock and replace the destination atomically. The tests cover named fields, date offsets, UTF-8 escaping, TSV preservation, built-in removals and command round trips.
 

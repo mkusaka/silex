@@ -618,6 +618,7 @@ impl Launcher {
             }
             if row.kind == "quicklink"
                 && let Action::Open(url) = &mut row.action
+                && productivity::forms::collect(url).fields.is_empty()
             {
                 let Some(expanded) = productivity::resolve(url, arg) else {
                     continue;

@@ -1,4 +1,6 @@
 //! Enumerate on demand. Device identities never come from a free-form query.
+#[path = "devices/audio_profile.rs"]
+mod audio_profile;
 #[path = "devices/battery.rs"]
 mod battery;
 #[path = "devices/commands.rs"]
@@ -240,7 +242,7 @@ impl Device {
             && (!self.id.is_empty() || self.label == other.label)
     }
     pub fn can_switch(&self) -> bool {
-        self.kind != Kind::Bluetooth || OS != "windows"
+        (self.id.is_empty() || valid(&self.id)) && (self.kind != Kind::Bluetooth || OS != "windows")
     }
     fn command(&self, os: &str) -> Result<Command> {
         if !valid(&self.id) {
@@ -385,8 +387,12 @@ fn audio(os: &str) -> Result<Snapshot> {
                 "set s to get volume settings\nreturn {output volume of s, output muted of s, input volume of s}",
             ))?;
             mac_settings(&mut snapshot, &settings);
-            for kind in [Kind::Output, Kind::Input] {
-                snapshot.devices.extend(core_audio::devices(kind)?);
+            if audio_profile::has_helper() {
+                for kind in [Kind::Output, Kind::Input] {
+                    snapshot.devices.extend(core_audio::devices(kind)?);
+                }
+            } else {
+                snapshot.devices = audio_profile::devices()?;
             }
         }
         "windows" => {
@@ -484,6 +490,10 @@ ConvertTo-Json -InputObject $rows -Compress"#,
 }
 /// Root search must never initiate a Bluetooth authorization prompt.
 pub fn load_for_search(key: &str) -> Result<Snapshot> {
+    if OS == "macos" && key == "audio" && !audio_profile::has_helper() {
+        // Read-only devices have no root actions. Do not profile during search.
+        return Ok(Snapshot::default());
+    }
     if OS == "macos" && key == "bluetooth" {
         return Ok(Snapshot {
             devices: mac_bluetooth::discover(true)?,

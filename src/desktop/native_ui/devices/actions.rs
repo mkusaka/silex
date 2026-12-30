@@ -1,4 +1,4 @@
-//! Mouse and keyboard use the same commands and disconnect review.
+//! Mouse and keyboard use the same commands and connection review.
 use super::{Device, Devices, Kind, Task, egui, favorites};
 
 enum Choice {
@@ -22,7 +22,7 @@ impl Devices {
                 Kind::Bluetooth => "Connect",
             };
             let choice = match (d.kind, d.active) {
-                (Kind::Bluetooth, true) => Choice::Review(d.clone()),
+                (Kind::Bluetooth, _) => Choice::Review(d.clone()),
                 (_, true) => Choice::Already,
                 (_, false) => Choice::Run(Task::Switch(d.clone())),
             };

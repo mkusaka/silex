@@ -126,9 +126,44 @@ pub fn resolve(
     expand_input(&original.2, (mode == "quicklinks").then_some(query), fields)
 }
 
+/// Validate the unchanged source before applying interactive argument values.
+pub fn resolve_form(
+    config: &Path,
+    mode: &str,
+    original: &Entry,
+    query: &str,
+    values: &[String],
+) -> Result<String, String> {
+    snapshot(config, mode, Some(original))?;
+    forms::render(&original.2, (mode == "quicklinks").then_some(query), values)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_removed_template_cannot_submit_even_if_the_replacement_has_the_same_keyword() {
+        let dir = std::env::temp_dir().join(format!("silex-field-{}", getrandom::u64().unwrap()));
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("snippets.tsv");
+        let original = (
+            ";hi".into(),
+            "Greeting".into(),
+            r#"Hi {argument name="Who"}"#.into(),
+        );
+        fs::write(&file, format!(";hi\tGreeting\tstar\t{}\n", original.2)).unwrap();
+        let values = ["Sam".into()];
+        assert_eq!(
+            resolve_form(&dir, "snippets", &original, "", &values).unwrap(),
+            "Hi Sam"
+        );
+        fs::write(&file, ";hi\tGreeting\tstar\tother\n").unwrap();
+        assert!(resolve_form(&dir, "snippets", &original, "", &values).is_err());
+        fs::remove_file(&file).unwrap();
+        assert!(resolve_form(&dir, "snippets", &original, "", &values).is_err());
+        fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn preserve_manual_rows_reject_stale_edits_and_detect_unicode_collisions() {

@@ -446,7 +446,8 @@ impl Devices {
             self.request_command(ctx, key);
         }
         let audio = self.key == "audio";
-        let settings_only = !self.demo && !audio && cfg!(windows);
+        let settings_only = !self.demo
+            && ((!audio && cfg!(windows)) || self.current().is_some_and(|d| !d.can_switch()));
         let mut to_bluetooth = false;
         if self.pending.is_none() && self.tasks.is_none() {
             let (command, shift, refresh, mute, bluetooth, left, right) = ctx.input(|i| {
@@ -612,6 +613,11 @@ impl Devices {
                         return;
                     }
                     if audio {
+                        if settings_only {
+                            ui.weak(
+                                "Device list is read-only. Open Sound Settings to switch devices.",
+                            );
+                        }
                         self.volume_bar(ui, &mut action);
                     }
                     let rows = filtered(&self.data, &self.filter);
@@ -1008,7 +1014,7 @@ mod tests {
     }
 
     #[test]
-    fn action_menu_keyboard_uses_current_row_and_requires_disconnect_review() {
+    fn action_menu_keyboard_uses_current_row_and_reviews_both_bluetooth_directions() {
         use egui::{Key, Modifiers as M};
         let ctx = egui::Context::default();
         let mut panel = Devices::open("audio", &ctx, true);
@@ -1025,6 +1031,13 @@ mod tests {
         press(&mut bt, &ctx, Key::Enter, M::NONE);
         assert!(bt.pending.is_some());
         assert!(bt.current().unwrap().active);
+        assert!(bt.tasks.is_none());
+        assert!(!bt.show(&ctx, true, &[]));
+        bt.filter = "sony".into();
+        press(&mut bt, &ctx, Key::K, M::COMMAND);
+        press(&mut bt, &ctx, Key::Enter, M::NONE);
+        assert!(bt.pending.as_ref().is_some_and(|d| !d.active));
+        assert!(!bt.current().unwrap().active);
         assert!(bt.tasks.is_none());
     }
 

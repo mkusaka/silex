@@ -89,7 +89,17 @@ If there is no known default, select a device explicitly before cycling.
 The volume actions inside this panel use the same five-point step as the
 arrow keys. Root media commands keep the platform’s native step.
 
-The macOS audio adapter requires a [SwitchAudioSource](https://github.com/deweller/switchaudio-osx)
+Without an installed helper, the macOS panel reads
+`system_profiler SPAudioDataType -json` on explicit entry and refresh.
+It shows input and output capabilities separately, device transport and
+default selections where reported. Enter opens Sound Settings. The panel
+keeps system volume and mute controls available. These rows have no
+stable UID, so they cannot switch devices directly, become favorites or
+produce root commands. Background search skips this profile entirely.
+Installing the helper and refreshing enables direct switching. A failed
+or ambiguous helper response still reports an error.
+
+Direct macOS switching and cycling require a [SwitchAudioSource](https://github.com/deweller/switchaudio-osx)
 build with JSON output, numeric device selection and UID fields. Display names
 can collide, and the helper accepts substring matches for UID arguments.
 Each switch therefore resolves the exact UID against a fresh inventory for

@@ -1,6 +1,7 @@
 //! Profile-backed snippets and quicklinks. Template values are inserted once.
 mod collections;
 pub mod editor;
+pub mod forms;
 use chrono::{Datelike, Duration, Local, Months, NaiveDateTime};
 pub use collections::starter_snippets;
 pub(crate) use collections::{control, initial_snippets, preview, records};
@@ -211,24 +212,13 @@ fn date(spec: &str, dt: NaiveDateTime) -> Option<String> {
     Some(format_date(shifted, &pattern))
 }
 fn argument(spec: &str, fields: &Fields) -> Option<Result<String, &'static str>> {
-    let mut a = attrs(spec.strip_prefix("argument")?)?;
-    let key = a.remove("name")?;
-    let key = key.trim();
-    if key.is_empty() {
-        return None;
-    }
-    let default = a.remove("default");
-    let required = if let Some(v) = a.remove("required") {
-        v.parse::<bool>().ok()?
-    } else if let Some(v) = a.remove("optional") {
-        !v.parse::<bool>().ok()?
-    } else {
-        default.is_none()
-    };
-    if !a.is_empty() {
-        return None;
-    }
-    let value = fields.get(key).cloned().or(default).unwrap_or_default();
+    let field = forms::parse(spec)?;
+    let required = field.required();
+    let value = fields
+        .get(&field.name)
+        .cloned()
+        .or(field.default)
+        .unwrap_or_default();
     Some(if value.is_empty() && required {
         Err("missing template argument")
     } else {
@@ -371,10 +361,20 @@ pub(crate) fn import_template(mut text: &str) -> Result<(), String> {
 }
 
 fn expand(
+    s: &str,
+    dt: NaiveDateTime,
+    fields: &Fields,
+    query: Option<&str>,
+) -> Result<String, String> {
+    expand_template(s, dt, fields, query, None)
+}
+
+fn expand_template(
     mut s: &str,
     dt: NaiveDateTime,
     fields: &Fields,
     query: Option<&str>,
+    form: Option<&Fields>,
 ) -> Result<String, String> {
     let mut out = String::new();
     while let Some((prefix, tail)) = s.split_once('{') {
@@ -386,7 +386,11 @@ fn expand(
         };
         let tag = &tail[..i];
         s = &tail[i + 1..];
-        let value = if let Some(arg) = argument(tag, fields) {
+        let value = if let Some(values) = form
+            && let Some(field) = forms::parse(tag)
+        {
+            values.get(&field.name).cloned()
+        } else if let Some(arg) = argument(tag, fields) {
             Some(arg?)
         } else if let Some(q) = query {
             (tag == "query").then(|| q.trim().to_owned())
@@ -428,7 +432,11 @@ pub fn snippets(config: &Path) -> Vec<Entry> {
         .lines()
         .filter_map(snippet)
         .map(|(k, t, v)| {
-            let body = expand(&v, dt, &Fields::new(), None).unwrap_or(v);
+            let body = if forms::collect(&v).fields.is_empty() {
+                expand(&v, dt, &Fields::new(), None).unwrap_or(v)
+            } else {
+                v
+            };
             (k, t, body)
         })
         .collect()

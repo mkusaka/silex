@@ -8,6 +8,7 @@ mod fonts;
 mod layout;
 pub mod motion;
 mod native_ui;
+mod quicklink;
 pub(crate) mod results;
 mod script_ui;
 pub(crate) mod session;
@@ -147,6 +148,8 @@ struct Panel {
     monitor: crate::clipboard_os::Monitor,
     plugin: crate::plugin_panel::PluginPanel,
     root_plugins: crate::plugin_panel::RootPlugins,
+    quicklink_stage: Option<quicklink::Stage>,
+    arguments: Option<quicklink::Prompt>,
     quotes: crate::quote_panel::Quotes,
     services: crate::services_panel::ServicesPanel,
     lesson: usize,
@@ -206,6 +209,8 @@ impl Panel {
             monitor: Default::default(),
             plugin: Default::default(),
             root_plugins: Default::default(),
+            quicklink_stage: None,
+            arguments: None,
             quotes: Default::default(),
             services: Default::default(),
             lesson,
@@ -233,6 +238,8 @@ impl Panel {
         }
     }
     fn refresh(&mut self) {
+        self.quicklink_stage = None;
+        self.arguments = None;
         self.root_plugins.reset_selection();
         self.motion.retain_pins(self.app.profile.pins());
         #[cfg(all(target_os = "macos", feature = "hotkeys"))]
@@ -327,6 +334,9 @@ impl Panel {
             if row.kind == "app" {
                 self.native.review_uninstall(&row, self.app.demo);
             }
+            return;
+        }
+        if self.app.mode == "root" && self.begin_arguments(&row) {
             return;
         }
         if row.kind == "dictionary" {
@@ -652,6 +662,9 @@ impl Panel {
         if self.open_with_tick(ctx, up, down, enter, esc) {
             return;
         }
+        if self.arguments_tick(ctx, enter, esc) || self.quicklink_tick(ctx, enter, esc) {
+            return;
+        }
         if esc && self.app.mode == "ai-model" && self.services.return_chat(&mut self.app) {
             return;
         }
@@ -711,6 +724,10 @@ impl Panel {
                 self.root_plugins.complete();
             } else if self.inspection.is_some() {
                 self.inspection = None;
+            } else if let Some(row) = self.quicklink_target().cloned() {
+                self.stage_quicklink(row);
+                ctx.request_repaint();
+                return;
             } else if let Some(tab) = self.dictionary_tab_target() {
                 self.enter_dictionary_tab(ctx, tab);
             } else {
@@ -1069,6 +1086,7 @@ impl Panel {
         let mut reorder = None;
         let mut tab_pick = None;
         let mut ask_draft = None;
+        let mut stage_link = None;
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -1204,6 +1222,12 @@ impl Panel {
                                     if let Some(prompt) = self.ask_tab_prompt() {
                                         if results::shortcut(ui, "Ask AI", &["Tab"]).clicked() {
                                             ask_draft = Some(prompt.to_owned());
+                                        }
+                                    } else if let Some(row) = self.quicklink_target() {
+                                        if results::shortcut(ui, "Enter Argument", &["Tab"])
+                                            .clicked()
+                                        {
+                                            stage_link = Some(row.clone());
                                         }
                                     } else if let Some(tab) = self.dictionary_tab_target()
                                         && results::shortcut(
@@ -1405,6 +1429,8 @@ impl Panel {
         activate = picked || (activate && !was_open);
         if let Some(prompt) = ask_draft {
             self.open_ask_draft(ctx, &prompt);
+        } else if let Some(row) = stage_link {
+            self.stage_quicklink(row);
         } else if let Some(tab) = tab_pick {
             self.enter_dictionary_tab(ctx, tab);
         } else if let Some((from, to)) = reorder {

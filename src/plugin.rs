@@ -3,6 +3,8 @@
 pub mod logs;
 #[path = "plugin_http.rs"]
 mod network;
+#[path = "plugin_stream.rs"]
+mod stream;
 #[path = "plugin_style.rs"]
 mod style;
 use minicbor::{Decoder, Encoder};
@@ -1432,6 +1434,9 @@ fn form_entry(e: &mut Encoder<Vec<u8>>, field: &Json) -> Wasm<()> {
 pub enum Event<'a> {
     Http(u64, Option<(u16, &'a [u8])>, bool),
     HttpQuota(u64),
+    HttpHead(u64, u16),
+    HttpChunk(u64, &'a [u8]),
+    HttpFinished(u64, u16),
     Wake,
     Field(&'a Json),
     Submit(&'a [Json]),
@@ -1446,6 +1451,9 @@ impl Event<'_> {
     fn payload(&self) -> Wasm<Vec<u8>> {
         let mut e = Encoder::new(Vec::new());
         let fields: &[(&str, &str)] = match self {
+            Self::HttpHead(id, status) => return Ok(network::head(*id, *status)),
+            Self::HttpChunk(id, bytes) => return network::chunk(*id, bytes),
+            Self::HttpFinished(id, status) => return Ok(network::finished(*id, *status)),
             Self::HttpQuota(id) => return Ok(network::quota(*id)),
             Self::Http(id, result, approved) => return Ok(network::done(*id, *result, *approved)),
             Self::Field(field) => {
@@ -1618,7 +1626,21 @@ impl Session {
             PAYLOAD
         };
         let event = match event {
-            Some(ev @ (Event::Http(id, _, _) | Event::HttpQuota(id))) => {
+            Some(ev @ (Event::HttpHead(id, _) | Event::HttpChunk(id, _))) => {
+                if !store
+                    .data()
+                    .queue
+                    .pending
+                    .get(&id)
+                    .is_some_and(|r| r.stream)
+                {
+                    return Err(Error::new("unknown HTTP stream"));
+                }
+                Some(ev.payload()?)
+            }
+            Some(
+                ev @ (Event::Http(id, _, _) | Event::HttpQuota(id) | Event::HttpFinished(id, _)),
+            ) => {
                 store
                     .data_mut()
                     .queue
@@ -1674,7 +1696,7 @@ impl Session {
                     .queue
                     .pending
                     .iter()
-                    .map(|(i, request)| json!({"id":i,"url":request.url}))
+                    .map(|(i, request)| json!({"id":i,"url":request.url,"stream":request.stream}))
                     .collect::<Vec<_>>()
             );
         }
@@ -2224,6 +2246,30 @@ mode="no-view"
         host.dispatch(41, b"\xa0", 0).unwrap();
         assert_eq!(host.effects[1]["kind"], "close");
     }
+    #[test]
+    fn http_stream_stays_pending_until_the_terminal_event() {
+        let mut pack = Pack::parse(SAMPLE).unwrap();
+        pack.review = true;
+        pack.domains = vec!["example.org".into()];
+        let module = Module::new(&engine(), GUEST).unwrap();
+        let mut guest = Session::start(&module, &pack, pack.input("show", "").unwrap()).unwrap();
+        let id = guest
+            .store
+            .data_mut()
+            .queue
+            .enqueue(b"\xa2au\x73https://example.orgasfstream")
+            .unwrap();
+        let frame = guest.send(Event::HttpHead(id, 200)).unwrap();
+        assert_eq!(frame["metadata"]["requests"][0]["stream"], true);
+        for chunk in [b"first".as_slice(), b"second"] {
+            guest.send(Event::HttpChunk(id, chunk)).unwrap();
+            assert!(guest.store.data().queue.pending.contains_key(&id));
+        }
+        let final_view = guest.send(Event::HttpFinished(id, 200)).unwrap();
+        assert!(final_view["metadata"]["requests"].is_null());
+        assert!(guest.send(Event::HttpChunk(id, b"late")).is_err());
+    }
+
     #[test]
     fn call_permission_and_cbor_view() {
         let j = run(GUEST, SAMPLE).unwrap();

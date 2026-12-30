@@ -296,7 +296,10 @@ impl PluginPanel {
             for message in rx {
                 let mut response = match message {
                     Message::Request(id, url, approve) => {
-                        session.review_get(id, &url, approve, &stop)
+                        session.review_get_with_progress(id, &url, approve, &stop, |view| {
+                            // Intermediate repaints may coalesce. The worker always sends the final view.
+                            let _ = tx.try_send(Ok(view));
+                        })
                     }
                     _ => session.send(message.event()),
                 };
@@ -333,6 +336,10 @@ impl PluginPanel {
                     self.selected = selected.into()
                 }
                 self.view = view;
+                if self.view["metadata"]["streaming"] == true {
+                    ui.ctx().request_repaint_after(Duration::from_millis(40));
+                    return;
+                }
             }
             Ok(Err(e)) => {
                 self.error = e;
@@ -462,7 +469,10 @@ impl PluginPanel {
         }
         if self.busy {
             ui.spinner();
-            return;
+            if self.view["metadata"]["streaming"] != true {
+                return;
+            }
+            ui.disable();
         }
         if let Some((text, _)) = &self.confirmation {
             ui.label(text);
@@ -553,7 +563,11 @@ impl PluginPanel {
                     };
                     let url = field(request, "url");
                     ui.group(|ui| {
-                        ui.strong("Send this GET request and share the response with the plugin?");
+                        ui.strong(if request["stream"] == true {
+                            "Send this GET request and stream the response to the plugin?"
+                        } else {
+                            "Send this GET request and share the response with the plugin?"
+                        });
                         ui.monospace(url);
                         ui.horizontal(|ui| {
                             if ui.button("Send once").clicked() {

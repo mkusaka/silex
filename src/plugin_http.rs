@@ -13,6 +13,7 @@ pub(super) struct Queue {
 
 pub(super) struct Pending {
     pub url: String,
+    pub stream: bool,
     timeout_ms: u32,
 }
 
@@ -47,13 +48,20 @@ fn request(payload: &[u8], domains: &[String]) -> Wasm<Pending> {
     }
     let mut d = Decoder::new(payload);
     let mut target = None;
+    let mut stream = false;
     let mut timeout_ms = 10_000;
     let mut query = Vec::new();
     for _ in 0..pairs(&mut d)? {
         match d.str().map_err(|_| invalid())? {
             "u" => target = Some(d.str().map_err(|_| invalid())?),
             "m" if d.str().ok() == Some("GET") => (),
-            "s" if d.str().ok() == Some("memory") => (),
+            "s" => {
+                stream = match d.str().map_err(|_| invalid())? {
+                    "memory" => false,
+                    "stream" => true,
+                    _ => return Err(invalid()),
+                }
+            }
             "to" => {
                 timeout_ms = d.u32().map_err(|_| invalid())?.clamp(1, 10_000);
             }
@@ -105,6 +113,7 @@ fn request(payload: &[u8], domains: &[String]) -> Wasm<Pending> {
     }
     Ok(Pending {
         url: url.into(),
+        stream,
         timeout_ms,
     })
 }
@@ -136,7 +145,7 @@ enum Failure {
     Network,
 }
 
-fn get(request: &Pending, stop: &Cancel) -> Result<(u16, Vec<u8>), Failure> {
+fn command(request: &Pending) -> Result<std::process::Command, Failure> {
     use std::net::{IpAddr, ToSocketAddrs};
     let url = &request.url;
     let parsed = url::Url::parse(url).map_err(|_| Failure::Network)?;
@@ -163,11 +172,15 @@ fn get(request: &Pending, stop: &Cancel) -> Result<(u16, Vec<u8>), Failure> {
         &resolve,
         "--max-time",
         &request.timeout(),
-        "--write-out",
-        "%{http_code}",
         "--url",
         url,
     ]);
+    Ok(cmd)
+}
+
+fn get(request: &Pending, stop: &Cancel) -> Result<(u16, Vec<u8>), Failure> {
+    let mut cmd = command(request)?;
+    cmd.args(["--write-out", "%{http_code}"]);
     let seconds = u64::from(request.timeout_ms).div_ceil(1000) + 1;
     let bytes =
         checked(&mut cmd, None, PAYLOAD + STATUS_WIDTH, stop, seconds).map_err(|error| {
@@ -179,13 +192,13 @@ fn get(request: &Pending, stop: &Cancel) -> Result<(u16, Vec<u8>), Failure> {
         })?;
     response(bytes).ok_or(Failure::Network)
 }
-fn envelope(id: u64) -> Encoder<Vec<u8>> {
+fn tagged(id: u64, tag: &str) -> Encoder<Vec<u8>> {
     let mut e = Encoder::new(Vec::new());
     e.map(3)
         .unwrap()
         .str("t")
         .unwrap()
-        .str("hdone")
+        .str(tag)
         .unwrap()
         .str("i")
         .unwrap()
@@ -194,8 +207,40 @@ fn envelope(id: u64) -> Encoder<Vec<u8>> {
     e
 }
 
+pub(super) fn head(id: u64, status: u16) -> Vec<u8> {
+    let mut e = tagged(id, "hhead");
+    e.str("s").unwrap().u16(status).unwrap();
+    e.into_writer()
+}
+
+pub(super) fn chunk(id: u64, bytes: &[u8]) -> Wasm<Vec<u8>> {
+    if bytes.is_empty() || bytes.len() > 32768 {
+        return Err(invalid());
+    }
+    let mut e = tagged(id, "chunk");
+    e.str("b").unwrap().bytes(bytes).unwrap();
+    Ok(e.into_writer())
+}
+
+pub(super) fn finished(id: u64, status: u16) -> Vec<u8> {
+    let mut e = tagged(id, "hdone");
+    e.str("ok")
+        .unwrap()
+        .map(2)
+        .unwrap()
+        .str("s")
+        .unwrap()
+        .u16(status)
+        .unwrap()
+        .str("st")
+        .unwrap()
+        .bool(true)
+        .unwrap();
+    e.into_writer()
+}
+
 fn failure(id: u64, kind: &str, detail: &str) -> Vec<u8> {
-    let mut e = envelope(id);
+    let mut e = tagged(id, "hdone");
     e.str("err")
         .unwrap()
         .map(if detail.is_empty() { 1 } else { 2 })
@@ -224,7 +269,7 @@ pub(super) fn done(id: u64, result: Option<(u16, &[u8])>, approved: bool) -> Vec
     if data.len() > PAYLOAD {
         return quota(id);
     }
-    let mut e = envelope(id);
+    let mut e = tagged(id, "hdone");
     e.str("ok")
         .unwrap()
         .map(if data.is_empty() { 1 } else { 2 })
@@ -248,6 +293,17 @@ impl Session {
         approve: bool,
         stop: &Cancel,
     ) -> Result<Json, String> {
+        self.review_get_with_progress(id, url, approve, stop, |_| {})
+    }
+
+    pub fn review_get_with_progress(
+        &mut self,
+        id: u64,
+        url: &str,
+        approve: bool,
+        stop: &Cancel,
+        mut progress: impl FnMut(Json),
+    ) -> Result<Json, String> {
         let request = self
             .store
             .data()
@@ -259,6 +315,38 @@ impl Session {
         if !approve {
             return self.send(Event::Http(id, None, false));
         }
+        if request.stream {
+            let timeout = std::time::Duration::from_millis(u64::from(request.timeout_ms) + 1000);
+            let Ok(cmd) = command(request) else {
+                return self.send(Event::Http(id, None, true));
+            };
+            let mut cancelled = None;
+            let status = stream::run(cmd, stop, timeout, |frame| {
+                let view = match frame {
+                    stream::Frame::Head(status) => self.send(Event::HttpHead(id, status)),
+                    stream::Frame::Chunk(bytes) => self.send(Event::HttpChunk(id, &bytes)),
+                };
+                if view.is_err() || !self.store.data().queue.pending.contains_key(&id) {
+                    cancelled = Some(view);
+                    return false;
+                }
+                if let Ok(mut view) = view {
+                    view["metadata"]["streaming"] = json!(true);
+                    progress(view);
+                }
+                true
+            });
+            if let Some(view) = cancelled {
+                return view;
+            }
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("Request cancelled.".into());
+            }
+            return self.send(match status {
+                Some(s) => Event::HttpFinished(id, s),
+                None => Event::Http(id, None, true),
+            });
+        }
         match get(request, stop) {
             Ok((status, body)) => self.send(Event::Http(id, Some((status, &body)), true)),
             Err(Failure::Network) => self.send(Event::Http(id, None, true)),
@@ -269,6 +357,37 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stream_events_preserve_the_request_id_and_finish_without_an_extra_body() {
+        assert_eq!(head(7, 200), b"\xa3atehheadai\x07as\x18\xc8");
+        assert_eq!(chunk(7, b"abc").unwrap(), b"\xa3atechunkai\x07abCabc");
+        assert_eq!(
+            finished(7, 200),
+            b"\xa3atehdoneai\x07bok\xa2as\x18\xc8bst\xf5"
+        );
+        assert!(chunk(7, &[]).is_err());
+        assert!(chunk(7, &vec![0; 32769]).is_err());
+    }
+
+    #[test]
+    fn review_distinguishes_streams_from_buffered_requests() {
+        let mut queue = Queue {
+            review: true,
+            domains: vec!["example.org".into()],
+            ..Queue::default()
+        };
+        let raw = b"\xa2au\x73https://example.orgasfstream";
+        let id = queue.enqueue(raw).unwrap();
+        assert!(queue.pending[&id].stream);
+        let id = queue.enqueue(b"\xa1au\x73https://example.org").unwrap();
+        assert!(!queue.pending[&id].stream);
+        assert!(
+            queue
+                .enqueue(b"\xa2au\x73https://example.orgasdfile")
+                .is_none()
+        );
+    }
+
     #[test]
     fn body_budget_excludes_framing_and_never_truncates() {
         let mut bytes = vec![42; PAYLOAD];

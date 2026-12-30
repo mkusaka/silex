@@ -37,6 +37,14 @@ available through `xcrun`. Both the ZIP-only and disk image paths build
 result as `Silex.app/Contents/MacOS/silex-login`. End users need no
 compiler. Keep the helper with its matching launcher.
 
+The login helper checks the running image and the enclosing application
+before accessing Service Management. Foundation can report the helper
+path as the running executable. The helper accepts only that path or the
+sibling launcher in the same bundle. The on-disk application plist must
+declare `silex` as the launch target. The login service is
+`SMAppService.mainApp`. Native package validation reads the registration
+status without enrolling or removing an application.
+
 The macOS bundle includes a Finder icon generated from the default Vamp
 tile geometry in `src/shell_prefs.rs`. The ICNS contains standard and Retina
 representations from 16 through 1024 pixels. Packaging tests decode each

@@ -138,7 +138,8 @@ def unpack(archive, root, system, version, *, signed=False):
         info = plistlib.loads((root / PLIST).read_bytes())
         require(info.get("CFBundleIconFile") == Path(APP_ICON).name, "Wrong macOS icon name")
         check_bundle_icon((root / APP_ICON).read_bytes())
-        require(info.get("CFBundleExecutable") == "silex"
+        require(info.get("CFBundlePackageType") == "APPL"
+                and info.get("CFBundleExecutable") == "silex"
                 and info.get("CFBundleShortVersionString") == version
                 and info.get("CFBundleVersion") == version
                 and info.get("CFBundleIdentifier") == "io.github.mkusaka.silex"

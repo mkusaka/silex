@@ -5,25 +5,43 @@ import Foundation
 import MachO
 import ServiceManagement
 
+private struct AppInfo: Decodable {
+    let CFBundleIdentifier: String
+    let CFBundleExecutable: String
+    let CFBundlePackageType: String
+}
+
+private func regularFile(_ url: URL) -> Bool {
+    url.resolvingSymlinksInPath().path == url.path &&
+        (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+}
+
 private func inSilexBundle() -> Bool {
     let bundle = Bundle.main
     let app = bundle.bundleURL.resolvingSymlinksInPath()
+    let plist = app.appendingPathComponent("Contents/Info.plist")
     let directory = app.appendingPathComponent("Contents/MacOS", isDirectory: true)
     let launcher = directory.appendingPathComponent("silex")
     let helper = directory.appendingPathComponent("silex-login")
-    // argv[0] can be chosen by the caller; ask dyld for the running image.
+    // CoreFoundation may report the running helper as executableURL.
+    // Read the bundle's declared launch target independently of that cache.
+    guard app.lastPathComponent == "Silex.app",
+          bundle.bundleIdentifier == "io.github.mkusaka.silex",
+          regularFile(plist), regularFile(launcher), regularFile(helper),
+          let data = try? Data(contentsOf: plist),
+          let info = try? PropertyListDecoder().decode(AppInfo.self, from: data),
+          info.CFBundlePackageType == "APPL",
+          info.CFBundleIdentifier == bundle.bundleIdentifier,
+          info.CFBundleExecutable == "silex",
+          FileManager.default.isExecutableFile(atPath: launcher.path),
+          let executable = bundle.executableURL?.resolvingSymlinksInPath(),
+          executable.path == launcher.path || executable.path == helper.path
+    else { return false }
+
+    // Use the image reported by dyld. The caller controls argv[0].
     var count = UInt32(PATH_MAX)
     var path = [CChar](repeating: 0, count: Int(count))
-    guard _NSGetExecutablePath(&path, &count) == 0,
-          bundle.bundleIdentifier == "io.github.mkusaka.silex",
-          app.lastPathComponent == "Silex.app",
-          bundle.object(forInfoDictionaryKey: "CFBundleExecutable") as? String == "silex",
-          let executable = bundle.executableURL,
-          executable.lastPathComponent == "silex",
-          executable.resolvingSymlinksInPath().path == launcher.path,
-          FileManager.default.isExecutableFile(atPath: launcher.path),
-          (try? launcher.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-    else { return false }
+    guard _NSGetExecutablePath(&path, &count) == 0 else { return false }
     let image = URL(fileURLWithPath: String(cString: path)).resolvingSymlinksInPath()
     return image.path == helper.path
 }
@@ -43,6 +61,8 @@ struct Login {
     static func main() async {
         let args = Array(CommandLine.arguments.dropFirst())
         guard inSilexBundle() else { exit(1) }
+        // Register the enclosing application. The helper has no standalone
+        // login item identifier or launch agent.
         let service = SMAppService.mainApp
         do {
             switch args {

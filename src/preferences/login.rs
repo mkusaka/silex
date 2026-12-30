@@ -21,7 +21,9 @@ pub(super) struct Startup {
 #[cfg(any(target_os = "macos", test))]
 fn installed_bundle(executable: &std::path::Path) -> Option<&std::path::Path> {
     let bundle = executable.parent()?.parent()?.parent()?;
-    (bundle.parent()?.file_name()? == "Applications"
+    let parent = bundle.parent()?;
+    let managed = parent.file_name()? == "Silex" && parent.parent()?.file_name()? == "Applications";
+    ((managed || parent.file_name()? == "Applications")
         && bundle.file_name()? == "Silex.app"
         && bundle.join("Contents/MacOS/silex") == executable)
         .then_some(bundle)
@@ -210,7 +212,14 @@ mod tests {
             installed_bundle(&root.join("Contents/MacOS/silex")),
             Some(root)
         );
+        let managed = Path::new("/Applications/Silex/Silex.app");
+        assert_eq!(
+            installed_bundle(&managed.join("Contents/MacOS/silex")),
+            Some(managed)
+        );
         for path in [
+            "/Applications/Other/Silex.app/Contents/MacOS/silex",
+            "/Downloads/Silex/Silex.app/Contents/MacOS/silex",
             "/Downloads/Silex.app/Contents/MacOS/silex",
             "/Applications/Other.app/Contents/MacOS/silex",
             "/Applications/Silex.app/Contents/MacOS/tool",

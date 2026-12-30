@@ -31,6 +31,12 @@ Supply a native executable. The Debian package places the launcher at
 includes a desktop entry offering navigation for `silex://` links.
 The optional [Linux formats](linux-formats.md) use a separate output directory.
 
+macOS packaging requires the macOS 15 SDK or newer and a Swift compiler
+available through `xcrun`. Both the ZIP-only and disk image paths build
+`packaging/macos/login.swift` for the host architecture and include the
+result as `Silex.app/Contents/MacOS/silex-login`. End users need no
+compiler. Keep the helper with its matching launcher.
+
 The macOS bundle includes a Finder icon generated from the default Vamp
 tile geometry in `src/shell_prefs.rs`. The ICNS contains standard and Retina
 representations from 16 through 1024 pixels. Packaging tests decode each
@@ -42,11 +48,11 @@ the Dock tile without modifying the signed bundle.
 ## Per-user archive installation
 
 The ZIPs, tar archive and macOS disk image include a standalone
-`install.py` alongside the executable, license, README and [INSTALL.md](INSTALL.md).
-Use a trusted
-build for your OS and architecture. Keep the extracted directory intact.
-The installer uses Python 3.11 or later and the standard library. You can
-also launch directly from an extracted archive without installing.
+`install.py` alongside the executable, license, README and
+[INSTALL.md](INSTALL.md). Use a trusted build for your OS and architecture.
+Keep the extracted directory intact. The installer uses Python 3.11 or
+later and the standard library. You can also launch directly from an
+extracted archive without installing.
 
 From the extracted directory, preview the destination first. Apply only
 after checking the source, platform signature where available and target
@@ -74,8 +80,10 @@ flag and refuses a redirected Windows Local AppData outside the user profile.
 It never asks for elevation. Launch from the archive instead where these
 constraints do not fit the environment.
 
-To remove a managed installation, quit Silex and any resident process.
-Run these commands from the original extracted archive. Existing profile
+Before removal, disable any login entry in **Preferences → General →
+Login** and quit Silex and any resident process. Run these commands from
+the extracted archive matching the current installation. After an upgrade,
+older installers may reject the updated bundle layout. Existing profile
 settings, aliases and user files remain in place.
 
 ```sh
@@ -136,8 +144,11 @@ It unpacks the expected files, checks the macOS metadata when applicable,
 and runs the bundled installer with an isolated account and temporary home.
 It checks the installer against the current checkout before running it.
 Installation, upgrade and removal previews run before applying each change.
-The installed script must verify its own receipt. Both the installation and
-the test home exercise paths with spaces. Signed runs verify each new payload before executing it.
+The installed script must verify its own receipt. On macOS, the test also
+invokes the installed helper with `status` and accepts only `off`, `on` or
+`approval`. The test never requests a login change. Both the installation
+and the test home exercise paths with spaces. Signed runs verify each new
+payload before executing it.
 
 The first installation runs the [footprint probe](performance.md), checks
 the version, demo calculator, settings, command inventory, emoji search,
@@ -159,10 +170,10 @@ without a compiled binary. The checks cover preview behavior, ownership
 boundaries, conflicting directories, unknown files, modified receipts,
 missing assets, links when supported and profile retention. The fixtures
 upgrade between distinct payloads, simulate a failed activation, interrupt
-each rename separately and exercise recovery. They also test migration
-from a receipt created before the installation guide was bundled. These tests
-use inert bytes and temporary roots. Only the native archive verification
-runs the actual launcher.
+each rename separately and exercise recovery. They also test migration from
+receipts created before the installation guide, Finder icon and login
+helper were bundled. These tests use inert bytes and temporary roots. Only
+the native archive verification runs the actual launcher.
 
 ## Opt-in local signing
 
@@ -176,7 +187,7 @@ Review them before sharing anything.
 | Host | Required local material | Signed content |
 | --- | --- | --- |
 | Linux | GnuPG and an unlocked signing key or subkey with its exact 40- or 64-digit fingerprint | Each tar.gz and deb gets a detached ASCII-armored .asc file |
-| macOS | Developer ID Application identity in Keychain with its 40-digit certificate fingerprint | Silex.app before packaging and the resulting DMG |
+| macOS | Developer ID Application identity in Keychain with its 40-digit certificate fingerprint | Login helper, enclosing Silex.app, then the resulting DMG |
 | Windows | Windows SDK SignTool on PATH and a current-user Authenticode certificate with its 40-digit thumbprint | silex.exe before ZIP creation |
 
 Windows signing also requires `SILEX_TIMESTAMP_URL`, a trusted HTTPS RFC 3161
@@ -197,19 +208,22 @@ Without this flag the verifier only checks integrity and layout before launch.
 Keep the expected fingerprint independent of the artifact source.
 
 Signing verifies each output before the staging directory is promoted. The
-second command repeats verification before any packaged code runs. It checks
-the pinned OpenPGP signer on every Linux artifact, the Developer ID requirement
-and pinned leaf on the extracted app and any DMG, or Authenticode validity,
-thumbprint and timestamp on the extracted executable. The Windows and macOS
-ZIP wrappers and their loose README and license files have checksum coverage
-only. No tool uploads, notarizes or publishes a release. The unsigned CI jobs
-exercise missing-identity failures without creating credentials.
+second command repeats verification before any packaged code runs. It
+checks the pinned OpenPGP signer on every Linux artifact, the Developer ID
+requirement and pinned leaf on the helper, extracted app and any DMG, or
+Authenticode validity, thumbprint and timestamp on the extracted
+executable. The Windows and macOS ZIP wrappers and their loose README and
+license files have checksum coverage only. No tool uploads, notarizes or
+publishes a release. The unsigned CI jobs exercise missing-identity
+failures without creating credentials.
 
 The macOS bundle declares purposes for camera, Apple events, Bluetooth,
-application removal, Downloads, Desktop and Documents access. The signed app
-uses hardened runtime with camera and Apple events entitlements. The preview
-uses video only. Permissions still depend on the OS and any external helper
-the user launches. Signing has a separate purpose from [update verification](updates.md).
+application removal, Downloads, Desktop and Documents access. Both macOS
+executables use the hardened runtime when signed. Only the main app
+receives camera and Apple events entitlements. The preview uses video only.
+Permissions still depend on the OS and any external helper the user
+launches. Signing has a separate purpose from [update
+verification](updates.md).
 
 ## Linux smoke test
 

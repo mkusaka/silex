@@ -17,12 +17,12 @@ only on a trusted local build. The checksums alone cannot authenticate
 a downloaded disk image.
 
 The script attaches the image read-only under a fresh private temporary
-directory, with Finder browsing and automatic opening disabled. It
-requires one mount at the requested location and checks the filesystem
-read-only flag. It compares the entire payload with the ZIP entry by
-entry, including file hashes, directory structure and the executable
-bit. Links and extra files fail the test. The only volume-level
-exceptions are the macOS metadata directories `.fseventsd`,
+directory, with Finder browsing and automatic opening disabled. It requires
+one mount at the requested location and checks the filesystem read-only
+flag. It compares the entire payload with the ZIP entry by entry, including
+file hashes, directory structure and executable bits for both the launcher
+and its login helper. Links and extra files fail the test. The only
+volume-level exceptions are the macOS metadata directories `.fseventsd`,
 `.Spotlight-V100`, `.Trashes` and `.TemporaryItems`. These must be real
 directories and are never copied.
 

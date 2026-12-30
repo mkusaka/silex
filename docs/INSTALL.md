@@ -1,9 +1,10 @@
 # Silex local installation
 
-Use a trusted package built for your operating system and processor. Check
-the publisher and artifact before executing anything. A matching SHA-256
-sidecar detects accidental changes. Keep operating system security checks
-enabled. Work as your regular user.
+Use a trusted package built for your operating system and processor. The
+macOS bundle requires macOS 15 or later. Check the publisher and artifact
+before executing anything. A matching SHA-256 sidecar detects accidental
+changes. Keep operating system security checks enabled. Work as your
+regular user.
 
 ## Run without installing
 
@@ -44,23 +45,30 @@ python3 -I -B install.py status
 | macOS | `~/Applications/Silex/Silex.app` |
 | Windows | `%LOCALAPPDATA%\Programs\Silex\silex.exe` |
 
-Keep the extracted files until you finish. The helper never enables login
-startup, edits PATH, registers a service or requests administrator access.
-On Windows, Local AppData must be under the current user profile.
+Keep the extracted files until you finish. The archive installer never
+enables login startup, edits PATH, registers a service or requests
+administrator access. On Windows, Local AppData must be under the current
+user profile.
+
+To start automatically on macOS or Windows, open the installed launcher
+and choose **Preferences → General → Login**. Confirm the change there.
+On macOS, keep the entire bundle together. Launch `Silex.app` and leave
+the bundled `silex-login` helper in place. If approval is required, use
+**Open Login Items** to review the request.
 
 ## Upgrade, recover or remove
 
 Quit Silex and stop any Silex daemon first. To replace an existing managed
 installation, run these commands from a **new, independently verified**
-archive. The helper accepts the supplied version, including an older one.
-Check the version yourself before applying.
+archive. The installer accepts the supplied version, including an older
+one. Check the version yourself before applying.
 
 ```sh
 python3 -I -B install.py upgrade
 python3 -I -B install.py upgrade --apply
 ```
 
-The helper checks the current files, prepares the new copy beside them and
+The installer checks the current files, prepares the new copy beside them and
 switches directories. If interrupted, use the extracted archive to inspect
 and finish recovery before retrying. Recovery preserves the previous
 installation if activation did not finish. If the new version is already
@@ -72,8 +80,11 @@ python3 -I -B install.py recover --apply
 python3 -I -B install.py status
 ```
 
-To remove only the managed application, run these commands from the
-extracted archive, outside the installation directory.
+If you enabled login startup, remove that entry from Preferences before
+uninstalling or moving Silex. Quit Silex, then run these commands from
+the extracted archive for the **currently installed version**, outside
+the installation directory. Keep the latest archive after an upgrade
+because earlier installers may not recognize newer bundle files.
 
 ```sh
 python3 -I -B install.py uninstall

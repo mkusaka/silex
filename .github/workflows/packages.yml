@@ -9,12 +9,16 @@ on:
       - 'tools/install.py'
       - 'tools/install_smoke.py'
       - 'tools/native_archive.py'
+      - 'tools/footprint.py'
+      - 'tools/compare_latency.py'
+      - 'docs/INSTALL.md'
       - 'tools/windows_setup.py'
       - 'packaging/windows/silex.iss'
       - 'tools/dmg_smoke.py'
       - 'tools/deb_smoke.py'
       - 'tools/linux_formats.py'
       - 'packaging/linux/**'
+      - 'packaging/macos/**'
       - 'Cargo.lock'
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -46,7 +50,7 @@ jobs:
           target/release/silex --demo ctl search "20% off 150"
           python3 tools/package.py
           python3 tools/native_archive.py
-      - name: Validate extracted Debian launcher and desktop entry
+      - name: Validate Debian launcher, desktop entry and icons
         if: runner.os == 'Linux'
         run: python3 -B tools/deb_smoke.py
       - name: Validate RPM and AppImage payloads and startup
@@ -60,7 +64,7 @@ jobs:
         env:
           SILEX_SETUP_RUNNER: ${{ runner.environment }}
         run: python -B tools/windows_setup.py --smoke
-      - name: Verify the mounted disk image
+      - name: Verify mounted disk image contents and both executable modes
         if: runner.os == 'macOS'
         run: python3 -B tools/dmg_smoke.py
       - name: Measure cold CLI startup and release footprint

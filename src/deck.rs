@@ -1,4 +1,5 @@
 //! Explicit clipboard history actions. The UI never monitors the OS clipboard.
+mod actions;
 pub(crate) mod media;
 use eframe::egui::{self, Color32};
 use silex::{
@@ -28,6 +29,9 @@ pub struct Deck {
     selected: Option<usize>,
     confirm: Option<usize>,
     markdown: bool,
+    actions: bool,
+    cursor: usize,
+    scroll: bool,
     preview: bool,
     awaiting_paste: bool,
     prepared: Option<Result<String, String>>,
@@ -248,7 +252,7 @@ fn preview(ui: &mut egui::Ui, clip: &Clip, height: f32, links: &mut Cards, app: 
     } else {
         clip.text.as_str()
     };
-    let h = (height - 85.).max(50.);
+    let h = (height - 120.).max(50.);
     let width = ui.available_width();
     egui::Frame::new()
         .fill(Color32::from_gray(35))
@@ -307,7 +311,7 @@ fn preview(ui: &mut egui::Ui, clip: &Clip, height: f32, links: &mut Cards, app: 
                                 .trim_end_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_');
                             let ink = match key {
                                 "fn" | "if" | "else" | "let" | "struct" | "SELECT" | "FROM"
-                                | "WHERE" | "LIMIT" => Color32::from_rgb(222, 158, 202),
+                                | "WHERE" | "LIMIT" => Color32::from_rgb(238, 141, 115),
                                 "u64" | "i32" | "usize" | "true" | "false" => {
                                     Color32::from_rgb(139, 191, 228)
                                 }
@@ -316,7 +320,7 @@ fn preview(ui: &mut egui::Ui, clip: &Clip, height: f32, links: &mut Cards, app: 
                             job.append(
                                 word,
                                 0.,
-                                egui::TextFormat::simple(egui::FontId::monospace(10.), ink),
+                                egui::TextFormat::simple(egui::FontId::monospace(11.), ink),
                             );
                         }
                         ui.add(egui::Label::new(job).wrap());
@@ -411,6 +415,9 @@ impl Deck {
         self.filter();
     }
     pub fn back(&mut self) -> bool {
+        if std::mem::take(&mut self.actions) {
+            return true;
+        }
         if self.media.import || self.media.index.is_some() {
             self.media = Default::default();
         } else if self.awaiting_paste {
@@ -418,9 +425,8 @@ impl Deck {
         } else if self.confirm.take().is_some() || self.links.confirming.take().is_some() {
             self.notice.clear();
         } else if self.preview {
-            if self.prepared.take().is_none() {
-                self.preview = false;
-            }
+            self.prepared = None;
+            self.preview = false;
         } else if !self.query.is_empty() {
             self.query.clear();
             self.filter();
@@ -652,19 +658,36 @@ impl Deck {
             self.deck(ui, app);
             return;
         }
-        let response = ui.add(
-            egui::TextEdit::singleline(&mut self.query)
-                .desired_width(f32::INFINITY)
-                .font(egui::FontId::proportional(17.))
-                .frame(false)
-                .hint_text("Search clipboard…"),
-        );
+        let was_open = self.actions;
+        let mut action = self.input(ui, app);
+        if app.demo {
+            ui.add_space(6.);
+        }
+        let response = ui
+            .horizontal(|ui| {
+                if app.demo {
+                    ui.add_space(39.);
+                }
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.query)
+                        .desired_width(f32::INFINITY)
+                        .font(egui::FontId::proportional(19.))
+                        .frame(false)
+                        .hint_text("Search clipboard…"),
+                )
+            })
+            .inner;
+        if app.demo {
+            ui.add_space(10.);
+        }
         self.search_view.enabled = app.demo;
         self.search_view.edit(&response, &self.query);
         if first {
             response.request_focus();
         }
         if response.changed() {
+            self.actions = false;
+            action = None;
             self.filter();
         }
         let mut changed = false;
@@ -683,47 +706,41 @@ impl Deck {
             });
         });
         if self.visible.is_empty() {
+            self.actions = false;
             self.links.confirming = None;
             ui.weak("No matching clips");
             return;
         }
-        if ui.input(|i| i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::ArrowUp)) {
-            let current = self
-                .visible
-                .iter()
-                .position(|&id| Some(id) == self.selected)
-                .unwrap_or_default();
-            let next = if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
-                (current + 1).min(self.visible.len() - 1)
-            } else {
-                current.saturating_sub(1)
-            };
-            self.selected = Some(self.visible[next]);
-            self.links.confirming = None;
-            self.confirm = None;
-        }
         ui.add_space(5.);
-        let height = (ui.available_height() - 39.).max(110.);
+        let height = (ui.available_height() - 31.).max(110.);
         let width = ui.available_width();
+        let reveal = std::mem::take(&mut self.scroll);
         ui.horizontal_top(|ui| {
             ui.set_max_height(height);
             ui.allocate_ui_with_layout(
-                egui::vec2(width * 0.43, height),
+                egui::vec2(width * 0.425, height),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
-                    ui.set_width(width * 0.43);
-                    let list = self
-                        .search_view
-                        .list()
+                    ui.set_width(width * 0.425);
+                    let mut scroll = self.search_view.list();
+                    if reveal
+                        && let Some(index) =
+                            self.visible.iter().position(|&i| Some(i) == self.selected)
+                    {
+                        scroll = scroll
+                            .vertical_scroll_offset((index as f32 * 36. - height * 0.5).max(0.));
+                    }
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    let list = scroll
                         .id_salt("history-list")
                         .max_height(height)
                         .auto_shrink([false, false])
-                        .show_rows(ui, 32., self.visible.len(), |ui, range| {
+                        .show_rows(ui, 36., self.visible.len(), |ui, range| {
                             for i in range {
                                 let id = self.visible[i];
                                 let item = &self.history.items[id];
                                 let (rect, response) = ui.allocate_exact_size(
-                                    egui::vec2(ui.available_width(), 32.),
+                                    egui::vec2(ui.available_width(), 36.),
                                     egui::Sense::click(),
                                 );
                                 let p = ui.painter_at(rect);
@@ -735,7 +752,7 @@ impl Deck {
                                         Color32::from_gray(if selected { 37 } else { 28 }),
                                     );
                                 }
-                                let spot = rect.left_center() + egui::vec2(18., 0.);
+                                let spot = rect.left_center() + egui::vec2(22., 0.);
                                 if let Some(ink) = color(&item.text) {
                                     p.rect_filled(
                                         egui::Rect::from_center_size(spot, egui::Vec2::splat(21.)),
@@ -769,7 +786,7 @@ impl Deck {
                                     );
                                 }
                                 let text_area = egui::Rect::from_min_max(
-                                    rect.min + egui::vec2(36., 0.),
+                                    rect.min + egui::vec2(43., 0.),
                                     rect.max - egui::vec2(5., 0.),
                                 );
                                 let painter = ui.painter_at(text_area);
@@ -813,11 +830,14 @@ impl Deck {
                                     egui::FontId::proportional(13.),
                                     Color32::from_gray(229),
                                 );
-                                if response.clicked() {
+                                if response.clicked() && !self.actions {
                                     self.selected = Some(id);
                                     self.links.confirming = None;
                                     self.confirm = None;
                                     self.notice.clear();
+                                    if response.double_clicked() {
+                                        action = Some(actions::Action::Paste);
+                                    }
                                 }
                                 if !item.app.is_empty() {
                                     response.on_hover_text(&item.app);
@@ -835,94 +855,8 @@ impl Deck {
             });
         });
 
-        if let Some(i) = self.selected {
-            let clip = &self.history.items[i];
-            let text = clip.kind != Kind::Image;
-            let pinned = clip.pinned;
-            let queued = self.queue.contains(&i);
-            let formatted = !clip.html.is_empty() || !clip.rtf.is_empty();
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                if app.demo {
-                    ui.weak("Clipboard  ·  Demo");
-                    if ui
-                        .button(format!("Paste Deck · {}", self.queue.len()))
-                        .clicked()
-                    {
-                        self.preview = true;
-                    }
-                }
-                if (!text || formatted)
-                    && ui
-                        .button(if text { "Formats…" } else { "Image / OCR…" })
-                        .clicked()
-                {
-                    self.media.open(ui.ctx(), i, &self.history.items[i]);
-                }
-                if ui
-                    .add_enabled(!app.demo && text, egui::Button::new("Copy"))
-                    .clicked()
-                {
-                    ui.ctx().copy_text(self.history.items[i].text.clone());
-                    self.notice = "Copied".into();
-                }
-                if ui
-                    .add_enabled(
-                        crate::clipboard_os::SUPPORTED && !app.demo && text,
-                        egui::Button::new("Paste in 3s"),
-                    )
-                    .clicked()
-                {
-                    self.notice =
-                        crate::clipboard_os::paste_back(ui.ctx(), app, &self.history.items[i].text)
-                            .map_or_else(
-                                |e| e,
-                                |_| "Switch to the target window within 3 seconds".into(),
-                            );
-                }
-                if ui
-                    .add_enabled(
-                        text,
-                        egui::Button::new(if queued {
-                            "Remove from deck"
-                        } else {
-                            "Add to deck"
-                        }),
-                    )
-                    .clicked()
-                {
-                    self.toggle(i);
-                }
-                if text {
-                    ui.menu_button("Use clip", |ui| {
-                        let source = &self.history.items[i].text;
-                        if ui
-                            .add_enabled(source.len() <= 16384, egui::Button::new("Ask AI…"))
-                            .clicked()
-                        {
-                            self.draft = Some(Draft::Question(source.clone()));
-                            ui.close();
-                        }
-                        if ui.button("Save as snippet…").clicked() {
-                            self.draft = Some(Draft::Snippet(source.clone()));
-                            ui.close();
-                        }
-                    });
-                }
-                if ui.button(if pinned { "Unpin" } else { "Pin" }).clicked() {
-                    self.edit(app, i, false);
-                }
-                if self.confirm == Some(i) {
-                    if ui.button("Confirm delete").clicked() {
-                        self.edit(app, i, true);
-                    }
-                    if ui.button("Cancel").clicked() {
-                        self.confirm = None;
-                    }
-                } else if ui.button("Delete").clicked() {
-                    self.confirm = Some(i);
-                }
-            });
+        if let Some(a) = self.footer(ui, was_open).or(action) {
+            self.run(ui.ctx(), app, a);
         }
     }
 }

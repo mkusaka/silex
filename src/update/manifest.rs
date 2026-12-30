@@ -255,7 +255,7 @@ mod tests {
             "schema": 1, "app": "silex", "artifact": "desktop", "channel": "dev", "sequence": 42,
             "published_at": "2026-12-01T00:00:00Z",
             "release": {
-                "version":"1.0.0-dev.12", "rollout_percent":20,
+                "version":"1.0.0-dev.12", "rollout_percent":20,"required":false,
                 "targets": {"linux-x64": {
                     "url": format!("/release/silex/files/{hash}/silex.tar.gz"),
                     "size": 11, "sha256": hash

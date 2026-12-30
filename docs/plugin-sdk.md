@@ -6,6 +6,21 @@ The original `instant!(run)` form ignores updates. Use
 `instant!(run, on_http = receive)` for a guest with a callback of type
 `fn(http::Event<'_>) -> silex_sdk::Result`.
 
+## Initialization
+
+The desktop captures the panel appearance and reduced motion preference
+when a worker starts. The environment uses the ABI platform string and
+a light or dark theme. The optional reduced motion flag is emitted only
+when enabled. The CLI uses dark and normal motion by default. No system
+selection or personal account information is read for these fields.
+
+With `interactive!(update, render)` the SDK converts initialization into
+one Launch event with the trigger, optional selection and launch time.
+Use `interactive!(init, update, render)` to inspect the full environment
+via `context.decode()?` in the initializer. The explicit initializer
+suppresses the synthetic Launch. The [timer guest](../sdk/examples/timer.rs)
+and [choices guest](../sdk/examples/choices.rs) exercise the two forms.
+
 ## Interactive views
 
 The [choices example](../sdk/examples/choices.rs) exports a list, grid,

@@ -254,6 +254,10 @@ impl PluginPanel {
             return;
         }
         let key = self.key.clone();
+        let environment = plugin::Environment {
+            light: app.options.get("appearance").is_some_and(|v| v == "light"),
+            reduced_motion: app.options.contains_key("_reduced_motion"),
+        };
         let (input, rx) = mpsc::sync_channel::<Message>(1);
         let (tx, output) = mpsc::sync_channel(1);
         let (permissions, grant) = mpsc::sync_channel(2);
@@ -266,7 +270,7 @@ impl PluginPanel {
         });
         self.busy = true;
         std::thread::spawn(move || {
-            let (mut session, initial) = match Session::prepare_with_argument(&home, &key, &arg)
+            let (mut session, initial) = match Session::prepare_in(&home, &key, &arg, environment)
                 .and_then(|launch| {
                     if root {
                         return launch.isolated_root()?.launch();

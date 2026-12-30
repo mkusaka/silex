@@ -53,6 +53,31 @@ fn id(s: &str) -> bool {
     let alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
     s.bytes().next().is_some_and(alnum) && s.bytes().all(|b| alnum(b) || matches!(b, b'-' | b'_'))
 }
+/// Presentation values captured before transferring work to the WASM thread.
+#[derive(Clone, Copy, Default)]
+pub struct Environment {
+    pub light: bool,
+    pub reduced_motion: bool,
+}
+
+impl Environment {
+    fn encode(self, e: &mut Encoder<Vec<u8>>) {
+        e.map(2 + u64::from(self.reduced_motion))
+            .unwrap()
+            .str("p")
+            .unwrap()
+            .str(std::env::consts::OS)
+            .unwrap()
+            .str("th")
+            .unwrap()
+            .str(if self.light { "light" } else { "dark" })
+            .unwrap();
+        if self.reduced_motion {
+            e.str("rm").unwrap().bool(true).unwrap();
+        }
+    }
+}
+
 impl Pack {
     fn parse(raw: &str) -> Result<Self, String> {
         use toml::Value;
@@ -173,6 +198,15 @@ impl Pack {
     }
 
     fn input(&self, command: &str, arg: &str) -> Result<Vec<u8>, String> {
+        self.input_for(command, arg, Environment::default())
+    }
+
+    fn input_for(
+        &self,
+        command: &str,
+        arg: &str,
+        environment: Environment,
+    ) -> Result<Vec<u8>, String> {
         let mode = &self
             .commands
             .iter()
@@ -220,18 +254,9 @@ impl Pack {
             .str(&self.version)
             .unwrap()
             .str("env")
-            .unwrap()
-            .map(2)
-            .unwrap()
-            .str("p")
-            .unwrap()
-            .str(std::env::consts::OS)
-            .unwrap()
-            .str("th")
-            .unwrap()
-            .str("dark")
-            .unwrap()
-            .str("now")
+            .unwrap();
+        environment.encode(&mut e);
+        e.str("now")
             .unwrap()
             .u64(now)
             .unwrap()
@@ -1904,6 +1929,15 @@ impl Session {
         Self::prepare_with_argument(home, key, "")
     }
     pub fn prepare_with_argument(home: &Path, key: &str, arg: &str) -> Result<Prepared, String> {
+        Self::prepare_in(home, key, arg, Environment::default())
+    }
+
+    pub fn prepare_in(
+        home: &Path,
+        key: &str,
+        arg: &str,
+        environment: Environment,
+    ) -> Result<Prepared, String> {
         if arg.len() > 2048 {
             return Err("Argument too long.".into());
         }
@@ -1943,7 +1977,7 @@ impl Session {
         if p.requests_store {
             p.storage = Some(storage());
         }
-        let input = p.input(name, arg)?;
+        let input = p.input_for(name, arg, environment)?;
         p.style = p.styles.remove(name).unwrap_or_default();
         let root = p
             .commands
@@ -2300,6 +2334,31 @@ mode="no-view"
         let m = Module::new(&engine(), wat).unwrap();
         validate(&m, p.mb)?;
         execute(&m, &p, p.input("show", "")?, Some("query")).map_err(|e| e.to_string())
+    }
+    #[test]
+    fn environment_preserves_the_default_encoding_and_optional_motion_flag() {
+        for light in [false, true] {
+            for reduced_motion in [false, true] {
+                let mut bytes = Encoder::new(Vec::new());
+                Environment {
+                    light,
+                    reduced_motion,
+                }
+                .encode(&mut bytes);
+                let raw = bytes.into_writer();
+                let mut d = Decoder::new(&raw);
+                assert_eq!(d.map().unwrap(), Some(if reduced_motion { 3 } else { 2 }));
+                assert_eq!(d.str().unwrap(), "p");
+                assert_eq!(d.str().unwrap(), std::env::consts::OS);
+                assert_eq!(d.str().unwrap(), "th");
+                assert_eq!(d.str().unwrap(), if light { "light" } else { "dark" });
+                if reduced_motion {
+                    assert_eq!(d.str().unwrap(), "rm");
+                    assert!(d.bool().unwrap());
+                }
+                assert_eq!(d.position(), raw.len());
+            }
+        }
     }
     #[test]
     fn web_preview_and_manual_input() {

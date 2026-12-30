@@ -1,10 +1,12 @@
 """Compare isolated, synthetic control imports with Switchblade v0.1.3."""
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 
 def examples():
@@ -20,6 +22,17 @@ def examples():
     yield "templates.json", [
         {"name": "Fresh", "keyword": ";fields", "text": '{datetime} {argument name="subject"}'},
     ], []
+    entries = [
+        {"alfredsnippet": {"keyword": ";hi", "name": "Greeting", "snippet": "Hi {cursor}"}},
+        {"alfredsnippet": {"keyword": ";bye", "name": "Farewell", "snippet": "Bye"}},
+    ]
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+        for index, value in enumerate(entries):
+            bundle.writestr(f"{index}.json", json.dumps(value))
+    yield "bundle.alfredsnippets", archive.getvalue(), []
+    lines = entries + [{"keyword": "docs", "name": "Docs", "url": "https://example.invalid/"}]
+    yield "stream.txt", "ALFRED\n" + "\n".join(map(json.dumps, lines)), []
     yield "alfred.json", {"alfredsnippet": {"keyword": ";alf", "name": "Greeting", "snippet": "Hi {cursor}"}}, []
     yield "alfred-skip.json", {"alfredsnippet": {"keyword": ";bad", "name": "Bad date", "snippet": "{date:yyyy-MM-dd}"}}, []
     yield "tiny.json", [
@@ -138,16 +151,24 @@ def rejected_exports():
     yield "empty.textexpander", b"<plist><dict></dict></plist>"
     yield "binary.plist", b"bplist00\0"
     yield "binary.tsv", b"a\0b"
+    yield "broken.alfredsnippets", b"{}"
+    yield "truncated.zip", b"PK\x05\x06"
+    yield "oversized.json", b" " * (1024 * 1024 + 1)
+    yield "encoding.json", b"\xff"
     yield "empty.json", b""
     yield "malformed.json", b"{"
 
 
-def workflow(binary, root, source, flags, *, reject=False):
+def environment(root):
     root.mkdir()
-    env = dict(HOME=root, SILEX_HOME=root, SWITCHBLADE_HOME=root,
-               XDG_DATA_DIRS=root, XDG_DATA_HOME=root, XDG_CONFIG_HOME=root / ".config",
-               TZ="UTC", LANG="C.UTF-8", PATH=os.defpath,
-               LD_LIBRARY_PATH=os.environ.get("LD_LIBRARY_PATH", ""))
+    return dict(HOME=root, SILEX_HOME=root, SWITCHBLADE_HOME=root,
+                XDG_DATA_DIRS=root, XDG_DATA_HOME=root, XDG_CONFIG_HOME=root / ".config",
+                TZ="UTC", LANG="C.UTF-8", PATH=os.defpath,
+                LD_LIBRARY_PATH=os.environ.get("LD_LIBRARY_PATH", ""))
+
+
+def workflow(binary, root, source, flags, *, reject=False):
+    env = environment(root)
 
     def call(*args):
         result = subprocess.run([binary, "ctl", *args], env=env, cwd=root,
@@ -176,13 +197,76 @@ def workflow(binary, root, source, flags, *, reject=False):
             call("import", source, "--dry-run", *flags)]
 
 
+def edit_saved_import(binary, root, source, long_trigger):
+    env = environment(root)
+    update = dict(keyword="docs", orig_keyword="docs", url="https://example.invalid/new/{query}")
+    renamed = dict(update, keyword="handbook")
+    cleared = dict(renamed, orig_keyword="handbook", name="", symbol="", app="")
+    calls = [
+        ("quicklinks_add", update),
+        ("quicklinks_list", {}),
+        ("quicklinks_add", renamed),
+        ("quicklinks_list", {}),
+        ("quicklinks_add", cleared),
+        ("quicklinks_list", {}),
+        ("quicklinks_remove", {"keyword": "HANDBOOK"}),
+        ("snippets_remove", {"keyword": long_trigger}),
+        ("snippets_add", {"name": "Edited", "content": "Hello {date}", "keyword": ";edited"}),
+    ]
+
+    def ctl(*args):
+        output = subprocess.run([binary, "ctl", *args], env=env, cwd=root,
+                                capture_output=True, timeout=30)
+        if output.returncode:
+            raise SystemExit(f"Post-import command {args[0]} failed")
+        return json.loads(output.stdout)
+
+    steps = [ctl("import", source)]
+    requests = [dict(jsonrpc="2.0", id=i, method="tools/call",
+                     params=dict(name="switchblade_" + name, arguments=args))
+                for i, (name, args) in enumerate(calls)]
+    stream = "".join(json.dumps(item) + "\n" for item in requests)
+    result = subprocess.run([binary, "mcp"], input=stream, text=True, capture_output=True,
+                            env=env, cwd=root, timeout=30, check=True)
+    for i, line in enumerate(result.stdout.splitlines()):
+        reply = json.loads(line)
+        if reply["id"] != i or reply["result"]["isError"]:
+            raise SystemExit(f"Post-import edit failed in step {i}")
+        steps.append(json.loads(reply["result"]["content"][0]["text"]))
+    if len(steps) != 1 + len(calls):
+        raise SystemExit("Missing post-import edit reply")
+    return steps + [ctl("quicklinks", "list"), ctl("snippets", "list"), ctl("import", source, "--dry-run")]
+
+
+def compare_edits(reference, candidate):
+    long_trigger = ";" + "long" * 12
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        source = root / "edits.json"
+        source.write_text(json.dumps([
+            {"keyword": "docs", "name": "Docs", "url": "https://example.invalid/{query}",
+             "openWith": "Browser"},
+            {"keyword": "more", "name": "More", "url": "https://example.invalid/more"},
+            {"keyword": long_trigger, "name": "Long", "text": "A long trigger"},
+        ]), encoding="utf-8")
+        expected = edit_saved_import(reference, root / "reference", source, long_trigger)
+        actual = edit_saved_import(candidate, root / "candidate", source, long_trigger)
+        for i, (left, right) in enumerate(zip(expected, actual, strict=True)):
+            if left != right:
+                raise SystemExit(f"Post-import edit differs at step {i}")
+        print(f"All {len(expected)} post-import steps matched across CLI and MCP")
+
+
 def main(reference, candidate):
     count = 0
     for name, data, flags in examples():
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / name
-            source.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+            if isinstance(data, bytes):
+                source.write_bytes(data)
+            else:
+                source.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
             expected = workflow(reference, root / "reference", source, flags)
             actual = workflow(candidate, root / "candidate", source, flags)
             changed = [i for i, (a, b) in enumerate(zip(expected, actual, strict=True)) if a != b]
@@ -202,6 +286,7 @@ def main(reference, candidate):
                 raise SystemExit(f"Rejection of {name} differs")
             count += len(expected)
     print(f"All {count} rejected import steps matched without writing collections")
+    compare_edits(reference, candidate)
 
 
 if __name__ == "__main__":

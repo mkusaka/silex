@@ -523,17 +523,28 @@ pub fn resolve(template: &str, query: &str) -> Option<String> {
     allowed(&result).then_some(result)
 }
 fn edit(raw: &str, is_link: bool, key: &str, set: Option<(&str, &str)>) -> Result<String, String> {
+    edit_metadata(raw, is_link, key, set, None)
+}
+
+fn edit_metadata(
+    raw: &str,
+    is_link: bool,
+    key: &str,
+    set: Option<(&str, &str)>,
+    metadata: Option<(&str, &str)>,
+) -> Result<String, String> {
     if (key.is_empty() && (is_link || set.is_none()))
         || key.starts_with(['#', '-'])
         || key.contains(char::is_whitespace)
     {
         return Err("invalid keyword".into());
     }
-    if !is_link && key.encode_utf16().count() > 32 {
+    if !is_link && set.is_some() && key.encode_utf16().count() > 32 {
         return Err("snippet keyword exceeds 32 UTF-16 units".into());
     }
     let mut result = String::new();
     let mut extra = String::new();
+    let mut position = None;
     let mut found = false;
     let newline = if raw.contains("\r\n") { "\r\n" } else { "\n" };
     if !is_link && raw.is_empty() {
@@ -555,6 +566,9 @@ fn edit(raw: &str, is_link: bool, key: &str, set: Option<(&str, &str)>) -> Resul
         }
         if !is_link && found {
             return Err("ambiguous snippet keyword".into());
+        }
+        if is_link && !found && !current.starts_with('-') {
+            position = Some(result.len());
         }
         found = true;
         extra = if is_link {
@@ -585,6 +599,10 @@ fn edit(raw: &str, is_link: bool, key: &str, set: Option<(&str, &str)>) -> Resul
             if !allowed(&url) {
                 return Err("expected an HTTP or HTTPS URL".into());
             }
+            if let Some((symbol, app)) = metadata {
+                let glyph = if symbol.is_empty() { "globe" } else { symbol };
+                extra = format!("{glyph}\t{app}");
+            }
             format!(
                 "{key}\t{title}\t{url}\t{}",
                 if extra.is_empty() { "globe" } else { &extra }
@@ -602,8 +620,8 @@ fn edit(raw: &str, is_link: bool, key: &str, set: Option<(&str, &str)>) -> Resul
                 escape(body)
             )
         };
-        result.push_str(&text);
-        result.push_str(newline)
+        let offset = position.unwrap_or(result.len());
+        result.insert_str(offset, &format!("{text}{newline}"));
     } else if is_link
         && builtins()
             .iter()
@@ -633,6 +651,9 @@ fn customize_link(
     {
         return Err("invalid quicklink metadata".into());
     }
+    if app.trim_start().starts_with('-') {
+        return Err("App name cannot start with -".into());
+    }
     let renamed = if !old.is_empty() && !key.eq_ignore_ascii_case(old) {
         if merged(raw)
             .iter()
@@ -644,21 +665,7 @@ fn customize_link(
     } else {
         raw.to_owned()
     };
-    let text = edit(&renamed, true, key, Some((name, body)))?;
-    let (start, last) = text
-        .trim_end_matches(['\r', '\n'])
-        .rsplit_once('\n')
-        .unwrap_or(("", text.trim_end_matches(['\r', '\n'])));
-    let prefix = last.split('\t').take(3).collect::<Vec<_>>().join("\t");
-    let glyph = if symbol.is_empty() { "globe" } else { symbol };
-    let mut result = String::new();
-    if !start.is_empty() {
-        result.push_str(start);
-        result.push('\n');
-    }
-    result.push_str(&format!("{prefix}\t{glyph}\t{app}"));
-    result.push_str(if text.ends_with("\r\n") { "\r\n" } else { "\n" });
-    Ok(result)
+    edit_metadata(&renamed, true, key, Some((name, body)), Some((symbol, app)))
 }
 pub(crate) fn lock(config: &Path) -> Result<fs::File, String> {
     crate::private_dir(config).map_err(|_| "Cannot prepare collection")?;
@@ -822,6 +829,57 @@ mod tests {
         assert_eq!(merged(&removed).len(), 8);
         assert!(edit(&next, true, "gh", Some(("No", "data:text/plain,Hello"))).is_err())
     }
+    #[test]
+    fn quicklink_updates_keep_their_slot_and_renames_append() {
+        let raw = "docs\tDocs\thttps://example.invalid/\tbook\tBrowser\r\nmore\tMore\thttps://example.invalid/more\tglobe\r\n";
+        let update = customize_link(
+            raw,
+            "docs",
+            "Docs",
+            "https://example.invalid/new",
+            "",
+            "",
+            "docs",
+        )
+        .unwrap();
+        assert_eq!(
+            update,
+            "docs\tDocs\thttps://example.invalid/new\tglobe\t\r\nmore\tMore\thttps://example.invalid/more\tglobe\r\n"
+        );
+        let rename = customize_link(
+            &update,
+            "guide",
+            "Docs",
+            "https://example.invalid/new",
+            "book",
+            "Browser",
+            "docs",
+        )
+        .unwrap();
+        assert!(rename.starts_with("more\tMore"));
+        assert!(rename.ends_with("guide\tDocs\thttps://example.invalid/new\tbook\tBrowser\r\n"));
+        assert!(
+            customize_link(
+                raw,
+                "docs",
+                "Docs",
+                "https://example.invalid/",
+                "",
+                "-option",
+                "docs"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn an_imported_long_trigger_can_still_be_removed() {
+        let key = ";".repeat(40);
+        let raw = format!("{key}\tImported\ttext.quote\tBody\n");
+        assert_eq!(edit(&raw, false, &key, None).unwrap(), "");
+        assert!(edit("", false, &key, Some(("Local", "Body"))).is_err());
+    }
+
     #[test]
     fn snippet_edits_preserve_unrelated_rows() {
         let raw = "KNIFE_SNIPPETS_V1\r\n# Keep me\r\n;tea\tTea\tcup\told\r\nbroken row\r\n";

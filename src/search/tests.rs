@@ -802,3 +802,30 @@ fn compact_file_filters_follow_replacements_and_swap_removal() {
     assert!(index.search("alpha", true, 0, 4, &profile).paths.is_empty());
     assert_eq!(index.paths().count(), 3);
 }
+
+#[test]
+fn bounded_pages_keep_the_exact_sort_prefix_and_full_count() {
+    // Repeated ranks simulate tie-field saturation in large catalogs.
+    let mut state = 7_u64;
+    for size in [0, 1, 7, 32, 256, 70000] {
+        let mut all: Vec<_> = (0..size)
+            .map(|index| {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                (Reverse(state >> 58), index)
+            })
+            .collect();
+        for limit in [0, 1, 2, 3, 10, 127, usize::MAX] {
+            let mut page = Page::new(limit);
+            for &row in &all {
+                page.push(row);
+                assert!(page.best.len() <= limit);
+            }
+            assert_eq!(page.total, size);
+            let mut expected = all.clone();
+            expected.sort_unstable();
+            expected.truncate(limit);
+            assert_eq!(page.sorted(), expected);
+            all.reverse();
+        }
+    }
+}

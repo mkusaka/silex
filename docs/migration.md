@@ -62,10 +62,13 @@ a reported persistence failure. This does not guarantee crash atomicity
 across the two files.
 
 Run `python3 tools/import_differential.py REFERENCE SILEX` to compare preview,
-apply, both collection lists and repeated import previews for 29 disposable
-exports. Another 12 malformed or unsupported files exercise rejection in both
+apply, both collection lists and repeated import previews for 31 disposable
+exports. Another 16 malformed or unsupported files exercise rejection in both
 preview and apply mode, checking exit status, diagnostics and absence of
-collection writes. The test reports only the synthetic filename and mismatched step
+collection writes. A final 13 steps edit persisted imports across CLI and MCP.
+Updating a Quicklink keeps its position. Renaming it appends it. Omitted
+metadata survives edits and explicit empty fields reset to defaults. Imported
+long triggers can be removed by keyword. The test reports only the synthetic filename and mismatched step
 numbers. It does not use personal profiles.
 
 ## Supported formats
@@ -101,6 +104,10 @@ This count does not enable system-wide expansion.
 For non-archive inputs, limits are 1 MiB total input, 4,096 records (2,000 for tables, Espanso and TextExpander), 64 table columns, 1 MiB of expanded Espanso text and labels, 24 levels of plist nesting, and regular input files. XML supports dictionaries, arrays, strings, integers and booleans. DTD subsets and custom entities are unsupported. Standalone binary plists, encrypted Raycast backups, scripts and automatic undo are outside this importer.
 
 ## Alfred archives
+
+Control imports recognize the upstream `ALFRED` line stream, with one JSON
+snippet per nonempty line. A Quicklink in this stream is skipped. The
+`.zip` and `.alfredsnippets` extensions require a real archive in auto mode.
 
 Choose an Alfred archive directly in the desktop or CLI. Silex checks the ZIP directory and local headers, reads root-level JSON files in filename order, and verifies sizes and CRC-32 in memory. No archive member is written to disk. Stored files and raw DEFLATE streams are supported. The parser rejects unsafe paths, symbolic links, duplicate root names, encrypted snippets, multi-disk archives and ZIP64. Nested files and Apple metadata sidecars are ignored. The archive's optional info.plist may use XML or a binary property list with direct string values for the two affixes.
 

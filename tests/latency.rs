@@ -106,3 +106,21 @@ fn first_page() {
         }
     }
 }
+
+#[test]
+#[ignore = "run in release mode with process resource accounting"]
+fn dense_page() {
+    let index = Index(
+        (0..100_000)
+            .map(|i| Item::new(format!("app:{i}"), "Document Viewer"))
+            .collect(),
+    );
+    let profile = Profile::default();
+    let expected: Vec<_> = (0..10).collect();
+    let start = Instant::now();
+    for _ in 0..64 {
+        let rows = index.search(black_box("document"), &profile, 0, 10);
+        assert_eq!(rows, expected);
+    }
+    println!("dense 64 first pages in {:?}", start.elapsed());
+}

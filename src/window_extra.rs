@@ -225,7 +225,7 @@ pub(super) fn parse_dpi(raw: &str, count: usize) -> Result<Vec<i64>, String> {
     Ok(values)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 pub(super) fn change_windows(
     id: &str,
     cmd: &str,

@@ -67,7 +67,7 @@ The first column contains the exact keys registered in [native](../src/native.rs
 | `move-up` `move-down` `move-left` `move-right` | X11, sway, Hyprland | AppKit and System Events | User32 | Direct |
 | `restore` | Per-window history | Per-window history | Per-window history | Direct |
 | `next-display` `previous-display` | X11 with xrandr, sway, Hyprland | AppKit screens | Windows Forms work areas | Direct |
-| `toggle-fullscreen` | Window manager or compositor | Accessibility fullscreen attribute | F11 | Direct |
+| `toggle-fullscreen` | Window manager or compositor | Accessibility fullscreen attribute | Maximize or restore | Direct |
 
 Camera preview requires an explicit start. The system camera application can be opened separately. The device switch UI uses [device providers](../src/native/devices.rs). Windows Bluetooth connection changes are delegated to Settings. The feedback and update commands open the repository issue form and release page. They do not send a report or install a release. Opening a download uses a reviewed file choice. See [desktop actions](native.md), [camera](camera.md), [media](media.md) and [window positioning](windows.md).
 

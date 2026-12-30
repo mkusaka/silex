@@ -56,21 +56,37 @@ Reasonable Size caps to pixels at that display's DPI. A cross-display move
 uses separate source and destination insets. The two-rectangle CLI preview
 uses 96 DPI. macOS and Linux use their reported logical units directly.
 
+Windows plans against the visible DWM frame where available. To call
+SetWindowPos, it expands the requested rectangle by the invisible resize
+borders. Each inset is capped at 64 pixels before and after scaling it
+to the destination DPI. Fixed-size windows keep their original size.
+For a minimized target, the restored rectangle includes the primary
+work area's top and left offsets. A minimized or maximized window is
+restored before positioning and the adapter rechecks its actual
+borders. A change of foreground handle, thread, process or display
+configuration during restoration aborts placement. A restore can still
+have taken effect. Placement is asynchronous, skips hung or cloaked
+windows and avoids activation or Z-order changes.
+
 Next Display and Previous Display preserve relative position and size across
 different work areas. The source display is selected by greatest overlap,
-then nearest center. Display order follows the OS and wraps at each end.
+then nearest center. Windows sorts monitors by their left and top edges. Other adapters retain OS order. Navigation wraps at each end.
 X11 uses xrandr for multiple monitors. A single workspace falls back to the
 wmctrl work area. Reserved bars on secondary outputs can affect the result.
 
 Toggle Fullscreen uses the compositor or WM fullscreen request on Linux,
-the accessibility fullscreen attribute on macOS and F11 on Windows. F11
-behavior depends on the foreground application. The JSON response records
+the accessibility fullscreen attribute on macOS and maximize or restore
+on Windows. A borderless Windows app covering its entire monitor still
+counts as restored until Windows reports it as maximized. The JSON response records
 the request because no final size is available. These four actions require
 live context and cannot be simulated using the two-rectangle plan command.
 
 Tests cover relative transfers, disconnected displays, restore history
 eviction and failure handling, cycling on each axis, X11 monitor geometry
-and incomplete adapter responses. No test sends a desktop command.
+and incomplete adapter responses. Rust tests inject Windows monitor facts
+and state changes. On Windows, the PowerShell test replaces both window
+and screen providers with synthetic classes and invokes the production
+routing functions. No test sends a desktop command.
 
 ## Desktop activation
 

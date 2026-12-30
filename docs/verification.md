@@ -184,3 +184,15 @@ translated filter and append expressions. Input parsing, encoding, error
 handling, row order and OS behavior are outside the solver model.
 Seven targeted mutations of the Rust implementation were detected by
 `tools/device_mutation.py`, including reordering and loss of undo data.
+
+### Bounded candidate selection
+
+The rank script checks four additional properties for a full result page.
+Given the worst retained tuple and an arbitrary earlier rejection, it
+checks both outcomes of comparing a new arrival with that worst tuple.
+It covers equal packed ranks with different unsigned source positions.
+The model assumes Rust's heap maintains its maximum and that the partial
+page stores every arrival. It does not verify allocator behavior, the heap
+implementation or the quality of a score. Generated tests compare sorted
+prefixes against a full vector sort, including empty pages and repeated
+keys.

@@ -1,7 +1,7 @@
 """Bit-vector check for the specific packing expression in rank_key."""
 import re
 from pathlib import Path
-from z3 import BitVec, BitVecVal, Extract, If, Or, And, ULT, SolverFor, ZeroExt, unsat
+from z3 import BitVec, BitVecVal, Extract, If, Or, And, Not, ULT, SolverFor, ZeroExt, unsat
 
 source = (Path(__file__).parents[1]/"src/search/matcher.rs").read_text()
 body = source.split("pub fn rank_key(",1)[1].split("{",1)[1].split("}",1)[0]
@@ -64,3 +64,42 @@ check("empty-query order including saturated ties",
       And(ULT(i, j), ULT(tie(i), tie(j))))
 check("strict order before saturation",
       And(ULT(i, j), ULT(i, 65535), tie(i) == tie(j)))
+
+# The heap maximum is the worst retained (Reverse(rank), index). Treat
+# indices as unsigned 64-bit values, also covering every 32-bit position.
+page = (Path(__file__).parents[1]/"src/search.rs").read_text()
+for fragment in [
+    "type Hit = (Reverse<u64>, usize);",
+    """self.total += 1;
+       if self.best.len() < self.limit { self.best.push(candidate); }
+       else if let Some(mut worst) = self.best.peek_mut() && candidate < *worst {
+           *worst = candidate;
+       }""",
+    "let mut rows = self.best.into_vec(); rows.sort_unstable(); rows",
+]:
+    if "".join(fragment.split()) not in "".join(page.split()):
+        raise RuntimeError("Review heap invariants against the changed search code")
+
+
+def hit(name):
+    return BitVec(name + "_rank", 64), BitVec(name + "_position", 64)
+
+
+def better(left, right):
+    return Or(ULT(right[0], left[0]),
+              And(left[0] == right[0], ULT(left[1], right[1])))
+
+
+candidate, worst, retained, rejected = [hit(n) for n in ("new", "worst", "kept", "old")]
+# Induction step for a full, positive-capacity page. The partial-page
+# case retains every input. All rejected rows come after the old maximum.
+invariant = And(Not(better(worst, retained)), Not(better(rejected, worst)))
+replace = better(candidate, worst)
+check("discarded arrival cannot beat any kept row",
+      And(invariant, Not(replace), better(candidate, retained)))
+check("old rejection cannot beat the replacement",
+      And(invariant, replace, better(rejected, candidate)))
+check("old rejection cannot beat any retained row",
+      And(invariant, better(rejected, retained)))
+check("replacement respects saturated position ties",
+      And(candidate[0] == worst[0], replace != ULT(candidate[1], worst[1])))

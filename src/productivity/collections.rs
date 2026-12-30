@@ -109,8 +109,7 @@ fn add_link(raw: &str, rows: &[Value], key: &str, args: &[String]) -> Result<Str
         if !matches!(
             flag.as_str(),
             "--name" | "--symbol" | "--app" | "--orig-keyword"
-        ) || value.trim().is_empty()
-            || value.starts_with("--")
+        ) || value.starts_with("--")
             || fields.insert(flag.as_str(), value.as_str()).is_some()
         {
             return Err("invalid quicklink option".into());
@@ -135,10 +134,12 @@ fn add_link(raw: &str, rows: &[Value], key: &str, args: &[String]) -> Result<Str
     customize_link(
         raw,
         key,
-        field("--name", "name").unwrap_or(key),
+        field("--name", "name")
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or(key),
         url,
-        field("--symbol", "symbol").unwrap_or("globe"),
-        field("--app", "app").unwrap_or(""),
+        field("--symbol", "symbol").unwrap_or("globe").trim(),
+        field("--app", "app").unwrap_or("").trim(),
         old,
     )
 }

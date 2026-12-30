@@ -279,3 +279,30 @@ and 67.688 ms respectively. In a preceding run without the million-row
 workload the 100,000-row launcher p50 was 0.993 ms and p99 was 9.747 ms.
 Both runs missed the 5 ms tail target. The checksum checks the number
 of returned results. Separate ordered-list tests cover ranking.
+
+### Bounded search pages
+
+The original implementation held every matching rank and index until the
+final selection. The new heap retains at most the requested result count.
+Its largest tuple is the worst current row, including the original position
+for saturated ties. A separate total drives the fallback file search.
+A synthetic comparison with 1,234 catalog entries, 331 queries, four
+limits, two profiles and three search modes produced 7,944 identical output
+lines. The unit suite compares prefixes of a full sort through 70,000 rows.
+
+Run the ignored release test `dense_page` separately to measure 64 requests
+for ten results when all 100,000 titles match. In two Linux pairs with the
+second order reversed, process user CPU time and peak RSS were:
+
+| Implementation | First run | Second run |
+|---|---:|---:|
+| Full vector | 0.887 s / 22,168 KiB | 0.820 s / 22,032 KiB |
+| Bounded heap | 0.490 s / 20,500 KiB | 0.389 s / 20,620 KiB |
+
+This uses the isolated optimized search package with Ohm and mold and
+includes initialization. On the mixed 10k and 100k workload the two baseline
+runs used 3.856 and 3.950 user CPU seconds, compared with 2.409 and 2.654
+for the new implementation. The 100k launcher medians spanned 1.44–1.46 ms
+before and 1.16–1.48 ms after. Shared-host tail timings varied widely with
+concurrent builds. We kept the change for the candidate memory bound and
+dense workload results. The 5 ms p99 target remains open.

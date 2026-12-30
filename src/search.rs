@@ -6,7 +6,43 @@ mod profile;
 mod receipt;
 pub use matcher::{Class, Field, Match, rank_key};
 pub use profile::Profile;
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::BinaryHeap};
+
+type Hit = (Reverse<u64>, usize);
+
+/// Keep at most one page of candidates. A larger tuple has either a worse
+/// packed rank or a later source position for a tie. Count every qualifying
+/// catalog match because the file fuzzy threshold uses that total.
+struct Page {
+    best: BinaryHeap<Hit>,
+    total: usize,
+    limit: usize,
+}
+
+impl Page {
+    fn new(limit: usize) -> Self {
+        Self {
+            best: BinaryHeap::new(),
+            total: 0,
+            limit,
+        }
+    }
+    fn push(&mut self, candidate: Hit) {
+        self.total += 1;
+        if self.best.len() < self.limit {
+            self.best.push(candidate);
+        } else if let Some(mut worst) = self.best.peek_mut()
+            && candidate < *worst
+        {
+            *worst = candidate;
+        }
+    }
+    fn sorted(self) -> Vec<Hit> {
+        let mut rows = self.best.into_vec();
+        rows.sort_unstable();
+        rows
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Item {
@@ -152,7 +188,7 @@ impl Index {
         };
         let terms: Vec<_> = q.split_whitespace().collect();
         let floor = 210 * terms.iter().map(|t| t.len() as i64).sum::<i64>();
-        let mut hits = Vec::new();
+        let mut hits = Page::new(limit);
         let required = terms.iter().fold(0, |bits, t| bits | files::mask(t));
         let in_scope =
             |it: &Item| kind.is_none_or(|k| it.id.split_once(':').is_some_and(|(tag, _)| tag == k));
@@ -246,7 +282,7 @@ impl Index {
             let post = item.prior() + health + frequency + affinity + lex - item.length_penalty();
             hits.push((Reverse(rank_key(tier, post, lex, health, tie)), i))
         }
-        if hits.is_empty() && terms.len() == 1 && q.len() >= 4 && !q.contains(['/', '\\']) {
+        if hits.total == 0 && terms.len() == 1 && q.len() >= 4 && !q.contains(['/', '\\']) {
             for (i, item) in self.0.iter().enumerate() {
                 let mask = match filters.get(i) {
                     Some(&(mask, _)) => mask,
@@ -280,7 +316,7 @@ impl Index {
                 |i| self.0[i].file.as_deref().map(|f| &f.entry),
                 &q,
                 kind == Some("file"),
-                hits.len(),
+                hits.total,
                 limit,
                 profile,
             );
@@ -298,12 +334,8 @@ impl Index {
                 ));
             }
         }
-        if hits.len() > limit {
-            hits.select_nth_unstable(limit);
-            hits.truncate(limit);
-        }
-        hits.sort_unstable();
-        hits.into_iter()
+        hits.sorted()
+            .into_iter()
             .map(|(Reverse(key), i)| map(i, key))
             .collect()
     }

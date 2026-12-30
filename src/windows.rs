@@ -1,5 +1,6 @@
 //! Integer geometry is independent of platform adapters and uses a top-left origin.
 use serde_json::{Value, json};
+#[cfg(not(windows))]
 use std::process::{Command, Stdio};
 
 #[path = "window_extra.rs"]
@@ -147,6 +148,7 @@ fn plan_units(cmd: &str, v: Rect, w: Rect, gap: i64, dpi: i64) -> Result<Rect, S
     };
     Ok(frame.clamp(v))
 }
+#[cfg(not(windows))]
 fn run(tool: &str, args: &[&str]) -> Result<String, String> {
     let response = Command::new(tool)
         .args(args)
@@ -475,89 +477,10 @@ function run(args) {
         })
     }
 }
+#[cfg(any(windows, test))]
+mod win32;
 #[cfg(windows)]
-mod native {
-    use super::*;
-    const SCRIPT: &str = r#"$ErrorActionPreference='Stop'
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class ActiveWindow {
- [StructLayout(LayoutKind.Sequential)] public struct Rect { public int x,y,right,bottom; }
- [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
- [DllImport("user32.dll")] public static extern IntPtr MonitorFromRect(ref Rect rect,uint flags);
- [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr monitor,int kind,out uint dx,out uint dy);
- [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
- [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint processId);
- [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
- [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int w,int h,uint flags);
-}
-'@
-if ([ActiveWindow]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero) {throw 'DPI context unavailable'}
-$h=[ActiveWindow]::GetForegroundWindow()
-if ($h -eq [IntPtr]::Zero) {throw 'no active window'}
-$r=New-Object ActiveWindow+Rect
-if (-not [ActiveWindow]::GetWindowRect($h,[ref]$r)){throw 'no frame'}
-$ownerId=[uint32]0
-[void][ActiveWindow]::GetWindowThreadProcessId($h,[ref]$ownerId)
-"#;
-    pub(super) fn apply(cmd: &str, gap: i64) -> Result<Rect, String> {
-        let shell = |tail: &str| {
-            run(
-                "powershell.exe",
-                &[
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    &format!("{SCRIPT}\n{tail}"),
-                ],
-            )
-        };
-        let raw = shell(
-            r#"$data=@($ownerId,$h.ToInt64(),$r.x,$r.y,($r.right-$r.x),($r.bottom-$r.y))
-$dpi=@()
-foreach ($screen in [System.Windows.Forms.Screen]::AllScreens){
-    $a=$screen.WorkingArea
-    $m=New-Object ActiveWindow+Rect
-    $m.x=$a.X; $m.y=$a.Y; $m.right=$a.Right; $m.bottom=$a.Bottom
-    $monitor=[ActiveWindow]::MonitorFromRect([ref]$m,2)
-    $dx=[uint32]0; $dy=[uint32]0
-    if ([ActiveWindow]::GetDpiForMonitor($monitor,0,[ref]$dx,[ref]$dy) -ne 0) {throw 'Monitor DPI unavailable'}
-    $dpi+=$dx
-    $data+=@($a.X,$a.Y,$a.Width,$a.Height)
-}
-Write-Output ($data -join ' ')
-Write-Output ($dpi -join ' ')"#,
-        )?;
-        let (frames, scales) = raw.split_once('\n').ok_or("Missing monitor DPI")?;
-        let (pid, id, w, screens) = extra::snapshot(frames)?;
-        let dpi = extra::parse_dpi(scales, screens.len())?;
-        extra::change_windows(
-            &format!("windows:{pid}:{id}"),
-            cmd,
-            (&screens, &dpi),
-            w,
-            gap,
-            |r| {
-                let verify = format!(
-                    "if ($h.ToInt64() -ne {id} -or $ownerId -ne {pid}) {{throw 'focus changed'}};"
-                );
-                if cmd == "toggle-fullscreen" {
-                    shell(&format!(
-                        "{verify} [System.Windows.Forms.SendKeys]::SendWait('{{F11}}')"
-                    ))?;
-                } else {
-                    shell(&format!(
-                        "{verify} if (-not [ActiveWindow]::SetWindowPos($h,[IntPtr]::Zero,{},{},{},{},20)) {{throw 'position refused'}}",
-                        r.x, r.y, r.w, r.h
-                    ))?;
-                }
-                Ok(())
-            },
-        )
-    }
-}
+use win32 as native;
 
 pub fn cli(args: &[String]) -> Result<String, String> {
     if args == ["list"] {

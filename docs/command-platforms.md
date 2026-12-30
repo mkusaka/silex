@@ -115,7 +115,7 @@ without claiming the device, permissions or operating system were tested.
 | `WindowMoveDown` | `command:window_move-down` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
 | `WindowMoveLeft` | `command:window_move-left` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
 | `WindowMoveRight` | `command:window_move-right` | All | X11, sway, Hyprland | AppKit and System Events | User32 | [windows](../src/windows.rs) |
-| `WindowToggleFullscreen` | `command:window_toggle-fullscreen` | All | Window manager or compositor | Accessibility fullscreen attribute | F11 | [windows](../src/windows.rs) |
+| `WindowToggleFullscreen` | `command:window_toggle-fullscreen` | All | Window manager or compositor | Accessibility fullscreen attribute | Maximize or restore | [windows](../src/windows.rs) |
 | `OpenContacts` | `command:contacts` | MacAndWindows | vCard files | Contacts automation and files | Local Contacts directory and files | [source](../src/agenda/source.rs) |
 | `OpenSystemMonitor` | `command:monitor` | All | procfs and network counters | Process and memory estimates | CIM and working sets | [system](../src/system.rs) |
 | `OpenTranslator` | `command:translate` | All | Explicit provider request | Explicit provider request | Explicit provider request | [translate_panel](../src/translate_panel.rs) |

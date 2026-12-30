@@ -20,6 +20,7 @@ fn options(args: &[String]) -> Res<(&Path, String, bool)> {
     }
     let format = format.unwrap_or("auto").trim().to_ascii_lowercase();
     let format = match format.as_str() {
+        "" => "auto",
         "yaml" | "yml" => "espanso",
         "tsv" => "csv",
         "plist" | "macos" => "macos-plist",
@@ -58,10 +59,19 @@ fn load(path: &Path, format: &str) -> Res<(String, Vec<Value>)> {
     if data.is_empty() {
         return Err("import file is empty".into());
     }
-    if data.starts_with(b"PK\x03\x04") && matches!(format, "auto" | "alfred") {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let archive = matches!(ext.as_str(), "alfredsnippets" | "zip")
+        || data.starts_with(b"PK\x03\x04")
+        || data.starts_with(b"PK\x05\x06");
+    if archive && matches!(format, "auto" | "alfred") {
         return Ok((
             "alfred".into(),
-            alfred::archive(&data).ok_or("invalid or oversized Alfred archive")?,
+            alfred::archive(&data)
+                .ok_or("Couldn't read Alfred archive. Check its format and size.")?,
         ));
     }
     if data.starts_with(b"bplist00") {
@@ -69,18 +79,35 @@ fn load(path: &Path, format: &str) -> Res<(String, Vec<Value>)> {
             "Binary plist is not supported; convert to XML with plutil -convert xml1".into(),
         );
     }
+    if data.len() > MAX {
+        return Err("Choose an export file up to 1 MiB".into());
+    }
     if data.contains(&0) {
         return Err("Import file contains NUL bytes (binary formats are not supported)".into());
     }
-    let raw = std::str::from_utf8(&data).map_err(|_| "expected a UTF-8 export")?;
-    if raw.len() > MAX {
-        return Err("expected UTF-8 export up to 1 MiB".into());
+    let raw = std::str::from_utf8(&data).map_err(|_| "Import file is not valid UTF-8")?;
+    if matches!(format, "auto" | "alfred")
+        && let Some(lines) = raw.strip_prefix("ALFRED\n")
+    {
+        let mut rows = Vec::new();
+        for line in lines.lines().filter(|line| !line.is_empty()) {
+            if rows.len() == MAX_ROWS {
+                return Err("Choose at most 2,000 entries".into());
+            }
+            // The line stream carries exactly one snippet per non-empty line.
+            let item = serde_json::from_str(line)
+                .ok()
+                .and_then(|v| flatten(v).ok())
+                .filter(|rows| rows.len() == 1)
+                .and_then(|mut rows| rows.pop())
+                .filter(|item| {
+                    let obj = item.get("alfredsnippet").unwrap_or(item);
+                    obj.get("link").is_none() && obj.get("url").is_none()
+                });
+            rows.push(item.unwrap_or(Value::Null));
+        }
+        return Ok(("alfred".into(), rows));
     }
-    let ext = path
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
     // Only forward known diagnostics. Untrusted parser errors can contain export data.
     let table = format == "csv" || (format == "auto" && matches!(ext.as_str(), "csv" | "tsv"));
     let value = decode(raw, path, format).map_err(|issue| match issue.as_str() {

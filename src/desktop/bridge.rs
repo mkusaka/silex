@@ -75,6 +75,9 @@ impl Bridge {
                 }
                 let opened = navigation.is_some();
                 if let Some(query) = navigation {
+                    // Two links can reuse the same search field ID. Discard
+                    // a late IME commit belonging to the previous draft.
+                    crate::hotkeys::cancel_composition(ctx);
                     panel.apply_navigation_query(query);
                     if panel.app.mode == "settings" {
                         panel.preferences.redirect_settings(&mut panel.app);

@@ -17,7 +17,7 @@ fn key() -> Id {
     Id::new("silex-marked-text")
 }
 
-pub(super) fn cancel(ctx: &Context) {
+pub(crate) fn cancel(ctx: &Context) {
     ctx.data_mut(|data| {
         if let Some(Composition::Marked { .. }) = data.get_temp::<Composition>(key()) {
             data.insert_temp(key(), Composition::Abandoned);
@@ -230,11 +230,12 @@ mod tests {
 
     #[test]
     fn late_commit_after_blur_hide_or_focus_transfer_is_ignored() {
-        for action in ["blur", "hide", "transfer"] {
+        for action in ["blur", "hide", "navigation", "transfer"] {
             let mut editor = Editor::selected();
             editor.begin();
             match action {
                 "blur" => assert!(!editor.frame(vec![Event::WindowFocused(false)])),
+                "navigation" => super::super::cancel_composition(&editor.ctx),
                 "hide" => {
                     super::super::remember_visibility(&editor.ctx, false);
                     super::super::remember_visibility(&editor.ctx, true);

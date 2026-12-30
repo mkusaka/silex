@@ -2,6 +2,7 @@
 use eframe::egui::{Context, Event, Id, ImeEvent, Key, ViewportCommand};
 
 mod ime;
+pub(crate) use ime::cancel as cancel_composition;
 pub(crate) use ime::paint_preedit;
 
 #[cfg(feature = "hotkeys")]

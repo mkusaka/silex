@@ -307,3 +307,14 @@ pending review. These results precede the fixes below.
 
 The desktop checks above used isolated Ohm builds linked with mold. They
 supplement the integrated CI runs. They do not certify a later checkout.
+
+### Desktop checks after the command catalog audit
+
+| Revision | Evidence | Scope |
+|---|---|---|
+| [Windows test job at aa3a52fa](https://github.com/mkusaka/silex/actions/runs/52785153451/job/163383861257) | Clippy passed. The library reported 476 passed and six ignored. The binary reported 556 passed, one failed and three ignored. | The alias editor fixture pressed Enter twice without releasing it. [3d1fbe0e](https://github.com/mkusaka/silex/commit/3d1fbe0e60cf72ce0ff3701dd9e57d328ff0d812f4fdfbf7696f9927cea3e391) sends a complete keystroke. A repeat remains intentionally inert. A rerun is required. |
+| e3e5e07e | Nine isolated routing tests passed, including all 28 view slugs on three platforms and aliases for restricted views. The command checker verified all 113 IDs. | Does not test OS handoff or launch a command. |
+| c1cbb9ec | Sixteen isolated inspector tests passed. The Ohm Clippy driver accepted metadata builds for the library and desktop test target with warnings denied. | Metadata checks do not link or execute tests. |
+| 592f6dbf | Node mocks exercised frontmost and selected application lifecycle logic. | No process was terminated. Actual Finder and AppKit behavior needs macOS. |
+| b21f44e3 and a6806111 | Two focused Windows shortcut tests covered 26 examples. Three Linux entry tests exercised desktop visibility and executable selection. | Synthetic inputs only. |
+| 872d84e1 | The focused panel runner passed 23 tests including removal of pending confirmations and clipboard previews after a worker failure. | The isolated harness substitutes the worker transport. |

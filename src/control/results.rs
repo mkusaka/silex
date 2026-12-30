@@ -49,7 +49,7 @@ fn snippet(app: &Launcher, keyword: &str) -> Option<Row> {
     let item = items.as_array()?.iter().find(|s| {
         s["keyword"]
             .as_str()
-            .is_some_and(|k| k.eq_ignore_ascii_case(keyword))
+            .is_some_and(|k| productivity::same_keyword(k, keyword))
     })?;
     let detail = item["keyword"].as_str()?;
     let key = format!("snip:{}", detail.to_lowercase());
@@ -82,12 +82,12 @@ pub(super) fn search(app: &Launcher, query: &str, limit: usize) -> Vec<Value> {
     // Only fetch a stored template when the ranked list contains its keyword.
     let exact = |kind| {
         hits.iter()
-            .any(|row| row.kind == kind && row.detail.eq_ignore_ascii_case(keyword))
+            .any(|row| row.kind == kind && productivity::same_keyword(&row.detail, keyword))
     };
     if (exact("quicklink") || q.contains('\t'))
         && let Some(row) = app.preference_rows().iter().rev().find(|row| {
             row.kind == "quicklink"
-                && row.detail.eq_ignore_ascii_case(keyword)
+                && productivity::same_keyword(&row.detail, keyword)
                 && !app.profile.hidden().contains(&row.key)
         })
     {

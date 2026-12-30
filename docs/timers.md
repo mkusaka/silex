@@ -34,10 +34,11 @@ The list below has its own progress bars. The panel refreshes once a second
 while visible. The live panel and CLI share the same profile.
 
 Type a duration and label and press Enter to start the preview. With an
-empty field, use the arrow keys to select a timer or one of six presets.
+empty field, Up and Down wrap through timers and six presets.
 Enter toggles a running or paused timer, restarts a finished one or starts
 the selected preset. Space also works with an empty field. Click a timer
-to select it or double-click it to toggle or restart it. The +1m button
+to select it. Clicking an already selected running or paused timer toggles
+its state. Clicking a finished row leaves it finished. The +1m button
 extends the highlighted timer. Finished timers offer Dismiss and Restart.
 
 Use Command on macOS and Control elsewhere for these shortcuts.
@@ -45,8 +46,9 @@ Use Command on macOS and Control elsewhere for these shortcuts.
 | Key with modifier | Result |
 |---|---|
 | 1 through 6 | Start the corresponding preset |
-| R | Reset selected timer |
-| Backspace | Remove selected timer |
+| = | Add one minute to the displayed running or paused timer |
+| R | Reset displayed timer |
+| Backspace | Remove displayed timer |
 | Shift and Backspace | Clear finished timers |
 | K | Toggle the action menu |
 

@@ -150,6 +150,7 @@ struct Panel {
     imports: crate::import_panel::ImportPanel,
     processes: crate::processes::Processes,
     layout: Option<layout::Pending>,
+    layout_job: Option<layout::Job>,
     inspector: crate::inspector::Inspector,
     people: crate::people::People,
     editor: crate::editor::Editor,
@@ -203,6 +204,7 @@ impl Panel {
             imports: Default::default(),
             processes: Default::default(),
             layout: None,
+            layout_job: None,
             inspector: Default::default(),
             people: Default::default(),
             editor: Default::default(),
@@ -473,6 +475,7 @@ impl Panel {
                 ctx,
                 &self.app.mode,
                 self.layout.is_none()
+                    && self.layout_job.is_none()
                     && self.script.is_none()
                     && self.bridge.is_none()
                     && !self.native.busy()
@@ -491,6 +494,7 @@ impl Panel {
             .as_ref()
             .and_then(|key| key.take_item(&self.app))
             && self.layout.is_none()
+            && self.layout_job.is_none()
             && self.script.is_none()
             && self.bridge.is_none()
             && !self.native.busy()

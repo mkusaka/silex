@@ -115,7 +115,8 @@ pub fn clock(secs: i64) -> String {
         minsec
     }
 }
-fn duration(s: i64) -> String {
+/// Compact timer duration shared by search previews and Root cards.
+pub fn duration(s: i64) -> String {
     let mut parts = Vec::new();
     for (n, unit) in [(s / 3600, "h"), (s / 60 % 60, "m"), (s % 60, "s")] {
         if n > 0 {

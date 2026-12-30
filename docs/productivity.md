@@ -17,6 +17,20 @@ silex quicklinks remove search
 
 Each list row is a JSON array containing keyword, title and raw template. Expand prints the resolved text or URL. For a Quicklink the first value after the keyword is the query. Additional values take the form `Name=value`. The CLI never opens a browser as part of expansion.
 
+## Trigger storage
+
+The standalone `snippets set` command and standalone importer limit new
+triggers to 32 UTF-16 units. Control and MCP additions accept longer
+triggers and a leading dash. Control imports accept up to 128 UTF-8 bytes,
+so 32 four-byte emoji fit exactly. A leading hash would turn a row into a
+comment and is rejected. ASCII spaces and control characters are rejected,
+including embedded line breaks. The trigger is stored as text. Saving it
+does not register a systemwide text replacement.
+
+Keywords retain their original spelling in storage. Add, update, search
+and remove compare Unicode lowercase forms. For example, `DÖcs` and
+`döcs` identify the same Quicklink. No accent folding is performed.
+
 ## Compatibility decisions
 
 * Snippets use the four Switchblade TSV fields. The decoder recognizes escaped tabs, newlines, carriage returns and backslashes and preserves literal tabs in the body. Updates leave unrelated records, comments, legacy headers and CRLF intact. Duplicate snippet keywords cannot be edited ambiguously.

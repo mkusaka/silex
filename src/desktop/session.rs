@@ -66,8 +66,7 @@ impl SearchView {
     }
 }
 impl Panel {
-    pub(super) fn start_session(&mut self, session: Session) {
-        let s = &session.initial;
+    pub(super) fn restore_view(&mut self, s: &Snapshot) {
         if self.app.mode == "clipboard" {
             self.deck.restore(&self.app, s);
         } else {
@@ -76,6 +75,9 @@ impl Panel {
             self.selected = s.selected.min(self.rows.len().saturating_sub(1));
         }
         self.search_view.restore(s);
+    }
+    pub(super) fn start_session(&mut self, session: Session) {
+        self.restore_view(&session.initial);
         self.session = Some(session);
     }
     pub(super) fn tick_session(&mut self, ctx: &egui::Context) {

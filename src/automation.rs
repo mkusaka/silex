@@ -29,7 +29,12 @@ pub fn pin_panel(app: &mut Launcher, mode: &str) -> bool {
 impl Session {
     pub fn execute(&mut self, app: &mut Launcher, args: &[String]) -> Result<Value, String> {
         let cmd = args.first().ok_or("missing command")?.as_str();
+        let previous = app.mode.clone();
         let result = self.apply(app, args).map(|mut value| {
+            if cmd != "dev.set" && previous != app.mode {
+                app.options.remove("_dev_view");
+                app.options.remove("_dev_actions");
+            }
             if self.socket_policy == Some(false) && !app.demo {
                 let rows = if value.is_array() {
                     value.as_array_mut()
@@ -94,6 +99,15 @@ impl Session {
             return Err(gate.into());
         }
         match cmd {
+            "dev.set" if self.socket_policy.is_some() && a.len() == 1 => {
+                let mut scene = crate::dev_session::Scene::current(app).unwrap_or_default();
+                let value = scene.update(app, &a[0], allow)?;
+                app.options
+                    .insert("_dev_view".into(), scene.view.encode().into());
+                app.options
+                    .insert("_dev_actions".into(), scene.actions.into());
+                Ok(value)
+            }
             "mode" if allow && a.first().is_some_and(|x| x == "clipboard") => {
                 app.set_mode("clipboard")?;
                 self.visible |= a.get(1).is_some_and(|v| v == "true");

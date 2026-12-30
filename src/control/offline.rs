@@ -202,7 +202,7 @@ fn ranked_links(
         let Action::Open(template) = &row.action else {
             continue;
         };
-        let prefixed = word.eq_ignore_ascii_case(&row.detail)
+        let prefixed = crate::productivity::same_keyword(word, &row.detail)
             && !arg.is_empty()
             && template.contains("{query}");
         let (tier, lex) = if prefixed || exact && !template.contains("{query}") {
@@ -278,7 +278,7 @@ pub(super) fn search(home: &Path, args: &[String]) -> Result<Value, String> {
         && !app
             .preference_rows()
             .iter()
-            .any(|r| r.detail.eq_ignore_ascii_case(&q))
+            .any(|r| crate::productivity::same_keyword(&r.detail, &q))
     {
         return Ok(Value::Array(vec![]));
     }

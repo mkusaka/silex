@@ -32,7 +32,7 @@ dispatch2 = { version = "0.3.1", default-features = false, features = ["std"], o
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std","NSWorkspace","libc","NSApplication","NSRunningApplication","NSResponder","NSDockTile","NSImageView","NSImage","NSView","NSControl","NSCell","NSButton","NSButtonCell","NSStatusBar","NSHapticFeedback","NSActionCell","NSMenuItemCell","NSEvent","NSPopUpButtonCell","NSMenu","NSMenuItem","NSStatusBarButton","NSStatusItem","objc2-core-foundation"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "0.13.2", optional = true }
+x11rb = { version = "0.13.2", optional = true, features = ["randr"] }
 rustix = { version = "1.1.7", features = ["process"], optional = true }
 
 [target.'cfg(windows)'.dependencies]

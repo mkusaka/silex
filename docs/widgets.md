@@ -8,11 +8,11 @@ Use the arrow keys and Enter inside Actions. Set Price Symbol selects
 the existing ticker for replacement. Back dismisses the menu, clears a
 ticker draft, then returns to search.
 
-The preview and empty Root search show up to three enabled slots in
-order. The default demo preview starts with one synthetic meeting.
+The preview and empty Root search show up to three available cards in
+slot order. Inactive timers and players leave space for later cards. The default demo preview starts with one synthetic meeting.
 Type a symbol and press Enter to follow it. Saving a ticker such
 as `AAPL`, `BRK-B` or `BTC` enables Price. Move it into the first three
-enabled slots to make it visible. A fresh installation keeps the Root
+available slots to make it visible. A fresh installation keeps the Root
 strip hidden until the first edit. Changes save immediately in a live profile.
 Demo edits are local to the preview session. The preferences use the Switchblade v1
 `config/widgets.tsv` format.
@@ -20,8 +20,11 @@ Demo edits are local to the preview session. The preferences use the Switchblade
 Press Up or Home from the first result to enter the strip. Left and
 Right move between cards. Down returns to the first result and End
 moves to the last. Enter takes the selected card's primary action. The timer pill pauses, resumes or dismisses the
-displayed countdown. It prefers the first timer due, then the first paused
-timer, then the first completed timer. Stale actions leave the profile
+displayed countdown. With the strip configured, an active countdown can
+occupy its slot even when the timer switch is off. It never displaces
+three earlier cards. The timer card prefers the first timer due, then the first paused
+timer, then the first completed timer. Running and paused timers show
+elapsed progress. A finished card shows its duration and a Dismiss button. Stale actions leave the profile
 unchanged. Its body opens Timers. Weather shows the latest available
 conditions and saved city.
 Price displays a matching local `share/price-cache.tsv` quote when present

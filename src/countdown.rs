@@ -29,7 +29,7 @@ pub struct Countdown {
     last: Option<Instant>,
 }
 
-fn progress(row: &Value) -> f32 {
+pub(crate) fn progress(row: &Value) -> f32 {
     let total = row["total_s"].as_i64().unwrap_or(1).max(1);
     let left = row["left_s"].as_i64().unwrap_or_default().clamp(0, total);
     (total - left) as f32 / total as f32

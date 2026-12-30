@@ -39,10 +39,31 @@ pub(super) fn glyph(p: &egui::Painter, kind: &str, c: Pos2, s: f32, ink: Color32
             }
         }
         "weather" => {
-            p.circle_stroke(pt(3., -3.), 3. * s, stroke);
-            for (x, y, r) in [(-4., 2., 2.8), (-1., 1., 4.), (3., 2., 2.8)] {
-                p.circle_filled(pt(x, y), r * s, ink);
+            p.circle_stroke(pt(3., -3.), 2.5 * s, stroke);
+            for (x, y) in [(3., -7.), (7., -3.), (6., -6.)] {
+                line(x, y, x + (x - 3.) / 4., y + (y + 3.) / 4.);
             }
+            p.add(egui::Shape::line(
+                [
+                    (-4., 4.),
+                    (-6., 3.),
+                    (-6., 1.),
+                    (-5., 0.),
+                    (-4., 0.),
+                    (-3., -2.),
+                    (-1., -3.),
+                    (1., -3.),
+                    (3., -1.),
+                    (3., 0.),
+                    (5., 1.),
+                    (5., 3.),
+                    (4., 4.),
+                    (-4., 4.),
+                ]
+                .map(|(x, y)| pt(x, y))
+                .to_vec(),
+                stroke,
+            ));
         }
         "clipboard" => {
             border(11., 14.);
@@ -314,9 +335,9 @@ impl Strip {
             text(51., 94., Align2::LEFT_CENTER, 13.5, "In 15m", quiet);
             text(
                 100.,
-                94.,
+                94.5,
                 Align2::LEFT_CENTER,
-                13.7,
+                13.75,
                 "Switchblade Ranking & Motion Review",
                 ink,
             );
@@ -392,7 +413,9 @@ impl Strip {
                 action = Some(if draft { Edit::Follow } else { Edit::Toggle });
             }
             let face = if on {
-                Color32::from_rgb(40, 68, 139)
+                Color32::from_rgb(35, 60, 140)
+            } else if ui.visuals().dark_mode {
+                Color32::from_rgb(47, 47, 48)
             } else {
                 tile
             };
@@ -406,7 +429,7 @@ impl Strip {
                 &p,
                 kind,
                 pos(30., cy),
-                scale,
+                0.77 * scale,
                 if on { Color32::WHITE } else { ink },
             );
             let focused = draft || self.picker.focus == i;
@@ -414,15 +437,15 @@ impl Strip {
                 51.,
                 cy - 9.5,
                 Align2::LEFT_CENTER,
-                14.5,
+                14.9,
                 &title,
                 if focused { bright } else { ink },
             );
             text(
                 51.,
-                cy + 9.,
+                cy + 9.5,
                 Align2::LEFT_CENTER,
-                12.25,
+                12.2,
                 detail,
                 if focused { quiet } else { dim },
             );

@@ -62,6 +62,9 @@ def main(reference, binary, desktop):
                 assert call("pin", "on")["pinned"]
                 assert call("mode", "emoji")["mode"] == "emoji"
                 assert any("Rocket" in row["title"] for row in call("search", "rocket"))
+                scene = call(json.dumps({"op": "dev.set", "mode": "root",
+                                         "query": "Notes", "query_cursor": 2, "selected": 0}))
+                assert scene["mode"] == "root" and scene["query"] == "Notes"
                 assert call("hide")["visible"] is False
                 assert call("status")["pinned"]
                 call("quit")

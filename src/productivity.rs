@@ -479,8 +479,23 @@ fn allowed(url: &str) -> bool {
         && url::Url::parse(url)
             .is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
 }
+pub(crate) fn same_keyword(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a.to_lowercase() == b.to_lowercase()
+    }
+}
+
 fn merged(text: &str) -> Vec<Entry> {
-    let mut links = builtins();
+    // Keep display order while avoiding repeated Unicode conversions of all previous rows.
+    let initial = builtins();
+    let mut positions: BTreeMap<_, _> = initial
+        .iter()
+        .enumerate()
+        .map(|(index, (key, _, _))| (key.to_lowercase(), index))
+        .collect();
+    let mut links: Vec<_> = initial.into_iter().map(Some).collect();
     for line in text.lines() {
         let mut fields = line.split('\t').map(str::trim);
         let Some(k) = fields.next() else { continue };
@@ -488,7 +503,9 @@ fn merged(text: &str) -> Vec<Entry> {
             continue;
         }
         if let Some(remove) = k.strip_prefix('-') {
-            links.retain(|(key, _, _)| !key.eq_ignore_ascii_case(remove.trim()));
+            if let Some(index) = positions.remove(&remove.trim().to_lowercase()) {
+                links[index] = None;
+            }
             continue;
         }
         let (Some(name), Some(url)) = (fields.next(), fields.next()) else {
@@ -498,16 +515,13 @@ fn merged(text: &str) -> Vec<Entry> {
             continue;
         }
         let item = (k.to_owned(), name.to_owned(), url.to_owned());
-        if let Some(v) = links
-            .iter_mut()
-            .find(|(kw, _, _)| kw.eq_ignore_ascii_case(k))
-        {
-            *v = item
-        } else {
-            links.push(item)
-        }
+        let index = *positions.entry(k.to_lowercase()).or_insert_with(|| {
+            links.push(None);
+            links.len() - 1
+        });
+        links[index] = Some(item);
     }
-    links
+    links.into_iter().flatten().collect()
 }
 pub fn quicklinks(config: &Path) -> Vec<Entry> {
     merged(&crate::text(&config.join("quicklinks.tsv")))
@@ -523,6 +537,14 @@ pub fn resolve(template: &str, query: &str) -> Option<String> {
     allowed(&result).then_some(result)
 }
 fn edit(raw: &str, is_link: bool, key: &str, set: Option<(&str, &str)>) -> Result<String, String> {
+    if !is_link && set.is_some() {
+        if key.encode_utf16().count() > 32 {
+            return Err("snippet keyword exceeds 32 UTF-16 units".into());
+        }
+        if key.starts_with('-') || key.contains(char::is_whitespace) {
+            return Err("invalid keyword".into());
+        }
+    }
     edit_metadata(raw, is_link, key, set, None)
 }
 
@@ -533,14 +555,26 @@ fn edit_metadata(
     set: Option<(&str, &str)>,
     metadata: Option<(&str, &str)>,
 ) -> Result<String, String> {
-    if (key.is_empty() && (is_link || set.is_none()))
-        || key.starts_with(['#', '-'])
-        || key.contains(char::is_whitespace)
-    {
-        return Err("invalid keyword".into());
-    }
-    if !is_link && set.is_some() && key.encode_utf16().count() > 32 {
-        return Err("snippet keyword exceeds 32 UTF-16 units".into());
+    if is_link {
+        if key.is_empty() {
+            return Err("Enter a keyword (e.g. docs)".into());
+        }
+        if key.contains(char::is_whitespace) || key.chars().any(char::is_control) {
+            return Err("Keyword cannot contain spaces".into());
+        }
+        if key.starts_with(['#', '-']) {
+            return Err("Keyword cannot start with - or #".into());
+        }
+    } else {
+        if key.is_empty() && set.is_none() {
+            return Err("invalid keyword".into());
+        }
+        if key.starts_with('#') {
+            return Err("A snippet row cannot start with #. Use a keyword like ;note".into());
+        }
+        if key.contains(' ') || key.chars().any(char::is_control) {
+            return Err("A keyword is one word, without spaces".into());
+        }
     }
     let mut result = String::new();
     let mut extra = String::new();
@@ -556,9 +590,9 @@ fn edit_metadata(
         let mut columns = line.split('\t');
         let current = columns.next().unwrap_or_default().trim();
         let matches = if is_link {
-            current.trim_start_matches('-').eq_ignore_ascii_case(key)
+            same_keyword(current.trim_start_matches('-'), key)
         } else {
-            !key.is_empty() && snippet(line).is_some_and(|(k, _, _)| k.eq_ignore_ascii_case(key))
+            !key.is_empty() && snippet(line).is_some_and(|(k, _, _)| same_keyword(&k, key))
         };
         if !matches {
             result.push_str(record);
@@ -622,11 +656,7 @@ fn edit_metadata(
         };
         let offset = position.unwrap_or(result.len());
         result.insert_str(offset, &format!("{text}{newline}"));
-    } else if is_link
-        && builtins()
-            .iter()
-            .any(|(k, _, _)| k.eq_ignore_ascii_case(key))
-    {
+    } else if is_link && builtins().iter().any(|(k, _, _)| same_keyword(k, key)) {
         result.push('-');
         result.push_str(key);
         result.push_str(newline)
@@ -654,11 +684,8 @@ fn customize_link(
     if app.trim_start().starts_with('-') {
         return Err("App name cannot start with -".into());
     }
-    let renamed = if !old.is_empty() && !key.eq_ignore_ascii_case(old) {
-        if merged(raw)
-            .iter()
-            .any(|(k, _, _)| k.eq_ignore_ascii_case(key))
-        {
+    let renamed = if !old.is_empty() && !same_keyword(key, old) {
+        if merged(raw).iter().any(|(k, _, _)| same_keyword(k, key)) {
             return Err("destination keyword is in use".into());
         }
         edit(raw, true, old, None)?
@@ -724,7 +751,7 @@ pub fn cli(args: &[String], config: &Path) -> Result<String, String> {
     }
     let (_, _, template) = entries
         .into_iter()
-        .find(|(k, _, _)| k.eq_ignore_ascii_case(key))
+        .find(|(k, _, _)| same_keyword(k, key))
         .ok_or("unknown keyword")?;
     let (query, tail) = if is_link {
         (
@@ -874,7 +901,9 @@ mod tests {
 
     #[test]
     fn an_imported_long_trigger_can_still_be_removed() {
-        let key = ";".repeat(40);
+        let boundary = "🙂".repeat(16);
+        assert!(edit("", false, &boundary, Some(("At limit", "Body"))).is_ok());
+        let key = format!("{boundary}x");
         let raw = format!("{key}\tImported\ttext.quote\tBody\n");
         assert_eq!(edit(&raw, false, &key, None).unwrap(), "");
         assert!(edit("", false, &key, Some(("Local", "Body"))).is_err());

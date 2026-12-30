@@ -38,13 +38,7 @@ fn remaining(row: &Value) -> &str {
     }
 }
 fn span(row: &Value) -> String {
-    let n = row["total_s"].as_i64().unwrap_or(0);
-    [(n / 3600, "h"), (n / 60 % 60, "m"), (n % 60, "s")]
-        .iter()
-        .filter(|(v, _)| *v > 0)
-        .map(|(v, u)| format!("{v}{u}"))
-        .collect::<Vec<_>>()
-        .join(" ")
+    timers::duration(row["total_s"].as_i64().unwrap_or_default())
 }
 fn info(row: &Value, hero: bool) -> String {
     let time = row["ends_s"]
@@ -85,6 +79,13 @@ impl Countdown {
             true
         } else {
             false
+        }
+    }
+    fn hero_index(&self) -> usize {
+        if self.selected < self.rows.len() {
+            self.selected
+        } else {
+            self.last_timer.min(self.rows.len().saturating_sub(1))
         }
     }
     fn primary(&self) -> Option<Command> {
@@ -250,10 +251,10 @@ impl Countdown {
         }
         if !self.menu {
             if key(Modifiers::NONE, Key::ArrowUp) {
-                self.selected = self.selected.saturating_sub(1);
+                self.selected = self.selected.checked_sub(1).unwrap_or(limit);
             }
             if key(Modifiers::NONE, Key::ArrowDown) {
-                self.selected = (self.selected + 1).min(limit);
+                self.selected = (self.selected + 1) % (limit + 1);
             }
             if key(Modifiers::NONE, Key::Enter)
                 || (self.text.is_empty() && key(Modifiers::NONE, Key::Space))
@@ -262,7 +263,10 @@ impl Countdown {
             }
             if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Backspace) {
                 action = Some(vec!["clear-done".into()]);
-            } else if let Some(row) = self.rows.get(self.selected) {
+            } else if let Some(row) = self.rows.get(self.hero_index()) {
+                if key(Modifiers::COMMAND, Key::Equals) && row["state"] != "done" {
+                    action = Some(add(row, 60));
+                }
                 if key(Modifiers::COMMAND, Key::R) {
                     action = Some(target(row, "reset"));
                 }
@@ -327,11 +331,7 @@ impl Countdown {
             hit.clicked()
         };
         let preview = timers::preview(&self.text, true);
-        let hero = if self.selected < count {
-            self.selected
-        } else {
-            self.last_timer.min(count.saturating_sub(1))
-        };
+        let hero = self.hero_index();
         self.last_timer = hero;
         let bar = |x, y, w: f32, row: &Value, c: Color32| {
             p.rect_filled(rect(x, y, w, 2.5), 2., pill);
@@ -466,11 +466,12 @@ impl Countdown {
             let y = 164. + 40. * (i - self.first) as f32;
             let r = rect(12., y - 20., 726., 40.);
             let response = ui.interact(r, ui.id().with(("timer-row", i)), Sense::click());
-            if response.clicked() {
+            if response.clicked() && !self.menu {
+                if self.selected == i && row["state"] != "done" {
+                    action = Some(toggle(row));
+                }
                 self.selected = i;
-            }
-            if response.double_clicked() {
-                action = Some(toggle(row));
+                self.last_timer = i;
             }
             if self.selected == i || response.hovered() {
                 p.rect_filled(r, 9., sel);
@@ -645,6 +646,59 @@ mod tests {
         let _ = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, app));
         });
+    }
+    #[test]
+    fn clicking_the_selected_row_toggles_only_unfinished_timers() {
+        let mut app = Launcher::new(Default::default(), true);
+        let mut panel = Countdown::default();
+        let ctx = egui::Context::default();
+        let click = |panel: &mut Countdown, app: &mut Launcher, row: usize| {
+            let pos = egui::pos2(235., 164. + row as f32 * 40.);
+            for pressed in [true, false] {
+                let input = egui::RawInput {
+                    events: vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(750., 460.))),
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, app));
+                });
+            }
+        };
+        press(&mut panel, &mut app, &ctx, Key::F1, Modifiers::NONE);
+        click(&mut panel, &mut app, 1);
+        assert_eq!(panel.selected, 1);
+        assert_eq!(panel.rows[1]["state"], "paused");
+        click(&mut panel, &mut app, 1);
+        assert_eq!(panel.rows[1]["state"], "running");
+        click(&mut panel, &mut app, 0);
+        click(&mut panel, &mut app, 0);
+        assert_eq!(panel.rows[0]["state"], "done");
+    }
+
+    #[test]
+    fn arrows_wrap_and_add_minute_targets_the_displayed_timer_from_presets() {
+        let mut panel = Countdown::default();
+        let mut app = Launcher::new(Default::default(), true);
+        app.options.insert("_timers".into(), "single".into());
+        let ctx = egui::Context::default();
+        press(&mut panel, &mut app, &ctx, Key::ArrowUp, Modifiers::NONE);
+        assert_eq!(panel.selected, panel.rows.len() + panel.presets.len() - 1);
+        assert_eq!(panel.hero_index(), 0);
+        let before = panel.rows[0]["total_s"].as_i64().unwrap();
+        press(&mut panel, &mut app, &ctx, Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(panel.selected, 0);
+        press(&mut panel, &mut app, &ctx, Key::ArrowUp, Modifiers::NONE);
+        press(&mut panel, &mut app, &ctx, Key::Equals, Modifiers::COMMAND);
+        assert_eq!(panel.rows[0]["total_s"], before + 60);
     }
     #[test]
     fn keyboard_controls_target_the_selected_timer_or_preset() {

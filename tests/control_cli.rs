@@ -375,3 +375,57 @@ fn import_rejects_links_and_keeps_existing_target_bytes() {
     );
     assert_eq!(fs::read_to_string(source).unwrap(), bytes);
 }
+
+#[test]
+fn control_triggers_are_stored_independently_of_automatic_expansion() {
+    let h = Home::new();
+    for keyword in [
+        "🙂".repeat(32),
+        "-note".to_owned(),
+        "a\u{a0}b".to_owned(),
+        "x".repeat(129),
+    ] {
+        let add = h.call(&["snippets", "add", &keyword, "Example", "Hello"]);
+        assert_eq!(add["data"]["keyword"], keyword);
+        assert_eq!(
+            h.call(&["snippets", "remove", &keyword])["data"]["removed"],
+            keyword
+        );
+    }
+    let before = fs::read(h.0.join("config/snippets.tsv")).unwrap();
+    for key in ["#note", "two words", "a\tb", "a\nb"] {
+        assert_eq!(
+            h.call(&["snippets", "add", key, "Example", "Hello"])["ok"],
+            false
+        );
+    }
+    assert_eq!(before, fs::read(h.0.join("config/snippets.tsv")).unwrap());
+}
+
+#[test]
+fn unicode_keyword_lookup_uses_the_same_key_as_add_and_remove() {
+    let h = Home::new();
+    let url = "https://example.invalid/?q={query}";
+    assert_eq!(
+        h.call(&["quicklinks", "add", "DÖcs", url, "--name", "Site"])["ok"],
+        true
+    );
+    assert_eq!(h.call(&["quicklinks", "add", "döcs", url])["ok"], false);
+    assert_eq!(
+        h.call(&["search", "döcs test"])["data"][0]["url"],
+        "https://example.invalid/?q=test"
+    );
+    assert_eq!(h.call(&["quicklinks", "remove", "döCS"])["ok"], true);
+    assert_eq!(h.call(&["quicklinks", "remove", "DÖcs"])["ok"], false);
+
+    assert_eq!(
+        h.call(&["snippets", "add", ";Édition", "Greeting", "Hello"])["ok"],
+        true
+    );
+    assert_eq!(
+        h.call(&["snippets", "add", ";édition", "Duplicate", "Sample"])["ok"],
+        false
+    );
+    assert_eq!(h.call(&["snippets", "remove", ";ÉDITION"])["ok"], true);
+    assert_eq!(h.call(&["snippets", "remove", ";Édition"])["ok"], false);
+}

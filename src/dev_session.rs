@@ -1,5 +1,7 @@
 //! Named, opt-in sessions for the synthetic launcher. Never runs an action.
+mod control;
 use crate::Launcher;
+pub use control::Scene;
 use serde_json::{Value, json};
 use std::{
     fs,

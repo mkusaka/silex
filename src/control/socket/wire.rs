@@ -14,6 +14,7 @@ pub(super) fn decode(line: &str) -> Result<Vec<String>, String> {
     let fields = value.as_object().ok_or("expected object")?;
     let only = |field: &str| fields.keys().all(|key| key == field);
     let name = match op {
+        "dev.set" => return Ok(vec!["dev.set".into(), value.to_string()]),
         "state" => "status".into(),
         "tree" => "inspect".into(),
         "mode" => "switch_mode".into(),

@@ -123,6 +123,12 @@ def examples():
     yield "long.json", [
         {"name": "Long", "keyword": "x" * 34, "text": "Valid"},
         {"name": "With spaces", "keyword": "a b", "text": "Valid"},
+        {"name": "Unicode boundary", "keyword": "🙂" * 32, "text": "Boundary"},
+        {"name": "Above boundary", "keyword": "🙂" * 32 + "x", "text": "Oversized"},
+        {"name": "Dash", "keyword": "-note", "text": "Notes"},
+        {"name": "No-break", "keyword": "a\u00a0b", "text": "Space"},
+        {"name": "Tab", "keyword": "a\tb", "text": "Tab"},
+        {"name": "Comment", "keyword": "#note", "text": "Comment"},
     ], []
     yield "triggers.json", [
         {"name": f"Message {i}", "keyword": f";trigger{i}", "text": f"Entry {i}"}
@@ -211,7 +217,7 @@ def edit_saved_import(binary, root, source, long_trigger):
         ("quicklinks_list", {}),
         ("quicklinks_remove", {"keyword": "HANDBOOK"}),
         ("snippets_remove", {"keyword": long_trigger}),
-        ("snippets_add", {"name": "Edited", "content": "Hello {date}", "keyword": ";edited"}),
+        ("snippets_add", {"name": "Edited", "content": "Hello {date}", "keyword": "-" + "🙂" * 17}),
     ]
 
     def ctl(*args):
@@ -257,6 +263,40 @@ def compare_edits(reference, candidate):
         print(f"All {len(expected)} post-import steps matched across CLI and MCP")
 
 
+def compare_keywords(reference, candidate):
+    cases = [
+        ("search", "döcs test"), ("search", "DÖCS"), ("search", ";édition"),
+        ("snippets", "add", ";édition", "Duplicate", "Rejected"),
+        ("quicklinks", "add", "döcs", "https://example.invalid/duplicate"),
+        ("snippets", "list"), ("quicklinks", "list"),
+        ("snippets", "remove", ";ÉDITION"), ("quicklinks", "remove", "döCS"),
+        ("snippets", "list"), ("quicklinks", "list"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        source = root / "keywords.json"
+        source.write_text(json.dumps([
+            {"name": "Example", "keyword": "DÖcs", "url": "https://example.invalid/?q={query}"},
+            {"name": "Title", "keyword": ";Édition", "text": "Example"},
+        ]), encoding="utf-8")
+
+        def run(binary, home):
+            env = environment(home)
+            results = []
+            for args in [("import", source), *cases]:
+                command = subprocess.run([binary, "ctl", *args], cwd=home, env=env,
+                                         capture_output=True, timeout=30)
+                results.append((command.returncode, json.loads(command.stdout)))
+            return results
+
+        expected = run(reference, root / "reference")
+        actual = run(candidate, root / "candidate")
+        for i, (left, right) in enumerate(zip(expected, actual, strict=True)):
+            if left != right:
+                raise SystemExit(f"Unicode keyword mismatch at step {i}")
+        print(f"All {len(expected)} Unicode keyword steps matched")
+
+
 def main(reference, candidate):
     count = 0
     for name, data, flags in examples():
@@ -287,6 +327,7 @@ def main(reference, candidate):
             count += len(expected)
     print(f"All {count} rejected import steps matched without writing collections")
     compare_edits(reference, candidate)
+    compare_keywords(reference, candidate)
 
 
 if __name__ == "__main__":

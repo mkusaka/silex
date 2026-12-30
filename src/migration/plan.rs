@@ -205,6 +205,9 @@ impl Plan {
                 return self.skip(0, "Snippet", "Missing or invalid snippet fields");
             }
         }
+        if !link && (keyword.len() > 128 || keyword.chars().any(char::is_control)) {
+            return self.skip(0, title, "Invalid snippet keyword");
+        }
         if !link && keyword.trim() != keyword {
             return self.skip(1, title, "Keyword begins or ends with whitespace");
         }

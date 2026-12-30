@@ -405,6 +405,11 @@ fn control_session() -> silex::automation::Session {
             }
             let mut scene = Launcher::new(app.home.clone(), true);
             scene.set_mode(&app.mode)?;
+            for key in ["_dev_view", "_dev_actions"] {
+                if let Some(v) = app.options.get(key) {
+                    scene.options.insert(key.into(), v.clone());
+                }
+            }
             desktop::capture::render(scene, String::new(), path).map_err(|e| e.to_string())
         }),
         ..Default::default()

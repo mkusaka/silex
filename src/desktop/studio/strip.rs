@@ -40,6 +40,9 @@ pub(super) struct Strip {
     until: f64,
     paused: bool,
     playback_paused: bool,
+    // None uses configured slots in the demo. Live slots depend on availability.
+    active_timer: Option<bool>,
+    has_player: Option<bool>,
     media: Option<NowPlayingCache>,
     cover: Option<(Arc<Artwork>, egui::TextureHandle)>,
     turns: usize,
@@ -87,20 +90,27 @@ impl Strip {
         self.selected = None;
         Ok(())
     }
+    fn slots(&self, probe_media: bool) -> impl Iterator<Item = &'static str> {
+        self.config
+            .slots
+            .iter()
+            .filter_map(move |&(kind, enabled)| {
+                let available = match kind {
+                    "timer" => self.active_timer.unwrap_or(enabled),
+                    "now_playing" => enabled && (probe_media || self.has_player.unwrap_or(true)),
+                    _ => enabled,
+                };
+                available.then_some(kind)
+            })
+            .take(3)
+    }
     fn visible(&self, kind: &str) -> bool {
-        self.enabled
-            && self
-                .config
-                .slots
-                .iter()
-                .filter(|s| s.1)
-                .take(3)
-                .any(|s| s.0 == kind)
+        self.enabled && self.slots(kind == "now_playing").any(|k| k == kind)
     }
     fn reads_media(&self, app: &Launcher) -> bool {
         !app.demo && self.visible("now_playing")
     }
-    fn resolve(&self, app: &Launcher, k: &'static str) -> Card {
+    fn resolve(&self, app: &Launcher, k: &'static str, timer: Option<&serde_json::Value>) -> Card {
         let mut card = Card {
             kind: k,
             title: name(k).into(),
@@ -165,18 +175,30 @@ impl Strip {
                 if app.demo {
                     card.title = "14:32  ·  Focus".into();
                     card.button = if self.paused { "Resume" } else { "Pause" };
-                } else if let Some(item) = silex::timers::dashboard(&app.home.join("share")) {
-                    card.title = format!(
-                        "{}  ·  {}",
-                        item["clock"].as_str().unwrap_or_default(),
-                        item["label"].as_str().unwrap_or("Timer")
-                    );
+                } else if let Some(item) = timer {
+                    let label = item["label"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Timer");
+                    let duration =
+                        silex::timers::duration(item["total_s"].as_i64().unwrap_or_default());
                     card.timer = Some(item.clone());
-                    card.button = match item["state"].as_str() {
-                        Some("running") => "Pause",
-                        Some("paused") => "Resume",
-                        _ => "Dismiss",
-                    };
+                    if item["state"] == "done" {
+                        card.title = label.into();
+                        card.detail = format!("Timer finished · {duration}");
+                        card.button = "Dismiss";
+                    } else {
+                        card.title =
+                            format!("{}  ·  {label}", item["clock"].as_str().unwrap_or_default());
+                        card.progress = Some(crate::countdown::progress(item));
+                        if item["state"] == "paused" {
+                            card.detail = "Paused".into();
+                            card.button = "Resume";
+                        } else {
+                            card.time = duration;
+                            card.button = "Pause";
+                        }
+                    }
                 } else {
                     card.detail = "Start a timer".into();
                 }
@@ -252,6 +274,19 @@ impl Strip {
             return;
         }
         self.until = now + 1.;
+        let timer = (!app.demo && self.enabled)
+            .then(|| silex::timers::dashboard(&app.home.join("share")))
+            .flatten();
+        self.active_timer = (!app.demo).then_some(timer.is_some());
+        if self.reads_media(app) {
+            self.media.get_or_insert_with(Default::default).refresh();
+        } else {
+            self.media = None;
+        }
+        // Decide all three slots from the same snapshot, even if the worker
+        // finishes between resolving the player and loading the weather.
+        let playing = self.resolve(app, "now_playing", None);
+        self.has_player = (!app.demo).then_some(!playing.title.is_empty());
         self.weather = None;
         if !app.demo && self.visible("weather") {
             let (prefs, cache) = silex::online::weather_cache::load(&app.home);
@@ -281,24 +316,19 @@ impl Strip {
             }
         }
 
-        if self.reads_media(app) {
-            self.media.get_or_insert_with(Default::default).refresh();
-        } else {
-            self.media = None;
-        }
         let selected_kind = self
             .selected
             .and_then(|i| self.current.get(i))
             .map(|c| c.kind);
         self.current = self
-            .config
-            .slots
-            .iter()
-            .filter(|s| s.1)
-            .take(3)
-            .filter(|s| s.0 != "now_playing" || app.demo || self.media.is_some())
-            .map(|s| self.resolve(app, s.0))
-            .filter(|c| c.kind != "now_playing" || !c.title.is_empty())
+            .slots(false)
+            .map(|kind| {
+                if kind == "now_playing" {
+                    playing.clone()
+                } else {
+                    self.resolve(app, kind, timer.as_ref())
+                }
+            })
             .collect();
         self.sync_cover(ctx);
         // A player appearing or disappearing must not redirect Enter to a different card.
@@ -370,7 +400,17 @@ impl Strip {
             let left = rect.left_center();
             let tint = match card.kind {
                 "weather" => Color32::from_rgb(255, 205, 110),
-                "timer" => Color32::from_rgb(255, 171, 93),
+                "timer" if card.button == "Dismiss" => Color32::from_rgb(112, 196, 142),
+                "timer" if card.button == "Resume" => quiet,
+                "timer"
+                    if card
+                        .timer
+                        .as_ref()
+                        .and_then(|t| t["left_s"].as_i64())
+                        .is_some_and(|s| s <= 10) =>
+                {
+                    Color32::from_rgb(255, 171, 93)
+                }
                 "opencode" => Color32::from_rgb(152, 216, 193),
                 _ => Color32::from_rgb(120, 171, 232),
             };
@@ -681,12 +721,12 @@ mod tests {
         assert!(strip.visible("opencode"));
         assert!(!strip.visible("weather"));
         strip.turns = 2;
-        let card = strip.resolve(&app, "opencode");
+        let card = strip.resolve(&app, "opencode", None);
         assert_eq!(card.title, "OpenCode");
         assert_eq!(card.detail, "2 turns");
         assert_eq!(card.button, "Resume");
         strip.turns = 0;
-        assert!(strip.resolve(&app, "opencode").button.is_empty());
+        assert!(strip.resolve(&app, "opencode", None).button.is_empty());
     }
 
     #[test]
@@ -830,6 +870,62 @@ mod tests {
         assert!(strip.cover.is_none());
         assert_eq!(strip.selected, Some(0));
         assert_eq!(strip.current[0].kind, "clipboard");
+    }
+
+    #[test]
+    fn live_timer_presentations_preserve_the_exact_action_target() {
+        let app = Launcher::new(Default::default(), false);
+        let strip = Strip::default();
+        let mut item = serde_json::json!({
+            "id":3, "label":"Focus", "clock":"03:00", "state":"running",
+            "left_s":180, "total_s":360
+        });
+        let running = strip.resolve(&app, "timer", Some(&item));
+        assert_eq!(running.title, "03:00  ·  Focus");
+        assert_eq!(running.button, "Pause");
+        assert_eq!(running.time, "6m");
+        assert_eq!(running.progress, Some(0.5));
+        item["state"] = "paused".into();
+        let paused = strip.resolve(&app, "timer", Some(&item));
+        assert_eq!(paused.detail, "Paused");
+        assert_eq!(paused.button, "Resume");
+        assert_eq!(paused.progress, running.progress);
+        item["state"] = "done".into();
+        item["left_s"] = 0.into();
+        item["clock"] = "00:00".into();
+        let done = strip.resolve(&app, "timer", Some(&item));
+        assert_eq!(done.title, "Focus");
+        assert_eq!(done.detail, "Timer finished · 6m");
+        assert_eq!(done.button, "Dismiss");
+        assert_eq!(done.progress, None);
+        assert_eq!(done.timer.as_ref(), Some(&item));
+        assert_eq!(running.timer.unwrap()["state"], "running");
+        assert_eq!(paused.timer.unwrap()["state"], "paused");
+    }
+
+    #[test]
+    fn active_slots_count_available_cards_before_applying_the_limit() {
+        let mut strip = Strip {
+            enabled: true,
+            config: Config::slugs("timer,now_playing,clipboard,opencode,weather"),
+            active_timer: Some(false),
+            has_player: Some(false),
+            ..Default::default()
+        };
+        let shown = |strip: &Strip| strip.slots(false).collect::<Vec<_>>();
+        assert_eq!(shown(&strip), ["clipboard", "opencode", "weather"]);
+        assert!(strip.visible("weather"));
+        assert!(strip.visible("now_playing")); // eligible for an asynchronous refresh
+        strip.config.slots[0].1 = false;
+        strip.active_timer = Some(true);
+        assert_eq!(shown(&strip), ["timer", "clipboard", "opencode"]);
+        assert!(!strip.visible("weather"));
+        strip.has_player = Some(true);
+        assert_eq!(shown(&strip), ["timer", "now_playing", "clipboard"]);
+        assert!(!strip.visible("opencode"));
+        strip.config.slots.swap(1, 4);
+        assert!(!strip.visible("now_playing"));
+        assert_eq!(shown(&strip), ["timer", "weather", "clipboard"]);
     }
 
     #[test]

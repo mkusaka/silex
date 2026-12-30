@@ -56,7 +56,7 @@ pub(crate) fn records(raw: &str, links: bool) -> Vec<Value> {
             && allowed(url)
         {
             metadata.insert(
-                keyword.to_ascii_lowercase(),
+                keyword.to_lowercase(),
                 (
                     fields.next().filter(|s| !s.is_empty()).unwrap_or("globe"),
                     fields.next().unwrap_or(""),
@@ -67,7 +67,7 @@ pub(crate) fn records(raw: &str, links: bool) -> Vec<Value> {
     merged(raw)
         .into_iter()
         .map(|(keyword, name, url)| {
-            let key = keyword.to_ascii_lowercase();
+            let key = keyword.to_lowercase();
             let icon = match key.as_str() {
                 "g" => Some("magnifyingglass"),
                 "gh" => Some("chevron.left.forwardslash.chevron.right"),
@@ -95,7 +95,7 @@ fn find<'a>(rows: &'a [Value], key: &str) -> Option<&'a Value> {
     rows.iter().find(|row| {
         row["keyword"]
             .as_str()
-            .is_some_and(|k| k.eq_ignore_ascii_case(key))
+            .is_some_and(|k| same_keyword(k, key))
     })
 }
 
@@ -118,7 +118,7 @@ fn add_link(raw: &str, rows: &[Value], key: &str, args: &[String]) -> Result<Str
     let old = fields.get("--orig-keyword").copied().unwrap_or("");
     let prior = find(rows, old);
     if let Some(existing) = find(rows, key)
-        && !old.eq_ignore_ascii_case(key)
+        && !same_keyword(old, key)
     {
         return Err(format!(
             "Keyword \"{key}\" is already used by {}",
@@ -262,7 +262,8 @@ pub(crate) fn control(
             } else {
                 name.to_owned()
             };
-            edit(&raw, false, &key, Some((&title, &content)))?
+            // Stored control snippets can exceed the automatic expansion limit.
+            edit_metadata(&raw, false, &key, Some((&title, &content)), None)?
         }
         _ => return Err("invalid collection operation".into()),
     };

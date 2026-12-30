@@ -235,3 +235,19 @@ The reference-client smoke test uses an isolated demo, first headless and
 then under Xvfb. It checks state, visibility, pinning, mode changes, emoji
 search, shutdown and cleanup. The in-memory test covers the same requests
 without requiring permission to bind a local socket.
+
+The raw socket operation `dev.set` accepts a view, scope, clipboard filter,
+query, byte cursor, selected index, action-menu flag, vertical offset, panel
+height and paired window coordinates. Requests only update memory. Mode
+changes discard the previous scene. The desktop applies bounds through
+the window manager. The headless demo keeps fixed image dimensions and
+uses the specified search and action state for its next capture.
+
+```sh
+silex ctl --socket PATH '{"op":"dev.set","mode":"emoji","query":"rocket","selected":0}'
+```
+
+Live replies redact query text unless the owner opted into private access.
+Script argument staging and developer inspector overlays are unsupported.
+A stored scene is a replay of the request. It does not capture subsequent
+manual edits to unrelated controls.

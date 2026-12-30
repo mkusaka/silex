@@ -590,7 +590,7 @@ impl Launcher {
             .filter(|(kw, _)| {
                 self.rows
                     .iter()
-                    .any(|r| r.kind == "quicklink" && r.detail.eq_ignore_ascii_case(kw))
+                    .any(|r| r.kind == "quicklink" && productivity::same_keyword(&r.detail, kw))
             })
             .unwrap_or((q, ""));
         let root = self.mode == "root";

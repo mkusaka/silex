@@ -88,6 +88,23 @@ impl Bridge {
                 {
                     panel.refresh();
                 }
+                if args[0] == "dev.set"
+                    && let Some(scene) = silex::dev_session::Scene::current(&panel.app)
+                {
+                    panel.restore_view(&scene.view);
+                    panel.actions = scene.actions;
+                    if let Some((x, y)) = scene.view.origin {
+                        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(
+                            x as f32 / 100.,
+                            y as f32 / 100.,
+                        )));
+                    }
+                    let width = ctx.input(|i| i.content_rect().width());
+                    ctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(
+                        width,
+                        scene.view.height as f32,
+                    )));
+                }
                 if matches!(args[0].as_str(), "show" | "hide" | "toggle")
                     || args.last().is_some_and(|v| v == "true")
                         && matches!(args[0].as_str(), "mode" | "run" | "toast")
@@ -138,4 +155,39 @@ fn ui_queue_mutates_the_rendered_panel() {
     tx.send(Request(vec!["status".into()], sender)).unwrap();
     b.poll(&ctx, &mut p);
     assert_eq!(rx.recv().unwrap().unwrap()["visible"], true);
+}
+
+#[test]
+fn demo_scene_drives_the_panel_and_clears_when_leaving() {
+    let (tx, queue) = mpsc::sync_channel(1);
+    let mut bridge = Bridge {
+        queue,
+        session: Session {
+            socket_policy: Some(false),
+            ..Default::default()
+        },
+        expires: None,
+    };
+    let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+    let ctx = egui::Context::default();
+    let mut send = |args: Vec<String>, panel: &mut Panel| {
+        let (reply, rx) = mpsc::sync_channel(1);
+        tx.send(Request(args, reply)).unwrap();
+        bridge.poll(&ctx, panel);
+        rx.recv().unwrap().unwrap()
+    };
+    let data = send(
+        vec![
+            "dev.set".into(),
+            r#"{"mode":"emoji","query":"rocket","actions_open":true}"#.into(),
+        ],
+        &mut panel,
+    );
+    assert_eq!(data["query"], "rocket");
+    assert_eq!(panel.query, "rocket");
+    assert!(panel.actions);
+    assert!(panel.rows.iter().any(|row| row.title.contains("Rocket")));
+    send(vec!["mode".into(), "root".into()], &mut panel);
+    assert!(silex::dev_session::Scene::current(&panel.app).is_none());
+    assert!(panel.query.is_empty());
 }

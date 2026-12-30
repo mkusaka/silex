@@ -65,10 +65,12 @@ Run `python3 tools/import_differential.py REFERENCE SILEX` to compare preview,
 apply, both collection lists and repeated import previews for 31 disposable
 exports. Another 16 malformed or unsupported files exercise rejection in both
 preview and apply mode, checking exit status, diagnostics and absence of
-collection writes. A final 13 steps edit persisted imports across CLI and MCP.
+collection writes. Another 13 steps edit persisted imports across CLI and MCP.
 Updating a Quicklink keeps its position. Renaming it appends it. Omitted
 metadata survives edits and explicit empty fields reset to defaults. Imported
-long triggers can be removed by keyword. The test reports only the synthetic filename and mismatched step
+long triggers can be removed by keyword. Twelve additional CLI steps verify
+Unicode keyword searches, collisions and removals. The test reports only
+the synthetic filename and mismatched step
 numbers. It does not use personal profiles.
 
 ## Supported formats

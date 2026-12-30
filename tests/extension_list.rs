@@ -146,3 +146,55 @@ fn list_reports_sources_and_tint_overrides_without_private_targets() {
         list(&home, &["ctl", "extensions"]).starts_with("ext:synthetic/check\tCheck\tuser\turl\n")
     );
 }
+
+#[test]
+fn plugin_log_output_only_contains_recognized_metadata() {
+    let home = Home::new();
+    let dir = home.0.join("share");
+    let path = dir.join("plugin-fixture.log");
+    let args = ["ctl", "extensions", "logs", "fixture"];
+    assert_eq!(list(&home, &args), "No logs for fixture\n");
+    assert!(!dir.exists());
+    fs::create_dir(&dir).unwrap();
+    fs::write(
+        &path,
+        concat!(
+            "7 [INFO] Silex SDK smoke completed\n",
+            "8 [WARN] synthetic private text\n",
+            "9 [ERROR] network timeout\n",
+            "10 [DEBUG] example.invalid/fixture\n",
+            "unstructured content\n",
+            "11 [INFO] ready\u{1b}[2J"
+        ),
+    )
+    .unwrap();
+    let visible = list(&home, &args);
+    assert_eq!(
+        visible,
+        concat!(
+            "7 [INFO] Silex SDK smoke completed\n",
+            "8 [WARN] [redacted]\n",
+            "9 [ERROR] network timeout\n",
+            "10 [DEBUG] [redacted]\n",
+            "11 [INFO] [redacted]\n"
+        )
+    );
+    assert_eq!(
+        list(&home, &["--demo", "ext", "logs", "fixture"]),
+        "No logs for fixture\n"
+    );
+    for bad in ["", "../fixture", "Fixture", "a.b", &"a".repeat(65)] {
+        let output = home.run(&["ext", "logs", bad]);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap().trim(),
+            "usage: silex ext logs <slug>"
+        );
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&path, dir.join("plugin-link.log")).unwrap();
+        assert_eq!(list(&home, &["ext", "logs", "link"]), "No logs for link\n");
+    }
+}

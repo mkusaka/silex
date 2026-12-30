@@ -24,6 +24,7 @@ commands:
   open <silex://...>            resolve a launcher link
   import <path> [--format FMT] [--dry-run]
   ext new|install|remove|validate|inspect
+  ext logs <slug>               read the redacted plugin snapshot
   ext list [--demo] [--json] | ext icons [--json]
   mcp [--socket PATH]           serve JSON-RPC over standard input and output
 

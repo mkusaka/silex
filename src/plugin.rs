@@ -1,5 +1,6 @@
 //! Interactive, local Switchblade plugin ABI v1 host.
 //! Clipboard and toast requests are previews. No OS side effects are granted.
+pub mod logs;
 #[path = "plugin_http.rs"]
 mod network;
 #[path = "plugin_style.rs"]
@@ -646,7 +647,7 @@ struct Host {
     queue: network::Queue,
     started: std::time::Instant,
     schedule: Schedule,
-    logs: std::collections::VecDeque<String>,
+    logs: std::collections::VecDeque<logs::Entry>,
     storage: Option<Storage>,
     disk_budget: usize,
     store_calls: u32,
@@ -914,14 +915,11 @@ impl Host {
                 let level = level
                     .filter(|s| matches!(*s, "debug" | "info" | "warn" | "error"))
                     .ok_or_else(malformed)?;
-                let message = sanitized(message.ok_or_else(malformed)?);
-                if self.logs.len() >= 128 {
+                let entry = logs::Entry::new(level, message.ok_or_else(malformed)?);
+                if self.logs.len() >= logs::LIMIT {
                     self.logs.pop_front();
                 }
-                self.logs.push_back(format!(
-                    "[{level}] {}",
-                    message.chars().take(128).collect::<String>()
-                ));
+                self.logs.push_back(entry);
                 e.map(1).unwrap().str("t").unwrap().str("ok").unwrap();
             }
             61 => {
@@ -1423,6 +1421,7 @@ impl Event<'_> {
     }
 }
 pub struct Session {
+    log_home: Option<std::path::PathBuf>,
     store: Store<Host>,
     instance: wasmi::Instance,
     mem: Memory,
@@ -1436,6 +1435,9 @@ pub struct Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.mem.data_mut(&mut self.store).fill(0);
+        if let Some(home) = &self.log_home {
+            logs::flush(home, &self.slug, &self.store.data().logs);
+        }
     }
 }
 impl Session {
@@ -1508,6 +1510,7 @@ impl Session {
         })();
         match result {
             Ok((handle, used)) => Ok(Self {
+                log_home: None,
                 store,
                 instance,
                 mem,
@@ -1670,7 +1673,11 @@ impl Session {
         )
     }
     pub fn logs(&self) -> impl Iterator<Item = &str> {
-        self.store.data().logs.iter().map(String::as_str)
+        self.store
+            .data()
+            .logs
+            .iter()
+            .map(|entry| entry.display.as_str())
     }
     pub fn send(&mut self, event: Event<'_>) -> Result<Json, String> {
         if self.stopped
@@ -1754,6 +1761,7 @@ impl Session {
             60
         };
         Ok(Prepared {
+            log_home: Some(home.to_path_buf()),
             module,
             p,
             input,
@@ -1763,6 +1771,7 @@ impl Session {
     }
 }
 pub struct Prepared {
+    log_home: Option<std::path::PathBuf>,
     refresh: u64,
     root: Option<Storage>,
     module: Module,
@@ -1780,6 +1789,7 @@ impl Prepared {
             .filter(Storage::allowed)
             .ok_or("Root integration has not been approved for this build.")?;
         self.p.root_grant = Some(grant);
+        self.log_home = None;
         self.p.review = false;
         self.p.storage = None;
         self.p.clipboard = None;
@@ -1802,6 +1812,7 @@ impl Prepared {
     pub fn launch(self) -> Result<(Session, Json), String> {
         let mut state =
             Session::start(&self.module, &self.p, self.input).map_err(|e| e.to_string())?;
+        state.log_home = self.log_home;
         let mut view = state.step(None).map_err(|e| e.to_string())?;
         if view["view"] == "widget" {
             view["metadata"]["refresh_s"] = json!(self.refresh);

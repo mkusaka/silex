@@ -189,6 +189,12 @@ fn run() -> Result<(), String> {
         })
         .ok_or("missing home directory")?;
     if socket.is_none()
+        && let Some(output) = silex::plugin::logs::cli(&home, &args, demo)
+    {
+        print!("{}", output?);
+        return Ok(());
+    }
+    if socket.is_none()
         && let Some(output) = silex::extensions::list_cli(&args, &home.join("config"), demo)
     {
         print!("{}", output?);
@@ -470,6 +476,7 @@ fn main() -> std::process::ExitCode {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e)
             if e == config_cli::USAGE
+                || e == silex::plugin::logs::USAGE
                 || cli_help::is_usage_error(&e)
                 || cli_alias::is_usage_error(&e)
                 || control::ai_cli::is_usage_error(&e) =>

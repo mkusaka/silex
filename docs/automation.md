@@ -52,9 +52,10 @@ dispatch. Search text and snippet content keep literal `--reveal` words.
 The `active-tab` command can return a private URL and page title.
 `quicklinks save-tab [--keyword K] [--name N]` writes to the profile.
 In demo mode the browser data is synthetic and the save command fails.
-Silex does not implement the reference's native library reload command,
-per-extension `ext logs`, or setting OpenCode passwords via command-line
-arguments. Shader reload uses the launcher’s configured shader directory.
+For per-extension diagnostics use `ext logs <slug>`. [Plugin snapshots](plugin.md)
+exclude free-form messages. Shader reload uses the launcher's configured
+shader directory. The reference's native library reload command and setting
+OpenCode passwords via command-line arguments remain unsupported.
 
 Plain `ctl status`, typed config and collection commands read the target
 profile without building an application or file catalog. Offline status

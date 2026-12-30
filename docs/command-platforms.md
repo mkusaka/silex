@@ -79,9 +79,9 @@ without claiming the device, permissions or operating system were tested.
 | `ToggleMicMute` | `command:mic-mute` | All | wpctl | Input gain with per-device restore | Windows Core Audio via PowerShell | [native](../src/native.rs) |
 | `KeepAwake` | `command:keep-awake` | MacAndWindows | systemd-inhibit | caffeinate | Execution state request | [native](../src/native.rs) |
 | `ToggleHiddenFiles` | `command:hidden-files` | MacAndWindows | GTK file chooser | Finder shortcut | Explorer settings | [native](../src/native.rs) |
-| `ShowDesktop` | `command:show-desktop` | MacAndWindows | X11 wmctrl | F11 or System Events | Shell minimize or undo | [native](../src/native.rs) |
-| `HideOtherApps` | `command:hide-others` | MacAndWindows | Unavailable | AppKit with summon origin | Foreground window and minimize | [native](../src/native.rs) |
-| `UnhideAllApps` | `command:unhide-all` | MacAndWindows | X11 wmctrl | AppKit | Shell minimize or undo | [native](../src/native.rs) |
+| `ShowDesktop` | `command:show-desktop` | MacAndWindows | X11 wmctrl | F11 or System Events | Shell minimize | [native](../src/native.rs) |
+| `HideOtherApps` | `command:hide-others` | MacAndWindows | Unavailable | AppKit with summon origin | Minimize others with summon origin | [native](../src/native.rs) |
+| `UnhideAllApps` | `command:unhide-all` | MacAndWindows | X11 wmctrl | AppKit | Tracked minimized windows | [native](../src/native.rs) |
 | `RestartFrontmostApp` | `command:restart-frontmost` | MacAndWindows | Unavailable | AppKit with reviewed summon origin | Reviewed summon target and normal close | [native](../src/native.rs) |
 | `DismissNotifications` | `command:dismiss-notifications` | MacOnly | Unavailable | Notification Center actions and close buttons | Unavailable | [native](../src/native.rs) |
 | `OpenTrash` | `command:open-trash` | All | xdg-open trash URI | Finder | Recycle Bin | [native](../src/native.rs) |

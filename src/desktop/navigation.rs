@@ -212,6 +212,11 @@ mod tests {
         press(&mut panel, Key::End, M::NONE);
         assert_eq!(panel.query, "a");
         assert_eq!(panel.selected + 1, panel.rows.len());
+        panel.selected = panel
+            .rows
+            .iter()
+            .position(|row| panel.app.can_favorite(row))
+            .unwrap();
         panel.actions = true;
         panel.actions_query = "i".into();
         press(&mut panel, Key::End, M::NONE);

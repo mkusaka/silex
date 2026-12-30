@@ -2,21 +2,94 @@
 use super::{Key, Panel, egui};
 
 impl Panel {
+    fn favorite_context(&self) -> bool {
+        self.app.mode == "root"
+            && !self.query.starts_with("uninstall ")
+            && self.inspection.is_none()
+            && !self.root_plugins.focused()
+            && !self.widget_focused()
+            && self.script.is_none()
+            && self.open_with.is_none()
+            && self.quicklink_stage.is_none()
+            && self.arguments.is_none()
+            && self.layout.is_none()
+            && self.layout_job.is_none()
+            && !self.native.busy()
+    }
+
+    pub(super) fn favorite_action(&self) -> bool {
+        self.favorite_context()
+            && self
+                .rows
+                .get(self.selected)
+                .is_some_and(|row| self.app.can_favorite(row))
+    }
+
+    pub(super) fn save_favorite(&mut self, pin: bool) {
+        let Some(row) = self
+            .rows
+            .get(self.selected)
+            .filter(|_| self.favorite_context())
+        else {
+            return;
+        };
+        let key = row.key.clone();
+        if let Err(message) = self.app.set_favorite(row, pin) {
+            self.notice = message;
+            return;
+        }
+        self.refresh();
+        if let Some(index) = self.rows.iter().position(|row| row.key == key) {
+            self.selected = index;
+        }
+        self.notice = if pin { "Pinned" } else { "Unpinned" }.into();
+    }
+
+    pub(super) fn favorite_chord(&mut self, ctx: &egui::Context) -> bool {
+        if !ctx.input(|i| i.key_pressed(Key::P))
+            || !self.favorite_action()
+            || ctx
+                .data(|d| d.get_temp::<bool>(egui::Id::new("silex-ime-preedit")))
+                .unwrap_or(false)
+        {
+            return false;
+        }
+        let toggle = ctx.input_mut(|input| {
+            let mut toggle = false;
+            input.events.retain(|event| {
+                if let egui::Event::Key {
+                    key: Key::P,
+                    modifiers,
+                    pressed: true,
+                    repeat,
+                    ..
+                } = event
+                    && modifiers.command
+                    && !modifiers.shift
+                    && !modifiers.alt
+                    && !(modifiers.ctrl && modifiers.mac_cmd)
+                {
+                    toggle |= !repeat;
+                    return false;
+                }
+                true
+            });
+            toggle
+        });
+        if toggle {
+            let pin = !self
+                .app
+                .profile
+                .pins()
+                .contains(&self.rows[self.selected].key);
+            self.save_favorite(pin);
+        }
+        toggle
+    }
+
     /// Only the unfiltered, contiguous block of visible pins can move.
     pub(super) fn pin_position(&self) -> Option<(usize, usize)> {
-        if self.app.mode != "root"
-            || !self.query.is_empty()
-            || self.inspection.is_some()
-            || self.root_plugins.focused()
-            || self.widget_focused()
-            || self.script.is_some()
-            || self.open_with.is_some()
-            || self.quicklink_stage.is_some()
-            || self.arguments.is_some()
-            || self.layout.is_some()
-            || self.layout_job.is_some()
-            || self.native.busy()
-        {
+        if !self.query.is_empty() || !self.favorite_context() {
             return None;
         }
         let pins = self.app.profile.pins();
@@ -94,6 +167,45 @@ mod tests {
         }
         panel.refresh();
         panel
+    }
+
+    #[test]
+    fn primary_p_toggles_in_root_and_actions_and_follows_the_item() {
+        let mut panel = panel();
+        panel.selected = panel.app.profile.pins().len();
+        let key = panel.rows[panel.selected].key.clone();
+        let ctx = egui::Context::default();
+        for (menu, repeat, pinned) in [
+            (false, false, true),
+            (false, true, true),
+            (true, false, false),
+        ] {
+            panel.actions = menu;
+            let modifiers = Modifiers::COMMAND;
+            let input = egui::RawInput {
+                modifiers,
+                // Keep the first press held so egui marks the next event as a repeat.
+                events: [true, false]
+                    .into_iter()
+                    .filter(|pressed| *pressed || repeat || menu)
+                    .map(|pressed| egui::Event::Key {
+                        key: Key::P,
+                        physical_key: None,
+                        pressed,
+                        repeat,
+                        modifiers,
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| panel.draw(ctx));
+            assert_eq!(panel.app.profile.pins().contains(&key), pinned);
+            assert_eq!(panel.rows[panel.selected].key, key);
+            assert!(!panel.actions);
+        }
+        panel.query = "define ephemeral".into();
+        panel.refresh();
+        assert!(!panel.favorite_action());
     }
 
     #[test]

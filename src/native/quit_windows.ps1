@@ -76,38 +76,47 @@ function Invoke-SilexQuitPlan {
 
 # Retain a process handle before querying the owner. Reject exits and handle
 # changes, including a main window replaced by a different dialog during review.
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-$sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
-$processes = @(Get-Process)
-try {
-    $rows = @(foreach ($process in $processes) {
-        try {
-            if ($process.SessionId -ne $sessionId -or $process.MainWindowHandle -eq [IntPtr]::Zero) { continue }
-            $null = $process.Handle
-            $record = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$($process.Id)"
-            if (!$record -or $record.SessionId -ne $sessionId) { continue }
-            $ownerInfo = Invoke-CimMethod -InputObject $record -MethodName GetOwnerSid
-            if ($ownerInfo.ReturnValue -ne 0 -or $process.HasExited) { continue }
-            [pscustomobject]@{
-                Id = $process.Id; Name = $process.ProcessName; Path = $process.MainModule.FileName
-                Session = $process.SessionId; Owner = $ownerInfo.Sid; Title = $process.MainWindowTitle
-                Window = $process.MainWindowHandle.ToInt64(); Process = $process
-            }
-        } catch { continue }
-    })
-    $live = {
-        param($item)
-        try {
-            $p = $item.Process
-            $p.Refresh()
-            return (!$p.HasExited -and $p.SessionId -eq $item.Session -and
-                $p.MainWindowHandle.ToInt64() -eq $item.Window -and
-                $p.MainWindowTitle -ceq $item.Title -and $p.MainModule.FileName -eq $item.Path)
-        } catch { return $false }
+function Invoke-SilexWindowSnapshot([scriptblock]$Act) {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    $processes = @(Get-Process)
+    try {
+        $rows = @(foreach ($process in $processes) {
+            try {
+                if ($process.SessionId -ne $sessionId -or $process.MainWindowHandle -eq [IntPtr]::Zero) { continue }
+                $null = $process.Handle
+                $record = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$($process.Id)"
+                if (!$record -or $record.SessionId -ne $sessionId) { continue }
+                $ownerInfo = Invoke-CimMethod -InputObject $record -MethodName GetOwnerSid
+                if ($ownerInfo.ReturnValue -ne 0 -or $process.HasExited) { continue }
+                [pscustomobject]@{
+                    Started = $process.StartTime.ToUniversalTime().ToFileTimeUtc()
+                    Id = $process.Id; Name = $process.ProcessName; Path = $process.MainModule.FileName
+                    Session = $process.SessionId; Owner = $ownerInfo.Sid; Title = $process.MainWindowTitle
+                    Window = $process.MainWindowHandle.ToInt64(); Process = $process
+                }
+            } catch { continue }
+        })
+        $live = {
+            param($item)
+            try {
+                $p = $item.Process
+                $p.Refresh()
+                return (!$p.HasExited -and $p.SessionId -eq $item.Session -and
+                    $p.MainWindowHandle.ToInt64() -eq $item.Window -and
+                    $p.MainWindowTitle -ceq $item.Title -and $p.MainModule.FileName -eq $item.Path)
+            } catch { return $false }
+        }
+        & $Act $rows $live $sessionId $identity.User.Value
+    } finally {
+        foreach ($process in $processes) { $process.Dispose() }
+        $identity.Dispose()
     }
+}
+# END window helpers
+
+Invoke-SilexWindowSnapshot {
+    param($Items,$IsLive,$Session,$Owner)
     $request = { param($item) $item.Process.CloseMainWindow() }
-    Invoke-SilexQuitPlan -Rows $rows -Scope $Mode -Keep $ExemptPid -Launcher $SelfPid -HostId $PID -Session $sessionId -Owner $identity.User.Value -IsLive $live -Request $request
-} finally {
-    foreach ($process in $processes) { $process.Dispose() }
-    $identity.Dispose()
+    Invoke-SilexQuitPlan -Rows $Items -Scope $Mode -Keep $ExemptPid -Launcher $SelfPid -HostId $PID -Session $Session -Owner $Owner -IsLive $IsLive -Request $request
 }

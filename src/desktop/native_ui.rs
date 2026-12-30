@@ -97,8 +97,8 @@ impl Panel {
         let mut exempt = None;
         let mut front_target = None;
         let restart = key == "restart-frontmost";
-        let hide_mac = cfg!(target_os = "macos") && key == "hide-others";
-        if key == "quit-all-other-apps" || restart || hide_mac {
+        let hide_others = key == "hide-others";
+        if key == "quit-all-other-apps" || restart || hide_others {
             let reviewed = self.native.exempt.take();
             let Some(origin) = self.exempt_origin() else {
                 self.notice = if restart {
@@ -109,7 +109,7 @@ impl Panel {
                 .into();
                 return;
             };
-            if hide_mac {
+            if hide_others {
                 front_target = Some((origin.1, std::time::SystemTime::now()));
             } else if confirmed {
                 let Some(ticket) = reviewed.filter(|r| r.matches(key, origin)) else {
@@ -139,14 +139,6 @@ impl Panel {
             self.native.pending = Some(key);
             return;
         }
-        if key == "hide-others" && !hide_mac && !confirmed {
-            self.layout = Some(super::layout::Pending {
-                command: key.into(),
-                deadline: std::time::Instant::now() + std::time::Duration::from_secs(3),
-            });
-            ctx.request_repaint();
-            return;
-        }
         self.native.copy = matches!(key, "pick-color" | "copy-now-playing");
         let (tx, rx) = mpsc::sync_channel(1);
         self.native.task = Some(rx);
@@ -173,7 +165,9 @@ impl Panel {
                 choice
                     .ok_or_else(|| String::from("Select a download first"))
                     .and_then(|c| c.open())
-            } else if hide_mac || (cfg!(target_os = "macos") && confirmed && restart) {
+            } else if cfg!(windows) && hide_others {
+                native::visibility_windows::perform(key, front_target)
+            } else if cfg!(target_os = "macos") && (hide_others || (confirmed && restart)) {
                 native::front_mac::perform(key, front_target)
             } else if confirmed && restart {
                 native::restart_windows::confirmed(front_target)

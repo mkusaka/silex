@@ -14,6 +14,7 @@ pub mod quit;
 pub mod restart_windows;
 #[path = "native/uninstall.rs"]
 pub mod uninstall;
+pub mod visibility_windows;
 use std::{
     env, fs,
     io::{Read, Write},
@@ -232,14 +233,7 @@ Set-ItemProperty -Path $p -Name Hidden -Value $v
 (New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.Refresh() }"#,
         ),
         "show-desktop" => powershell("(New-Object -ComObject Shell.Application).MinimizeAll()"),
-        "unhide-all" => powershell("(New-Object -ComObject Shell.Application).UndoMinimizeALL()"),
-        "hide-others" => powershell(
-            r#"Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-[DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr w, int mode);' -Name Desktop -Namespace Silex
-$focus=[Silex.Desktop]::GetForegroundWindow()
-if ($focus -eq [IntPtr]::Zero -or (Get-Process -Name silex -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -eq $focus })) { throw 'Select a target application' }
-Get-Process | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowHandle -ne $focus } | ForEach-Object { [void][Silex.Desktop]::ShowWindowAsync($_.MainWindowHandle,6) }"#,
-        ),
+        "unhide-all" => visibility_windows::plan(key, None)?,
         "open-trash" => open("windows", "shell:RecycleBinFolder")?,
         "empty-trash" => powershell("Clear-RecycleBin -Force"),
         "restart" => cmd("shutdown.exe", &["/r", "/t", "0"]),
@@ -699,6 +693,7 @@ fn dispatch(os: &str, key: &str) -> Result<String> {
         "latest-open" => Err("Confirm a specific download before opening".into()),
         "audio-next-input" | "audio-next-output" => cycle(os, key),
         "keep-awake" => toggle_awake(os),
+        "unhide-all" if os == "windows" => visibility_windows::perform(key, None),
         "unhide-all" if os == "macos" => front_mac::perform(key, None),
         "mic-mute" if os == "macos" => microphone::toggle(),
         "copy-now-playing" => playing(crate::media::snapshot()?),
@@ -749,8 +744,9 @@ mod tests {
     fn actions_on_a_summoned_app_have_no_ambient_target_fallback() {
         for os in ["windows", "macos"] {
             assert!(plan(os, "restart-frontmost").is_err());
+            assert!(plan(os, "hide-others").is_err());
         }
-        assert!(plan("macos", "hide-others").is_err());
+        assert_eq!(args("windows", "unhide-all")[0], "powershell.exe");
         assert_eq!(args("macos", "unhide-all")[0], "/usr/bin/osascript");
     }
 
@@ -765,7 +761,7 @@ mod tests {
             for os in ["windows", "linux", "macos"] {
                 if quit::bulk(key)
                     || (matches!(os, "windows" | "macos") && key == "restart-frontmost")
-                    || (os == "macos" && key == "hide-others")
+                    || (matches!(os, "macos" | "windows") && key == "hide-others")
                     || matches!(key, "latest-open" | "latest-copy")
                     || (os != "windows" && matches!(key, "audio-next-input" | "audio-next-output"))
                     || (os == "linux" && matches!(key, "dark-mode" | "hidden-files"))

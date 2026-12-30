@@ -469,3 +469,40 @@ fn plain_options_need_values_and_last_metadata_wins() {
     assert_eq!(saved["data"]["name"], "Last");
     assert_eq!(saved["data"]["symbol"], "star");
 }
+
+#[test]
+fn plain_config_rejects_bad_arity_before_mutation_and_accepts_both_json_positions() {
+    let home = Home::new();
+    let before = home.call(&["config", "get", "accent", "--json"]);
+    assert_eq!(before, home.call(&["config", "get", "--json", "accent"]));
+    for args in [
+        &["get"][..],
+        &["get", "--all"],
+        &["get", "accent", "extra"],
+        &["list", "--all"],
+        &["list", "accent"],
+        &["set", "accent"],
+        &["set", "accent", "teal", "--json"],
+        &["reset"],
+        &["reset", "accent", "extra"],
+    ] {
+        for ctl in [true, false] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_silex"));
+            if ctl {
+                cmd.arg("ctl");
+            }
+            let out = cmd
+                .env("SILEX_HOME", &home.0)
+                .env("HOME", &home.0)
+                .current_dir(&home.0)
+                .arg("config")
+                .args(args)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(2), "{args:?}");
+            assert!(out.stdout.is_empty());
+            assert!(out.stderr.starts_with(b"usage: switchblade [ctl] config "));
+        }
+    }
+    assert_eq!(before, home.call(&["config", "get", "accent"]));
+}

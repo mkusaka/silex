@@ -7,6 +7,7 @@ mod browser_panel;
 mod calc_history;
 #[cfg(feature = "desktop")]
 mod clipboard_os;
+mod config_cli;
 #[cfg(feature = "desktop")]
 mod countdown;
 #[cfg(feature = "desktop")]
@@ -209,6 +210,16 @@ fn run() -> Result<(), String> {
             return Err("Unix sockets unavailable".into());
         }
     }
+    if !demo && args.first().is_some_and(|s| s == "config") {
+        if matches!(&args[1..], [help] if matches!(help.as_str(), "-h"|"--help")) {
+            println!("{}", config_cli::USAGE.replace("switchblade", "silex"));
+            return Ok(());
+        }
+        config_cli::parse(&mut args[1..])?;
+        if let Some(result) = control::offline(&home, &args) {
+            return reply(result);
+        }
+    }
     if plain_ctl
         && !demo
         && let Some(result) = control::offline(&home, &args)
@@ -396,6 +407,10 @@ fn reply(result: Result<serde_json::Value, String>) -> Result<(), String> {
 fn main() -> std::process::ExitCode {
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) if e == config_cli::USAGE => {
+            eprintln!("{e}");
+            std::process::ExitCode::from(2)
+        }
         Err(e) => {
             eprintln!("silex: {e}");
             std::process::ExitCode::FAILURE

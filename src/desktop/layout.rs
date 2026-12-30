@@ -84,14 +84,6 @@ impl Panel {
         match pending.decision(now, focused, esc) {
             Some(apply) => {
                 let pending = self.layout.take().unwrap();
-                if apply && !self.app.demo && pending.command == "hide-others" {
-                    self.start_native("hide-others", ctx, true);
-                    return true;
-                }
-                if apply && !self.app.demo && pending.command == "restart-frontmost" {
-                    self.start_native("restart-frontmost", ctx, true);
-                    return true;
-                }
                 self.notice = if apply && !self.app.demo {
                     let gap = self
                         .app

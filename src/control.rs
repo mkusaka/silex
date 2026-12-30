@@ -30,7 +30,16 @@ fn configuration(
     rest: &[String],
 ) -> Result<Value, String> {
     let rest = match rest {
-        [fields @ .., flag] if flag == "--json" => fields,
+        [fields @ .., flag]
+            if flag == "--json"
+                && (matches!(cmd, "config.get" | "config.list")
+                    || (cmd == "config"
+                        && fields
+                            .first()
+                            .is_some_and(|s| matches!(s.as_str(), "get" | "list")))) =>
+        {
+            fields
+        }
         _ => rest,
     };
     let (op, fields) = if cmd == "config" {

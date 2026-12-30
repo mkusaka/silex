@@ -54,10 +54,14 @@ changes startup registration on its own.
 
 ## Moving favorites
 
+Press Ctrl+P or Command+P to toggle a catalog favorite from root or the
+Actions menu. New favorites go after existing ones. Calculations, live
+results and dictionary queries do not create saved favorites.
+
 With the root search field empty, select a pinned result. Press Ctrl+Shift+Up
 or Ctrl+Shift+Down to move it one place. Use Command on macOS. The pinned
 result stays selected, and movement stops at the first and last pin. The
-same moves appear above **Unpin** in the Actions menu when available.
+same moves appear above **Unpin Favorite** in the Actions menu when available.
 Dragging a pin and using these shortcuts update the same order.
 
 ## Command line

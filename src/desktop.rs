@@ -1011,7 +1011,7 @@ impl Panel {
             self.emoji_ui(ctx);
             return;
         }
-        let pin_step = (up || down) && self.pin_keys(ctx);
+        let pin_step = self.favorite_chord(ctx) || (up || down) && self.pin_keys(ctx);
         let menu_step = if self.actions {
             navigation::read(ctx, true)
         } else {
@@ -1437,14 +1437,8 @@ impl Panel {
             if let Err(e) = self.reorder(from, to) {
                 self.notice = e;
             }
-        } else if let Some(flag) = pin
-            && let Some(row) = self.rows.get(self.selected)
-        {
-            self.notice = match self.app.pin(&row.key, flag) {
-                Ok(()) => "Updated".into(),
-                Err(e) => e,
-            };
-            self.refresh();
+        } else if let Some(flag) = pin {
+            self.save_favorite(flag);
         } else if activate {
             self.activate(ctx);
         }

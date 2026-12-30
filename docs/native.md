@@ -28,10 +28,24 @@ bundle identifier before requesting a reopen. It does not automatically
 switch to a newly focused app. Run `node src/native/front_mac_mock.cjs`
 to verify these paths with simulated AppKit objects.
 
-On Windows, **Hide All Apps Except Frontmost** still uses a countdown.
-Switch to the target before it ends. Another application taking focus
-can change this target. Windows restart instead
-checks the process start time against the start of review and rejects
+On Windows, **Hide All Apps Except Frontmost** keeps the summoned
+application and other instances of its executable visible. It skips
+protected processes, unrelated sessions, other users and already minimized
+windows. The reference hides windows entirely. Silex requests minimization
+of one main window per eligible process so each remains recoverable from
+the taskbar even if Silex quits or loses the reply.
+
+**Unhide All Apps** restores only minimized windows that this Silex
+instance asked to minimize, checked against PID, creation time, window
+handle and window thread. No titles or paths are stored for restoration.
+Silex cannot distinguish a manual restore followed by another minimize
+between observations of the same window. Requests are asynchronous.
+Restarting Silex clears the list. The separate **Show Desktop** command
+uses the shell and does not populate this list. Run
+`powershell.exe -NoProfile -NonInteractive -File src/native/visibility_windows_mock.ps1`
+to test selection and stale identity handling with synthetic objects.
+
+Windows restart checks the process start time against the start of review and rejects
 other users, other sessions, protected system processes, helper apps,
 shells, reparse points and missing or changed main windows. A read handle
 keeps the executable open through the relaunch. This check can prevent
@@ -61,7 +75,7 @@ records and callbacks.
 | Toggle Dark Mode | GNOME color scheme | Appearance preferences | App and system theme settings |
 | Toggle Hidden Files | GTK file chooser | Finder shortcut | Explorer settings |
 | Keep Awake | systemd-inhibit | caffeinate | Execution state request |
-| Show Desktop, Unhide All Apps | wmctrl on X11 | F11 shortcut, AppKit | Shell minimize, undo minimize |
+| Show Desktop, Unhide All Apps | wmctrl on X11 | F11 shortcut, AppKit | Shell minimize, tracked restores |
 | Hide All Apps Except Frontmost, Restart Frontmost App | Unavailable | AppKit with summon origin | Desktop window APIs |
 | Open Trash, Empty Trash | xdg-open and GIO | Finder | Recycle Bin |
 | Eject All Disks | Unavailable | Local external removable or ejectable volumes | Removable logical disks |

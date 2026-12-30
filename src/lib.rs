@@ -717,6 +717,41 @@ impl Launcher {
         }
         self.place_pin(key, pin.then_some(0))
     }
+    /// A desktop favorite must have a stable catalog identity. Inline answers,
+    /// generated links and live search terms never become override keys.
+    pub fn can_favorite(&self, row: &Row) -> bool {
+        !row.key.is_empty()
+            && row.key != "snippet:"
+            && matches!(
+                row.kind,
+                "app"
+                    | "file"
+                    | "command"
+                    | "quicklink"
+                    | "snippet"
+                    | "script"
+                    | "extension"
+                    | "plugin"
+                    | "pane"
+            )
+            && self
+                .rows
+                .iter()
+                .any(|stored| stored.kind == row.kind && stored.key == row.key)
+    }
+
+    /// Desktop favorites append in selection order. The explicit control
+    /// command retains its existing insert-at-front behavior.
+    pub fn set_favorite(&mut self, row: &Row, pin: bool) -> Result<(), String> {
+        if !self.can_favorite(row) {
+            return Err("This result cannot be pinned.".into());
+        }
+        if self.profile.pins().contains(&row.key) == pin {
+            return Ok(());
+        }
+        self.place_pin(&row.key, pin.then_some(self.profile.pins().len()))
+    }
+
     /// Move one visible pin while preserving unrelated and hidden entries.
     pub fn move_pin(&mut self, key: &str, target: &str) -> Result<(), String> {
         let pins = self.profile.pins();
@@ -797,4 +832,41 @@ fn disabling_extension_commands_preserves_other_commands_in_the_pack() {
     }
     assert_eq!(app.rows.len(), before + 1);
     assert_eq!(app.rows[before].key, "ext:repo/search-all");
+}
+
+#[test]
+fn desktop_favorites_append_and_persist_without_recording_dynamic_answers() {
+    let home = std::env::temp_dir().join(format!("silex-favorites-{}", getrandom::u64().unwrap()));
+    let mut app = Launcher::new(home.clone(), true);
+    // Retain the isolated catalog and exercise only profile persistence.
+    app.profile = Profile::default();
+    app.demo = false;
+    let command = |key: &str| {
+        app.preference_rows()
+            .iter()
+            .find(|row| row.key == key)
+            .unwrap()
+            .clone()
+    };
+    let first = command("command:calculator");
+    let second = command("command:clipboard");
+    app.set_favorite(&first, true).unwrap();
+    app.set_favorite(&second, true).unwrap();
+    app.set_favorite(&first, true).unwrap();
+    let file = home.join("config/overrides.tsv");
+    let saved = || Profile::from_tsv("", &std::fs::read_to_string(&file).unwrap());
+    assert_eq!(saved().pins(), [first.key.clone(), second.key.clone()]);
+    let mut generated = first.clone();
+    generated.key = "dict:example".into();
+    assert!(app.set_favorite(&generated, true).is_err());
+    app.set_favorite(&first, false).unwrap();
+    assert_eq!(saved().pins(), std::slice::from_ref(&second.key));
+    app.pin(&first.key, true).unwrap();
+    assert_eq!(saved().pins(), [first.key.clone(), second.key.clone()]);
+    std::fs::remove_dir_all(&home).unwrap();
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(home.join("config"), "blocked").unwrap();
+    assert!(app.set_favorite(&first, false).is_err());
+    assert_eq!(app.profile.pins(), [first.key, second.key]);
+    std::fs::remove_dir_all(home).unwrap();
 }

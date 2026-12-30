@@ -67,13 +67,12 @@ fn lines(app: bool, folder: bool, lifecycle: bool, pinned: bool, filter: &str) -
             rows.push(("◫", "Preview", "", Choice::Preview));
         }
     }
-    if pinned {
-        rows.push(("−", "Unpin", "", Choice::Unpin));
-    }
-    rows.extend([
-        ("+", "Pin first", "", Choice::Pin),
-        ("≡", "Copy title", "", Choice::Copy),
-    ]);
+    rows.push(if pinned {
+        ("−", "Unpin Favorite", "Ctrl  P", Choice::Unpin)
+    } else {
+        ("+", "Pin to Favorites", "Ctrl  P", Choice::Pin)
+    });
+    rows.push(("≡", "Copy title", "", Choice::Copy));
     let q = filter.trim().to_lowercase();
     rows.retain(|r| r.1.to_lowercase().contains(&q));
     rows
@@ -193,7 +192,9 @@ impl Panel {
                 .count();
             rows.insert(at, ("≡", "Copy for Open Dialog", "", Choice::OpenDialog));
         }
-        if pinned && let Some((index, count)) = self.pin_position() {
+        if !self.favorite_action() {
+            rows.retain(|line| !matches!(line.3, Choice::Pin | Choice::Unpin));
+        } else if pinned && let Some((index, count)) = self.pin_position() {
             pin_moves(&mut rows, index, count, &self.actions_query);
         }
         let price = self.price_focused();

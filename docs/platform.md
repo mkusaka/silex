@@ -77,8 +77,8 @@ The first column contains the exact keys registered in [native](../src/native.rs
 | `dark-mode` | GNOME settings | Appearance preferences | Current user theme settings | Direct |
 | `hidden-files` | GTK file chooser | Finder shortcut | Explorer settings | Direct |
 | `keep-awake` | systemd-inhibit | caffeinate | Execution state request | Direct |
-| `show-desktop` `unhide-all` | X11 wmctrl | F11 or AppKit | Shell minimize or undo | Direct |
-| `hide-others` | Unavailable | AppKit with summon origin | Foreground window and minimize | Direct |
+| `show-desktop` `unhide-all` | X11 wmctrl | F11 or AppKit | Shell minimize or tracked restores | Direct |
+| `hide-others` | Unavailable | AppKit with summon origin | Minimize others with summon origin | Direct |
 | `open-trash` | xdg-open trash URI | Finder | Recycle Bin | Direct |
 | `latest-copy` | wl-copy or xclip URI list | POSIX file reference | Clipboard file drop list | Direct |
 | `feedback` `check-updates` | xdg-open | open | Explorer | Direct |

@@ -118,6 +118,10 @@ retain an explicit Search button and submit on Return.
 The panel ignores primary-action key repeats and leaves text composition
 and unrelated focused controls alone.
 
+When a failed foreground command offers **Retry command**, a fresh Return
+or Ctrl+R (Cmd+R on macOS) restarts that command without restoring clipboard
+input. A held key or the input that brought up the error cannot retry it.
+
 Ctrl+K (Cmd+K on macOS) opens the action menu. It lists the selected
 item's actions first, followed by actions for the whole view. Type to
 filter titles. Escape clears the filter, then dismisses the menu.

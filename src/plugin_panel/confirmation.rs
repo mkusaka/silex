@@ -42,6 +42,79 @@ pub(super) fn buttons(ui: &mut egui::Ui) -> Option<bool> {
     }
 }
 
+/// The frame that first displays a failure may still carry the action or
+/// navigation that preceded it. Only a fresh press may start a new worker.
+pub(super) fn retry(ui: &mut egui::Ui, ready: bool) -> bool {
+    if !ready {
+        ui.ctx().request_repaint();
+        ui.add_enabled(false, egui::Button::new("Retry command"));
+        return false;
+    }
+    let enter = default_enter(ui);
+    let idle = ui.memory(|m| m.focused().is_none());
+    let composing = ui.data(|d| {
+        d.get_temp::<bool>(egui::Id::new("silex-ime-preedit"))
+            .unwrap_or(false)
+    });
+    let shortcut = ui.input_mut(|input| {
+        if !input.focused
+            || !ui.is_enabled()
+            || composing
+            || input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    Event::Ime(_)
+                        | Event::Text(_)
+                        | Event::Key {
+                            key: Key::ArrowUp
+                                | Key::ArrowDown
+                                | Key::ArrowLeft
+                                | Key::ArrowRight
+                                | Key::Tab
+                                | Key::PageUp
+                                | Key::PageDown,
+                            pressed: true,
+                            ..
+                        }
+                )
+            })
+        {
+            input.events.retain(|event| {
+                !matches!(
+                    event,
+                    Event::Key {
+                        key: Key::Enter | Key::Space,
+                        pressed: true,
+                        ..
+                    }
+                )
+            });
+            return false;
+        }
+        if !idle {
+            return false;
+        }
+        let mut reload = enter;
+        input.events.retain(|event| {
+            if let Event::Key {
+                key: Key::R,
+                pressed: true,
+                repeat,
+                modifiers,
+                ..
+            } = event
+                && modifiers.matches_exact(egui::Modifiers::COMMAND)
+            {
+                reload |= !repeat;
+                return false;
+            }
+            true
+        });
+        reload
+    });
+    ui.button("Retry command").clicked() || shortcut
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,6 +189,41 @@ mod tests {
                 frame(&ctx, vec![key(Key::Enter, modifiers, true)], None),
                 expected
             );
+        }
+    }
+
+    #[test]
+    fn retry_requires_an_armed_error_and_a_fresh_isolated_press() {
+        use egui::Modifiers;
+        for (key_code, mods) in [(Key::Enter, Modifiers::NONE), (Key::R, Modifiers::COMMAND)] {
+            let ctx = egui::Context::default();
+            let press = || key(key_code, mods, true);
+            let release = || key(key_code, mods, false);
+            let run = |ready, events| {
+                let mut activated = false;
+                let _ = ctx.run(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| activated = retry(ui, ready));
+                    },
+                );
+                activated
+            };
+            assert!(!run(false, vec![press()]));
+            assert!(!run(true, vec![press()]));
+            assert!(!run(true, vec![release()]));
+            assert!(!run(
+                true,
+                vec![key(Key::ArrowDown, Modifiers::NONE, true), press()]
+            ));
+            assert!(!run(
+                true,
+                vec![release(), key(Key::ArrowDown, Modifiers::NONE, false)]
+            ));
+            assert!(run(true, vec![press()]));
         }
     }
 }

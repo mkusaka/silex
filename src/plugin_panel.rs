@@ -88,6 +88,7 @@ pub struct PluginPanel {
     suspend_pending: bool,
     wake: Option<std::time::Instant>,
     error: String,
+    retry_ready: bool,
     key: String,
     arg: String,
     clipboard: String,
@@ -435,6 +436,7 @@ impl PluginPanel {
             }
             return;
         }
+        let retry_ready = std::mem::take(&mut self.retry_ready);
         let visible = crate::hotkeys::visibility(ui.ctx()) != Some(false);
         self.poll(ui);
         if !self.sync_visibility(ui.ctx(), visible) {
@@ -529,7 +531,8 @@ impl PluginPanel {
         }
         if !self.error.is_empty() {
             ui.colored_label(Color32::LIGHT_RED, &self.error);
-            if self.worker.is_none() && !self.from_root && ui.button("Retry command").clicked() {
+            self.retry_ready = self.worker.is_none() && !self.from_root && !self.busy;
+            if self.retry_ready && confirmation::retry(ui, retry_ready) {
                 // Retry the original command, never a clipboard grant or a pending effect.
                 self.open_arg(app, &self.key.clone(), self.arg.clone());
             }

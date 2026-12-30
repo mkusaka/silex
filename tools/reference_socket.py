@@ -114,6 +114,28 @@ def main(reference, binary, desktop):
                                          "query": "Notes", "query_cursor": 2, "selected": 0}))
                 assert scene["mode"] == "root" and scene["query"] == "Notes"
                 assert call("hide")["visible"] is False
+                # Use the original client's raw JSON transport with the same
+                # socket for every transition. No real host actions are required.
+                for operation, link, mode in [
+                    ("open_url", "switchblade://search?q=private-marker%20C++", "root"),
+                    ("open", "switchblade://command/emoji", "emoji"),
+                    ("open-url", "silex://mode/prefs?tab=hotkeys", "settings"),
+                    ("open_url", "silex://mode/emoji?q=private-marker", "emoji"),
+                ]:
+                    assert raw(operation, url=link) == {
+                        "outcome": "opened", "mode": mode, "visible": True,
+                    }
+                for link, message in [
+                    ("silex://command/restart", "command is not a navigation target"),
+                    ("silex://command/media_next", "command is not a navigation target"),
+                    ("silex://command/paste_deck", "private view requires desktop"),
+                    ("silex://search?q=%ff", "invalid UTF-8"),
+                ]:
+                    raw("open_url", url=link, error=message)
+                    assert raw("state")["mode"] == "emoji"
+                logs = raw("logs", limit=50)["lines"]
+                assert logs and not any("private-marker" in entry for entry in logs)
+                assert call("hide")["visible"] is False
                 assert call("status")["pinned"]
                 reply = call("quit")
                 assert reply == {"quitting": True}

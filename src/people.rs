@@ -128,6 +128,7 @@ impl Source {
 #[derive(Default)]
 pub struct People {
     pub back: bool,
+    opening_contact: Option<Receiver<bool>>,
     meeting_request: Option<bool>,
     meeting_shared: bool,
     pub create_event: bool,

@@ -21,7 +21,7 @@ $rows = @(
         $count += 1
         if ($size -gt 8388608 -or $count -gt 4096) { throw 'Collection too large' }
         if ($file.Extension -eq '.vcf') {
-            @{ vcard = [IO.File]::ReadAllText($file.FullName, [Text.UTF8Encoding]::new($false,$true)) }
+            @{ leaf = $file.Name; vcard = [IO.File]::ReadAllText($file.FullName, [Text.UTF8Encoding]::new($false,$true)) }
             continue
         }
         $doc = [Xml.XmlDocument]::new()
@@ -34,6 +34,7 @@ $rows = @(
         $name = Values $doc "//*[local-name()='FormattedName']"
         if (!$name) { $name = (Values $doc "//*[local-name()='GivenName' or local-name()='FamilyName']") -join ' ' }
         @{
+            leaf = $file.Name
             FN = $name
             ORG = Values $doc "//*[local-name()='Organization']/*[local-name()='Name']"
             TITLE = Values $doc "//*[local-name()='Organization']/*[local-name()='Title']"

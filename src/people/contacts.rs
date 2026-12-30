@@ -94,6 +94,22 @@ impl People {
         app: &silex::Launcher,
         changed: bool,
     ) {
+        if let Some(pending) = &self.opening_contact {
+            match pending.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => ui
+                    .ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(100)),
+                result => {
+                    self.opening_contact = None;
+                    self.notice = if matches!(result, Ok(true)) {
+                        "Opened contact"
+                    } else {
+                        "Cannot open this card. Read a fresh snapshot."
+                    }
+                    .into();
+                }
+            }
+        }
         let search_id = ui.make_persistent_id("contacts-search");
         let selecting = ui.memory(|m| m.has_focus(search_id))
             && egui::TextEdit::load_state(ui.ctx(), search_id)
@@ -115,9 +131,36 @@ impl People {
                 self.selected = self.selected.saturating_sub(1);
             }
         });
+        // egui computes directional focus before widgets see the events.
+        // Keep typing in the search box after a keyboard selection.
+        if before != self.selected {
+            ui.memory_mut(|m| {
+                m.move_focus(egui::FocusDirection::None);
+                m.request_focus(search_id);
+            });
+        }
+        let native = self
+            .source
+            .loaded
+            .as_ref()
+            .filter(|s| !app.demo && s.can_open_contact());
+        let ready =
+            native.is_some() && self.opening_contact.is_none() && !changed && !self.rows.is_empty();
+        let mut open = ready
+            && ui.input_mut(|i| {
+                i.consume_key(Modifiers::NONE, Key::Enter)
+                    || i.consume_key(Modifiers::COMMAND, Key::O)
+            });
         let mut refresh = changed || ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::R));
         ui.horizontal(|ui| {
-            let width = (ui.available_width() - 85.).max(60.);
+            let controls = if app.demo {
+                0.
+            } else if native.is_some() {
+                150.
+            } else {
+                85.
+            };
+            let width = (ui.available_width() - controls).max(60.);
             let search = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .id(search_id)
@@ -131,8 +174,24 @@ impl People {
             refresh |= search.changed();
             if !app.demo {
                 refresh |= ui.button("Refresh").clicked();
+                if native.is_some() {
+                    open |= ui.add_enabled(ready, egui::Button::new("Open")).clicked();
+                }
             }
         });
+        if open
+            && !refresh
+            && let Some(snapshot) = native
+            && let Some(selected) = self.rows.get(self.selected)
+        {
+            self.opening_contact = snapshot.open_contact(selected);
+            if self.opening_contact.is_some() {
+                self.notice = "Opening contact…".into();
+                ui.ctx().request_repaint();
+            } else {
+                self.notice = "Cannot identify a unique contact. Read a fresh snapshot.".into();
+            }
+        }
         if refresh {
             self.selected = 0;
             self.refresh(app);

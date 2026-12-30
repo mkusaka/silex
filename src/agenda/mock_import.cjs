@@ -94,3 +94,20 @@ assert.equal(events[1].DTSTART.length, 8);
 assert.equal(events[2].CATEGORIES, "Other");
 assert(!JSON.stringify(events).includes("private"));
 console.log("Contacts and Calendar import fixtures passed");
+
+function showContact(items, request) {
+    const script = ["contacts.js", "open_contact.js"]
+        .map(file => readFileSync(join(__dirname, file), "utf8")).join("\n");
+    const app = {people: () => items, activate() { this.active = true; }};
+    runInNewContext(script + "\nselectCard(request, app)", {Application: () => app, app, request, Date: FixtureDate});
+    assert.equal(app.active, true);
+    assert.equal(app.selection.length, 1);
+    assert.equal(app.selection[0], cards[0]);
+}
+const selected = {
+    name: contacts[0].FN, organization: contacts[0].ORG, title: contacts[0].TITLE,
+    emails: contacts[0].EMAIL.map(x => x.value), phones: contacts[0].TEL.map(x => x.value)
+};
+showContact(cards, selected);
+assert.throws(() => showContact([...cards, cards[0]], selected), /Refresh Contacts/);
+assert.throws(() => showContact(cards, {...selected, phones: []}), /Refresh Contacts/);

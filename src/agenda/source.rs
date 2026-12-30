@@ -74,7 +74,11 @@ impl Kind {
         if rows.len() > ROWS {
             return Err("More than 4,096 records. Choose a smaller export.".into());
         }
-        Ok(Snapshot { kind: self, rows })
+        Ok(Snapshot {
+            kind: self,
+            rows,
+            native: false,
+        })
     }
 
     fn decode(self, text: &str) -> Result<Snapshot, String> {
@@ -88,7 +92,10 @@ impl Kind {
             if self == Self::Contacts
                 && let Some(raw) = item["vcard"].as_str()
             {
-                rows.extend(cards(raw, "VCARD")?);
+                for mut card in cards(raw, "VCARD")? {
+                    attach_leaf(&mut card, &item);
+                    rows.push(card);
+                }
                 continue;
             }
             let mut row = Card::default();
@@ -148,9 +155,14 @@ impl Kind {
                     row.0.push((name.to_owned(), params, s));
                 }
             }
+            if self == Self::Contacts {
+                attach_leaf(&mut row, &item);
+            }
             rows.push(row);
         }
-        self.snapshot(rows)
+        let mut snapshot = self.snapshot(rows)?;
+        snapshot.native = true;
+        Ok(snapshot)
     }
 
     /// The caller must be handling an explicit user action in the current view.
@@ -173,11 +185,98 @@ impl Kind {
     }
 }
 
+// Lowercase field names cannot be supplied by the vCard parser. Never
+// include the native filename in rendered, exported or searchable data.
+fn attach_leaf(row: &mut Card, item: &Value) {
+    let Some(name) = item["leaf"].as_str() else {
+        return;
+    };
+    if !name.is_empty()
+        && name.len() <= 1024
+        && !name.contains(['/', '\\', ':'])
+        && !name.chars().any(char::is_control)
+        && name.rsplit_once('.').is_some_and(|(stem, ext)| {
+            !stem.is_empty()
+                && (ext.eq_ignore_ascii_case("contact") || ext.eq_ignore_ascii_case("vcf"))
+        })
+    {
+        row.0
+            .push(("leaf".to_string(), String::new(), name.to_owned()));
+    }
+}
+
 pub struct Snapshot {
+    native: bool,
     kind: Kind,
     rows: Vec<Card>,
 }
 impl Snapshot {
+    pub fn can_open_contact(&self) -> bool {
+        self.native && self.kind == Kind::Contacts && cfg!(any(target_os = "macos", windows))
+    }
+
+    fn open_request(&self, selected: &Value, os: &str) -> Option<(Command, Vec<u8>)> {
+        if !self.native || self.kind != Kind::Contacts {
+            return None;
+        }
+        let mut matching = self
+            .rows
+            .iter()
+            .filter(|row| super::contact(row, &[]).as_ref() == Some(selected));
+        let row = matching.next()?;
+        if matching.next().is_some() {
+            return None;
+        }
+        match os {
+            "macos" => {
+                let mut cmd = Command::new("/usr/bin/osascript");
+                cmd.args([
+                    "-l",
+                    "JavaScript",
+                    "-e",
+                    concat!(
+                        include_str!("contacts.js"),
+                        "\n",
+                        include_str!("open_contact.js")
+                    ),
+                ]);
+                let input = serde_json::json!({"name":selected["name"],"organization":selected["organization"],"title":selected["title"],"emails":selected["emails"],"phones":selected["phones"]});
+                Some((cmd, serde_json::to_vec(&input).ok()?))
+            }
+            "windows" => {
+                let name = row.get("leaf");
+                if name.is_empty() {
+                    return None;
+                }
+                let mut cmd = Command::new("powershell.exe");
+                cmd.args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-STA",
+                    "-Command",
+                    include_str!("open_contact.ps1"),
+                ]);
+                Some((cmd, name.as_bytes().to_vec()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Prepare a single explicit action. The worker owns no snapshot handle.
+    pub fn open_contact(&self, selected: &Value) -> Option<std::sync::mpsc::Receiver<bool>> {
+        let (command, input) = self.open_request(selected, std::env::consts::OS)?;
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("silex-contact".into())
+            .spawn(move || {
+                let opened = crate::native::execute_bounded::<128>(command, Some(&input), true, 30)
+                    .is_ok_and(|s| s.trim() == "opened");
+                let _ = tx.send(opened);
+            })
+            .ok()?;
+        Some(rx)
+    }
+
     pub fn search(&self, args: &[String]) -> Result<Value, String> {
         let mode = if self.kind == Kind::Contacts {
             "contacts"
@@ -195,6 +294,38 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_unique_native_results_prepare_open_requests() {
+        let item = serde_json::json!({"FN":"Example","EMAIL":["name@example.test"],"leaf":"private.contact"});
+        let native = Kind::Contacts
+            .decode(&serde_json::json!([item]).to_string())
+            .unwrap();
+        let result = native.search(&["contacts".into()]).unwrap();
+        let selected = &result["contacts"][0];
+        assert!(!result.to_string().contains("private.contact"));
+        let (cmd, bytes) = native.open_request(selected, "windows").unwrap();
+        assert_eq!(bytes, b"private.contact");
+        assert!(!format!("{cmd:?}").contains("private.contact"));
+        let (cmd, bytes) = native.open_request(selected, "macos").unwrap();
+        assert!(!format!("{cmd:?}").contains("name@example.test"));
+        assert!(
+            String::from_utf8(bytes)
+                .unwrap()
+                .contains("name@example.test")
+        );
+        let duplicate = Kind::Contacts
+            .decode(&serde_json::json!([item, item]).to_string())
+            .unwrap();
+        assert!(duplicate.open_request(selected, "macos").is_none());
+        let file = Kind::Contacts.snapshot(native.rows).unwrap();
+        assert!(file.open_request(selected, "windows").is_none());
+        for leaf in ["../other.vcf", "x.exe", "other:thing.vcf", "sub\\x.contact"] {
+            let mut card = Card::default();
+            attach_leaf(&mut card, &serde_json::json!({"leaf":leaf}));
+            assert_eq!(card.get("leaf"), "");
+        }
+    }
 
     #[test]
     fn demo_blocks_all_sources_and_providers_use_fixed_scripts() {

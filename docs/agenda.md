@@ -32,8 +32,16 @@ the current source. Use the snapshot controls to read native changes.
 The desktop demo follows the six synthetic records in Switchblade v0.1.3
 and preserves their original order. Two dates follow the demo clock. The
 CLI keeps its two fixed demo records. Real snapshots are sorted by name.
-The desktop does not import photo blobs or native record identifiers, so
-jumping to a specific record in the system address book is still unavailable.
+For a native Contacts snapshot, **Open**, Enter or Command-O (Ctrl-O
+on Windows) requests the selected card. Duplicate matches are rejected.
+macOS reads Contacts again and requires a unique match on the display name,
+company, job, email addresses and phones before selecting it. No record ID
+leaves the script. On Windows the snapshot holds a file name in memory,
+outside the result data. The handler checks the local Contacts folder again
+and opens the corresponding regular .contact or .vcf file. The file may
+have changed since the read. Demo, export and profile cards cannot request
+this action. The synthetic checks do not verify native permissions or file
+associations.
 
 ## Read a snapshot in the desktop
 

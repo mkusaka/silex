@@ -1,5 +1,10 @@
 // One explicitly requested Contacts snapshot. Never return record IDs or notes.
 function run() {
+    if (typeof openSelected === "function") return openSelected();
+    return collectContacts(null);
+}
+
+function collectContacts(visit) {
     const people = Application("Contacts").people();
     if (people.length > 4096) throw Error("Too many cards");
     function optional(read) {
@@ -66,6 +71,7 @@ function run() {
                 return b && Number.isFinite(b.getTime()) && (b.getMonth() + 1) + "/" + b.getDate();
             })
         });
+        if (visit) visit(result[result.length - 1], person);
     }
-    return JSON.stringify(result);
+    return visit ? "" : JSON.stringify(result);
 }

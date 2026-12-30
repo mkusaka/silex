@@ -289,7 +289,24 @@ impl PluginPanel {
             session.retire();
         });
     }
+    fn discard_pending_view(&mut self) {
+        self.clipboard.clear();
+        self.form = Default::default();
+        self.query_pending = Default::default();
+        self.paste_receipt = None;
+        self.paste_notice.clear();
+        self.confirmation = None;
+        self.menu = None;
+        self.wake = None;
+        self.reset_pending = false;
+        self.view = Value::Null;
+    }
+
     fn worker_failure(&mut self, failure: failure::Failure) {
+        self.discard_pending_view();
+        self.selected.clear();
+        self.query.clear();
+        self.retry_ready = false;
         self.failure_title = Some(failure.title);
         self.error = failure.detail.into();
         self.worker = None;
@@ -405,16 +422,7 @@ impl PluginPanel {
             self.suspend_pending = true;
         }
         if !visible || self.suspend_pending || self.suspended {
-            self.clipboard.clear();
-            self.form = Default::default();
-            self.query_pending = Default::default();
-            self.paste_receipt = None;
-            self.paste_notice.clear();
-            self.confirmation = None;
-            self.menu = None;
-            self.wake = None;
-            self.reset_pending = false;
-            self.view = Value::Null;
+            self.discard_pending_view();
         }
         if self.suspend_pending {
             if !self.busy {

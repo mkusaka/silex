@@ -168,3 +168,35 @@ fn paste_completion_requires_the_matching_native_receipt() {
         assert!(rx.try_recv().is_err());
     }
 }
+
+#[test]
+fn failed_worker_discards_pending_view_and_keeps_the_retry_target() {
+    let (_, receipt) = mpsc::channel();
+    let mut panel = PluginPanel {
+        key: "ext:example/open".into(),
+        arg: "value".into(),
+        clipboard: "temporary".into(),
+        paste_receipt: Some((5, receipt)),
+        paste_notice: "pending".into(),
+        reset_pending: true,
+        retry_ready: true,
+        query: "search".into(),
+        selected: "first".into(),
+        menu: Some(menu::Menu::default()),
+        wake: Some(Instant::now()),
+        view: serde_json::json!({"view":"form"}),
+        ..PluginPanel::with_test_confirmation()
+    };
+    panel.worker_failure(failure::Failure::STOPPED);
+    assert_eq!(panel.failure_title, Some("Plugin stopped"));
+    assert!(panel.view.is_null() && panel.wake.is_none() && !panel.retry_ready);
+    assert!(
+        panel.clipboard.is_empty()
+            && panel.paste_notice.is_empty()
+            && panel.paste_receipt.is_none()
+    );
+    assert!(panel.query.is_empty() && panel.selected.is_empty());
+    assert!(panel.confirmation.is_none() && panel.menu.is_none() && !panel.reset_pending);
+    assert_eq!(panel.key, "ext:example/open");
+    assert_eq!(panel.arg, "value");
+}

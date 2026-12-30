@@ -14,6 +14,7 @@ pub(super) struct Studio {
     alpha: u8,
     tint: [u8; 3],
     under_light: Option<[u8; 3]>,
+    contrast_fill: Option<Color32>,
     cards: [bool; 4],
     slot: u8,
     preset: u8,
@@ -29,6 +30,7 @@ impl Default for Studio {
             alpha: 255,
             tint: [15, 15, 16],
             under_light: None,
+            contrast_fill: None,
             cards: [true; 4],
             slot: 1,
             preset: 1,
@@ -93,7 +95,8 @@ impl Studio {
     }
     pub(super) fn color(&self) -> Color32 {
         let [r, g, b] = self.tint;
-        Color32::from_rgba_unmultiplied(r, g, b, self.alpha)
+        self.contrast_fill
+            .unwrap_or_else(|| Color32::from_rgba_unmultiplied(r, g, b, self.alpha))
     }
     pub(super) fn celebrate(&mut self, ctx: &egui::Context, demo: bool) {
         self.burst = Some((

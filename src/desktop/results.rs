@@ -274,6 +274,12 @@ pub(super) fn row(
             egui::StrokeKind::Inside,
         );
     }
+    let contrast = crate::preferences::contrast::ink(ui.ctx());
+    if selected && let Some(color) = contrast {
+        crate::preferences::contrast::outline(p, rect, 8., color);
+    }
+    let detail_ink = contrast.unwrap_or(SUB);
+    let accent_ink = contrast.unwrap_or(MINT);
     let label = match row.kind {
         "command" => "Command",
         "file" => "File",
@@ -295,8 +301,11 @@ pub(super) fn row(
         .chars()
         .take(180)
         .collect::<String>();
+    view.response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, &title)
+    });
     if equation {
-        let ink = if light { Color32::from_gray(36) } else { TEXT };
+        let ink = contrast.unwrap_or(if light { Color32::from_gray(36) } else { TEXT });
         let offset = rect.width() / 4.;
         for (x, s) in [(-offset, query), (offset, title.as_str())] {
             let pos = center + vec2(x, 0.);
@@ -316,7 +325,7 @@ pub(super) fn row(
             Align2::CENTER_CENTER,
             "=",
             FontId::proportional(25.),
-            SUB,
+            detail_ink,
         );
         return view;
     }
@@ -326,7 +335,7 @@ pub(super) fn row(
             Align2::LEFT_CENTER,
             title,
             FontId::proportional(30.),
-            MINT,
+            accent_ink,
         );
         let detail = if row.detail.is_empty() {
             "Press Enter to copy"
@@ -338,7 +347,7 @@ pub(super) fn row(
             Align2::LEFT_CENTER,
             detail,
             FontId::proportional(14.),
-            SUB,
+            detail_ink,
         );
     } else {
         if demo && row.kind == "app" {
@@ -351,7 +360,7 @@ pub(super) fn row(
             Align2::LEFT_CENTER,
             title,
             FontId::proportional(14.),
-            if light { Color32::from_gray(31) } else { TEXT },
+            contrast.unwrap_or(if light { Color32::from_gray(31) } else { TEXT }),
         );
     }
     if !types && !answer {
@@ -362,7 +371,7 @@ pub(super) fn row(
         Align2::RIGHT_CENTER,
         label,
         FontId::proportional(13.),
-        if selected { MINT } else { SUB },
+        if selected { accent_ink } else { detail_ink },
     );
     view
 }

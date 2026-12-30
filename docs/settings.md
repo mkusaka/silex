@@ -329,6 +329,20 @@ when the profile allows recording. Explicitly disabling history prevents
 new copies. Custom ignore lists add to the built-in sensitive-source filters.
 The retention settings apply on read and during locked updates.
 
+## Display accessibility
+
+On macOS the live desktop reads **Increase contrast** and **Reduce
+transparency** from NSWorkspace. Either preference uses an opaque
+background, stronger row labels and a two-point outline on the current
+launcher or settings row. Switchblade adjusts two native glass layers.
+Silex uses one opaque fill for the equivalent legibility adjustment.
+Changing the system setting takes effect on redraw. The saved preset,
+tint and opacity stay unchanged. Demo captures skip the system read.
+
+The custom rows provide egui with the visible title and selection
+state. The desktop build does not enable an AccessKit screen reader
+bridge or announce footer messages.
+
 ## Saved glass slots
 
 Glass Settings supports six local slots. Select a number, set the tint

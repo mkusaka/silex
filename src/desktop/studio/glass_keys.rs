@@ -171,6 +171,7 @@ impl Studio {
 impl Panel {
     pub(in crate::desktop) fn glass_keys(&mut self, ctx: &egui::Context) {
         self.studio.sync_preferences(&self.app, ctx);
+        self.studio.contrast_fill = crate::preferences::contrast::sync(ctx, self.app.demo);
         let settings = self.app.mode == "glass";
         if self.actions
             || !settings

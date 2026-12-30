@@ -538,12 +538,21 @@ impl Preferences {
                 if rows.is_empty() {
                     ui.weak("No matching settings");
                 }
+                let ink = super::contrast::ink(ui.ctx());
                 for (i, (key, label, value)) in rows.iter().enumerate() {
                     let (rect, response) = ui.allocate_exact_size(
                         egui::vec2(ui.available_width(), 36.),
                         egui::Sense::click(),
                     );
                     let selected = i == self.nav.row;
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::WidgetType::SelectableLabel,
+                            true,
+                            selected,
+                            label,
+                        )
+                    });
                     if selected || response.hovered() {
                         ui.painter().rect_filled(
                             rect,
@@ -555,13 +564,16 @@ impl Preferences {
                             },
                         );
                     }
+                    if selected && let Some(color) = ink {
+                        super::contrast::outline(ui.painter(), rect, 10., color);
+                    }
                     let left = rect.left_center();
                     ui.painter().circle_filled(
                         left + egui::vec2(21., 0.),
                         11.,
                         egui::Color32::from_gray(69),
                     );
-                    let text = ui.visuals().strong_text_color();
+                    let text = ink.unwrap_or_else(|| ui.visuals().strong_text_color());
                     ui.painter().text(
                         left + egui::vec2(21., 0.),
                         egui::Align2::CENTER_CENTER,
@@ -587,7 +599,7 @@ impl Preferences {
                             egui::Align2::CENTER_CENTER,
                             "×",
                             egui::FontId::proportional(17.),
-                            ui.visuals().text_color(),
+                            ink.unwrap_or_else(|| ui.visuals().text_color()),
                         );
                     }
                     ui.painter().text(
@@ -595,7 +607,7 @@ impl Preferences {
                         egui::Align2::RIGHT_CENTER,
                         format!("{value}  ›"),
                         egui::FontId::proportional(13.),
-                        ui.visuals().text_color(),
+                        ink.unwrap_or_else(|| ui.visuals().text_color()),
                     );
                     if binding
                         && response.clicked_by(egui::PointerButton::Primary)

@@ -2,6 +2,7 @@
 mod aliases;
 #[cfg(feature = "capture")]
 mod cards;
+pub(crate) mod contrast;
 mod sections;
 mod shortcuts;
 mod stepper;

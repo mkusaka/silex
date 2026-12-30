@@ -48,19 +48,69 @@ fn valid_id(id: &str) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn terminal(path: &std::ffi::OsStr, sid: &str) -> Option<Command> {
-    use std::os::unix::fs::PermissionsExt;
-    let find = |name: &str| {
+fn registered(mut query: impl FnMut(&mut Command) -> Res<Vec<u8>>) -> bool {
+    const SCHEME: &str = "x-scheme-handler/opencode";
+    if query(Command::new("xdg-mime").args(["query", "default", SCHEME]))
+        .is_ok_and(|bytes| !bytes.trim_ascii().is_empty())
+    {
+        return true;
+    }
+    query(
+        Command::new("gio")
+            .env("LC_ALL", "C")
+            .args(["mime", SCHEME]),
+    )
+    .is_ok_and(|bytes| {
+        String::from_utf8_lossy(&bytes).lines().any(|line| {
+            line.starts_with("Default application for ")
+                && line.contains(SCHEME)
+                && line
+                    .split_once(':')
+                    .is_some_and(|(_, app)| !app.trim().is_empty())
+        })
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn terminal(
+    path: &std::ffi::OsStr,
+    home: Option<&Path>,
+    preferred: Option<&Path>,
+    sid: &str,
+    executable: impl Fn(&Path) -> bool,
+) -> Option<Command> {
+    if !valid_id(sid) {
+        return None;
+    }
+    let find = |name: &Path| {
+        if name.is_absolute() {
+            return executable(name).then(|| name.to_owned());
+        }
+        // TERMINAL names one executable. Never interpret an argument string.
+        if name.file_name() != Some(name.as_os_str()) {
+            return None;
+        }
         std::env::split_paths(path)
             .filter(|d| d.is_absolute())
             .map(|d| d.join(name))
-            .find(|p| {
-                p.metadata()
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            })
+            .find(|p| executable(p))
     };
-    let binary = find("opencode")?;
-    for name in [
+    let binary = find(Path::new("opencode")).or_else(|| {
+        home.filter(|dir| dir.is_absolute())
+            .into_iter()
+            .flat_map(|dir| {
+                [
+                    dir.join(".opencode/bin/opencode"),
+                    dir.join(".local/bin/opencode"),
+                ]
+            })
+            .chain([
+                PathBuf::from("/usr/local/bin/opencode"),
+                PathBuf::from("/usr/bin/opencode"),
+            ])
+            .find(|p| executable(p))
+    })?;
+    let candidates = [
         "xdg-terminal-exec",
         "ghostty",
         "kitty",
@@ -71,20 +121,30 @@ fn terminal(path: &std::ffi::OsStr, sid: &str) -> Option<Command> {
         "gnome-terminal",
         "x-terminal-emulator",
         "xterm",
-    ] {
-        if let Some(program) = find(name) {
-            let mut cmd = Command::new(program);
-            let prefix: &[&str] = match name {
-                "xdg-terminal-exec" | "foot" | "kitty" => &[],
-                "wezterm" => &["start", "--"],
-                "gnome-terminal" => &["--"],
-                _ => &["-e"],
-            };
-            cmd.args(prefix).arg(binary).args(["--session", sid]);
-            return Some(cmd);
-        }
+    ];
+    let program = preferred
+        .into_iter()
+        .chain(candidates.iter().map(Path::new))
+        .find_map(find)?;
+    let prefix: &[&str] = match program.file_name()?.to_str() {
+        Some("xdg-terminal-exec" | "foot") => &[],
+        Some("wezterm") => &["start", "--"],
+        Some("gnome-terminal") => &["--"],
+        _ => &["-e"],
+    };
+    let mut cmd = Command::new(program);
+    for key in ["ARGV0", "APPIMAGE", "APPDIR", "OWD"] {
+        cmd.env_remove(key);
     }
-    None
+    cmd.args(prefix).arg(binary).args(["--session", sid]);
+    Some(cmd)
+}
+
+#[cfg(target_os = "linux")]
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 fn launch(sid: &str, stop: &Cancel) -> Res<()> {
@@ -95,20 +155,22 @@ fn launch(sid: &str, stop: &Cancel) -> Res<()> {
     #[cfg(target_os = "linux")]
     {
         // Avoid sending an unregistered scheme to the default web browser.
-        if checked(
-            Command::new("xdg-mime").args(["query", "default", "x-scheme-handler/opencode"]),
-            None,
-            1024,
-            stop,
-            2,
-        )
-        .is_ok_and(|bytes| !bytes.trim_ascii().is_empty())
+        if registered(|command| checked(command, None, 4096, stop, 2))
             && checked(Command::new("xdg-open").arg(&link), None, 4096, stop, 5).is_ok()
         {
             return Ok(());
         }
         let path = std::env::var_os("PATH").unwrap_or_default();
-        let mut cmd = terminal(&path, sid).ok_or(FAILED)?;
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let preferred = std::env::var_os("TERMINAL").map(PathBuf::from);
+        let mut cmd = terminal(
+            &path,
+            home.as_deref(),
+            preferred.as_deref(),
+            sid,
+            executable,
+        )
+        .ok_or(FAILED)?;
         if stop.load(Ordering::Relaxed) {
             return Err(STOP.into());
         }
@@ -150,6 +212,93 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn gio_requires_a_default_not_a_list_of_possible_handlers() {
+        assert!(registered(|cmd| {
+            assert_eq!(cmd.get_program(), "xdg-mime");
+            Ok(b"example.desktop".to_vec())
+        }));
+        for (reply, expected) in [
+            (
+                "Default application for “x-scheme-handler/opencode”: local.desktop",
+                true,
+            ),
+            ("Registered applications:\n local.desktop", false),
+            (
+                "Default application for “text/plain”: editor.desktop",
+                false,
+            ),
+            (
+                "Default application for “x-scheme-handler/opencode”: ",
+                false,
+            ),
+        ] {
+            assert_eq!(
+                registered(|cmd| {
+                    if cmd.get_program() == "xdg-mime" {
+                        return Err("missing".into());
+                    }
+                    assert_eq!(cmd.get_program(), "gio");
+                    assert!(
+                        cmd.get_envs()
+                            .any(|(k, v)| k == "LC_ALL" && v.is_some_and(|s| s == "C"))
+                    );
+                    assert_eq!(
+                        cmd.get_args().collect::<Vec<_>>(),
+                        ["mime", "x-scheme-handler/opencode"]
+                    );
+                    Ok(reply.as_bytes().to_vec())
+                }),
+                expected
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn preferred_terminal_uses_literal_arguments_and_searches_user_cli_locations() {
+        let id = format!("ses_switchblade_quick_ai{}", "b".repeat(32));
+        let plan = |preferred: &str, programs: &[&str]| {
+            terminal(
+                "relative:/fixture/bin".as_ref(),
+                Some(Path::new("/fixture/home")),
+                Some(Path::new(preferred)),
+                &id,
+                |path| programs.iter().any(|name| path == Path::new(name)),
+            )
+        };
+        let cli = "/fixture/home/.opencode/bin/opencode";
+        let local = "/fixture/home/.local/bin/opencode";
+        let kitty = "/fixture/bin/kitty";
+        let foot = "/fixture/tools with spaces/foot";
+        let cmd = plan(foot, &[kitty, foot, cli, local]).unwrap();
+        assert_eq!(cmd.get_program(), foot);
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), [cli, "--session", &id]);
+        for key in ["ARGV0", "APPIMAGE", "APPDIR", "OWD"] {
+            assert!(cmd.get_envs().any(|(k, v)| k == key && v.is_none()));
+        }
+        for invalid in ["kitty --hold", "relative/foot", "sh -c echo"] {
+            let cmd = plan(invalid, &[kitty, local, "relative/foot"]).unwrap();
+            assert_eq!(cmd.get_program(), kitty);
+            assert_eq!(
+                cmd.get_args().collect::<Vec<_>>(),
+                ["-e", local, "--session", &id]
+            );
+        }
+        let system = "/usr/local/bin/opencode";
+        let cmd = plan(
+            "gnome-terminal",
+            &[system, kitty, "/fixture/bin/gnome-terminal"],
+        )
+        .unwrap();
+        assert_eq!(
+            cmd.get_args().collect::<Vec<_>>(),
+            ["--", system, "--session", &id]
+        );
+        assert!(plan("kitty", &[kitty]).is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn isolated_terminal_receives_only_session_id() {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("silex oc {}", getrandom::u64().unwrap()));
@@ -161,12 +310,12 @@ mod tests {
         };
         let id = format!("ses_switchblade_quick_ai{}", "b".repeat(32));
         make("opencode", "#!/bin/sh\nprintf '%s\\n' \"$@\"\n");
-        assert!(terminal(dir.as_os_str(), &id).is_none());
+        assert!(terminal(dir.as_os_str(), None, None, &id, executable).is_none());
         make(
             "wezterm",
             "#!/bin/sh\n[ \"$1\" = start ] && [ \"$2\" = -- ] || exit 2\nshift 2\nexec \"$@\"\n",
         );
-        let out = terminal(dir.as_os_str(), &id)
+        let out = terminal(dir.as_os_str(), None, None, &id, executable)
             .unwrap()
             .env_clear()
             .output()

@@ -71,6 +71,13 @@ The optional [OpenCode widget](widgets.md#resuming-opencode) can resume complete
 
 After a local answer, press Ctrl+J or Cmd+J, or choose **Open in OpenCode** from **Actions**. Confirm **Keep session and open** to let the server retain the session. Escape cancels the confirmation. Silex sends only its generated session ID to the desktop handler via `opencode://session/<id>`. On Linux it checks for a registered handler first and can fall back to `opencode --session <id>` in an installed terminal. The app and server must share the same local session store. A successful launch request does not verify the destination window opened.
 
+Linux checks the default handler through `xdg-mime` and then `gio mime`.
+For a terminal handoff it looks for the CLI on absolute `PATH` entries,
+then in `~/.opencode/bin`, `~/.local/bin`, `/usr/local/bin` and `/usr/bin`.
+`TERMINAL` can select one executable by name or absolute path. The launcher
+passes arguments directly, skips unavailable terminals and removes AppImage
+launch variables from the child. It never evaluates a terminal command line.
+
 Silex leaves the deny-all tool rule in place and keeps unsent text in the editor. It clears the displayed transcript after launch. This differs from Switchblade, which also relaxes permissions and may move the session to a workspace. The loopback fixture verifies that a cancelled launch retains the answer until the handle is released, then observes deletion. A separate fake terminal and CLI exercise argument boundaries without starting an installed provider.
 
 A loopback rehearsal found that curl's include mode buffered the response headers while the server waited for a prompt. Routing headers explicitly to standard output made stream readiness observable before the first event. The regression fixture deliberately delays its first event until the prompt arrives.

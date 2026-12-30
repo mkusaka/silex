@@ -970,8 +970,17 @@ impl Host {
                     12 => "paste",
                     _ => "toast",
                 };
-                let preview = sanitized(value.ok_or_else(malformed)?);
-                self.effects.push(json!({"kind":kind,"text":preview}));
+                let raw = value.ok_or_else(malformed)?;
+                let preview = if op == 12 {
+                    clean_text(raw, true)
+                } else {
+                    sanitized(raw)
+                };
+                let mut effect = json!({"kind":kind,"text":preview});
+                if op == 12 && !raw.is_empty() && raw == preview {
+                    effect["complete"] = Json::Bool(true);
+                }
+                self.effects.push(effect);
                 if op == 12 {
                     e.map(2)
                         .unwrap()
@@ -2477,6 +2486,7 @@ mode="no-view"
         let paste = invoke("uuid", "paste", "");
         assert_eq!(paste["previews"][0]["kind"], "paste");
         assert_eq!(paste["view"], "none");
+        assert_eq!(paste["previews"][0]["complete"], true);
         for (name, command, kind) in [
             ("hackernews", "top", "list"),
             ("hackernews", "top-story", "widget"),

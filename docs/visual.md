@@ -187,39 +187,39 @@ used isolated homes and the same software Vulkan backend.
 
 | View | Changed | RGB MAE | Tile MAE |
 |---|---:|---:|---:|
-| root | 6.81% | 5.21 | 3.34 |
-| clipboard | 17.40% | 12.63 | 9.34 |
-| schedule | 12.51% | 8.36 | 6.56 |
-| weather | 16.48% | 14.72 | 10.97 |
-| storage | 13.05% | 10.83 | 7.97 |
-| monitor | 15.46% | 12.59 | 10.89 |
-| quicklinks | 32.17% | 11.37 | 10.04 |
-| snippets | 31.85% | 8.97 | 8.26 |
-| emoji | 23.90% | 20.99 | 19.51 |
-| translate | 10.63% | 7.53 | 6.82 |
-| timers | 21.78% | 10.74 | 9.64 |
-| contacts | 4.55% | 4.11 | 3.70 |
-| settings | 15.25% | 8.65 | 7.55 |
-| processes | 15.03% | 9.81 | 7.01 |
-| widgets | 26.09% | 13.92 | 12.24 |
-| tabs | 23.52% | 16.77 | 12.67 |
-| windows | 18.38% | 11.12 | 8.89 |
-| menus | 20.85% | 12.25 | 10.08 |
-| dictionary | 9.78% | 8.52 | 7.45 |
-| gif | 69.52% | 20.21 | 19.17 |
-| plugin | 43.81% | 12.02 | 11.68 |
-| ai | 9.20% | 9.21 | 3.84 |
-| history | 17.62% | 8.12 | 6.66 |
-| tour | 22.49% | 10.05 | 9.03 |
-| discount | 3.74% | 2.87 | 1.76 |
-| conversion | 5.45% | 3.23 | 2.80 |
-| search | 5.35% | 4.11 | 3.55 |
-| camera | 99.32% | 66.73 | 64.76 |
-| audio | 97.35% | 16.89 | 13.85 |
-| bluetooth | 97.52% | 15.69 | 13.39 |
-| speedtest | 4.18% | 4.56 | 1.64 |
-| studio3d | 4.15% | 2.84 | 2.11 |
-| actions | 32.70% | 14.60 | 13.30 |
+| root | 6.81% | 5.34% | 3.29 |
+| clipboard | 17.40% | 8.30% | 8.07 |
+| schedule | 12.51% | 5.15% | 4.81 |
+| weather | 16.48% | 7.29% | 7.25 |
+| storage | 13.05% | 6.95% | 6.18 |
+| monitor | 15.46% | 5.40% | 4.53 |
+| quicklinks | 32.17% | 4.39% | 3.67 |
+| snippets | 31.85% | 3.38% | 2.86 |
+| emoji | 23.90% | 8.11% | 5.72 |
+| translate | 10.63% | 5.22% | 5.63 |
+| timers | 21.78% | 5.72% | 4.50 |
+| contacts | 4.55% | 4.55% | 4.11 |
+| settings | 15.25% | 4.77% | 3.37 |
+| processes | 15.03% | 5.64% | 4.68 |
+| widgets | 26.09% | 6.69% | 5.49 |
+| tabs | 23.52% | 7.45% | 6.53 |
+| windows | 18.38% | 3.45% | 2.75 |
+| menus | 20.85% | 5.19% | 3.50 |
+| dictionary | 9.78% | 7.60% | 7.35 |
+| gif | 69.52% | 5.04% | 3.20 |
+| plugin | 43.81% | 4.14% | 4.36 |
+| ai | 9.20% | 8.54% | 8.84 |
+| history | 17.62% | 4.77% | 3.89 |
+| tour | 22.49% | 3.15% | 3.69 |
+| discount | 3.74% | 2.78% | 2.33 |
+| conversion | 5.45% | 4.09% | 2.68 |
+| search | 5.35% | 4.38% | 3.54 |
+| camera | 99.32% | 2.58% | 1.58 |
+| audio | 97.35% | 5.80% | 4.66 |
+| bluetooth | 97.52% | 6.21% | 5.51 |
+| speedtest | 4.18% | 4.18% | 4.56 |
+| studio3d | 4.15% | 4.15% | 2.84 |
+| actions | 32.70% | 7.62% | 4.69 |
 
 ## Settings overview and actions overlays
 
@@ -288,9 +288,9 @@ None of these comparisons matched exactly.
 ## Paired Linux desktop captures
 
 Two debug builds rendered the full view inventory against the same pinned
-release on software Vulkan. The later capture includes the monitor, clipboard,
-history and launcher layout changes through `c289ecfe` and the subsequent IME
-hook. It predates the new agenda and device layouts. Each percentage is the
+release on software Vulkan. The later capture includes the updated monitor, clipboard,
+history, launcher, agenda, widget and device layouts from the integration
+build before `2d664d25`. Each percentage is the
 fraction of pixels differing by more than eight levels in at least one RGB
 channel. The final column is the mean absolute channel error on a 0–255 scale.
 Times and dynamic sample text can vary. A lower percentage alone does not
@@ -300,7 +300,7 @@ establish interaction parity.
 |---|---:|---:|---:|
 | root | 6.81% | 5.34% | 3.29 |
 | clipboard | 13.45% | 8.30% | 8.07 |
-| schedule | 10.84% | 10.85% | 7.77 |
+| schedule | 10.84% | 5.15% | 4.81 |
 | weather | 7.29% | 7.29% | 7.25 |
 | storage | 6.95% | 6.95% | 6.18 |
 | monitor | 16.33% | 5.40% | 4.53 |
@@ -308,15 +308,15 @@ establish interaction parity.
 | snippets | 3.38% | 3.38% | 2.86 |
 | emoji | 8.11% | 8.11% | 5.72 |
 | translate | 5.22% | 5.22% | 5.63 |
-| timers | 5.69% | 5.70% | 4.49 |
+| timers | 5.69% | 5.72% | 4.50 |
 | contacts | 4.55% | 4.55% | 4.11 |
 | settings | 4.77% | 4.77% | 3.37 |
 | processes | 5.64% | 5.64% | 4.68 |
-| widgets | 7.99% | 7.99% | 6.35 |
+| widgets | 7.99% | 6.69% | 5.49 |
 | tabs | 7.45% | 7.45% | 6.53 |
 | windows | 3.45% | 3.45% | 2.75 |
 | menus | 5.19% | 5.19% | 3.50 |
-| dictionary | 7.58% | 7.58% | 7.32 |
+| dictionary | 7.58% | 7.60% | 7.35 |
 | gif | 5.04% | 5.04% | 3.20 |
 | plugin | 4.14% | 4.14% | 4.36 |
 | ai | 9.20% | 8.54% | 8.84 |
@@ -326,8 +326,8 @@ establish interaction parity.
 | conversion | 5.45% | 4.09% | 2.68 |
 | search | 5.35% | 4.38% | 3.54 |
 | camera | 2.58% | 2.58% | 1.58 |
-| audio | 9.04% | 9.04% | 6.27 |
-| bluetooth | 7.49% | 7.49% | 5.07 |
+| audio | 9.04% | 5.80% | 4.66 |
+| bluetooth | 7.49% | 6.21% | 5.51 |
 | speedtest | 4.18% | 4.18% | 4.56 |
 | studio3d | 4.15% | 4.15% | 2.84 |
 | actions | 8.61% | 7.62% | 4.69 |

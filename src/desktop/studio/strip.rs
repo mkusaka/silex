@@ -16,6 +16,7 @@ struct Card {
     time: String,
     progress: Option<f32>,
     artwork: Option<Arc<Artwork>>,
+    player: Option<String>,
 }
 fn name(kind: &str) -> &'static str {
     match kind {
@@ -109,6 +110,7 @@ impl Strip {
             time: String::new(),
             progress: None,
             artwork: None,
+            player: None,
         };
         match k {
             "schedule" => {
@@ -198,6 +200,9 @@ impl Strip {
                     let progress = track.progress(now);
                     card.progress = (0.0..=1.0).contains(&progress).then_some(progress);
                     let tab = track.is_browser_tab();
+                    if !tab {
+                        card.player = Some(track.bundle);
+                    }
                     card.title = track.title;
                     card.detail = track.artist;
                     if tab {
@@ -504,7 +509,15 @@ impl Panel {
             && !self.actions
             && self.studio.strip.enabled
     }
-    fn widget_action(&mut self, card: Card, primary: bool) {
+    pub(in crate::desktop) fn media_cache(&self) -> Option<NowPlayingCache> {
+        let strip = &self.studio.strip;
+        if strip.reads_media(&self.app) {
+            strip.media.clone()
+        } else {
+            None
+        }
+    }
+    fn widget_action(&mut self, ctx: &egui::Context, card: Card, primary: bool) {
         let strip = &mut self.studio.strip;
         strip.until = 0.;
         let mode = match card.kind {
@@ -537,16 +550,13 @@ impl Panel {
             "now_playing" => {
                 if self.app.demo {
                     strip.playback_paused = !strip.playback_paused;
-                } else if let Some(media) = &strip.media {
+                } else if let Some(player) = card.player {
                     let action = if card.button == "Play" {
                         "play"
                     } else {
                         "pause"
                     };
-                    if silex::media::run(action).is_err() {
-                        self.notice = "Media control unavailable".into();
-                    }
-                    media.invalidate();
+                    self.queue_media(ctx, action, Some(player));
                 }
                 return;
             }
@@ -570,7 +580,7 @@ impl Panel {
         let strip = &mut self.studio.strip;
         strip.sync(&self.app, ui.ctx(), Some(&mut self.forecast));
         if let Some((card, action)) = strip.show(ui, false) {
-            self.widget_action(card, action);
+            self.widget_action(ui.ctx(), card, action);
             return true;
         }
         false
@@ -626,7 +636,7 @@ impl Panel {
             let card = strip.current[i].clone();
             // The modified schedule shortcut opens the day instead of the meeting.
             let primary = card.kind != "schedule" || !mods.command;
-            self.widget_action(card, primary);
+            self.widget_action(ctx, card, primary);
         } else if bottom || down && !mods.alt {
             strip.selected = None;
             self.selected = if bottom {

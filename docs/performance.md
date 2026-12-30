@@ -257,3 +257,25 @@ creating the child, after virtual display setup. The window probe polls
 with xwininfo and a 10 ms pause between unsuccessful attempts. The result
 includes scheduling and probe overhead and measures visibility to X11,
 not the presentation time of the first GPU frame.
+
+## Large catalog stress run
+
+With `SILEX_BENCH_LARGE=1`, the Linux release test built with Ohm and
+mold completed all nine workloads, returning checksum 2,240 each time.
+This sample ran alongside compilation. Percentiles are wall-clock
+milliseconds, including scheduler delays.
+
+| Rows | Search | p50 | p95 | p99 |
+| ---: | --- | ---: | ---: | ---: |
+| 100,000 | Applications | 2.038 | 14.745 | 32.917 |
+| 100,000 | Launcher catalog | 1.097 | 3.934 | 23.823 |
+| 100,000 | Files | 1.266 | 17.408 | 132.114 |
+| 1,000,000 | Applications | 37.762 | 158.770 | 487.159 |
+| 1,000,000 | Launcher catalog | 19.716 | 110.486 | 286.665 |
+| 1,000,000 | Files | 30.881 | 155.306 | 436.348 |
+
+The first launcher query including filter construction took 2.742 ms
+and 67.688 ms respectively. In a preceding run without the million-row
+workload the 100,000-row launcher p50 was 0.993 ms and p99 was 9.747 ms.
+Both runs missed the 5 ms tail target. The checksum checks the number
+of returned results. Separate ordered-list tests cover ranking.

@@ -11,6 +11,25 @@ pub(super) struct Queue {
     serial: u64,
 }
 
+fn declared(host: &str, pattern: &str) -> bool {
+    if host.split('.').any(|label| {
+        label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    }) {
+        return false;
+    }
+    if let Some(suffix) = pattern.strip_prefix("*.") {
+        suffix.contains('.') && host.split_once('.').is_some_and(|(_, rest)| rest == suffix)
+    } else {
+        pattern == host
+    }
+}
+
 fn request(payload: &[u8], domains: &[String]) -> Wasm<String> {
     if payload.len() > 4096 {
         return Err(invalid());
@@ -60,7 +79,7 @@ fn request(payload: &[u8], domains: &[String]) -> Wasm<String> {
         || host.ends_with(".local")
         || host.ends_with(".localhost")
         || host.ends_with('.')
-        || !domains.iter().any(|d| d == host)
+        || !domains.iter().any(|d| declared(host, d))
         || url.port().is_some()
         || url.fragment().is_some()
     {
@@ -93,6 +112,17 @@ fn response(mut bytes: Vec<u8>) -> Option<(u16, Vec<u8>)> {
     (100..600).contains(&status).then_some((status, bytes))
 }
 fn get(url: &str, stop: &Cancel) -> Option<(u16, Vec<u8>)> {
+    use std::net::{IpAddr, ToSocketAddrs};
+    let parsed = url::Url::parse(url).ok()?;
+    let host = parsed.domain()?;
+    let ip = (host, 443)
+        .to_socket_addrs()
+        .ok()?
+        .find_map(|addr| match addr.ip() {
+            IpAddr::V4(v) if crate::link_preview::public(v) => Some(v),
+            _ => None,
+        })?;
+    let resolve = format!("{host}:443:{ip}");
     let mut cmd = std::process::Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
     cmd.args([
         "-q",
@@ -102,6 +132,8 @@ fn get(url: &str, stop: &Cancel) -> Option<(u16, Vec<u8>)> {
         "=https",
         "--noproxy",
         "*",
+        "--resolve",
+        &resolve,
         "--max-time",
         "10",
         "--write-out",
@@ -175,6 +207,29 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wildcard_only_covers_one_label() {
+        let patterns = ["*.example.org".into()];
+        for (host, ok) in [
+            ("news.example.org", true),
+            ("example.org", false),
+            ("a.b.example.org", false),
+            ("news.example.org.invalid", false),
+            ("-bad.example.org", false),
+            ("bad_.example.org", false),
+        ] {
+            let mut e = Encoder::new(Vec::new());
+            e.map(1)
+                .unwrap()
+                .str("u")
+                .unwrap()
+                .str(&format!("https://{host}/"))
+                .unwrap();
+            assert_eq!(request(&e.into_writer(), &patterns).is_ok(), ok, "{host}");
+        }
+        assert!(!declared("example.org", "*.org"));
+        assert!(!declared("a.example.org", "example.org"));
+    }
     #[test]
     fn queued_requests_have_no_ambient_transport() {
         let raw = b"\xa2\x61u\x73https://example.org\x61q\x81\xa2\x61n\x61q\x61v\x63a&b";

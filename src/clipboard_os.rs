@@ -85,7 +85,7 @@ fn request_text(
         || app.demo
         || !matches!(
             app.mode.as_str(),
-            "clipboard" | "history" | "ai" | "snippets" | "emoji"
+            "clipboard" | "history" | "ai" | "snippets" | "emoji" | "plugin"
         )
         || app.options.get("clipboard.enabled") == Some(&Value::Bool(false))
         || text.is_empty()
@@ -313,7 +313,7 @@ impl Monitor {
             || app.options.get("clipboard.enabled") == Some(&Value::Bool(false))
             || !matches!(
                 app.mode.as_str(),
-                "clipboard" | "history" | "ai" | "gif" | "snippets" | "emoji"
+                "clipboard" | "history" | "ai" | "gif" | "snippets" | "emoji" | "plugin"
             )
             || !SUPPORTED
         {
@@ -793,6 +793,22 @@ mod tests {
         app.mode = "ai".into();
         app.options.insert("clipboard.enabled".into(), false.into());
         assert!(paste_back(&ctx, &app, "Example").is_err());
+    }
+
+    #[test]
+    fn plugin_paste_requires_consent_and_expires_on_mode_change() {
+        let mut app = Launcher::new(Default::default(), true);
+        let ctx = egui::Context::default();
+        app.mode = "plugin".into();
+        assert!(paste_back(&ctx, &app, "sample").is_err());
+        app.demo = false;
+        app.options.insert("clipboard.enabled".into(), false.into());
+        assert!(paste_back(&ctx, &app, "sample").is_err());
+        app.options.insert("clipboard.enabled".into(), true.into());
+        assert_eq!(paste_back(&ctx, &app, "sample").is_ok(), SUPPORTED);
+        app.mode = "clipboard".into();
+        Monitor::default().tick(&ctx, &app);
+        assert!(ctx.data(|d| d.get_temp::<Pending>(pending_id())).is_none());
     }
 
     #[test]

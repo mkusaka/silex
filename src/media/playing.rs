@@ -21,10 +21,15 @@ pub enum Playback {
 
 impl Playback {
     pub(super) fn parse(s: &str) -> Self {
-        match s {
-            "playing" | "Playing" => Self::Playing,
-            "paused" | "Paused" => Self::Paused,
-            _ => Self::Stopped,
+        if ["playing", "fast forwarding", "rewinding"]
+            .iter()
+            .any(|p| s.eq_ignore_ascii_case(p))
+        {
+            Self::Playing
+        } else if s.eq_ignore_ascii_case("paused") {
+            Self::Paused
+        } else {
+            Self::Stopped
         }
     }
 }
@@ -199,6 +204,9 @@ impl NowPlayingCache {
     }
     pub fn current(&self) -> Option<NowPlaying> {
         self.0.lock().ok()?.track.clone()
+    }
+    pub fn is_frozen(&self) -> bool {
+        self.0.lock().map_or(true, |cache| cache.frozen)
     }
     pub fn invalidate(&self) {
         if let Ok(mut cache) = self.0.lock()

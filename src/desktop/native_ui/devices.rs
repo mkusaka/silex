@@ -1,5 +1,7 @@
+mod actions;
 mod audio;
 mod bluetooth;
+pub(super) mod favorites;
 mod icons;
 use super::{Receiver, egui, mpsc};
 use silex::native::devices::{self, Device, Kind, Snapshot};
@@ -17,6 +19,10 @@ pub(super) struct Devices {
     requested: Option<String>,
     selected: usize,
     actions: bool,
+    menu_row: usize,
+    dirty: bool,
+    reveal: bool,
+    pin: Option<(String, bool)>,
 }
 
 type DeviceResult = Result<Option<Snapshot>, String>;
@@ -24,7 +30,7 @@ enum Task {
     Refresh,
     Switch(Device),
     Both(Device, Device),
-    Media(&'static str),
+    Mute,
     Microphone,
     Volume(u8),
     Settings,
@@ -46,7 +52,7 @@ impl Task {
                     )?;
                 }
             }
-            Self::Media(action) => silex::media::run(action)?,
+            Self::Mute => silex::media::run("toggle-mute")?,
             Self::Microphone => {
                 silex::native::run("mic-mute")?;
             }
@@ -164,7 +170,7 @@ impl Devices {
             .on_hover_text(if muted { "Unmute" } else { "Mute" })
             .clicked()
         {
-            *action = Some(Task::Media("toggle-mute"));
+            *action = Some(Task::Mute);
         }
         let scrub = ui.interact(
             track.expand2(vec2(8., 10.)),
@@ -231,6 +237,7 @@ impl Devices {
             .cloned()
     }
     fn reselect(&mut self, previous: Option<Device>) {
+        self.reveal = true;
         self.selected = previous
             .and_then(|old| {
                 filtered(&self.data, &self.filter)
@@ -261,6 +268,10 @@ impl Devices {
             requested: None,
             selected: 0,
             actions: false,
+            menu_row: 0,
+            dirty: false,
+            reveal: false,
+            pin: None,
         };
         panel.start(ctx, Task::Refresh);
         panel
@@ -275,7 +286,10 @@ impl Devices {
             return;
         };
         self.reselect(Some(target.device.clone()));
-        if target.device.active == target.connect {
+        if !self.demo && !target.device.can_switch() {
+            self.message = "Manage Bluetooth devices in Settings.".into();
+            self.actions = true;
+        } else if target.device.active == target.connect {
             self.message = "Already selected".into();
         } else if target.device.kind == Kind::Bluetooth && !target.connect {
             self.pending = Some(target.device);
@@ -293,7 +307,7 @@ impl Devices {
                     .iter_mut()
                     .filter(|row| row.kind == selected.kind)
                 {
-                    let chosen = row.label == selected.label;
+                    let chosen = row.same_endpoint(&selected);
                     if row.kind != Kind::Bluetooth {
                         row.active = chosen;
                     } else if chosen {
@@ -306,20 +320,30 @@ impl Devices {
                 self.simulate(Task::Switch(input));
                 return;
             }
-            Task::Media("toggle-mute") => data.muted = data.muted.map(|m| !m),
-            Task::Media("volume-up") => data.volume = data.volume.map(|v| (v + 10).min(100)),
-            Task::Media("volume-down") => data.volume = data.volume.map(|v| v.saturating_sub(10)),
+            Task::Mute => data.muted = data.muted.map(|m| !m),
             Task::Microphone => data.microphone_muted = data.microphone_muted.map(|m| !m),
-            Task::Volume(v) => data.volume = Some(v.min(100)),
-            Task::Settings | Task::Media(_) => {}
+            Task::Volume(v) => {
+                data.volume = Some(v.min(100));
+                if v > 0 {
+                    data.muted = Some(false);
+                }
+            }
+            Task::Settings => {}
         }
         self.volume = data.volume;
     }
     fn start(&mut self, ctx: &egui::Context, task: Task) {
         self.actions = false;
+        self.message.clear();
+        self.switching = match &task {
+            Task::Switch(device) => Some(device.clone()),
+            _ => None,
+        };
         if self.demo {
             let previous = self.current();
             self.simulate(task);
+            self.on_snapshot();
+            self.switching = None;
             self.reselect(previous);
             ctx.request_repaint();
             return;
@@ -327,16 +351,55 @@ impl Devices {
         let ctx = ctx.clone();
         let key = self.key;
         let (tx, rx) = mpsc::sync_channel(1);
-        self.switching = match &task {
-            Task::Switch(device) if device.kind == Kind::Bluetooth => Some(device.clone()),
-            _ => None,
-        };
         self.tasks = Some(rx);
-        self.message.clear();
         std::thread::spawn(move || {
             let _ = tx.send(task.run(key));
             ctx.request_repaint();
         });
+    }
+    fn on_snapshot(&mut self) {
+        self.dirty = true;
+        let Some(request) = &self.switching else {
+            return;
+        };
+        let Some(actual) = self.data.devices.iter().find(|d| d.same_endpoint(request)) else {
+            self.message = "Device no longer available".into();
+            return;
+        };
+        let status = match actual.kind {
+            Kind::Bluetooth if request.active == actual.active => {
+                "Connection change not yet confirmed"
+            }
+            Kind::Bluetooth if actual.active => "Connected",
+            Kind::Bluetooth => "Disconnected",
+            _ if !actual.active => "Switch not yet confirmed",
+            Kind::Output => "Output",
+            Kind::Input => "Input",
+        };
+        self.message = format!("{status}: {}", actual.label);
+    }
+
+    pub(super) fn sync_catalog(&mut self, app: &mut silex::Launcher) -> bool {
+        let mut changed =
+            std::mem::take(&mut self.dirty) && (self.demo || self.key == "audio" || !cfg!(windows));
+        if changed {
+            app.replace_devices(self.key == "audio", &self.data);
+        }
+        if let Some((key, add)) = self.pin.take() {
+            self.actions = false;
+            self.message = match app.pin(&key, add) {
+                Ok(()) => {
+                    changed = true;
+                    if add {
+                        "Added to Favorites".into()
+                    } else {
+                        "Unpinned from Favorites".into()
+                    }
+                }
+                Err(error) => error,
+            }
+        }
+        changed
     }
     fn poll(&mut self) {
         let Some(rx) = &self.tasks else { return };
@@ -346,6 +409,7 @@ impl Devices {
                 let previous = self.current();
                 self.volume = data.volume;
                 self.data = data;
+                self.on_snapshot();
                 self.reselect(previous);
             }
             Ok(Err(e)) => {
@@ -360,43 +424,7 @@ impl Devices {
         self.tasks = None;
         self.switching = None;
     }
-    fn audio(&mut self, ui: &mut egui::Ui, action: &mut Option<Task>) {
-        ui.horizontal_wrapped(|ui| {
-            if let Some(v) = &mut self.volume {
-                let s = ui.add(egui::Slider::new(v, 0..=100).suffix("%"));
-                if s.drag_stopped() || (s.changed() && !s.dragged()) {
-                    *action = Some(Task::Volume(*v))
-                }
-            }
-            for (label, key) in [
-                ("−10%", "volume-down"),
-                ("+10%", "volume-up"),
-                (
-                    if self.data.muted == Some(true) {
-                        "Unmute"
-                    } else {
-                        "Mute"
-                    },
-                    "toggle-mute",
-                ),
-            ] {
-                if ui.button(label).clicked() {
-                    *action = Some(Task::Media(key))
-                }
-            }
-            if ui
-                .button(if self.data.microphone_muted == Some(true) {
-                    "Unmute mic"
-                } else {
-                    "Toggle mic mute"
-                })
-                .clicked()
-            {
-                *action = Some(Task::Microphone)
-            }
-        });
-    }
-    pub(super) fn show(&mut self, ctx: &egui::Context, escape: bool) -> bool {
+    pub(super) fn show(&mut self, ctx: &egui::Context, escape: bool, pins: &[String]) -> bool {
         self.poll();
         if escape {
             if self.pending.take().is_some() {
@@ -437,7 +465,7 @@ impl Devices {
             } else if audio && command && !shift && bluetooth {
                 to_bluetooth = true;
             } else if audio && command && !shift && mute {
-                self.start(ctx, Task::Media("toggle-mute"));
+                self.start(ctx, Task::Mute);
             } else if audio
                 && (command || self.filter.is_empty())
                 && left != right
@@ -510,6 +538,7 @@ impl Devices {
                     );
                     if search.changed() {
                         self.selected = 0;
+                        self.reveal = true;
                     }
                     if !self.actions {
                         search.request_focus();
@@ -524,6 +553,7 @@ impl Devices {
                 }
                 if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::K)) {
                     self.actions = !self.actions;
+                    self.menu_row = 0;
                 }
                 egui::TopBottomPanel::bottom("devices-footer")
                     .show_separator_line(false)
@@ -547,6 +577,7 @@ impl Devices {
                                         .clicked()
                                     {
                                         self.actions = !self.actions;
+                                        self.menu_row = 0;
                                     }
                                     ui.weak(if settings_only {
                                         "Open Settings   Enter"
@@ -570,48 +601,7 @@ impl Devices {
                     });
                 ui.add_enabled_ui(self.tasks.is_none(), |ui| {
                     if self.actions {
-                        if let Some(d) = self.current()
-                            && !settings_only
-                        {
-                            let title = match d.kind {
-                                Kind::Input => "Set as Default Input",
-                                Kind::Output => "Set as Default Output",
-                                Kind::Bluetooth if d.active => "Disconnect",
-                                Kind::Bluetooth => "Connect",
-                            };
-                            if ui
-                                .add_enabled(!d.active || !audio, egui::Button::new(title))
-                                .clicked()
-                            {
-                                if d.active {
-                                    self.actions = false;
-                                    self.pending = Some(d.clone());
-                                } else {
-                                    action = Some(Task::Switch(d.clone()));
-                                }
-                            }
-                            if let Some(both) = Self::pair_task(&self.data, &d)
-                                && ui
-                                    .button("Set as Default Output & Input   Shift Enter")
-                                    .clicked()
-                            {
-                                action = Some(both);
-                            }
-                        }
-                        ui.horizontal(|ui| {
-                            if ui.button("Refresh").clicked() {
-                                action = Some(Task::Refresh);
-                            }
-                            if !self.demo && ui.button("System Settings").clicked() {
-                                action = Some(Task::Settings);
-                            }
-                        });
-                        if audio {
-                            if ui.button("Bluetooth Devices").clicked() {
-                                to_bluetooth = true;
-                            }
-                            self.audio(ui, &mut action);
-                        }
+                        self.menu(ui, pins, &mut action, &mut to_bluetooth);
                         return;
                     }
                     if audio {
@@ -672,7 +662,8 @@ impl Devices {
                                 egui::vec2(ui.available_width(), 36.),
                                 egui::Sense::click(),
                             );
-                            if selected && (up || down) {
+                            if selected && (up || down || self.reveal) {
+                                self.reveal = false;
                                 resp.scroll_to_me(None);
                             }
                             let p = ui.painter();
@@ -697,8 +688,8 @@ impl Devices {
                             );
                             icons::paint(p, c, d, ink);
                             let mut bounds = rect;
-                            let switching =
-                                self.switching.as_ref().is_some_and(|v| v.same_endpoint(d));
+                            let switching = !audio
+                                && self.switching.as_ref().is_some_and(|v| v.same_endpoint(d));
                             let mut parts = if audio || switching {
                                 Vec::new()
                             } else {
@@ -834,12 +825,22 @@ mod tests {
         let mut audio = Devices::open("audio", &ctx, true);
         assert_eq!(audio.volume, Some(65));
         audio.start(&ctx, Task::Volume(99));
-        audio.start(&ctx, Task::Media("volume-up"));
+        press(
+            &mut audio,
+            &ctx,
+            egui::Key::ArrowRight,
+            egui::Modifiers::NONE,
+        );
         assert_eq!(audio.volume, Some(100));
-        audio.start(&ctx, Task::Media("volume-down"));
-        audio.start(&ctx, Task::Media("toggle-mute"));
+        press(
+            &mut audio,
+            &ctx,
+            egui::Key::ArrowLeft,
+            egui::Modifiers::NONE,
+        );
+        audio.start(&ctx, Task::Mute);
         audio.start(&ctx, Task::Microphone);
-        assert_eq!(audio.volume, Some(90));
+        assert_eq!(audio.volume, Some(95));
         assert_eq!(audio.data.muted, Some(true));
         assert_eq!(audio.data.microphone_muted, Some(true));
         audio.start(&ctx, Task::Switch(audio.data.devices[1].clone()));
@@ -852,7 +853,7 @@ mod tests {
         let mut bt = Devices::open("bluetooth", &ctx, true);
         assert_eq!(filtered(&bt.data, "BATTERY").len(), 4);
         bt.pending = Some(bt.data.devices[0].clone());
-        assert!(!bt.show(&ctx, true));
+        assert!(!bt.show(&ctx, true, &[]));
         assert!(bt.data.devices[0].active);
         bt.start(&ctx, Task::Switch(bt.data.devices[0].clone()));
         assert!(!bt.data.devices[0].active);
@@ -875,7 +876,7 @@ mod tests {
             ..Default::default()
         };
         let _ = ctx.run(input, |ctx| {
-            assert!(!panel.show(ctx, false));
+            assert!(!panel.show(ctx, false, &[]));
         });
     }
 
@@ -926,7 +927,7 @@ mod tests {
             .key;
         bt.request_command(&ctx, key.clone());
         assert!(bt.pending.is_some());
-        assert!(!bt.show(&ctx, true));
+        assert!(!bt.show(&ctx, true, &[]));
         assert!(bt.data.resolve_command(&key).unwrap().device.active);
         bt.request_command(&ctx, "bt:disconnect:ffffffffffff".into());
         assert!(bt.pending.is_none());
@@ -967,12 +968,12 @@ mod tests {
             egui::Modifiers::COMMAND,
         );
         assert_eq!(panel.volume, None);
-        assert!(!panel.show(&ctx, true));
+        assert!(!panel.show(&ctx, true, &[]));
         assert!(!panel.actions);
         assert_eq!(panel.filter, "air");
-        assert!(!panel.show(&ctx, true));
+        assert!(!panel.show(&ctx, true, &[]));
         assert!(panel.filter.is_empty());
-        assert!(panel.show(&ctx, true));
+        assert!(panel.show(&ctx, true, &[]));
         assert!(panel.tasks.is_none());
     }
 
@@ -985,6 +986,77 @@ mod tests {
         assert!(panel.current().unwrap().same_endpoint(&chosen));
         assert!(!panel.current().unwrap().active);
         assert_ne!(panel.selected, 0);
+    }
+
+    #[test]
+    fn action_menu_keyboard_uses_current_row_and_requires_disconnect_review() {
+        use egui::{Key, Modifiers as M};
+        let ctx = egui::Context::default();
+        let mut panel = Devices::open("audio", &ctx, true);
+        press(&mut panel, &ctx, Key::ArrowDown, M::NONE);
+        let selected = panel.current().unwrap();
+        press(&mut panel, &ctx, Key::K, M::COMMAND);
+        press(&mut panel, &ctx, Key::ArrowDown, M::NONE);
+        press(&mut panel, &ctx, Key::Enter, M::NONE);
+        assert_eq!(panel.pin, favorites::toggle(&panel.data, &selected, &[]));
+        assert!(panel.pin.is_some());
+        assert!(!panel.actions);
+        let mut bt = Devices::open("bluetooth", &ctx, true);
+        press(&mut bt, &ctx, Key::K, M::COMMAND);
+        press(&mut bt, &ctx, Key::Enter, M::NONE);
+        assert!(bt.pending.is_some());
+        assert!(bt.current().unwrap().active);
+        assert!(bt.tasks.is_none());
+    }
+
+    #[test]
+    fn snapshot_sync_updates_root_favorites_and_status_without_disk_or_provider_access() {
+        let ctx = egui::Context::default();
+        let mut app = silex::Launcher::new(std::path::PathBuf::new(), true);
+        let mut panel = Devices::open("audio", &ctx, true);
+        let target = panel.data.devices[3].clone();
+        assert!(panel.sync_catalog(&mut app));
+        assert!(!panel.sync_catalog(&mut app));
+        let command = panel.data.commands()[3].key.clone();
+        panel.pin = favorites::toggle(&panel.data, &target, app.profile.pins());
+        assert!(panel.sync_catalog(&mut app));
+        assert_eq!(app.profile.pins()[0], command);
+        assert!(app.search("", 50).iter().any(|row| row.key == command));
+        panel.start(&ctx, Task::Switch(target.clone()));
+        assert_eq!(panel.message, "Output: AirPods Pro");
+        assert!(panel.sync_catalog(&mut app));
+        assert!(
+            app.search("AirPods", 50)
+                .iter()
+                .any(|row| row.key == command && row.detail.contains("Current"))
+        );
+        panel.pin = favorites::toggle(&panel.data, &target, app.profile.pins());
+        assert!(panel.sync_catalog(&mut app));
+        assert!(!app.profile.pins().contains(&command));
+        panel.start(&ctx, Task::Mute);
+        panel.start(&ctx, Task::Volume(0));
+        assert_eq!(panel.data.muted, Some(true));
+        panel.start(&ctx, Task::Volume(1));
+        assert_eq!(panel.data.muted, Some(false));
+        let mut bt = Devices::open("bluetooth", &ctx, true);
+        let target = bt.data.devices[0].clone();
+        bt.switching = Some(target.clone());
+        bt.on_snapshot();
+        assert!(bt.message.contains("not yet confirmed"));
+        bt.start(&ctx, Task::Switch(target));
+        assert!(bt.message.starts_with("Disconnected"));
+        assert!(bt.sync_catalog(&mut app));
+        assert!(
+            app.search("AirPods", 50)
+                .iter()
+                .any(|row| row.key.starts_with("bt:connect:")
+                    && row.detail.contains("Not Connected"))
+        );
+        assert!(
+            app.search("AirPods", 50)
+                .iter()
+                .any(|row| row.key == command)
+        );
     }
 
     #[test]
@@ -1003,6 +1075,10 @@ mod tests {
             requested: None,
             selected: 0,
             actions: false,
+            menu_row: 0,
+            dirty: false,
+            reveal: false,
+            pin: None,
         };
         panel.poll();
         assert!(panel.tasks.is_some());
@@ -1013,10 +1089,10 @@ mod tests {
         .unwrap();
         let ctx = egui::Context::default();
         let frame = ctx.run(Default::default(), |ctx| {
-            assert!(!panel.show(ctx, false));
+            assert!(!panel.show(ctx, false, &[]));
         });
         assert!(!frame.shapes.is_empty());
         assert_eq!(panel.volume, Some(55));
-        assert!(panel.show(&ctx, true));
+        assert!(panel.show(&ctx, true, &[]));
     }
 }

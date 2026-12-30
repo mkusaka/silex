@@ -61,6 +61,8 @@ struct Worker {
 #[derive(Default)]
 pub struct PluginPanel {
     stories: demo::Stories,
+    from_root: bool,
+    paste_notice: String,
     demo_timer: Option<std::time::Instant>,
     pack: Option<pack::PackPanel>,
     worker: Option<Worker>,
@@ -81,6 +83,13 @@ pub struct PluginPanel {
 fn field<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
+fn may_paste(effect: &Value, from_root: bool) -> bool {
+    !from_root
+        && effect["kind"] == "paste"
+        && effect["complete"] == true
+        && !field(effect, "text").is_empty()
+}
+
 fn matches(row: &Value, query: &str) -> bool {
     let mut haystack = ["title", "subtitle", "accessory", "section"]
         .map(|key| field(row, key))
@@ -231,6 +240,7 @@ impl PluginPanel {
     ) {
         *self = Self::default();
         self.arg = arg.clone();
+        self.from_root = root;
         if app.demo {
             self.error = "Plugin execution is disabled in demo mode.".into();
             return;
@@ -555,6 +565,9 @@ impl PluginPanel {
                         });
                     });
                 }
+                if !self.paste_notice.is_empty() {
+                    ui.label(&self.paste_notice);
+                }
                 for p in self.view["previews"].as_array().into_iter().flatten() {
                     ui.group(|ui| {
                         let kind = field(p, "kind");
@@ -572,6 +585,16 @@ impl PluginPanel {
                         }
                         if matches!(kind, "copy" | "paste") && ui.button("Copy text").clicked() {
                             ui.ctx().copy_text(text.into())
+                        }
+                        if crate::clipboard_os::SUPPORTED
+                            && may_paste(p, self.from_root)
+                            && ui.button("Copy and paste in 3 seconds").clicked()
+                        {
+                            self.paste_notice =
+                                crate::clipboard_os::paste_back(ui.ctx(), app, text).map_or_else(
+                                    |e| e,
+                                    |()| "Switch to the target window within 3 seconds".into(),
+                                );
                         }
                     });
                 }
@@ -714,6 +737,16 @@ impl PluginPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_complete_manual_paste_requests_offer_forwarding() {
+        let mut e = serde_json::json!({"kind":"paste","text":"mock"});
+        assert!(!may_paste(&e, false));
+        e["complete"] = true.into();
+        assert!(may_paste(&e, false));
+        assert!(!may_paste(&e, true));
+        e["kind"] = "copy".into();
+        assert!(!may_paste(&e, false));
+    }
     #[test]
     fn host_filter_and_demo() {
         let row = serde_json::json!({"title":"Hello","subtitle":"WORLD","keywords":["alias"]});

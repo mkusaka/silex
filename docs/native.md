@@ -86,8 +86,8 @@ Both paths skip monitor sources and endpoints with every port reported
 unavailable, while retaining the active device and suspended devices.
 An input-only or output-only setup can still list the working direction.
 If there is no known default, select a device explicitly before cycling.
-The separate volume buttons call the
-same media controls as the launcher commands.
+The volume actions inside this panel use the same five-point step as the
+arrow keys. Root media commands keep the platform’s native step.
 
 The macOS audio adapter requires a [SwitchAudioSource](https://github.com/deweller/switchaudio-osx)
 build with JSON output, numeric device selection and UID fields. Display names
@@ -193,6 +193,30 @@ In Audio, **Ctrl+B** opens Bluetooth, **Ctrl+M** toggles output mute and **Enter
 On Linux, **System Settings** chooses a fixed application for the desktop session. Plasma tries the audio or Bluetooth module through kcmshell6 then kcmshell5. GNOME and Ubuntu prefer GNOME Control Center. Other desktops try pavucontrol or Blueman Manager first. If a helper executable is missing, the launcher tries the next choice. A failed permission check stops the attempt. Camera application choices are Snapshot, Cheese and Kamoso, with Kamoso first on Plasma. Silex does not install any of these helpers. The settings button remains available on an empty result page, even when enumeration fails.
 
 The Linux helper tests use simulated program starts. egui input tests exercise the shortcuts, paired switching and selection changes on demo endpoints. They cannot establish whether the host has a compatible settings module or whether a specific headset accepts paired changes.
+
+## Device actions and audio favorites
+
+Open **Actions** with Ctrl+K or Command+K, move with Up or Down and
+press Enter. The selected device stays visible after a refresh or a
+connection change. The Bluetooth disconnect action opens the same review
+as activation in the list. While a connection change is pending, the row
+shows progress. The panel reports the state returned by the next snapshot
+and distinguishes an unconfirmed change from a successful one.
+
+In Audio, choose **Add to Favorites** to pin the selected input or output.
+**Unpin from Favorites** removes its original command key even after a
+rename that preserves a unique endpoint identity. The demo keeps edits
+in memory. Desktop **Next Input Device** and **Next Output Device** cycle
+through currently available favorites in device order, independently per
+direction. When no favorite is available for a direction, the existing
+system cycle command applies. Standalone system commands have no profile
+context and always use that system cycle.
+
+The open panel updates the corresponding root command list on successful
+refreshes, including switch results. Outstanding older search discoveries
+are discarded. Windows Bluetooth stays in Settings and contributes no
+live connect or disconnect commands. Synthetic tests cover both activation
+paths, stale state, favorite cycling, and profile updates in demo mode.
 
 ## Device commands in root search
 

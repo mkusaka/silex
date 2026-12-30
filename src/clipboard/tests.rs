@@ -195,3 +195,64 @@ fn stale_snapshot_never_edits_another_clip() {
     assert_eq!(snapshot(&dir).unwrap().items[0].text, "second");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn aliases_and_local_dates_follow_the_copy_time_offset() {
+    let kinds = [Kind::Text, Kind::Image, Kind::Link, Kind::Color];
+    let h = History {
+        items: kinds
+            .into_iter()
+            .map(|kind| Clip {
+                kind,
+                at: 23 * 3600 + 30 * 60,
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    for (index, aliases) in [
+        "txt text",
+        "images img image photo",
+        "links url link",
+        "color colour",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for alias in aliases.split_whitespace() {
+            assert_eq!(h.search(&format!("type:{alias}"), 0, 0), [index]);
+        }
+    }
+    assert!(h.search("type:unknown", 0, 0).is_empty());
+    assert!(h.search("type:photo type:url", 0, 0).is_empty());
+    assert!(h.search("yesterday", 33 * 3600, 3600).is_empty());
+    assert_eq!(
+        h.search_at("yesterday type:img", 33 * 3600, 3600, |_| None, |_| 0),
+        [1]
+    );
+    assert!(
+        h.search_at("today", 33 * 3600, 3600, |_| None, |_| 0)
+            .is_empty()
+    );
+}
+
+#[test]
+fn clear_requires_fresh_confirmation_and_preserves_pins() {
+    let dir = std::env::temp_dir().join(format!("silex-clear-{}", getrandom::u64().unwrap()));
+    fs::create_dir(&dir).unwrap();
+    add_text(&dir, "pinned note".into()).unwrap();
+    let first = snapshot(&dir).unwrap();
+    edit_selected(&dir, 0, &first.items[0], false).unwrap();
+    add_text(&dir, "other note".into()).unwrap();
+    let review = snapshot(&dir).unwrap();
+    add_text(&dir, "late arrival".into()).unwrap();
+    assert!(clear_unpinned(&dir, &review).is_err());
+    let next = snapshot(&dir).unwrap();
+    assert_eq!(next.items.len(), 3);
+    clear_unpinned(&dir, &next).unwrap();
+    let after = snapshot(&dir).unwrap();
+    assert_eq!(after.items.len(), 1);
+    assert!(after.items[0].pinned);
+    assert_eq!(after.items[0].text, "pinned note");
+    fs::remove_dir_all(dir).unwrap();
+}

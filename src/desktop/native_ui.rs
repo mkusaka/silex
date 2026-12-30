@@ -1,6 +1,7 @@
 mod camera;
 mod devices;
 mod discovery;
+mod playback;
 mod uninstall;
 use super::{Panel, egui};
 use silex::native;
@@ -97,8 +98,23 @@ impl Panel {
         self.notice = "Waiting for system…".into();
         let ctx = ctx.clone();
         let choice = self.native.download.take();
+        let prefix = match key {
+            "audio-next-input" => Some("audio:in:"),
+            "audio-next-output" => Some("audio:out:"),
+            _ => None,
+        };
+        let pins: Vec<_> = self
+            .app
+            .profile
+            .pins()
+            .iter()
+            .filter(|id| prefix.is_some_and(|p| id.starts_with(p)))
+            .cloned()
+            .collect();
         std::thread::spawn(move || {
-            let result = if key == "latest-open" {
+            let result = if !pins.is_empty() {
+                devices::favorites::cycle(key, &pins)
+            } else if key == "latest-open" {
                 choice
                     .ok_or_else(|| String::from("Select a download first"))
                     .and_then(|c| c.open())
@@ -163,7 +179,22 @@ impl Panel {
             return true;
         }
         if let Some(devices) = &mut self.native.devices {
-            if devices.show(ctx, escape) {
+            let close = devices.show(ctx, escape, self.app.profile.pins());
+            if devices.sync_catalog(&mut self.app) {
+                // Discard a pre-panel discovery that may still hold older defaults.
+                self.native.discovery = discovery::Discovery::default();
+                let previous = self.rows.get(self.selected).map(|row| row.key.clone());
+                self.refresh();
+                if let Some(index) = self
+                    .rows
+                    .iter()
+                    .position(|r| Some(&r.key) == previous.as_ref())
+                {
+                    self.selected = index;
+                }
+                ctx.request_repaint();
+            }
+            if close {
                 self.native.devices = None;
             }
             return true;

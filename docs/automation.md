@@ -60,6 +60,13 @@ name, symbol and application fields then retain their saved values.
 Use the separate `silex snippets set` or `silex quicklinks set` syntax
 for the standalone editor commands.
 
+An exact snippet keyword in root control search returns the unexpanded
+template and its `snip:` key. A quicklink returns a `ql:` key and the URL
+template unless a query argument is present. Arguments are percent-encoded
+once. Configured fallbacks follow the exact result. Desktop activation and
+the dedicated quicklink and snippet views keep their own expansion rules.
+Fuzzy matches for other commands can still differ in rank and metadata.
+
 Configuration commands accept comma-separated lists or JSON string
 arrays. Quicklink keywords in `search.fallbacks` acquire the `ql:` prefix,
 `ask` and `ai` select `cmd:chat`, and `none` disables fallbacks. Repeated
@@ -69,7 +76,7 @@ or `false` case-insensitively. OpenCode URLs and models are validated
 offline. Provider requests still require an explicit separate operation.
 
 The [differential check](../tools/differential.py) uses isolated homes
-and a pinned v0.1.3 reference. It compares 39 config operations, 15
+and a pinned v0.1.3 reference. It compares 39 config operations, 19
 collection CLI operations and 12 MCP collection replies, including
 failed edits, repeated reads, optional metadata and template preservation.
 

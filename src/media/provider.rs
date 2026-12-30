@@ -14,41 +14,41 @@ pub(super) fn clean(s: &str) -> String {
         .collect()
 }
 
+pub(super) fn linux_rows(raw: &str, now: i64) -> impl Iterator<Item = NowPlaying> + '_ {
+    raw.lines().filter_map(move |line| {
+        let fields: Vec<_> = line.split('\x1f').collect();
+        let [state, app, bus, title, artist, album, pos, dur, art @ ..] = fields.as_slice() else {
+            return None;
+        };
+        if app.is_empty() || art.len() > 1 {
+            return None;
+        }
+        Some(NowPlaying {
+            playback: Playback::parse(state),
+            app: clean(app),
+            art_path: art.first().copied().unwrap_or_default().into(),
+            bundle: if bus.is_empty() {
+                format!("org.mpris.MediaPlayer2.{app}")
+            } else {
+                clean(bus)
+            },
+            title: clean(title),
+            artist: clean(artist),
+            album: clean(album),
+            pos_ms: pos.parse::<i64>().unwrap_or(0) / 1000,
+            dur_ms: dur.parse::<i64>().unwrap_or(0) / 1000,
+            synced_s: now,
+            fetched_s: now,
+            ..NowPlaying::default()
+        })
+    })
+}
 pub(super) fn linux(raw: &str, now: i64) -> Option<NowPlaying> {
-    raw.lines()
-        .filter_map(|line| {
-            let fields: Vec<_> = line.split('\x1f').collect();
-            let [state, app, bus, title, artist, album, pos, dur, art @ ..] = fields.as_slice()
-            else {
-                return None;
-            };
-            if app.is_empty() || art.len() > 1 {
-                return None;
-            }
-            Some(NowPlaying {
-                playback: Playback::parse(state),
-                app: clean(app),
-                art_path: art.first().copied().unwrap_or_default().into(),
-                bundle: if bus.is_empty() {
-                    format!("org.mpris.MediaPlayer2.{app}")
-                } else {
-                    clean(bus)
-                },
-                title: clean(title),
-                artist: clean(artist),
-                album: clean(album),
-                pos_ms: pos.parse::<i64>().unwrap_or(0) / 1000,
-                dur_ms: dur.parse::<i64>().unwrap_or(0) / 1000,
-                synced_s: now,
-                fetched_s: now,
-                ..NowPlaying::default()
-            })
-        })
-        .max_by(|a, b| {
-            (a.playback, !a.title.is_empty())
-                .cmp(&(b.playback, !b.title.is_empty()))
-                .then_with(|| b.bundle.cmp(&a.bundle))
-        })
+    linux_rows(raw, now).max_by(|a, b| {
+        (a.playback, !a.title.is_empty())
+            .cmp(&(b.playback, !b.title.is_empty()))
+            .then_with(|| b.bundle.cmp(&a.bundle))
+    })
 }
 
 pub(super) fn json(raw: &str, now: i64) -> Option<NowPlaying> {

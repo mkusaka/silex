@@ -55,3 +55,46 @@ for (const invalid of ["https://youtube.com.evil.invalid/watch", "https://youtub
     assert.deepEqual(read({}, {browser, url:invalid}), {});
 }
 console.log("Mock media permission, player preference, duration and browser checks passed");
+
+const playerScript = fs.readFileSync(require.resolve("./player.js"), "utf8");
+function dispatch(states, preferred, fail = false) {
+    const sent = [];
+    const context = {
+        ObjC: {import() {}},
+        $: {NSRunningApplication: {runningApplicationsWithBundleIdentifier: bundle => ({
+            count: Number(bundle in states),
+        })}},
+        preferred,
+        Application: bundle => {
+            assert.ok(bundle in states);
+            return {
+                running: () => true,
+                playerState: () => {
+                    if (states[bundle] === "denied") throw Error("denied");
+                    return states[bundle];
+                },
+                play: () => {
+                    sent.push(bundle);
+                    if (fail) throw Error("unknown delivery");
+                },
+            };
+        },
+    };
+    try {
+        vm.runInNewContext(playerScript + "\nselectPlayer(preferred).play();", context);
+    } catch (e) {
+        assert.match(e.message, /No matching player|unknown delivery/);
+    }
+    return sent;
+}
+const paused = {[music]:"paused", [spotify]:"playing"};
+assert.deepEqual(dispatch(paused, null), [spotify]);
+assert.deepEqual(dispatch(paused, music), [music]);
+assert.deepEqual(dispatch(paused, music, true), [music]);
+assert.deepEqual(dispatch({[music]:"denied",[spotify]:"playing"}, null), [spotify]);
+assert.deepEqual(dispatch({[music]:"stopped",[spotify]:"paused"}, null), [spotify]);
+assert.deepEqual(dispatch({[music]:"stopped",[spotify]:"paused"}, music), []);
+assert.deepEqual(dispatch({[music]:"playing"}, spotify), []);
+assert.deepEqual(dispatch({[music]:"playing"}, browser), []);
+assert.equal(read({[music]:"rewinding"}).state, "playing");
+console.log("Mock displayed-player and single-delivery checks passed");

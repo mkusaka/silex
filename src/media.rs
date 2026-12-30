@@ -17,6 +17,17 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("volume-down", "Volume Down"),
 ];
 
+pub fn action_label(key: &str) -> Option<&'static str> {
+    match key {
+        "play-pause" => Some("Play / Pause"),
+        "play" => Some("Play"),
+        "pause" => Some("Pause"),
+        _ => COMMANDS
+            .iter()
+            .find_map(|(command, label)| (*command == key).then_some(*label)),
+    }
+}
+
 const SINK: &str = "@DEFAULT_AUDIO_SINK@";
 
 fn linux(key: &str) -> Option<Command> {
@@ -36,27 +47,23 @@ fn linux(key: &str) -> Option<Command> {
     Some(command)
 }
 
-const PLAYER: &str = r#"
-const players = [];
-for (const name of ["Music", "Spotify"]) {
-    try {
-        const app = Application(name);
-        if (app.running()) players.push(app);
-    } catch (_) {}
-}
-if (!players.length) throw Error("No running player");
-const player = players.filter(function (app) {
-    return app.playerState() === "playing";
-})[0] || players[0];
-"#;
-
+const PLAYER: &str = include_str!("media/player.js");
 fn macos(key: &str) -> Option<Command> {
+    macos_target(key, None)
+}
+fn macos_target(key: &str, target: Option<&str>) -> Option<Command> {
+    let player = match target {
+        None => "const player = selectPlayer(null);",
+        Some("com.apple.Music") => r#"const player = selectPlayer("com.apple.Music");"#,
+        Some("com.spotify.client") => r#"const player = selectPlayer("com.spotify.client");"#,
+        _ => return None,
+    };
     let (language, script) = match key {
-        "play" => ("JavaScript",format!("{PLAYER}player.play();")),
-        "pause" => ("JavaScript",format!("{PLAYER}player.pause();")),
-        "play-pause" => ("JavaScript", format!("{PLAYER}player.playpause();")),
-        "next-track" => ("JavaScript", format!("{PLAYER}player.nextTrack();")),
-        "previous-track" => ("JavaScript", format!("{PLAYER}player.previousTrack();")),
+        "play" => ("JavaScript",format!("{PLAYER}\n{player}\nplayer.play();")),
+        "pause" => ("JavaScript",format!("{PLAYER}\n{player}\nplayer.pause();")),
+        "play-pause" => ("JavaScript", format!("{PLAYER}\n{player}\nplayer.playpause();")),
+        "next-track" => ("JavaScript", format!("{PLAYER}\n{player}\nplayer.nextTrack();")),
+        "previous-track" => ("JavaScript", format!("{PLAYER}\n{player}\nplayer.previousTrack();")),
         "toggle-mute" => ("AppleScript", "set volume output muted (not (output muted of (get volume settings)))".into()),
         "volume-up" => ("AppleScript", "set v to (output volume of (get volume settings)) + 10\nif v > 100 then set v to 100\nset volume output volume v".into()),
         "volume-down" => ("AppleScript", "set v to (output volume of (get volume settings)) - 10\nif v < 0 then set v to 0\nset volume output volume v".into()),
@@ -85,6 +92,9 @@ $result = [UIntPtr]::Zero
 "#;
 
 fn windows(key: &str) -> Option<Command> {
+    windows_target(key, None)
+}
+fn windows_target(key: &str, target: Option<&str>) -> Option<Command> {
     let (code, method) = match key {
         "play" => (0, "TryPlayAsync"),
         "pause" => (0, "TryPauseAsync"),
@@ -101,12 +111,21 @@ fn windows(key: &str) -> Option<Command> {
     if !method.is_empty() {
         // Only fall back for a missing session or an explicit rejection.
         // Once sent, errors or timeouts cannot safely trigger a second command.
+        let guard = if let Some(bundle) = target {
+            if bundle.is_empty() || bundle.len() > 1024 || bundle.chars().any(char::is_control) {
+                return None;
+            }
+            command.env("SILEX_MEDIA_TARGET", bundle);
+            "if ($session.SourceAppUserModelId -cne $env:SILEX_MEDIA_TARGET) { throw 'Session changed' }"
+        } else {
+            ""
+        };
         script = format!(
-            "try {{\n{}\n}} catch {{ $session=$null }}\nif ($session) {{\n  if (Wait-SilexResult ($session.{method}()) ([bool])) {{ exit 0 }}\n}}\n",
+            "try {{\n{}\n}} catch {{ $session=$null }}\nif ($session) {{\n  {guard}\n  if (Wait-SilexResult ($session.{method}()) ([bool])) {{ exit 0 }}\n}}\n",
             provider::WINDOWS_SESSION
         );
     }
-    if code == 0 {
+    if code == 0 || target.is_some() {
         script.push_str("throw 'No active player accepted this action'");
     } else {
         script.push_str(&format!(
@@ -132,6 +151,38 @@ pub fn run(key: &str) -> Result<(), String> {
     dispatch(std::env::consts::OS, key, |cmd, read, timeout| {
         crate::native::execute_bounded::<65536>(cmd, None, read, timeout)
     })
+}
+
+/// Dispatch only to a player associated with the displayed card. A stale
+/// widget is never grounds to send a different application a media key.
+pub fn run_targeted(key: &str, bundle: &str) -> Result<(), String> {
+    dispatch_targeted(std::env::consts::OS, key, bundle, |cmd, read, timeout| {
+        crate::native::execute_bounded::<65536>(cmd, None, read, timeout)
+    })
+}
+
+fn dispatch_targeted(
+    os: &str,
+    key: &str,
+    bundle: &str,
+    mut execute: impl FnMut(Command, bool, u64) -> Result<String, String>,
+) -> Result<(), String> {
+    if !matches!(
+        key,
+        "play" | "pause" | "play-pause" | "next-track" | "previous-track"
+    ) {
+        return Err("Unknown player action".into());
+    }
+    let command = match os {
+        "linux" => mpris::displayed(key, bundle, &mut execute),
+        "macos" => macos_target(key, Some(bundle)),
+        "windows" => windows_target(key, Some(bundle)),
+        _ => None,
+    }
+    .ok_or("Displayed player unavailable")?;
+    execute(command, false, if os == "linux" { 2 } else { 5 })
+        .map(|_| ())
+        .map_err(|_| "Displayed player unavailable".into())
 }
 
 fn dispatch(
@@ -289,5 +340,101 @@ mod dispatch_tests {
         });
         assert!(result.is_err());
         assert_eq!(count, 1);
+    }
+}
+
+#[cfg(test)]
+mod displayed_tests {
+    use super::*;
+
+    #[test]
+    fn widget_targets_paused_player_even_if_another_player_has_started() {
+        let target = "org.mpris.MediaPlayer2.B.instance123";
+        let mut sent = 0;
+        dispatch_targeted("linux", "play", target, |cmd, read, _| {
+            assert_eq!(cmd.get_program(), "playerctl");
+            if read {
+                return Ok(
+                    format!("Playing|A||Other||||\nPaused|B|{target}|Name|||0|0")
+                        .replace('|', "\x1f"),
+                );
+            }
+            sent += 1;
+            assert_eq!(
+                cmd.get_args().collect::<Vec<_>>(),
+                ["--player", "B.instance123", "play"]
+            );
+            Ok(String::new())
+        })
+        .unwrap();
+        assert_eq!(sent, 1);
+        assert!(
+            dispatch_targeted("linux", "play", target, |_cmd, read, _| {
+                assert!(read);
+                Ok(
+                    format!("Playing|A||Other||||\nStopped|B|{target}|Name|||0|0")
+                        .replace('|', "\x1f"),
+                )
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn busctl_fallback_checks_only_the_displayed_bus() {
+        let target = "org.mpris.MediaPlayer2.demo";
+        let mut sent = 0;
+        dispatch_targeted("linux", "pause", target, |cmd, read, _| {
+            if cmd.get_program() == "playerctl" {
+                assert!(read);
+                return Err("missing".into());
+            }
+            let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
+            assert!(args.contains(&"--auto-start=no"));
+            assert!(args.contains(&target));
+            if read {
+                assert!(args.contains(&"GetAll"));
+                return Ok(
+                    serde_json::json!({"type":"a{sv}","data":[{"PlaybackStatus":{"data":"Playing"},
+                    "Metadata":{"data":{"xesam:title":{"data":"Title"}}}}]})
+                    .to_string(),
+                );
+            }
+            sent += 1;
+            assert_eq!(args.last(), Some(&"Pause"));
+            Ok(String::new())
+        })
+        .unwrap();
+        assert_eq!(sent, 1);
+    }
+
+    #[test]
+    fn unavailable_or_invalid_targets_never_fall_back_to_another_player() {
+        for (os, key, id) in [
+            ("macos", "play", "com.apple.Safari"),
+            ("windows", "pause", "bad\nname"),
+            ("linux", "pause", "org.mpris.MediaPlayer2.--help"),
+            ("linux", "volume-down", "org.mpris.MediaPlayer2.demo"),
+        ] {
+            assert!(dispatch_targeted(os, key, id, |_, _, _| panic!("invalid action")).is_err());
+        }
+        let mut calls = 0;
+        let id = "Example Artist'; throw 'not script";
+        let result = dispatch_targeted("windows", "next-track", id, |cmd, read, _| {
+            assert!(!read);
+            calls += 1;
+            let script = cmd.get_args().last().unwrap().to_str().unwrap();
+            assert!(!script.contains(id));
+            assert!(script.contains("SourceAppUserModelId -cne $env:SILEX_MEDIA_TARGET"));
+            assert!(script.contains("TrySkipNextAsync"));
+            assert!(!script.contains("SendMessageTimeout"));
+            assert!(
+                cmd.get_envs()
+                    .any(|(k, v)| k == "SILEX_MEDIA_TARGET" && v == Some(std::ffi::OsStr::new(id)))
+            );
+            Err("timeout".into())
+        });
+        assert!(result.is_err());
+        assert_eq!(calls, 1);
     }
 }

@@ -1,6 +1,7 @@
 //! Explicit clipboard history actions. The UI never monitors the OS clipboard.
 mod actions;
 pub(crate) mod media;
+mod navigation;
 mod queue;
 mod session;
 mod transforms;
@@ -28,6 +29,8 @@ pub struct Deck {
     query: String,
     category: usize,
     visible: Vec<usize>,
+    viewport: navigation::Viewport,
+    confirm_clear: bool,
     queue: Vec<usize>,
     stack: queue::Stack,
     session: session::Session,
@@ -443,6 +446,9 @@ impl Deck {
         self.filter();
     }
     pub fn back(&mut self) -> bool {
+        if std::mem::take(&mut self.confirm_clear) {
+            return true;
+        }
         if self.preview && self.stack.back() {
             return true;
         }
@@ -519,6 +525,37 @@ impl Deck {
         self.notice.clear();
         self.filter();
     }
+    fn clear_unpinned(&mut self, app: &Launcher) {
+        if !std::mem::take(&mut self.confirm_clear) {
+            return;
+        }
+        if !app.demo
+            && let Err(error) = clipboard::clear_unpinned(&app.home.join("share"), &self.history)
+        {
+            self.notice = error;
+            return;
+        }
+        let mut kept = 0;
+        let mapping: Vec<_> = self
+            .history
+            .items
+            .iter()
+            .map(|item| {
+                item.pinned.then(|| {
+                    kept += 1;
+                    kept - 1
+                })
+            })
+            .collect();
+        self.queue = self.queue.iter().filter_map(|&i| mapping[i]).collect();
+        self.history.items.retain(|item| item.pinned);
+        self.links = Cards::default();
+        self.prepared = None;
+        self.selected = None;
+        self.filter();
+        self.scroll = true;
+        self.notice = "Cleared unpinned clips".into();
+    }
     fn toggle(&mut self, id: usize) {
         self.prepared = None;
         if let Some(pos) = self.queue.iter().position(|&n| n == id) {
@@ -566,6 +603,25 @@ impl Deck {
         let first = self.demo != Some(app.demo);
         if first {
             self.load(app);
+        }
+        if self.confirm_clear {
+            let count = self
+                .history
+                .items
+                .iter()
+                .filter(|item| !item.pinned)
+                .count();
+            ui.heading("Clear unpinned clips?");
+            ui.label(format!("Remove {count} unpinned clips across all filters, including queued clips. Pinned clips will stay."));
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    self.confirm_clear = false;
+                }
+                if ui.button("Clear unpinned clips").clicked() {
+                    self.clear_unpinned(app);
+                }
+            });
+            return;
         }
         if self.awaiting_delivery() {
             ui.weak("Waiting for paste confirmation…");
@@ -722,6 +778,13 @@ impl Deck {
             self.actions = false;
             self.links.confirming = None;
             ui.weak("No matching clips");
+            if let Some(
+                a
+                @ (actions::Action::Review | actions::Action::Next | actions::Action::Together(_)),
+            ) = action
+            {
+                self.run(ui.ctx(), app, a);
+            }
             return;
         }
         ui.add_space(8.);
@@ -885,6 +948,7 @@ impl Deck {
                                 }
                             }
                         });
+                    self.viewport.update(list.state.offset.y, height);
                     self.search_view.offset(list.state.offset.y);
                 },
             );

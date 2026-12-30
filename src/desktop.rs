@@ -321,14 +321,7 @@ impl Panel {
                 return;
             }
             Action::Media(key) => {
-                self.notice = if self.app.demo {
-                    "Demo · media disabled".into()
-                } else {
-                    match silex::media::run(key) {
-                        Ok(()) => "Media command sent".into(),
-                        Err(e) => e,
-                    }
-                };
+                self.start_media(ctx, key);
                 return;
             }
             Action::Shortcut(key) => {

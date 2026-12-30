@@ -1,4 +1,5 @@
 mod config;
+mod results;
 use crate::Launcher;
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
@@ -27,7 +28,10 @@ fn configuration(
     cmd: &str,
     rest: &[String],
 ) -> Result<Value, String> {
-    let rest = rest.strip_suffix(&["--json".to_owned()]).unwrap_or(rest);
+    let rest = match rest {
+        [fields @ .., flag] if flag == "--json" => fields,
+        _ => rest,
+    };
     let (op, fields) = if cmd == "config" {
         rest.split_first()
             .map_or(("list", &[][..]), |(op, args)| (op.as_str(), args))
@@ -158,12 +162,7 @@ pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
             } else {
                 (rest, 10)
             };
-            Ok(Value::Array(
-                app.search(&words.join(" "), limit)
-                    .iter()
-                    .map(crate::Row::wire)
-                    .collect(),
-            ))
+            Ok(Value::Array(results::search(app, &words.join(" "), limit)))
         }
         "mode" => {
             if rest.first().is_some_and(|m| m == "clipboard") {

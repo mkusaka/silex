@@ -145,3 +145,37 @@ fn normalized_control_edits_reject_invalid_values_without_changing_saved_setting
         ])
     );
 }
+
+#[test]
+fn exact_keywords_preserve_templates_and_do_not_repeat_selected_fallbacks() {
+    let h = Home::new();
+    let snippets = h.call(&["search", ";DaTe"]);
+    assert_eq!(snippets["data"][0]["key"], "snip:;date");
+    assert_eq!(snippets["data"][0]["copy_text"], "{date}");
+    let search = h.call(&["search", "gh   a+b世界"]);
+    let hits = search["data"].as_array().unwrap();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0]["key"], "ql:gh");
+    assert_eq!(
+        hits[0]["url"],
+        "https://github.com/search?q=a%2Bb%E4%B8%96%E7%95%8C"
+    );
+    assert_eq!(hits[1]["key"], "ql:g");
+    assert_eq!(
+        h.call(&["config", "set", "search.fallbacks", "none"])["ok"],
+        true
+    );
+    assert_eq!(
+        h.call(&["search", ";sig"])["data"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let bare = h.call(&["search", "wiki", "--limit", "1"]);
+    assert_eq!(bare["data"][0]["subtitle"], "en.wikipedia.org");
+    assert_eq!(
+        bare["data"][0]["copy_text"],
+        "https://en.wikipedia.org/w/index.php?search={query}"
+    );
+}

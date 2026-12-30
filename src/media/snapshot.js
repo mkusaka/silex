@@ -16,7 +16,8 @@ function readPlayer(name, bundle) {
     try {
         const app = authorized(bundle);
         if (!app) return null;
-        const state = app.playerState();
+        const raw = app.playerState();
+        const state = raw === "fast forwarding" || raw === "rewinding" ? "playing" : raw;
         if (state !== "playing" && state !== "paused") return null;
         const track = app.currentTrack();
         const duration = Math.round(track.duration() * (name === "Spotify" ? 1 : 1000));

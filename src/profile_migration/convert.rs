@@ -321,14 +321,22 @@ impl Settings {
                     json!(if boolean(value)? { "spring" } else { "instant" }),
                 )?,
                 "HK" => {
-                    let [enabled, key, shift, quick]: [&str; 4] = value
-                        .split(',')
-                        .collect::<Vec<_>>()
-                        .try_into()
-                        .map_err(|_| "Invalid Hyperkey")?;
-                    self.set("hyperkey.enabled", json!(boolean(enabled)?))?;
+                    // The v0.1.3 reader defaults each field independently and
+                    // ignores trailing fields from newer profile writers.
+                    let mut parts = value.trim().split(',');
+                    let enabled = parts.next() == Some("1");
+                    let key = parts
+                        .next()
+                        .filter(|v| matches!(*v, "rcmd" | "ropt"))
+                        .unwrap_or("caps");
+                    let shift = parts.next() == Some("1");
+                    let quick = parts
+                        .next()
+                        .filter(|v| matches!(*v, "escape" | "caps" | "summon"))
+                        .unwrap_or("none");
+                    self.set("hyperkey.enabled", json!(enabled))?;
                     self.set("hyperkey.key", json!(key))?;
-                    self.set("hyperkey.shift", json!(boolean(shift)?))?;
+                    self.set("hyperkey.shift", json!(shift))?;
                     self.set("hyperkey.quick_press", json!(quick))?;
                 }
                 _ => {

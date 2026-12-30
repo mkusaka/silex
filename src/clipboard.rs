@@ -235,7 +235,7 @@ impl History {
         });
     }
     pub fn search(&self, s: &str, now: i64, offset: i64) -> Vec<usize> {
-        self.search_with_metadata(s, now, offset, |_| None)
+        self.search_at(s, now, offset, |_| None, |_| offset)
     }
     /// Additional in-memory metadata never becomes part of the stored snapshot.
     pub fn search_with_metadata(
@@ -245,12 +245,30 @@ impl History {
         offset: i64,
         extra: impl Fn(&Clip) -> Option<String>,
     ) -> Vec<usize> {
+        self.search_at(s, now, offset, extra, |at| {
+            if now.abs_diff(at) <= 3 * 86400
+                && let Some(dt) = chrono::DateTime::from_timestamp(at, 0)
+            {
+                i64::from(dt.with_timezone(&chrono::Local).offset().local_minus_utc())
+            } else {
+                offset
+            }
+        })
+    }
+    fn search_at(
+        &self,
+        s: &str,
+        now: i64,
+        offset: i64,
+        extra: impl Fn(&Clip) -> Option<String>,
+        offset_at: impl Fn(i64) -> i64,
+    ) -> Vec<usize> {
         let query = query::Query::parse(s);
         let mut ids: Vec<_> = self
             .items
             .iter()
             .enumerate()
-            .filter(|(_, c)| query.matches(c, now, offset, &extra))
+            .filter(|(_, c)| query.matches(c, now, offset, &extra, &offset_at))
             .map(|(i, _)| i)
             .collect();
         ids.sort_by_key(|&i| !self.items[i].pinned);
@@ -395,7 +413,13 @@ pub fn snapshot(root: &Path) -> Result<History, String> {
 /// Verify the displayed row under the write lock before changing it.
 pub fn edit_selected(root: &Path, i: usize, expected: &Clip, delete: bool) -> Result<(), String> {
     let op = if delete { "delete" } else { "pin" };
-    operation(&[op.to_owned(), i.to_string()], root, Some(expected), None).map(|_| ())
+    operation(
+        &[op.to_owned(), i.to_string()],
+        root,
+        Some(Expected::Row(expected)),
+        None,
+    )
+    .map(|_| ())
 }
 
 /// A native copy with source metadata. Reject concealed or unattributed data.
@@ -421,7 +445,7 @@ pub fn save_ocr(root: &Path, i: usize, expected: &Clip, text: String) -> Result<
     operation(
         &["ocr".into(), i.to_string()],
         root,
-        Some(expected),
+        Some(Expected::Row(expected)),
         Some(Clip::text(text, 0)),
     )
     .map(|_| ())
@@ -435,10 +459,20 @@ impl Drop for ClipboardLock {
     }
 }
 
+/// Apply the confirmation to exactly the visible history snapshot under the writer lock.
+pub fn clear_unpinned(root: &Path, expected: &History) -> Result<(), String> {
+    operation(&["clear".into()], root, Some(Expected::All(expected)), None).map(|_| ())
+}
+
+enum Expected<'a> {
+    Row(&'a Clip),
+    All(&'a History),
+}
+
 fn operation(
     args: &[String],
     root: &Path,
-    expected: Option<&Clip>,
+    expected: Option<Expected<'_>>,
     input: Option<Clip>,
 ) -> Result<String, String> {
     let mut dirs = fs::DirBuilder::new();
@@ -465,6 +499,15 @@ fn operation(
         .as_secs() as i64;
     let (policy, age, max, bytes) = rules(root)?;
     h.prune(now, age, max, bytes);
+    let expected = match expected {
+        Some(Expected::Row(row)) => Some(row),
+        Some(Expected::All(snapshot))
+            if snapshot.items != h.items || snapshot.skipped != h.skipped =>
+        {
+            return Err("History changed. Refresh before clearing.".into());
+        }
+        _ => None,
+    };
     let (command, rest) = args
         .split_first()
         .map_or(("list", &[][..]), |(s, a)| (s.as_str(), a));

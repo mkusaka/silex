@@ -17,7 +17,12 @@ player, or vice versa.
 
 The dispatcher accepts complete keys and runs fixed commands without a
 shell expression built from track data. It uses a five-second helper budget.
-The desktop and player can still ignore delivered requests.
+The desktop and player can still ignore delivered requests. Root actions
+and widget controls use a worker so a slow helper does not block the UI.
+The demo displays the transport label or adjusts the local fixture. A
+busy worker refuses an additional command. Transport completion invalidates
+the cached track. A new metadata request waits for the next visible widget
+refresh, so a disabled widget cannot start background work.
 
 ## Metadata and timing
 
@@ -50,6 +55,11 @@ fails, the fallback uses `busctl --user` to inspect up to 16 acquired MPRIS
 names within the lookup budget. It requests typed JSON properties, never
 auto-starts a D-Bus service and sends only one method call for the selected
 action. If neither lookup locates a target, playerctl selects the player.
+A widget action instead checks the bus shown by the card. If another
+player has begun playing since the last display refresh, the button still
+operates on the original paused or playing player. A disappeared or stopped
+session rejects the operation. The fallback queries only the displayed
+bus and never retries a transport command after delivery.
 Volume uses WirePlumber's `wpctl` on the default
 output with a 100% upper limit for increases.
 
@@ -57,7 +67,11 @@ macOS uses system JavaScript for Automation. Background metadata reads
 first check that Music or Spotify is running and that Automation access
 is already granted. A failed permission check leaves metadata unavailable.
 An explicitly chosen transport action may prompt for permission. Music wins
-ties between equally active players. Music reports duration in seconds and
+ties between equally active players. A root transport action prefers
+playing over paused and paused over stopped, skipping inaccessible players.
+A widget action only considers the displayed Music or Spotify instance.
+Fast-forwarding and rewinding count as active playback.
+Music reports duration in seconds and
 Spotify reports milliseconds. System volume uses AppleScript and clamps
 values to 0–100.
 
@@ -73,7 +87,10 @@ Playback uses session methods first. Toggle and track navigation can fall
 back to WM_APPCOMMAND if no session is available or the session explicitly
 rejects the request. The dispatcher never retries an operation after a
 timeout or an unconfirmed send. Explicit Play and Pause require an active
-session. The Windows shell controls volume step size.
+session. For a widget command, the current session must still have the
+displayed application ID. That check identifies the app, not an individual
+tab or track. A widget request never falls back to a shell key.
+The Windows shell controls volume step size.
 
 ## Artwork
 
@@ -102,7 +119,8 @@ player ordering, exact command plans and single delivery through a mock
 runner. Desktop tests also cover PNG dimensions, alpha, malformed data,
 cache boundaries and symlink refusal. Run `node src/media/mock_snapshot.cjs`
 to check denied access, absent applications, duration units, browser
-host filtering and selection with both players running.
+host filtering, selection with both players running, a displayed player
+that has stopped and a delivery error without a retry.
 
 No tests here control real playback. Actual desktop permissions, the
 macOS scripting bridge and Windows session behavior require native checks.

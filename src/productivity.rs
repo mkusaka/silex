@@ -233,7 +233,7 @@ fn argument(spec: &str, fields: &Fields) -> Option<Result<String, &'static str>>
         Ok(value)
     })
 }
-fn encode(text: &str) -> String {
+pub(crate) fn encode(text: &str) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     for b in text.bytes() {

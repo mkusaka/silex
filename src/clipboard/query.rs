@@ -45,6 +45,13 @@ impl Query {
                     continue;
                 }
                 if let Some(kind) = word.strip_prefix("type:").filter(|s| !s.is_empty()) {
+                    let kind = match kind {
+                        "txt" => "text",
+                        "links" | "url" => "link",
+                        "colour" => "color",
+                        "images" | "img" | "photo" => "image",
+                        value => value,
+                    };
                     q.kinds.push(kind.to_owned());
                     continue;
                 }
@@ -59,11 +66,16 @@ impl Query {
         now: i64,
         offset: i64,
         extra: &impl Fn(&Clip) -> Option<String>,
+        offset_at: &impl Fn(i64) -> i64,
     ) -> bool {
-        let day = |t: i64| t.saturating_add(offset).div_euclid(86400);
-        if self.days.iter().any(|&d| day(now) - day(c.at) != d)
-            || self.kinds.iter().any(|k| c.kind.name() != k)
-        {
+        if !self.days.is_empty() {
+            let current = now.saturating_add(offset).div_euclid(86400);
+            let copied = c.at.saturating_add(offset_at(c.at)).div_euclid(86400);
+            if self.days.iter().any(|&d| current - copied != d) {
+                return false;
+            }
+        }
+        if self.kinds.iter().any(|k| c.kind.name() != k) {
             return false;
         }
         if !self.sources.is_empty() {

@@ -616,11 +616,15 @@ impl Launcher {
             }
             hits.push(row);
         }
-        if root
-            && hits.is_empty()
-            && !q.trim().is_empty()
-            && !q.trim().contains(['\r', '\n'])
-            && q.len() <= 4096
+        if root && hits.is_empty() {
+            return self.fallback_rows(q, limit);
+        }
+        hits
+    }
+
+    pub(crate) fn fallback_rows(&self, q: &str, limit: usize) -> Vec<Row> {
+        let mut hits = Vec::new();
+        if limit > 0 && !q.trim().is_empty() && !q.trim().contains(['\r', '\n']) && q.len() <= 4096
         {
             let word = q.trim();
             let lower = word.to_ascii_lowercase();

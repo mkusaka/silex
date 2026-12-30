@@ -58,6 +58,40 @@ pub(super) enum Source {
     Bus,
 }
 
+fn properties(name: &str) -> Command {
+    busctl(&[
+        "--json=short",
+        "call",
+        name,
+        PATH,
+        "org.freedesktop.DBus.Properties",
+        "GetAll",
+        "s",
+        INTERFACE,
+    ])
+}
+
+pub(super) fn displayed(
+    key: &str,
+    bundle: &str,
+    execute: &mut impl FnMut(Command, bool, u64) -> Result<String, String>,
+) -> Option<Command> {
+    instance(bundle)?;
+    let cmd = super::linux(key)?;
+    if let Ok(raw) = execute(snapshot_command("linux")?, true, 1)
+        && let Some(track) = provider::linux_rows(&raw, now_s()).find(|t| t.bundle == bundle)
+    {
+        return track
+            .is_active()
+            .then(|| target(key, cmd, Some((track, Source::Playerctl))));
+    }
+    let raw = execute(properties(bundle), true, 1).ok()?;
+    let track = from_dbus(bundle, &raw, now_s())?;
+    track
+        .is_active()
+        .then(|| target(key, cmd, Some((track, Source::Bus))))
+}
+
 pub(super) fn select(
     execute: &mut impl FnMut(Command, bool, u64) -> Result<String, String>,
     budget: u64,
@@ -89,16 +123,7 @@ pub(super) fn select(
         if started.elapsed().as_secs() >= budget {
             break;
         }
-        let query = busctl(&[
-            "--json=short",
-            "call",
-            name,
-            PATH,
-            "org.freedesktop.DBus.Properties",
-            "GetAll",
-            "s",
-            INTERFACE,
-        ]);
+        let query = properties(name);
         let Ok(raw) = execute(query, true, 1) else {
             continue;
         };

@@ -29,6 +29,10 @@ def values(binary, home):
 def cases():
     raw = (FIXTURE / "config/overrides.tsv").read_text(encoding="utf-8")
     yield "all", raw, (FIXTURE / "config/glass.tsv").read_text(encoding="utf-8")
+    for i, fields in enumerate(("1", "0,ropt,1,caps", "1,unknown,1,unknown",
+                                "1,rcmd,0,summon,extra", "1,rcmd,1,escape",
+                                "1,rcmd,1,caps", "9,ropt,2,escape")):
+        yield f"hyperkey-{i}", f"# switchblade-overrides v2\nHK\t{fields}\n", ""
     for i in range(16):
         backdrop = ["off", "blur", "tabbed", "auto"][i % 4]
         glass = f"preset\t{i}\nbackdrop\t{backdrop}\n"
@@ -48,7 +52,8 @@ def main(reference, candidate):
             config = source / "config"
             config.mkdir(parents=True)
             for key, data in [("overrides", overrides), ("glass", glass)]:
-                (config / f"{key}.tsv").write_text(data, encoding="utf-8")
+                if data:
+                    (config / f"{key}.tsv").write_text(data, encoding="utf-8")
             before = values(reference, source)
             if len(before) != 43 or (name == "all" and before != expected):
                 raise SystemExit("Unexpected reference version or platform")

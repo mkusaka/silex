@@ -48,7 +48,7 @@ fn run() -> Result<(), String> {
     #[cfg(feature = "desktop")]
     let bare_launch = args.is_empty() && !cfg!(test) && env::var_os("SILEX_NO_HOTKEY").is_none();
     let mut socket = None;
-    let plain_ctl = args.first().is_some_and(|arg| arg == "ctl");
+    let plain_ctl = matches!(args.as_slice(),[cmd,verb,..] if cmd=="ctl" && !verb.starts_with('-'));
     let mut ctl = false;
     let mut demo = false;
     while !args.is_empty() {

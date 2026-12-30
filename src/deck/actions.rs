@@ -5,6 +5,7 @@ use egui::{Key, Modifiers};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
     Copy,
+    CopyDetails,
     Paste,
     Pin,
     Inspect,
@@ -16,11 +17,36 @@ pub(super) enum Action {
     Together(bool),
     Next,
     Delete,
+    ClearUnpinned,
     Markdown,
     Open,
 }
 
+fn question(clip: &super::Clip) -> Option<&str> {
+    let raw = if clip.kind == Kind::Image {
+        clip.ocr.as_deref()?
+    } else {
+        clip.text.as_str()
+    };
+    if raw.trim().is_empty() {
+        return None;
+    }
+    Some(&raw[..raw.floor_char_boundary(16384)])
+}
+
 impl Deck {
+    fn details(&self, clip: &super::Clip) -> Option<String> {
+        if clip.kind == Kind::Image {
+            return clip.ocr.as_ref().filter(|s| !s.trim().is_empty()).cloned();
+        }
+        let card = self.links.lookup(clip)?;
+        let text = if card.body.is_empty() {
+            card.title
+        } else {
+            card.body
+        };
+        (!text.is_empty()).then_some(text)
+    }
     fn commands(&self) -> Vec<(Action, &'static str)> {
         use Action::*;
         let Some(index) = self.selected else {
@@ -62,9 +88,19 @@ impl Deck {
             }
             super::transforms::append_actions(item, &mut items);
             items.push((Snippet, "Save as snippet…"));
-            if item.text.len() <= 16384 {
-                items.push((Question, "Ask AI…"));
-            }
+        }
+        if question(item).is_some() {
+            items.push((Question, "Ask AI…"));
+        }
+        if self.details(item).is_some() {
+            items.push((
+                CopyDetails,
+                if item.kind == Kind::Image {
+                    "Copy Image Text"
+                } else {
+                    "Copy Body Text"
+                },
+            ));
         }
         if item.kind == Kind::Image || !item.html.is_empty() || !item.rtf.is_empty() {
             items.push((
@@ -88,6 +124,9 @@ impl Deck {
             }
         }
         items.push((Delete, "Delete…"));
+        if self.history.items.iter().any(|c| !c.pinned) {
+            items.push((ClearUnpinned, "Clear Unpinned…"));
+        }
         items
     }
 
@@ -102,9 +141,9 @@ impl Deck {
             self.scroll_actions = true;
             return None;
         }
-        let down = key(plain, Key::ArrowDown);
-        let up = key(plain, Key::ArrowUp);
         if self.actions {
+            let down = key(plain, Key::ArrowDown);
+            let up = key(plain, Key::ArrowUp);
             let commands = self.commands();
             self.scroll_actions |= down || up;
             self.cursor = (self.cursor + usize::from(down))
@@ -116,20 +155,30 @@ impl Deck {
                 None
             };
         }
-        if up || down {
-            let old = self
-                .visible
-                .iter()
-                .position(|&id| Some(id) == self.selected)
-                .unwrap_or_default();
-            let new = (old + usize::from(down))
-                .saturating_sub(usize::from(up))
-                .min(self.visible.len().saturating_sub(1));
-            self.selected = self.visible.get(new).copied();
-            self.scroll = true;
-            self.links.confirming = None;
+        self.move_selection(ui);
+        if self.query.is_empty() && key(cmd, Key::Backspace) {
             self.confirm = None;
-            self.notice.clear();
+            return Some(Delete);
+        }
+        // egui-winit maps both Command-C chords to Event::Copy.
+        if key(cmd | Modifiers::SHIFT, Key::C)
+            || ui.input(|i| {
+                i.modifiers.command
+                    && i.modifiers.shift
+                    && i.events.iter().any(|e| matches!(e, egui::Event::Copy))
+            })
+        {
+            ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Copy)));
+            return Some(
+                if self
+                    .selected
+                    .is_some_and(|id| self.details(&self.history.items[id]).is_some())
+                {
+                    CopyDetails
+                } else {
+                    Copy
+                },
+            );
         }
         for (n, digit) in [
             Key::Num1,
@@ -344,8 +393,28 @@ impl Deck {
                 self.media.open(ctx, i, clip)
             }
             Snippet if text => self.draft = Some(Draft::Snippet(clip.text.clone())),
-            Question if text && clip.text.len() <= 16384 => {
-                self.draft = Some(Draft::Question(clip.text.clone()))
+            ClearUnpinned => {
+                self.confirm_clear = true;
+                self.confirm = None;
+            }
+            Question => {
+                if let Some(context) = question(clip) {
+                    self.draft = Some(Draft::Question(context.to_owned()));
+                } else {
+                    self.notice = "No text to ask about".into();
+                }
+            }
+            CopyDetails => {
+                if let Some(value) = self.details(clip) {
+                    if app.demo {
+                        self.notice = "Demo · no clipboard changes".into();
+                    } else {
+                        ctx.copy_text(value);
+                        self.notice = "Copied preview text".into();
+                    }
+                } else {
+                    self.notice = "No preview text to copy".into();
+                }
             }
             Transform(transform) if text => {
                 let Some(result) = transform.apply(&clip.text) else {
@@ -489,4 +558,75 @@ fn transform_actions_are_contextual_and_demo_never_writes_or_mutates() {
     deck.history.items[0].kind = Kind::Image;
     assert!(!has(&deck, CleanLink));
     assert!(!has(&deck, Trim));
+}
+
+#[test]
+fn contextual_actions_preserve_markup_boundaries_and_use_ocr_instead_of_pixels() {
+    let app = Launcher::new(Default::default(), true);
+    let mut deck = Deck::default();
+    deck.load(&app);
+    let ctx = egui::Context::default();
+    deck.selected = Some(0);
+    deck.history.items[0].text = format!("{}日", "x".repeat(16383));
+    deck.run(&ctx, &app, Action::Question);
+    assert!(matches!(deck.draft.take(),Some(Draft::Question(s)) if s.len()==16383));
+    deck.history.items[0].kind = Kind::Image;
+    deck.history.items[0].text = "PNG1:synthetic".into();
+    deck.run(&ctx, &app, Action::Question);
+    assert!(deck.draft.is_none());
+    deck.history.items[0].ocr = Some("recognized fragment".into());
+    deck.run(&ctx, &app, Action::Question);
+    assert!(matches!(deck.draft.take(),Some(Draft::Question(s)) if s=="recognized fragment"));
+    assert_eq!(
+        deck.details(&deck.history.items[0]).as_deref(),
+        Some("recognized fragment")
+    );
+    let link = &mut deck.history.items[1];
+    let mut meta = silex::link_preview::Card::decode(&link.link).unwrap();
+    assert_eq!(
+        deck.details(&deck.history.items[1]),
+        Some(meta.title.clone())
+    );
+    meta.body = "Read the comments".into();
+    deck.history.items[1].link = meta.encode();
+    assert_eq!(deck.details(&deck.history.items[1]), Some(meta.body));
+    let raw = egui::RawInput {
+        modifiers: Modifiers::COMMAND | Modifiers::SHIFT,
+        events: vec![egui::Event::Copy],
+        ..Default::default()
+    };
+    let output = ctx.run(raw, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            assert!(deck.input(ui, &app) == Some(Action::CopyDetails));
+            assert!(ui.input(|i| i.events.is_empty()));
+        });
+    });
+    assert!(output.platform_output.commands.is_empty());
+    let output = ctx.run(Default::default(), |ctx| {
+        deck.run(ctx, &app, Action::CopyDetails)
+    });
+    assert!(output.platform_output.commands.is_empty());
+}
+
+#[test]
+fn clear_is_confirmed_across_filters_and_preserves_pinned_queue_order() {
+    let app = Launcher::new(Default::default(), true);
+    let mut deck = Deck::default();
+    deck.load(&app);
+    let ctx = egui::Context::default();
+    deck.history.items[1].pinned = true;
+    deck.history.items[5].pinned = true;
+    deck.queue = vec![5, 2, 1];
+    deck.query = "from:browser".into();
+    deck.filter();
+    deck.run(&ctx, &app, Action::ClearUnpinned);
+    assert!(deck.confirm_clear && deck.back());
+    deck.clear_unpinned(&app);
+    assert_eq!(deck.history.items.len(), 9);
+    deck.run(&ctx, &app, Action::ClearUnpinned);
+    deck.clear_unpinned(&app);
+    assert_eq!(deck.history.items.len(), 2);
+    assert_eq!(deck.visible, [0]);
+    assert_eq!(deck.queue, [1, 0]);
+    assert!(deck.history.items.iter().all(|c| c.pinned));
 }

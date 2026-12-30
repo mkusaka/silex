@@ -60,9 +60,45 @@ fn current(app: &Launcher, key: &str) -> Value {
         .or_else(|| specs(key).map(|r| r["default"].clone()))
         .unwrap_or_default()
 }
+fn choice(key: &str, value: &str, windows: bool) -> String {
+    match (key, value) {
+        ("hyperkey.key", "caps") | ("hyperkey.quick_press", "caps") => "Caps Lock",
+        ("hyperkey.key", "rcmd") => {
+            if windows {
+                "Right Ctrl"
+            } else {
+                "Right ⌘"
+            }
+        }
+        ("hyperkey.key", "ropt") => {
+            if windows {
+                "Right Alt"
+            } else {
+                "Right ⌥"
+            }
+        }
+        ("hyperkey.quick_press", "summon") => "Open Silex",
+        ("hyperkey.quick_press", "none") => "Nothing",
+        _ => return title(value),
+    }
+    .into()
+}
+
+fn hyper_header(key: &str, shift: bool, windows: bool) -> String {
+    let physical = choice("hyperkey.key", key, windows);
+    let chord = match (windows, shift) {
+        (false, false) => "✦ ⌃⌥⌘",
+        (false, true) => "✦⇧ ⌃⌥⌘⇧",
+        (true, false) => "Win+Ctrl+Alt",
+        (true, true) => "Win+Ctrl+Alt+Shift",
+    };
+    format!("{physical} acts as {chord}")
+}
+
 fn summary(key: &str, v: &Value) -> String {
     match v {
         Value::Bool(b) => if *b { "On" } else { "Off" }.to_owned(),
+        Value::String(s) if key.starts_with("hyperkey.") => choice(key, s, cfg!(windows)),
         Value::String(s) if s.is_empty() => "Default".into(),
         Value::String(s) if key == "opencode.url" && !s.is_empty() => "Configured".into(),
         Value::String(s) => s.chars().take(25).collect(),
@@ -400,7 +436,14 @@ fn editor(ui: &mut egui::Ui, spec: &Value, value: &mut Value, entry: &mut String
             if let Some(choices) = spec["allowed"].as_array() {
                 ui.horizontal_wrapped(|ui| {
                     for option in choices.iter().filter_map(Value::as_str) {
-                        ui.selectable_value(name, option.to_owned(), title(option));
+                        if cfg!(windows) && key == "hyperkey.quick_press" && option == "summon" {
+                            continue;
+                        }
+                        ui.selectable_value(
+                            name,
+                            option.to_owned(),
+                            choice(key, option, cfg!(windows)),
+                        );
                     }
                 });
             } else {
@@ -591,6 +634,16 @@ impl Preferences {
                 ui.label("Selection  ·  Ctrl + Shift + S");
             }
             n if n.starts_with("hyperkey") => {
+                let draft = &self.nav.draft;
+                if draft["hyperkey.enabled"] == true {
+                    ui.strong(hyper_header(
+                        draft["hyperkey.key"].as_str().unwrap_or("caps"),
+                        draft["hyperkey.shift"] == true,
+                        cfg!(windows),
+                    ));
+                } else {
+                    ui.strong("Off");
+                }
                 ui.label(match n {
                     "hyperkey-ax" => "Accessibility access required",
                     "hyperkey-input" => "Input Monitoring access required",
@@ -614,4 +667,19 @@ impl Preferences {
             _ => {}
         }
     }
+}
+
+#[test]
+fn hyperkey_uses_platform_key_names() {
+    assert_eq!(hyper_header("rcmd", true, false), "Right ⌘ acts as ✦⇧ ⌃⌥⌘⇧");
+    assert_eq!(
+        hyper_header("ropt", false, true),
+        "Right Alt acts as Win+Ctrl+Alt"
+    );
+    assert_eq!(choice("hyperkey.key", "rcmd", true), "Right Ctrl");
+    assert_eq!(choice("hyperkey.quick_press", "none", false), "Nothing");
+    assert_eq!(
+        choice("hyperkey.quick_press", "summon", false),
+        "Open Silex"
+    );
 }

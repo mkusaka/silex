@@ -1,6 +1,6 @@
 # Clipboard history
 
-The reference is Switchblade v0.1.3, especially [the TSV codec](https://github.com/anomalyco/switchblade/blob/v0.1.3/src/clipboard/clipboard_store.blood) and [Paste Together](https://github.com/anomalyco/switchblade/blob/v0.1.3/src/clipboard/paste_together.blood). The codec preserves image references, cached OCR, optional RTF and HTML, and LP1 metadata. The desktop reads only the link title and site from this cached metadata. Silex never resolves an image path from imported history. Invalid rows are skipped for reading and block a rewrite. A write uses an exclusive lock, a synchronized sibling file and a rename. On Unix new directories request mode 0700 and files 0600. Windows inherits the containing directory ACL.
+The reference is Switchblade v0.1.3, especially [the TSV codec](https://github.com/anomalyco/switchblade/blob/v0.1.3/src/clipboard/clipboard_store.blood) and [Paste Together](https://github.com/anomalyco/switchblade/blob/v0.1.3/src/clipboard/paste_together.blood). The codec preserves image references, cached OCR, optional RTF and HTML, and LP1 metadata. The desktop can display, search and copy cached link text. Silex never resolves an image path from imported history. Invalid rows are skipped for reading and block a rewrite. A write uses an exclusive lock, a synchronized sibling file and a rename. On Unix new directories request mode 0700 and files 0600. Windows inherits the containing directory ACL.
 
 Recording defaults to off. The local CLI accepts an explicit addition via standard input. Avoid putting private text in command arguments or shell history. The API lets the host reject concealed copies and supply app exclusions and anchored wildcard patterns. The credential marker filter is a heuristic and differs from upstream. The host must supply reliable provenance. Native recording and paste-back are separate desktop actions. The history codec never runs OCR.
 
@@ -11,7 +11,7 @@ Recording defaults to off. The local CLI accepts an explicit addition via standa
 
 The CLI applies 90 days, 2,000 items and 512 MiB of estimated storage to unpinned entries. Disk history additionally has a 128 MiB serialized file limit. Listing filters expired records in memory. Mutations persist the pruning. Read-only access does not purge expired data from disk.
 
-Ten focused tests passed using the local Ohm compiler and mold. They cover an upstream escaped-row fixture, Unicode, malformed dimensions, deduplication, query operators, source exclusions, pinning, retention, Markdown ordering and private write/read/delete. They also enumerate 10,000 short escaped strings, all eight-bit pin masks across eight caps and the combinations of three capture gates. These are source-derived tests. Live OS parity remains unverified.
+Focused tests run with the local Ohm compiler and mold. They cover an upstream escaped-row fixture, Unicode, malformed dimensions, deduplication, query operators, source exclusions, pinning, retention, Markdown ordering and private write/read/delete. They also enumerate 10,000 short escaped strings, all eight-bit pin masks across eight caps and the combinations of three capture gates. These are source-derived tests. Live OS parity remains unverified.
 
 ## Desktop controls
 
@@ -20,6 +20,17 @@ Choose Clipboard, filter rows and select a clip to pin, unpin, copy or delete. A
 Use Add to deck on text clips or inline PNG images, then switch to Paste Deck to preview, rotate or clear the queue. Lines and Markdown modes use the same formatter as the CLI. Copy combined text copies the complete result. A preview only displays the first 8,192 Unicode scalar values. Images show dimensions and any cached OCR text. Use Paste Together only with text cards. Demo mode uses nine synthetic clips and disables clipboard writes.
 
 The All, Pinned, Links, Code and Images filters combine with the query. Select a row or move with the up and down arrows. The preview supports simple code highlighting, six-digit color swatches, link titles and plain text. The underlying URL stays visible for links. No lookup starts on selection. Hover a row to check its source app. The details area shows the clip type, size and age.
+
+Search accepts `type:txt`, `type:links`, `type:url`, `type:colour`,
+`type:images`, `type:img` and `type:photo` alongside the canonical types.
+In the desktop app, `today` and `yesterday` use local calendar dates,
+including the UTC offset at the time of each nearby copy. Quoting an
+entire operator searches for it as literal text.
+
+Choose **Clear Unpinned…** in Actions to review the number of affected
+clips across all filters. Confirming checks the entire snapshot under
+the write lock. A concurrent change requires refreshing and reviewing
+again. Pinned cards stay queued in their original queue order.
 
 ### Keyboard controls
 
@@ -30,6 +41,11 @@ to leave the current action, review or filter before returning to the launcher.
 | Keys | Effect |
 | --- | --- |
 | Return | Uses the configured clipboard action, either paste or copy |
+| Tab / Shift-Tab | Cycles the five category filters forward or backward |
+| Home / End or Command-Up / Command-Down | Jumps to the first or last result |
+| Page Up / Page Down or Alt-Up / Alt-Down | Moves one visible page |
+| Command-Backspace in an empty search | Opens the selected clip’s delete confirmation |
+| Command-Shift-C | Copies image OCR or link preview body, falling back to the link title |
 | Command-1 through Command-9 | Selects and requests paste of the corresponding visible clip |
 | Command-P | Toggles a pin |
 | Command-Y | Opens available formats or image details |
@@ -218,11 +234,11 @@ macOS and Windows still needs verification with actual applications.
 
 ## Reusing a clip
 
-Select a text item, then choose **Use clip → Save as snippet** to stage a
-new snippet or **Use clip → Ask AI** to review its contents in the chat
-composer. No snippet is saved and no request is sent by opening either
-editor. Review the draft before saving or sending it. The chat composer
-accepts up to 16,384 UTF-8 bytes. Image entries never enter either path.
+Choose **Save as snippet…** for a text item or **Ask AI…** to stage
+a question. Ask AI uses up to 16,384 UTF-8 bytes, stopping at a complete
+character. For an image it uses only existing OCR text. The action is
+unavailable without text. Opening either editor sends no request and
+saves no snippet. Review the draft before saving or sending it.
 
 The following capture cases use the same synthetic code sample as the
 first demo clipboard row.

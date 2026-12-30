@@ -102,6 +102,15 @@ queries += [
     "title don't STOP-now"
 ]
 
+# Raw templates, exact keywords, encoded query arguments and fallback order.
+queries += [
+    ";date", ";standup", ";sig", ";bug", ";meet", ";due", ";DaTe",
+    "map", "wiki", "yt", "npm", "mdn", "gh hello", "g a+b", "yt 100%",
+    "map Kyoto", "wiki rust", "mdn html", "npm pkg", "rs chrono", "so rust",
+    "x news", "gh   世界", "yt Hello {query}", "wiki\ttwo words", "g 20% off 150",
+]
+
+
 def environment(root):
     return dict(HOME=root, SILEX_HOME=root, SWITCHBLADE_HOME=root, XDG_DATA_DIRS=root,
                 XDG_DATA_HOME=root, XDG_CONFIG_HOME=Path(root)/".config", TZ="UTC",
@@ -185,6 +194,7 @@ def collections(binary, root):
         ("snippets", "list"), ("quicklinks", "list"),
         ("snippets", "add", ";fixture", "Example", "Hello {date}\nSecond line"),
         ("snippets", "add", ";fixture", "Duplicate", "Rejected"),
+        ("search", ";Fixture"),
         ("snippets", "list"), ("snippets", "remove", ";fixture"),
         ("snippets", "list"), ("snippets", "remove", ";fixture"),
         ("quicklinks", "add", "docs2", "https://example.invalid/?q={query}",
@@ -192,6 +202,8 @@ def collections(binary, root):
         ("quicklinks", "list"), ("quicklinks", "add", "docs2", "https://example.invalid/"),
         ("quicklinks", "remove", "docs2"), ("quicklinks", "remove", "gh"),
         ("quicklinks", "list"), ("quicklinks", "remove", "docs2"),
+        ("quicklinks", "add", "handbk", "https://example.invalid/home", "--name", "Handbook"),
+        ("search", "handbk"), ("search", "handbk details"),
     ]
     results = []
     for args in cases:

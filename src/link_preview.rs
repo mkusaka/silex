@@ -447,7 +447,7 @@ pub fn request(raw: &str) -> Option<Request> {
     Some(Request { host, path, card })
 }
 
-fn public(ip: Ipv4Addr) -> bool {
+pub(crate) fn public(ip: Ipv4Addr) -> bool {
     let [a, b, c, _] = ip.octets();
     !ip.is_private()
         && !ip.is_loopback()

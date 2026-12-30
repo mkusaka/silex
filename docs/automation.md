@@ -81,6 +81,14 @@ Use `snippets list --json` or `quicklinks list --json` to request a
 control envelope explicitly. The standalone editor syntax is unchanged.
 After `ctl snippets list` or `ctl quicklinks list`, extra words are ignored.
 Missing socket and screenshot paths produce a usage error with exit status 2.
+Configuration syntax is checked before connecting to a socket.
+
+Named offline searches return up to 12 rows by default. Use
+`silex ctl search window --limit 2` to request two rows. Silex recognizes
+the final `--limit N` pair only when N parses as an unsigned integer.
+Missing, negative or nonnumeric values remain part of the query.
+To search for the literal words `--limit 2`, pass them as a single quoted
+argument.
 For a running session, `mcp --socket PATH` and `ctl mcp --socket PATH`
 send standard input requests to the same socket as `--socket PATH mcp`.
 Omitting the path after this flag is an error. The object protocol accepts

@@ -113,13 +113,16 @@ fn offline_object(home: &std::path::Path, raw: &str) -> Result<Value, String> {
     Err("unsupported offline request".into())
 }
 
-fn query(args: &[String], default: usize) -> Result<(String, usize), String> {
+fn query(args: &[String], default: usize) -> (String, usize) {
+    // Upstream joins all search words. Only consume a valid trailing
+    // Silex limit, so a literal option-like phrase remains searchable.
     if let [words @ .., flag, n] = args
         && flag == "--limit"
+        && let Ok(limit) = n.parse()
     {
-        Ok((words.join(" "), n.parse().map_err(|_| "invalid limit")?))
+        (words.join(" "), limit)
     } else {
-        Ok((args.join(" "), default))
+        (args.join(" "), default)
     }
 }
 
@@ -211,7 +214,7 @@ pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
             Ok(response)
         }
         "search" => {
-            let (text, limit) = query(rest, 10)?;
+            let (text, limit) = query(rest, 10);
             Ok(Value::Array(results::search(app, &text, limit)))
         }
         "mode" => {

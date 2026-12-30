@@ -264,7 +264,7 @@ fn process_query(q: &str) -> bool {
 }
 
 pub(super) fn search(home: &Path, args: &[String]) -> Result<Value, String> {
-    let (words, limit) = super::query(args, 12)?;
+    let (words, limit) = super::query(args, 12);
     let limit = if limit == 0 { 10 } else { limit.min(50) };
     let original = words.trim();
     if original.is_empty() {

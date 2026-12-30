@@ -136,6 +136,58 @@ fn read_only_control_aliases_preserve_json_output_and_order() {
 }
 
 #[test]
+fn named_search_only_consumes_a_numeric_trailing_limit() {
+    let home = Home::new();
+    for words in [
+        &["weather", "--limit", "other"][..],
+        &["--limit", "-1"],
+        &["--limit", "--socket"],
+        &["--limit", "18446744073709551616"],
+        &["needle", "--limit"],
+        &["--limit", "2", "words"],
+        &["--socket", "literal"],
+    ] {
+        let text = words.join(" ");
+        let expected = home.run(true, &["search", &text]);
+        assert!(expected.status.success());
+        let mut args = vec!["search"];
+        args.extend_from_slice(words);
+        for ctl in [false, true] {
+            let out = home.run(ctl, &args);
+            assert!(out.status.success() && out.stderr.is_empty());
+            assert_eq!(out.stdout, expected.stdout);
+        }
+    }
+    for ctl in [false, true] {
+        let out = home.run(ctl, &["search", "window", "--limit", "2"]);
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(result["data"].as_array().unwrap().len(), 2);
+    }
+    assert!(!home.0.join("config").exists());
+}
+
+#[test]
+fn malformed_config_options_fail_before_socket_dispatch() {
+    let home = Home::new();
+    for args in [
+        &["--socket", "absent", "config", "get", "--json"][..],
+        &["--socket", "absent", "config", "list", "--json", "--json"],
+        &["--socket", "absent", "config", "set", "accent"],
+        &["--socket", "absent", "config", "reset"],
+    ] {
+        let output = home.run(true, args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(
+            output
+                .stderr
+                .starts_with(b"usage: switchblade [ctl] config ")
+        );
+    }
+    assert_eq!(fs::read_dir(&home.0).unwrap().count(), 0);
+}
+
+#[test]
 fn missing_socket_screenshot_and_inspect_values_stop_before_dispatch() {
     let home = Home::new();
     for args in [

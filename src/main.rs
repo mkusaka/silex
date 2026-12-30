@@ -117,6 +117,9 @@ fn run() -> Result<(), String> {
         println!("{text}");
         return Ok(());
     }
+    if args.first().is_some_and(|s| s == "config") {
+        config_cli::parse(&mut args[1..])?;
+    }
     if socket.is_none()
         && let Some(report) = silex::extensions::validate::cli(&args)
     {
@@ -300,13 +303,7 @@ fn run() -> Result<(), String> {
             return Err("Unix sockets unavailable".into());
         }
     }
-    if !demo && args.first().is_some_and(|s| s == "config") {
-        config_cli::parse(&mut args[1..])?;
-        if let Some(result) = control::offline(&home, &args) {
-            return reply(result);
-        }
-    }
-    if (plain_ctl || bare_control)
+    if (plain_ctl || bare_control || args.first().is_some_and(|s| s == "config"))
         && !demo
         && let Some(result) = control::offline(&home, &args)
     {

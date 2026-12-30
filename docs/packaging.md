@@ -7,9 +7,9 @@ They do not authenticate the publisher.
 
 | Host | Outputs | Local verification |
 | --- | --- | --- |
-| Linux | tar.gz and Debian package | Isolated extraction and CLI smoke test |
+| Linux | tar.gz, Debian, [RPM and AppImage](linux-formats.md) | Isolated extraction and CLI smoke test |
 | macOS | ZIP and DMG with Silex.app | Synthetic ZIP layout and plist only |
-| Windows | ZIP with silex.exe | Synthetic ZIP layout only |
+| Windows | ZIP with silex.exe and optional [setup](windows-setup.md) | Setup smoke requires a hosted Windows runner |
 
 After a native release build, run `python3 tools/package.py` from the project
 root with Python 3.11 or newer. Add `--archive-only` for a tar.gz on Linux
@@ -27,9 +27,9 @@ compilation. Use a scrubbed release build for distribution.
 Linux packaging uses the host architecture from `dpkg --print-architecture`.
 Supply a native executable. The Debian package places the launcher at
 `/usr/bin/silex` and its license and [installation guide](INSTALL.md) under
-`/usr/share/doc/silex`. It currently
-declares no shared-library dependencies. Verify runtime libraries on the target
-distribution before distributing the preview.
+`/usr/share/doc/silex`. It resolves [runtime dependencies](deb.md) and
+includes a desktop entry offering navigation for `silex://` links.
+The optional [Linux formats](linux-formats.md) use a separate output directory.
 
 ## Per-user archive installation
 
@@ -243,8 +243,8 @@ The test removes its temporary tree on success and on Python exceptions.
 
 The smoke test exercises the CLI on the build host. It leaves clean-machine
 dependency resolution, system installation and removal, desktop startup,
-signing and notarization unverified. RPM and AppImage are unsupported.
-Neither `rpmbuild` nor `appimagetool` was available for local validation.
+signing and notarization unverified. The separate Linux formats check
+covers RPM metadata and AppImage extract-and-run mode.
 
 
 ## Clean installation and removal checklist
@@ -281,7 +281,7 @@ screenshots containing private data and signing logs from public evidence.
    change one harmless preference, quit and restart, then restore its default.
    Decline optional permission prompts and confirm the launcher stays usable.
    Record any missing helper or blocked feature without granting broad access.
-5. Quit the launcher and any test daemon. Remove the Debian package with
+5. Quit the launcher and any test daemon. Remove the Debian or RPM package with
    the package manager, or remove only the test app or extraction folder.
    Confirm there is no installed executable or running process left. Record
    whether per-user settings remain and restore the snapshot. Repeat on a

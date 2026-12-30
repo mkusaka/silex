@@ -20,9 +20,11 @@ from the extracted folder. On Windows replace `./silex` with
 
 The calculator result should be 120. The desktop demo uses sample data.
 Exit the demo, then launch normally to use your own catalog and settings.
-For a Debian package use your distribution's package manager and the
-installed `silex` command. The remaining steps apply to the standalone
-archives and disk image only.
+For a Debian or RPM package use your distribution's package manager and
+the installed `silex` command. For an x86-64 AppImage, grant execute
+permission on the verified file and run it directly. On systems without
+FUSE, pass `--appimage-extract-and-run` before any launcher arguments.
+The remaining steps apply to the standalone archives and disk image only.
 
 ## Install for your account
 

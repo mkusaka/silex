@@ -218,7 +218,18 @@ A Linux x86-64 Ohm debug run of the 111,760,448-byte build measured the
 21 readings, median and maximum RSS were both 17,559,552 bytes. The worker
 used one thread, with zero additional 100 Hz CPU ticks, main-thread context
 switches and storage bytes. The local executor lacked Xvfb and disallowed
-the local socket required by a virtual X server. Desktop idle results still
-need a Linux runner with virtual display support. The standalone smoke tests
+the local socket required by a virtual X server. The Linux CI measurement below covers the desktop. The standalone smoke tests
 cover procfs parsing, virtual display setup, mapped-window validation,
 invalid budgets and child cleanup using synthetic inputs.
+
+
+### Desktop idle under Xvfb
+
+[Linux CI on fae4d93](https://github.com/mkusaka/silex/actions/runs/52701369410/job/163101355923)
+started the 750 × 460 demo root using the standard Cargo debug build and
+Mesa software rendering. After two seconds of settling, 13 samples over
+3.0004 seconds recorded median and peak RSS of 145,829,888 bytes, ten
+threads at peak, no RSS growth and no additional storage bytes. CPU usage
+remained below the 100 Hz counter resolution. The launcher main thread
+recorded no additional context switches. This short run excludes the X
+server and says little about idle power on a laptop or a physical GPU.

@@ -15,7 +15,7 @@ without the corresponding user flow does not close a phase.
 | P5 | Search ordering matches fixed catalogs | All 104 generated queries on 260 isolated Linux desktop entries matched the reference order after correcting scan-order ties. Other platforms remain. |
 | P6 | Quick answers including error behavior | Arithmetic, color, units, emoji, dates and time have fixtures. Expand live error coverage. |
 | P7 | Reproduce UI primitives and motion | Offscreen 1500 by 920 renders revealed missing glyphs. The lens and return icon now use geometry. All [49 card fixtures](fixture-matrix.md) are distinct. [Seven motion scenarios](motion.md) run with timing differences. |
-| P8 | Summon, select, act, restore focus | Global shortcut and keyboard actions implemented. Verify focus restoration on native desktops. |
+| P8 | Summon, select, act, restore focus | Global shortcut and keyboard actions implemented. An isolated X11 round trip passed in Linux CI. Verify focus restoration and IME handling on native desktops. |
 | P9 | Settings and reversible migrations | Preferences UI, usage, shortcut, pins and overrides covered by synthetic UI tests. Allowlisted profile migration with optional histories, rollback and finalize exercised on disposable fixtures. Check remaining formats. |
 | P10 | Clipboard and Paste Deck | Text history, retention and Paste Deck implemented. Opt-in text monitoring and delayed paste implemented on macOS and Windows. Opt-in rich text, PNG handling and OCR tested with synthetic inputs. Native verification remains. |
 | P11 | Productivity and imports | Editors, templates, timers, emoji, agenda, contacts, arithmetic history and import review available. Native agenda and contact imports require explicit requests. Live account checks remain. |
@@ -38,8 +38,8 @@ without the corresponding user flow does not close a phase.
 | P28 | Optimize search | Synthetic median latency improved. Tail targets missed. See performance.md. |
 | P29 | Optimize rendering | Texture volume and repaint requests measured. All 29 views presented offscreen. Native frame pacing remains. |
 | P30 | Optimize runtime | Measure cancellation, allocation, worker wakeups and I/O. |
-| P31 | Optimize footprint | Size and fresh CLI peak RSS captured during package smoke. Isolated worker sampling tested. Desktop idle collection runs under Xvfb. |
-| P32 | Package | Linux tar and Debian payloads and native ZIP structures exercised in the release matrix. Relocated Linux installation, reinstall and profile reset exercised. CI also exercises a mounted macOS disk image, a Windows Inno Setup installer and a private Debian extraction. Verify on real systems before signing. |
+| P31 | Optimize footprint | Size and fresh CLI peak RSS captured during package smoke. Isolated worker sampling tested. Linux desktop idle measured under Xvfb. See [performance](performance.md). |
+| P32 | Package | Linux tar and Debian payloads and native ZIP structures exercised in the release matrix. Relocated Linux installation, reinstall and profile reset exercised. CI also exercises a mounted macOS disk image, a Windows Inno Setup installer and a private Debian extraction. RPM and AppImage payload checks and isolated launches passed locally. Verify on real systems before signing. |
 | P33 | Updates | Pinned OpenSSH signatures, staged rollback and interruption recovery implemented. The isolated CLI rehearsal uses temporary signing keys and checks install, upgrade, rollback and removal. OS installation and publisher signing remain. |
 | P34 | Documentation | Per-feature guides and verification instructions available. Test procedures with clean installations. |
 | P35 | Release | Require passed compatibility gates, real-device checks and signed artifacts. |

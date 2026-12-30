@@ -51,8 +51,8 @@ const
   SchemeKey = 'Software\Classes\silex';
   CommandKey = 'Software\Classes\silex\shell\open\command';
 
-function QueryRawType(Root: HKEY; Subkey, Name: String; Flags: Cardinal;
-  var Kind: Cardinal; Data: THandle; var Size: Cardinal): Longint;
+function QueryRawType(Root: Cardinal; Subkey: String; Name: String; Flags: Cardinal;
+  var Kind: Cardinal; Data: Cardinal; var Size: Cardinal): Longint;
   external 'RegGetValueW@advapi32.dll stdcall';
 
 function ReadPath(var Value: String; var Kind: Cardinal): Boolean;

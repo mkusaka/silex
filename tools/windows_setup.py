@@ -31,6 +31,9 @@ def run(argv, **kwargs):
             match = re.search(r"(?i)error on line (\d+)", line)
             if match:
                 print("Setup script error on line", match.group(1))
+                reason = re.search(r"(?i)(unknown (?:type|identifier)|type mismatch|invalid prototype|syntax error|duplicate identifier)(?:[: ]+'?([a-zA-Z_][a-zA-Z0-9_]{0,48})'?)?", line)
+                if reason:
+                    print("Compiler diagnostic", reason.group(1), reason.group(2) or "")
         raise SystemExit("Windows installer operation failed")
     return result.stdout
 

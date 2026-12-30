@@ -207,7 +207,8 @@ Type=Application
 Name=Silex
 Comment=Search applications, files and commands
 TryExec=/usr/bin/silex
-Exec=/usr/bin/silex
+Exec=/usr/bin/silex %u
+MimeType=x-scheme-handler/silex;
 Icon=system-search
 Terminal=false
 Categories=Utility;
@@ -263,8 +264,8 @@ def deb_dependencies(executable, work):
     return ", ".join(deps)
 
 
-def build_deb(base, pkg, executable, version):
-    for folder in ("DEBIAN", "usr/bin", "usr/share/doc/silex", "usr/share/applications"):
+def linux_payload(pkg, executable):
+    for folder in ("usr/bin", "usr/share/doc/silex", "usr/share/applications"):
         (pkg / folder).mkdir(parents=True)
     binary = pkg / "usr/bin/silex"
     shutil.copyfile(executable, binary)
@@ -274,6 +275,17 @@ def build_deb(base, pkg, executable, version):
                     pkg / "usr/share/doc/silex/INSTALL.md")
     (pkg / "usr/share/applications/io.github.mkusaka.silex.desktop").write_text(
         DESKTOP, encoding="utf-8")
+    pkg.chmod(0o755)
+    for item in pkg.rglob("*"):
+        item.chmod(0o755 if item.is_dir() or item == binary else 0o644)
+    return binary
+
+
+def build_deb(base, pkg, executable, version):
+    binary = linux_payload(pkg, executable)
+    control = pkg / "DEBIAN"
+    control.mkdir()
+    control.chmod(0o755)
     deps = deb_dependencies(binary, pkg.parent)
     arch = run_private(["dpkg", "--print-architecture"]).decode("ascii").strip()
     (pkg / "DEBIAN/control").write_text(
@@ -286,9 +298,7 @@ def build_deb(base, pkg, executable, version):
         "Maintainer: Silex contributors\nDescription: Native launcher preview\n",
         encoding="utf-8",
     )
-    pkg.chmod(0o755)
-    for item in pkg.rglob("*"):
-        item.chmod(0o755 if item.is_dir() or item == binary else 0o644)
+    (control / "control").chmod(0o644)
     artifact = Path(f"{base}.deb")
     run_private(["dpkg-deb", "--root-owner-group", "--build", pkg, artifact], timeout=540)
     return artifact

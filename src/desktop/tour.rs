@@ -136,6 +136,13 @@ fn answer(q: &str) -> (String, String, String) {
     (String::new(), String::new(), String::new())
 }
 
+// Labels use physical keys, while the typed registry stores portable
+// modifier bits. On Windows portable ctrl+space means Win+Space.
+fn summon_choices(windows: bool) -> [(&'static str, &'static str); 2] {
+    let primary = if windows { "Ctrl+Space" } else { "Cmd+Space" };
+    [(primary, "cmd+space"), ("Alt+Space", "opt+space")]
+}
+
 fn change(app: &mut silex::Launcher, key: &str, value: &str) -> Result<(), String> {
     let checked = silex::settings::registry::validate(key, value.into())?;
     if !app.demo {
@@ -358,22 +365,15 @@ impl Panel {
                 );
             } else {
                 label(396., 192., "Summon with", 12., dim);
-                let first = if cfg!(target_os = "macos") {
-                    "Cmd+Space"
-                } else {
-                    "Ctrl+Space"
-                };
                 let current_spec = self
                     .app
                     .options
                     .get("summon_hotkey")
                     .and_then(|v| v.as_str())
                     .unwrap_or("auto")
-                    .to_ascii_lowercase()
-                    .replace("opt+", "alt+");
-                for (i, spec) in [first, "Alt+Space"].into_iter().enumerate() {
-                    let chosen = current_spec == spec.to_ascii_lowercase()
-                        || (current_spec == "auto" && i == 1);
+                    .to_ascii_lowercase();
+                for (i, (spec, portable)) in summon_choices(cfg!(windows)).into_iter().enumerate() {
+                    let chosen = current_spec == portable || (current_spec == "auto" && i == 1);
                     #[cfg(feature = "hotkeys")]
                     let chosen = if current_spec == "auto" && !self.app.demo {
                         self.shortcut.as_ref().is_some_and(|key| key.matches(spec))
@@ -411,7 +411,7 @@ impl Panel {
                     }
                     let key = if i == 0 { Key::ArrowUp } else { Key::ArrowDown };
                     if response.clicked() || ui.input(|i| i.key_pressed(key)) {
-                        self.notice = change(&mut self.app, "summon_hotkey", spec).map_or_else(
+                        self.notice = change(&mut self.app, "summon_hotkey", portable).map_or_else(
                             |e| e,
                             |_| {
                                 if self.app.demo {
@@ -764,6 +764,34 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn welcome_labels_store_portable_command_and_option_for_both_platforms() {
+        let mut app = silex::Launcher::new(Default::default(), true);
+        for (windows, primary) in [(true, "Ctrl+Space"), (false, "Cmd+Space")] {
+            let choices = summon_choices(windows);
+            assert_eq!(
+                choices,
+                [(primary, "cmd+space"), ("Alt+Space", "opt+space")]
+            );
+            for (_, portable) in choices {
+                change(&mut app, "summon_hotkey", portable).unwrap();
+                assert_eq!(app.options["summon_hotkey"], portable);
+            }
+        }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn welcome_arrow_keys_persist_the_displayed_preset_in_demo_memory() {
+        let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+        panel.app.set_mode("tour").unwrap();
+        let ctx = egui::Context::default();
+        for (arrow, expected) in [(Key::ArrowUp, "cmd+space"), (Key::ArrowDown, "opt+space")] {
+            frame(&mut panel, &ctx, key(arrow, egui::Modifiers::NONE));
+            assert_eq!(panel.app.options["summon_hotkey"], expected);
+        }
+    }
+
     #[test]
     fn tour_queries_use_real_answers() {
         assert_eq!(answer(SAMPLES[0]).0, "Date");

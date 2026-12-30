@@ -60,6 +60,22 @@ fn replace(
     Ok(())
 }
 
+// Welcome compares saved portable slugs. With only a legacy text binding
+// (or an unreadable registry), leave it to the actual active listener.
+fn refresh_preference(
+    app: &mut Launcher,
+    registry: Result<serde_json::Map<String, serde_json::Value>, String>,
+) -> bool {
+    app.options.remove("summon_hotkey");
+    let Ok(mut registry) = registry else {
+        return false;
+    };
+    if let Some(value) = registry.remove("summon_hotkey") {
+        app.options.insert("summon_hotkey".into(), value);
+    }
+    true
+}
+
 impl Shortcut {
     pub(crate) fn switch_preset(&mut self, app: &mut Launcher) -> String {
         if app.demo {
@@ -112,17 +128,18 @@ impl Shortcut {
             |k| manager.unregister(k).is_ok(),
             &mut self.items,
         );
-        if persisted {
-            if spec == "default" {
-                app.options.remove("summon_hotkey");
-            } else {
-                app.options
-                    .insert("summon_hotkey".into(), label.clone().into());
-            }
-        }
+        let refreshed = !persisted || {
+            let registry = silex::settings::registry::overrides(&app.home.join("config"));
+            refresh_preference(app, registry)
+        };
+        let warning = if refreshed {
+            ""
+        } else {
+            " · Could not reread Settings. Welcome uses the active shortcut."
+        };
         result
-            .map(|()| format!("Summon shortcut · {label}"))
-            .map_err(String::from)
+            .map(|()| format!("Summon shortcut · {label}{warning}"))
+            .map_err(|message| format!("{message}{warning}"))
     }
 }
 
@@ -130,6 +147,22 @@ impl Shortcut {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicU32;
+
+    #[test]
+    fn refreshing_welcome_preserves_portable_slugs_and_falls_back_on_read_errors() {
+        let mut app = Launcher::new(Default::default(), true);
+        app.options.insert("appearance".into(), "dark".into());
+        let mut stored = serde_json::Map::new();
+        stored.insert("summon_hotkey".into(), "cmd+space".into());
+        assert!(refresh_preference(&mut app, Ok(stored.clone())));
+        assert_eq!(app.options["summon_hotkey"], "cmd+space");
+        assert!(refresh_preference(&mut app, Ok(Default::default())));
+        assert!(!app.options.contains_key("summon_hotkey"));
+        assert!(refresh_preference(&mut app, Ok(stored)));
+        assert!(!refresh_preference(&mut app, Err("read failed".into())));
+        assert!(!app.options.contains_key("summon_hotkey"));
+        assert_eq!(app.options["appearance"], "dark");
+    }
 
     #[test]
     fn platform_presets_toggle_without_reassigning_spotlight() {

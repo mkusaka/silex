@@ -10,6 +10,7 @@ pub(super) struct Sequence {
 
 impl Sequence {
     pub fn prepare(panel: &mut Panel, pin: bool, ticks: Option<usize>) -> Self {
+        panel.motion.headless = true;
         // Do not override inspection, proof cards or restored session overlays.
         let pin = pin
             && panel.app.demo

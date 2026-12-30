@@ -10,6 +10,7 @@ pub(super) struct State {
     heading_top: f32,
     list_top: f32,
     alpha: Option<(f64, f32)>,
+    pub(super) headless: bool,
 }
 struct Position {
     glide: glide::Glide,
@@ -79,6 +80,12 @@ impl State {
     pub(super) fn opacity(&mut self, ctx: &egui::Context, open: bool) -> f32 {
         let now = ctx.input(|i| i.time);
         let goal = if open { 1. } else { 0. };
+        // Headless captures still animate pin placement, but the actions
+        // popover must already be legible on its first frame.
+        if self.headless || ctx.style().animation_time <= 0. {
+            self.alpha = Some((now, goal));
+            return goal;
+        }
         let (last, value) = self.alpha.get_or_insert((now, goal));
         let delta = ((now - *last) * 15.).clamp(0., 0.25) as f32;
         *last = now;
@@ -117,6 +124,21 @@ impl State {
         }
         (p.painted, moving, lift)
     }
+}
+
+#[test]
+fn popover_snaps_on_capture_and_reduced_motion_without_resuming_a_fade() {
+    let ctx = egui::Context::default();
+    let mut state = State::default();
+    assert_eq!(state.opacity(&ctx, false), 0.);
+    assert_eq!(state.opacity(&ctx, true), 0.);
+    state.headless = true;
+    assert_eq!(state.opacity(&ctx, true), 1.);
+    state.headless = false;
+    assert_eq!(state.opacity(&ctx, true), 1.);
+    ctx.style_mut(|style| style.animation_time = 0.);
+    assert_eq!(state.opacity(&ctx, false), 0.);
+    assert_eq!(state.opacity(&ctx, true), 1.);
 }
 
 fn header_slot(ui: &mut egui::Ui) -> egui::Rect {

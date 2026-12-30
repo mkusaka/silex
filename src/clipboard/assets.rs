@@ -43,12 +43,27 @@ fn file(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.png"))
 }
 
+// A Windows junction can report directory attributes as well as a
+// reparse point. Treat it like a symlink, even if is_dir() is true.
+fn direct_entry(path: &Path) -> Option<fs::Metadata> {
+    let meta = path.symlink_metadata().ok()?;
+    if meta.file_type().is_symlink() {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return None;
+        }
+    }
+    Some(meta)
+}
+
 fn read(dir: &Path, id: &str) -> Result<Vec<u8>, String> {
     let path = file(dir, id);
-    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir())
-        || !path
-            .symlink_metadata()
-            .is_ok_and(|m| m.is_file() && m.len() <= PNG_BYTES as u64)
+    if !direct_entry(dir).is_some_and(|m| m.is_dir())
+        || !direct_entry(&path).is_some_and(|m| m.is_file() && m.len() <= PNG_BYTES as u64)
     {
         return Err(ERROR.into());
     }
@@ -174,7 +189,7 @@ impl Stage {
         {
             return Err(ERROR.into());
         }
-        if !self.dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        if !direct_entry(&self.dir).is_some_and(|m| m.is_dir()) {
             return Err(ERROR.into());
         }
         let path = file(&self.dir, id);
@@ -336,6 +351,59 @@ mod tests {
         detached.text = detached.storage_identity().into_owned();
         assert!(!detached.has_png());
         assert!(detached.png_data().is_err());
+    }
+
+    #[test]
+    fn expired_images_are_removed_after_publication_and_recopy_does_not_orphan_cards() {
+        use crate::clipboard::{add_content, apply_saved_limits};
+        let f = Fixture::new();
+        let mut clip = sample();
+        clip.at = 1;
+        let mut h = History::default();
+        h.items.push(clip.clone());
+        save(&f.history(), &h).unwrap();
+        let id = clip.storage_identity();
+        let payload = file(&f.0.join(DIR), key(&id).unwrap());
+        assert!(payload.is_file());
+        assert!(snapshot(&f.0).unwrap().items.is_empty());
+        assert!(payload.is_file());
+        // A fresh copy replaces the expired row with the same digest.
+        add_content(&f.0, clip.clone(), "Editor".into(), false).unwrap();
+        let stored = snapshot(&f.0).unwrap().items.remove(0);
+        assert_eq!(stored.png_data().unwrap(), clip.png().unwrap());
+        assert!(payload.is_file());
+        clip.pinned = true;
+        h.items[0] = clip;
+        save(&f.history(), &h).unwrap();
+        apply_saved_limits(&f.0).unwrap();
+        assert!(payload.is_file());
+        h.items[0].pinned = false;
+        save(&f.history(), &h).unwrap();
+        apply_saved_limits(&f.0).unwrap();
+        assert!(!payload.exists());
+        assert!(load(&f.history()).unwrap().items.is_empty());
+    }
+
+    #[test]
+    fn missing_or_inconsistent_images_cannot_supply_pixels_or_disclose_payloads() {
+        let f = Fixture::new();
+        let mut h = History::default();
+        h.items.push(sample());
+        save(&f.history(), &h).unwrap();
+        let mut stored = load(&f.history()).unwrap().items.remove(0);
+        let id = key(&stored.text).unwrap().to_owned();
+        let listing = crate::clipboard::cli(&["list".into()], &f.0).unwrap();
+        assert!(!listing.contains(&id) && listing.contains("PNG 1x1"));
+        assert!(!format!("{:?}", stored.asset).contains(f.0.to_string_lossy().as_ref()));
+        stored.width = 2;
+        assert!(stored.png_data().is_err());
+        stored.width = 1;
+        stored.bytes += 1;
+        assert!(stored.png_data().is_err());
+        stored.bytes -= 1;
+        fs::remove_file(file(&f.0.join(DIR), &id)).unwrap();
+        assert!(stored.png_data().is_err());
+        assert_eq!(stored.ocr.as_deref(), Some("sample"));
     }
 
     #[cfg(unix)]

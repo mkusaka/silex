@@ -211,6 +211,12 @@ impl Session {
         FocusChange::Dismiss
     }
 
+    // A new summon or tray show advances the generation even when the
+    // visible flag never changed. Focus may also change within one show.
+    fn same_focus(&self, generation: u64, focused: bool) -> bool {
+        self.visible && self.generation == generation && self.focused == focused
+    }
+
     fn reset(&mut self, mode: &str) -> bool {
         let grace = grace(mode);
         self.elapsed
@@ -240,7 +246,9 @@ fn toggle(ctx: &Context, state: &Shared, routes: &Arc<Routes>, id: u32) {
         (s.visible && s.focused, s.generation)
     };
     if hide && item.is_none() {
-        dismiss(ctx, state, true);
+        dismiss_if(ctx, state, true, |s| {
+            s.same_focus(generation, true) && current_routes(routes, id)
+        });
         return;
     }
     let target = if hide { None } else { focus::capture() };
@@ -260,10 +268,12 @@ fn toggle(ctx: &Context, state: &Shared, routes: &Arc<Routes>, id: u32) {
     ctx.send_viewport_cmd(ViewportCommand::Focus);
     ctx.request_repaint();
 }
-fn dismiss(ctx: &Context, state: &Shared, restore: bool) {
+fn dismiss_if(ctx: &Context, state: &Shared, restore: bool, valid: impl FnOnce(&Session) -> bool) {
     let (target, generation) = {
         let Ok(mut s) = state.lock() else { return };
-        if !s.visible {
+        // Validate and consume the decision in one critical section. A stale
+        // event must leave the new target, pending action and preview intact.
+        if !s.visible || !valid(&s) {
             return;
         }
         let target = s.previous.take();
@@ -577,6 +587,7 @@ impl Shortcut {
         let now = Instant::now();
         let reset;
         let change;
+        let generation;
         {
             let Ok(mut s) = self.state.lock() else {
                 return false;
@@ -593,6 +604,7 @@ impl Shortcut {
                 }
                 return false;
             }
+            generation = s.generation;
             reset = s.reset(mode);
             let protected = s.protected(mode, focused, storage_busy);
             let allow_blur = allow_blur && !protected;
@@ -613,17 +625,19 @@ impl Shortcut {
                 ctx.send_viewport_cmd(ViewportCommand::Focus);
                 ctx.request_repaint_after(RETRY);
             }
-            FocusChange::Dismiss => dismiss(ctx, &self.state, false),
+            FocusChange::Dismiss => {
+                dismiss_if(ctx, &self.state, false, |s| s.same_focus(generation, false))
+            }
             FocusChange::Keep => {}
         }
         reset
     }
 
     pub fn hide(&self, ctx: &Context) {
-        dismiss(ctx, &self.state, true)
+        dismiss_if(ctx, &self.state, true, |_| true)
     }
     pub fn hide_after_launch(&self, ctx: &Context) {
-        dismiss(ctx, &self.state, false)
+        dismiss_if(ctx, &self.state, false, |_| true)
     }
 }
 impl Drop for Shortcut {
@@ -694,6 +708,49 @@ mod tests {
         assert!(state.visible && state.retry.is_some());
         assert!(!state.reset("root"));
     }
+    #[test]
+    fn an_old_blur_cannot_close_a_new_show_or_a_refocused_panel() {
+        let ctx = Context::default();
+        let state = Arc::new(Mutex::new(Session::new()));
+        let now = Instant::now();
+        let mut s = state.lock().unwrap();
+        s.record(true, true, now);
+        s.focus_change(now, true, true, None);
+        assert_eq!(s.focus_change(now, false, true, None), FocusChange::Dismiss);
+        let blurred = s.generation;
+        s.record(true, false, now);
+        let shown = s.generation;
+        s.pending = Some(("command:clipboard".into(), "Ctrl+Shift+V".into()));
+        drop(s);
+        dismiss_if(&ctx, &state, false, |s| s.same_focus(blurred, false));
+        let mut s = state.lock().unwrap();
+        assert!(s.same_focus(shown, false) && s.pending.is_some());
+        s.focus_change(now, true, true, None);
+        drop(s);
+        dismiss_if(&ctx, &state, false, |s| s.same_focus(shown, false));
+        let s = state.lock().unwrap();
+        assert!(s.same_focus(shown, true) && s.pending.is_some());
+    }
+
+    #[test]
+    fn stale_toggle_or_replaced_route_does_not_hide_a_focused_launcher() {
+        let ctx = Context::default();
+        let state = Arc::new(Mutex::new(Session::new()));
+        let now = Instant::now();
+        let mut s = state.lock().unwrap();
+        s.record(true, true, now);
+        s.focus_change(now, true, true, None);
+        let old = s.generation;
+        s.record(true, true, now);
+        let new = s.generation;
+        drop(s);
+        dismiss_if(&ctx, &state, true, |s| s.same_focus(old, true));
+        assert!(state.lock().unwrap().same_focus(new, true));
+        // This fresh allocation cannot be the published listener snapshot.
+        toggle(&ctx, &state, &Arc::new(Routes::default()), 42);
+        assert!(state.lock().unwrap().same_focus(new, true));
+    }
+
     #[test]
     fn focus_loss_revokes_foreground_identity_until_another_summon() {
         let mut session = Session::new();

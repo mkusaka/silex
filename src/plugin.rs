@@ -1989,29 +1989,49 @@ pub(crate) fn catalog(home: &Path) -> Vec<(String, String, String)> {
 }
 
 pub fn install(home: &Path, source: &Path) -> Result<String, String> {
-    let (pack, raw, bytes, _) = load(source)?;
-    let root = home.join("config/extensions");
-    crate::private_dir(&root).map_err(|_| "Cannot create plugin directory.")?;
-    let dest = root.join(&pack.slug);
-    fs::create_dir(&dest).map_err(|_| "Plugin already installed or inaccessible.")?;
-    let write = |name: &str, data: &[u8]| -> std::io::Result<()> {
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(dest.join(name))?;
-        f.write_all(data)?;
-        f.sync_all()
-    };
-    if write(&pack.wasm, &bytes)
-        .and_then(|_| write("switchblade.toml", &raw))
-        .is_err()
-    {
-        let _ = fs::remove_file(dest.join(&pack.wasm));
-        let _ = fs::remove_file(dest.join("switchblade.toml"));
-        let _ = fs::remove_dir(dest);
-        return Err("Could not install plugin.".into());
+    Installation::prepare(source, None)?.apply(home)
+}
+
+/// Keep the reviewed bytes stable across an interactive confirmation.
+pub(crate) struct Installation {
+    pack: Pack,
+    raw: Vec<u8>,
+    bytes: Vec<u8>,
+}
+
+impl Installation {
+    pub(crate) fn prepare(source: &Path, expected: Option<&str>) -> Result<Self, String> {
+        let (pack, raw, bytes, _) = load(source)?;
+        if expected.is_some_and(|s| s.as_bytes() != raw.as_slice()) {
+            return Err("Manifest changed during review.".into());
+        }
+        Ok(Self { pack, raw, bytes })
     }
-    Ok(json!({"installed":pack.slug,"commands":pack.commands.len()}).to_string())
+    pub(crate) fn apply(self, home: &Path) -> Result<String, String> {
+        let Self { pack, raw, bytes } = self;
+        let root = home.join("config/extensions");
+        crate::private_dir(&root).map_err(|_| "Cannot create plugin directory.")?;
+        let dest = root.join(&pack.slug);
+        fs::create_dir(&dest).map_err(|_| "Plugin already installed or inaccessible.")?;
+        let write = |name: &str, data: &[u8]| -> std::io::Result<()> {
+            let mut f = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(dest.join(name))?;
+            f.write_all(data)?;
+            f.sync_all()
+        };
+        if write(&pack.wasm, &bytes)
+            .and_then(|_| write("switchblade.toml", &raw))
+            .is_err()
+        {
+            let _ = fs::remove_file(dest.join(&pack.wasm));
+            let _ = fs::remove_file(dest.join("switchblade.toml"));
+            let _ = fs::remove_dir(dest);
+            return Err("Could not install plugin.".into());
+        }
+        Ok(json!({"installed":pack.slug,"commands":pack.commands.len()}).to_string())
+    }
 }
 /// Check the declarations without loading, compiling or running a WebAssembly module.
 pub(crate) fn validate_manifest(raw: &str) -> Result<(), String> {

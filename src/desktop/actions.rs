@@ -259,6 +259,11 @@ impl Panel {
             .movable(false)
             .fade_in(false)
             .show(ctx, |ui| {
+                // A new Area first measures its contents invisibly. A capture
+                // with no remaining ticks needs the paint pass at this time.
+                if self.motion.headless && ui.is_sizing_pass() {
+                    ctx.request_discard("paint the measured action menu in the capture frame");
+                }
                 ui.set_opacity(opacity);
                 if !self.actions {
                     ui.disable();

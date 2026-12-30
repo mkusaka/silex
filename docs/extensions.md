@@ -16,7 +16,7 @@ url = "https://example.org/?q={query}"
 
 ```sh
 silex ext validate ./switchblade.toml
-silex ext install ./switchblade.toml
+silex ext install ./switchblade.toml --yes
 silex ext list
 silex ctl extensions list --demo --json
 silex ext inspect docs
@@ -25,6 +25,27 @@ silex ext enable docs/find
 silex ext icons --json
 silex ext remove docs
 ```
+
+## Install and remove local packs
+
+Use `ext` or `extensions` with the optional `ctl` prefix. Creation, installation
+and removal are local operations. Demo mode refuses all three. Use a slug of
+1 to 64 lowercase ASCII letters, digits, underscores or hyphens beginning
+with a letter or digit.
+
+`ext install DIR` reviews the local manifest and validates the compiled module
+for schema 2. A terminal displays target kinds or requested capabilities and
+asks for confirmation. Pass `--yes` or `-y` for a reviewed pack in a script.
+The summary omits command payloads, URLs and machine paths. Installation
+uses the same bytes that were checked. Existing installations are never
+overwritten.
+
+`ext remove SLUG` archives the package and retains its private data. To
+also remove the plugin's key-value store, grants, diagnostics and matching
+legacy private data, use `ext remove SLUG --purge`. This only applies to an
+installed package. The purge checks file types before archiving and rejects
+links in the data locations. The package archive remains available. A
+filesystem failure after archival may leave some data in place.
 
 ## Registry
 
@@ -86,7 +107,7 @@ Run `silex ext new hello --dir ./examples` to generate a self-contained Rust gue
 cargo build --target wasm32-unknown-unknown --release
 cp target/wasm32-unknown-unknown/release/plugin.wasm .
 silex ext validate .
-silex ext install .
+silex ext install . --yes
 ```
 
 ## Speedtest

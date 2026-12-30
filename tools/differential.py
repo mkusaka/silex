@@ -354,6 +354,40 @@ def usage_contracts(binary, root):
     return results
 
 
+def extension_lifecycle(binary, root):
+    root.mkdir(parents=True)
+    env = environment(root)
+    source = root / "switchblade.toml"
+    source.write_text('schema = 1\nslug = "fixture"\ntitle = "Synthetic"\n'
+                      '[[commands]]\nname = "check"\ntitle = "Check"\n'
+                      'url = "https://example.invalid/"\n', encoding="utf-8")
+    module = root / "config/extensions/fixture/switchblade.toml"
+    share = root / "share"
+    share.mkdir()
+    data = [share / f"plugin-{name}.{suffix}" for name in ("fixture", "fixture-next")
+            for suffix in ("kv", "log", "secrets")]
+    for path in data:
+        path.touch()
+    cases = [
+        ("ext", "new", "BadSlug"),
+        ("extensions", "new", "a" * 65),
+        ("ext", "new", "--dir", "samples", "generated"),
+        ("ext", "new", "generated", "--dir", "samples"),
+        ("ext", "install", source.name),
+        ("ctl", "extensions", "install", "--yes", source.name),
+        ("extensions", "remove", "fixture"),
+        ("ext", "install", source.name, "-y"),
+        ("ctl", "ext", "remove", "--purge", "fixture"),
+        ("ext", "remove", "fixture", "--purge"),
+    ]
+    results = []
+    for args in cases:
+        proc = subprocess.run([Path(binary).resolve(), *args], env=env, cwd=root, capture_output=True,
+                              stdin=subprocess.DEVNULL, timeout=15)
+        results.append((proc.returncode, module.is_file(), tuple(path.exists() for path in data)))
+    return results
+
+
 def extension_validation(binary, root):
     root.mkdir(parents=True)
     env = environment(root)
@@ -573,7 +607,8 @@ with tempfile.TemporaryDirectory() as tmp:
         print(f"All {len(candidate)} configuration steps and 43 settings matched")
     for name, check in [("CLI collection", collections), ("MCP collection", collection_mcp),
                         ("demo extension listing", extension_listing), ("CLI usage", usage_contracts),
-                        ("manifest validation", extension_validation)]:
+                        ("manifest validation", extension_validation),
+                        ("extension lifecycle", extension_lifecycle)]:
         baseline, candidate = [check(binary, Path(tmp)/f"{check.__name__}-{i}")
                                for i, binary in enumerate(sys.argv[1:])]
         for index, (left, right) in enumerate(zip(baseline, candidate, strict=True)):

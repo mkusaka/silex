@@ -42,12 +42,23 @@ writing a profile. The Linux event loop defaults to 16 post-action ticks.
 Use `--headless-ticks` to override that count. Static scenes retain two
 preparation frames by default.
 
+The pin sequence uses two frames before those ticks, one for layout and
+one for the shortcut. Requesting the action menu adds a third frame.
+For example, a pin capture with eight ticks renders ten frames and the
+same capture with the menu open renders eleven. The menu snaps to its
+final opacity during headless capture and under reduced motion, as in
+`src/views/view_popover.blood`. This also makes a zero-tick capture
+legible. The popover scenarios in `--motion-trace` exercise the interactive
+fade with a simulated clock.
+
 ```sh
 silex --demo --synthetic-catalog --headless-render pin.png --headless-downs 3 --headless-pin --headless-ticks 8
 silex --demo --synthetic-catalog --headless-render snap.png --headless-downs 3 --headless-pin --headless-ticks 8 --reduced-motion
+silex --demo --synthetic-catalog --headless-render menu.png --headless-downs 3 --headless-pin --headless-actions-query Unpin --headless-ticks 0
 ```
 
 The first capture samples the pin glide. The second snaps to the destination.
+The third filters the newly pinned row's actions immediately after the shortcut.
 The standard response is a critically damped 240 ms spring sampled on a
 half-point grid. Headers follow their sections and fade when they appear
 or disappear. The selected row and its shortcut label move together above

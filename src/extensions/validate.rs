@@ -116,7 +116,7 @@ fn fields(node: &Value, pos: &Position, command: bool, issues: &mut Vec<Json>) {
     }
 }
 
-fn check(raw: &str, issues: &mut Vec<Json>) -> Option<(String, usize)> {
+pub(super) fn check(raw: &str, issues: &mut Vec<Json>) -> Option<(String, usize)> {
     let root = match toml::from_str::<Value>(raw) {
         Ok(value) => value,
         Err(error) => {

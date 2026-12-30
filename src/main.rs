@@ -199,6 +199,12 @@ fn run() -> Result<(), String> {
         })
         .ok_or("missing home directory")?;
     if socket.is_none()
+        && let Some(output) = silex::extensions::lifecycle::cli(&home, &args, demo)
+    {
+        println!("{}", output?);
+        return Ok(());
+    }
+    if socket.is_none()
         && let Some(output) = silex::plugin::logs::cli(&home, &args, demo)
     {
         print!("{}", output?);
@@ -487,6 +493,7 @@ fn main() -> std::process::ExitCode {
         Err(e) if e == silex::extensions::validate::REJECTED => std::process::ExitCode::FAILURE,
         Err(e)
             if e == config_cli::USAGE
+                || silex::extensions::lifecycle::is_usage_error(&e)
                 || e == silex::extensions::validate::USAGE
                 || e == silex::plugin::logs::USAGE
                 || cli_help::is_usage_error(&e)

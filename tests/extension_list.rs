@@ -339,3 +339,141 @@ title="Check"
     );
     assert_eq!(fs::read_dir(&home.0).unwrap().count(), 1);
 }
+
+const LOCAL: &str = r#"schema=1
+slug="fixture"
+title="Synthetic"
+[[commands]]
+name="go"
+title="Check"
+url="https://example.invalid/fixture"
+"#;
+
+#[test]
+fn local_lifecycle_requires_approval_and_limits_purge_to_exact_slug() {
+    let home = Home::new();
+    fs::write(home.0.join("switchblade.toml"), LOCAL).unwrap();
+    let module = home.0.join("config/extensions/fixture/switchblade.toml");
+    let declined = home.run(&["ext", "install", "."]);
+    assert_eq!(declined.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&declined.stderr).contains("--yes"));
+    assert!(!String::from_utf8_lossy(&declined.stdout).contains("example.invalid"));
+    assert!(!home.0.join("config").exists());
+    let install = ["ctl", "extensions", "install", "--yes", "switchblade.toml"];
+    let summary = list(&home, &install);
+    assert!(summary.contains("url: go"));
+    assert!(module.is_file());
+    assert!(!home.run(&install).status.success());
+    for name in ["fixture", "fixture-next"] {
+        for template in [
+            "share/plugin-{}.kv",
+            "share/plugin-{}.log",
+            "share/plugin-{}.secrets",
+            "data/plugin-{}.grant",
+            "data/plugin-{}.kv",
+            "data/root-inline-{}+check.grant",
+            "data/root-widget-{}+clock.grant",
+        ] {
+            let file = home.0.join(template.replace("{}", name));
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, []).unwrap();
+        }
+    }
+    assert_eq!(
+        list(&home, &["ext", "remove", "fixture"]),
+        "Removed fixture\n"
+    );
+    assert!(!module.exists());
+    assert!(home.0.join("share/plugin-fixture.kv").is_file());
+    list(&home, &["ext", "install", ".", "-y"]);
+    let purge = ["extensions", "remove", "--purge", "fixture"];
+    let lock = fs::File::create(home.0.join("data/plugin-fixture.lock")).unwrap();
+    lock.try_lock().unwrap();
+    assert!(!home.run(&purge).status.success());
+    drop(lock);
+    assert!(
+        !home
+            .run(&["--demo", "ext", "remove", "fixture", "--purge"])
+            .status
+            .success()
+    );
+    assert!(module.exists());
+    assert_eq!(
+        list(&home, &purge),
+        "Removed fixture (and purged plugin data)\n"
+    );
+    assert!(!module.exists());
+    for (dir, count) in [("data", 5), ("share", 3)] {
+        let files = fs::read_dir(home.0.join(dir))
+            .unwrap()
+            .map(|f| f.unwrap().file_name())
+            .collect::<Vec<_>>();
+        assert_eq!(files.len(), count);
+        assert!(
+            files
+                .iter()
+                .all(|name| name.to_string_lossy().contains("fixture-next")
+                    || name == "plugin-fixture.lock")
+        );
+    }
+    assert!(!home.run(&purge).status.success());
+    assert_eq!(
+        fs::read_dir(home.0.join("config/extensions-removed"))
+            .unwrap()
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn new_supports_option_order_and_no_overwrite() {
+    let home = Home::new();
+    list(&home, &["extensions", "new", "--dir", "samples", "example"]);
+    let file = home.0.join("samples/example/switchblade.toml");
+    let before = fs::read(&file).unwrap();
+    assert_eq!(
+        list(&home, &["ext", "validate", "samples/example"]),
+        "OK: example (1 commands)\n"
+    );
+    assert!(
+        !home
+            .run(&["ext", "new", "example", "--dir", "samples"])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(file).unwrap(), before);
+    for args in [
+        &["ext", "new", "../sibling"][..],
+        &["ext", "new", &"a".repeat(65)],
+        &["extensions", "remove", "--purge"],
+        &["ext", "install", "--yes"],
+    ] {
+        assert_eq!(home.run(args).status.code(), Some(2));
+    }
+    assert!(!home.0.join("config").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn purge_refuses_linked_data_before_archiving() {
+    let home = Home::new();
+    fs::write(home.0.join("switchblade.toml"), LOCAL).unwrap();
+    list(&home, &["ext", "install", ".", "--yes"]);
+    let share = home.0.join("share");
+    fs::create_dir(&share).unwrap();
+    let sibling = share.join("plugin-sibling.kv");
+    fs::write(&sibling, []).unwrap();
+    std::os::unix::fs::symlink(&sibling, share.join("plugin-fixture.kv")).unwrap();
+    assert!(
+        !home
+            .run(&["ext", "remove", "fixture", "--purge"])
+            .status
+            .success()
+    );
+    assert!(sibling.exists());
+    assert!(
+        home.0
+            .join("config/extensions/fixture/switchblade.toml")
+            .exists()
+    );
+}

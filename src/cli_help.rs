@@ -140,7 +140,7 @@ pub fn topic(ctl: bool, args: &[String]) -> Result<Option<String>, String> {
         return Ok(None);
     }
     match verb.as_str() {
-        "ext" | "extensions" => Ok(Some("usage: silex ext <new <slug> [--dir <parent>] | install <source> [--yes] | remove <slug> | validate <path> [--json] | list [--demo] [--json] | icons [--json] | logs <slug> | inspect <slug> | enable <id> | disable <id>>".into())),
+        "ext" | "extensions" => Ok(Some("usage: silex ext <new <slug> [--dir <parent>] | install <source> [--yes] | remove <slug> [--purge] | validate <path> [--json] | list [--demo] [--json] | icons [--json] | logs <slug> | inspect <slug> | enable <id> | disable <id>>".into())),
         "config" => Ok(Some(format!("{}
 
 Commands:

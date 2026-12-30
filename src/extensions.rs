@@ -7,6 +7,7 @@ use std::{
     path::Path,
 };
 use toml::Value;
+pub mod lifecycle;
 mod list;
 pub use list::list_cli;
 mod registry;

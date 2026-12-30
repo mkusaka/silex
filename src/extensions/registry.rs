@@ -245,7 +245,7 @@ pub(super) fn archive(config: &Path, id: &str) -> Result<String, String> {
 
 /// Generate a self-contained Rust guest without running a compiler or downloading crates.
 pub(super) fn scaffold(parent: &Path, name: &str) -> Result<String, String> {
-    if !slug(name) || name.len() > 128 {
+    if !slug(name) || name.len() > 64 {
         return Err("Invalid extension slug.".into());
     }
     crate::private_dir(parent).map_err(|_| "Cannot create parent directory.")?;

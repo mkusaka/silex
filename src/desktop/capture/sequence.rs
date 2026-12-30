@@ -59,6 +59,9 @@ mod tests {
                 let mut panel = Panel::new(Launcher::demo_catalog(home.clone(), synthetic));
                 panel.selected = selection;
                 panel.actions = menu;
+                if menu {
+                    panel.actions_query = "Unpin".into();
+                }
                 let key = panel.rows[selection].key.clone();
                 let before = panel.app.profile.pins().to_vec();
                 let sequence = Sequence::prepare(&mut panel, true, None);
@@ -74,8 +77,14 @@ mod tests {
                         ..Default::default()
                     };
                     sequence.advance(frame, &mut panel, &mut input);
-                    let _ = ctx.run(input, |ctx| panel.draw(ctx));
+                    let output = ctx.run(input, |ctx| panel.draw(ctx));
                     assert_eq!(panel.actions, menu && frame >= 2);
+                    if menu && frame == 2 {
+                        assert!(output.shapes.iter().any(|shape| matches!(
+                            &shape.shape,
+                            egui::Shape::Text(text) if text.galley.text() == "Unpin Favorite"
+                        )));
+                    }
                     assert_eq!(panel.rows[panel.selected].key, key);
                     if frame == 0 {
                         assert_eq!(panel.app.profile.pins(), before);

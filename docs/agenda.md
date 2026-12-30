@@ -163,10 +163,23 @@ outlive the source view. Choose **Remove event from Root** in Actions to
 clear the card before it expires.
 
 Use the arrow keys to select a visible event. Return opens the selected
-meeting link when available and displays the appointment details for a
-non-meeting row. Demo meetings never open the browser. Command-R
+meeting link when available. For other live events, Return opens Calendar
+on macOS or the registered Outlook Calendar handler on Windows. Command-O
+(Ctrl-O on Windows) opens the same app without sending event fields. Windows
+uses the outlookcal: handler and does not require an Outlook COM session.
+Other platforms display appointment details instead. Demo actions never
+launch a calendar app or browser. Command-R
 recalculates the current rows without requesting another account read.
-Command-K opens Actions, including day and video filters. Command-N
+Command-K opens Actions. Type there to search commands without changing
+the schedule filter. Escape clears the command search, then closes
+Actions. The menu offers Join and Copy Meeting Link for a video meeting.
+Command-Shift-C copies that link. Copy Event Details includes the title
+and local time range or an All Day label. Copy Running Late Message is
+available only for timed events and includes the start time without
+the title, location or invitation link. The demo confirms these actions
+without writing to the clipboard or opening a browser.
+
+Day and video filters remain available below event actions. Command-N
 starts a draft even when no event matches. Outside macOS, use Ctrl
 instead of Command.
 

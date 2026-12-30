@@ -1,4 +1,5 @@
 //! Schedule navigation shares the visible rows with the mouse and keyboard.
+mod actions;
 use super::{Launcher, People, egui, field, target};
 use egui::{Align2, FontId, Key, Modifiers, vec2};
 
@@ -62,7 +63,7 @@ impl People {
             self.filter,
             self.meetings,
         ));
-        self.actions = false;
+        self.set_actions(false);
         self.create_event = true;
     }
 
@@ -74,6 +75,8 @@ impl People {
             if silex::platform::open(url).is_err() {
                 self.notice = "Could not open the meeting link".into();
             }
+        } else if !app.demo && actions::calendar_available(false) {
+            self.open_calendar(false);
         } else {
             self.notice = if app.demo && item["meeting"]["url"].is_string() {
                 "Demo · no meeting opened".into()
@@ -95,36 +98,53 @@ impl People {
         let mut activate = false;
         let cmd = Modifiers::COMMAND;
         let key = |mods, k| ui.input_mut(|i| i.consume_key(mods, k));
+        if first || self.source.editing {
+            self.set_actions(false);
+        }
+        let mut copy = false;
+        let mut calendar = false;
         if !self.source.editing {
             if key(cmd, Key::K) {
-                self.actions = !self.actions;
-                self.action_index = 0;
+                self.set_actions(!self.actions);
             }
-            if key(cmd, Key::N) {
-                self.start_draft();
-            }
-            if key(cmd, Key::R) {
-                refresh = true;
-                self.actions = false;
-            }
-            let down = key(Modifiers::NONE, Key::ArrowDown);
-            let up = key(Modifiers::NONE, Key::ArrowUp);
-            if down || up {
-                let cursor = if self.actions {
-                    &mut self.action_index
-                } else {
-                    &mut self.selected
-                };
-                *cursor = (*cursor + usize::from(down)).saturating_sub(usize::from(up));
-                self.action_index = self.action_index.min(if app.demo { 5 } else { 6 });
-                moved = !self.actions;
-            }
-            if key(Modifiers::NONE, Key::Enter) {
-                if self.actions {
-                    self.choose(app, self.action_index);
-                } else {
-                    activate = true;
+            if !self.actions {
+                if key(cmd, Key::N) {
+                    self.start_draft();
                 }
+                if key(cmd, Key::R) {
+                    refresh = true;
+                }
+                if let Some(step) = crate::desktop::navigation::Step::filtered_list(
+                    ui.ctx(),
+                    !self.query.is_empty(),
+                ) {
+                    self.selected =
+                        crate::desktop::navigation::Page::fixed(self.selected.saturating_sub(5), 6)
+                            .advance(step, self.selected, self.rows.len());
+                    moved = true;
+                }
+                copy = actions::take_copy_link(ui.ctx());
+                calendar = actions::calendar_available(app.demo)
+                    && !self.create_event
+                    && ui.input(|i| {
+                        i.focused
+                            && i.events.iter().any(|event| {
+                                matches!(event, egui::Event::Key {
+                            key: Key::O, pressed: true, repeat: false, modifiers, ..
+                        } if modifiers.command && !modifiers.shift && !modifiers.alt)
+                            })
+                    });
+                activate = !calendar
+                    && !copy
+                    && !self.create_event
+                    && ui.input(|i| {
+                        i.focused
+                            && i.events.iter().any(|event| {
+                                matches!(event, egui::Event::Key {
+                        key: Key::Enter, pressed: true, repeat: false, modifiers, ..
+                    } if modifiers.is_none())
+                            })
+                    });
             }
         }
         if app.demo {
@@ -151,20 +171,21 @@ impl People {
             };
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
+                    .interactive(!self.actions)
                     .desired_width(width)
                     .hint_text("Filter upcoming events…")
                     .frame(false)
                     .font(FontId::proportional(19.))
                     .char_limit(512),
             );
-            if self.focus && !self.source.editing {
+            if self.focus && !self.source.editing && !self.actions {
                 response.request_focus();
                 self.focus = false;
             }
             if response.changed() {
                 self.selected = 0;
                 refresh = true;
-                self.actions = false;
+                self.set_actions(false);
                 activate = false;
             }
             if !app.demo {
@@ -187,36 +208,16 @@ impl People {
             ui.add_space(19.);
         }
         if refresh {
+            self.set_actions(false);
             self.refresh(app);
+            activate = false;
+        } else if !moved && calendar {
+            self.choose_schedule(ui.ctx(), app, actions::Action::Calendar);
+        } else if !moved && !self.create_event && copy {
+            self.choose_schedule(ui.ctx(), app, actions::Action::Link);
         }
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
         (moved, activate)
-    }
-
-    fn choose(&mut self, app: &Launcher, index: usize) {
-        self.actions = false;
-        match index {
-            0 => {
-                self.start_draft();
-                return;
-            }
-            1 => {}
-            2..=4 => {
-                self.filter = index - 2;
-                self.selected = 0;
-            }
-            5 => {
-                self.meetings = !self.meetings;
-                self.selected = 0;
-            }
-            6 => {
-                self.request_meeting(app.demo);
-                return;
-            }
-            _ => return,
-        }
-        self.refresh(app);
-        self.selected = self.selected.min(self.rows.len().saturating_sub(1));
     }
 
     pub(super) fn schedule_footer(&mut self, ui: &mut egui::Ui, app: &Launcher) {
@@ -237,8 +238,7 @@ impl People {
                 use crate::desktop::results::shortcut;
                 ui.visuals_mut().override_text_color = Some(egui::Color32::from_gray(180));
                 if shortcut(ui, "Actions", &[modifier, "K"]).clicked() {
-                    self.actions = !self.actions;
-                    self.action_index = 0;
+                    self.set_actions(!self.actions);
                 }
                 if (!app.demo || self.rows.is_empty())
                     && shortcut(ui, "Create Event", &[modifier, "N"]).clicked()
@@ -254,43 +254,7 @@ impl People {
             });
         });
         if self.actions {
-            let popup = egui::Area::new("schedule-actions".into())
-                .order(egui::Order::Foreground)
-                .anchor(Align2::RIGHT_BOTTOM, vec2(-10., -42.))
-                .movable(false)
-                .show(ui.ctx(), |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.set_width(215.);
-                        for (n, label) in [
-                            "Create Event",
-                            "Refresh",
-                            "Upcoming",
-                            "Today",
-                            "Tomorrow",
-                            if self.meetings {
-                                "Show all events"
-                            } else {
-                                "Video meetings only"
-                            },
-                            if self.meeting_shared {
-                                "Remove event from Root"
-                            } else {
-                                "Share next on Root · 30m"
-                            },
-                        ]
-                        .into_iter()
-                        .take(if app.demo { 6 } else { 7 })
-                        .enumerate()
-                        {
-                            if ui.selectable_label(self.action_index == n, label).clicked() {
-                                self.choose(app, n);
-                            }
-                        }
-                    });
-                });
-            if open && popup.response.clicked_elsewhere() {
-                self.actions = false;
-            }
+            self.schedule_menu(ui.ctx(), app, open);
         }
     }
 }

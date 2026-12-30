@@ -138,6 +138,7 @@ pub struct People {
     pub return_schedule: bool,
     actions: bool,
     action_index: usize,
+    action_filter: String,
     resume: Option<(String, usize, usize, bool)>,
     saved_demo: Vec<Value>,
     demo_clock: Option<chrono::NaiveDateTime>,
@@ -211,8 +212,18 @@ impl People {
     pub fn started_in_schedule(&self) -> bool {
         self.resume.is_some()
     }
+    fn set_actions(&mut self, open: bool) {
+        self.focus = !open;
+        self.actions = open;
+        self.action_index = 0;
+        self.action_filter.clear();
+    }
     pub fn dismiss_actions(&mut self) -> bool {
-        std::mem::take(&mut self.actions)
+        if !self.actions {
+            return false;
+        }
+        self.set_actions(!self.action_filter.is_empty());
+        true
     }
     pub fn prefill(&mut self, text: &str, demo: bool) {
         *self = Self {
@@ -614,8 +625,7 @@ impl People {
         if let Some(filter) = navigation {
             self.query = filter;
             self.selected = 0;
-            self.actions = false;
-            self.action_index = 0;
+            self.set_actions(false);
             self.resume = None;
             self.filter = 0;
             self.meetings = false;

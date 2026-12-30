@@ -34,6 +34,8 @@ rules as its destination. This follows the v0.1.3 mode parser in
 | gif | gifs | q |
 | audio | sound, volume | q |
 | bluetooth | bt | q |
+| camera | cam, mirror | |
+| speedtest | | |
 | emoji, weather | | q |
 | processes | proc, procs, kill | q |
 | dictionary | dict, define, thesaurus, etymology, etym | q |
@@ -79,8 +81,13 @@ cancels pending login review and shortcut capture.
   view. Even a device command key is literal filter text. Opening a link
   cannot pair or connect devices, switch endpoints or change volume.
   The initial inventory uses [passive discovery](native.md#device-actions-and-audio-favorites).
-- Command URLs, plugin entry points, camera, speed tests and
-  uninstall routes are blocked. Clipboard links are also
+- Camera and speed test links show a landing page with **Start** and
+  **Cancel**. Neither accepts parameters. Start opens camera controls or
+  checks for the bundled speed test tool. Discovery, preview and actual
+  measurement each require a further user action. No plugin worker is
+  started if the speed test tool is unavailable. Escape cancels the page.
+- Command URLs, plugin entry points and uninstall routes are blocked.
+  Clipboard links are also
   blocked through control requests. The reference discovery catalog
   describes upstream policy and grants no Silex execution permissions.
 - Debian and RPM install a desktop entry for `silex://`. The AppImage

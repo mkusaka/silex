@@ -19,6 +19,15 @@ pub struct Navigation {
     pub settings_tab: Option<String>,
 }
 
+impl Navigation {
+    pub fn opens_overlay(&self) -> bool {
+        matches!(
+            self.mode.as_str(),
+            "audio" | "bluetooth" | "camera" | "speedtest"
+        )
+    }
+}
+
 fn decode(value: &str) -> Result<String, String> {
     // This is a URL component, not an HTML form. Keep '+' literal for C++ and sums.
     let mut input = value.bytes();
@@ -73,6 +82,8 @@ pub fn navigation(input: &str) -> Result<Navigation, String> {
         "gif" | "gifs" => "gif",
         "audio" | "sound" | "volume" => "audio",
         "bluetooth" | "bt" => "bluetooth",
+        "camera" | "cam" | "mirror" => "camera",
+        "speedtest" => "speedtest",
         "processes" | "proc" | "procs" | "kill" => "processes",
         "dictionary" | "dict" | "define" | "thesaurus" | "etymology" | "etym" => "dictionary",
         "timers" | "timer" | "countdown" => "timers",
@@ -114,7 +125,7 @@ pub fn navigation(input: &str) -> Result<Navigation, String> {
                 }
                 target.settings_tab = Some(tab);
             }
-            "timers" | "widgets" | "monitor" | "tour" | "shell" => {
+            "timers" | "widgets" | "monitor" | "tour" | "shell" | "camera" | "speedtest" => {
                 return Err("mode does not accept a query".into());
             }
             _ => target.query = decode(args.strip_prefix("q=").ok_or("expected q")?)?,
@@ -216,6 +227,7 @@ fn mode_aliases_inherit_the_destination_parameter_policy() {
         ("gif", "gifs"),
         ("audio", "sound volume"),
         ("bluetooth", "bt"),
+        ("camera", "cam mirror"),
         ("processes", "proc procs kill"),
         ("dictionary", "dict define thesaurus etymology etym"),
         ("timers", "timer countdown"),
@@ -258,19 +270,16 @@ fn mode_aliases_inherit_the_destination_parameter_policy() {
 }
 
 #[test]
-fn camera_action_and_plugin_aliases_are_never_navigation_targets() {
-    for name in [
-        "camera",
-        "cam",
-        "mirror",
-        "speedtest",
-        "plugin",
-        "plugins",
-        "uninstall",
-        "restart",
-        "open",
-        "run",
-    ] {
+fn landing_pages_reject_parameters_and_keep_command_and_plugin_routes_closed() {
+    for mode in ["camera", "cam", "mirror", "speedtest"] {
+        let url = format!("silex://mode/{mode}");
+        let target = navigation(&url).unwrap();
+        assert!(target.query.is_empty());
+        for suffix in ["?q=start", "?run=true", "?preview=true", "/start"] {
+            assert!(navigation(&format!("{url}{suffix}")).is_err());
+        }
+    }
+    for name in ["plugin", "plugins", "uninstall", "restart", "open", "run"] {
         assert!(
             navigation(&format!("silex://mode/{name}")).is_err(),
             "{name}"

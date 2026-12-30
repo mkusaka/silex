@@ -23,6 +23,7 @@ impl OriginReview {
 pub(super) struct NativeUi {
     discovery: discovery::Discovery,
     camera: Option<camera::Camera>,
+    landing: Option<&'static str>,
     devices: Option<devices::Devices>,
     demo_snapshots: devices::DemoSnapshots,
     review: Option<uninstall::Review>,
@@ -41,6 +42,7 @@ impl NativeUi {
         self.exempt = None;
         self.download = None;
         self.camera = None;
+        self.landing = None;
         self.devices = None;
         if !matches!(self.review, Some(uninstall::Review::Working(_))) {
             self.review = None;
@@ -59,7 +61,9 @@ impl NativeUi {
         self.camera.as_ref().is_some_and(camera::Camera::menu_open)
     }
     pub(super) fn overlay(&self) -> Option<&'static str> {
-        if self.camera.is_some() {
+        if self.landing.is_some() {
+            self.landing
+        } else if self.camera.is_some() {
             Some("camera")
         } else {
             self.devices.as_ref().map(|d| d.key)
@@ -80,6 +84,7 @@ impl NativeUi {
 
     fn guarded(&self) -> bool {
         self.lifecycle.is_some()
+            || self.landing.is_some()
             || self.pending.is_some()
             || self.camera.is_some()
             || self.review.is_some()
@@ -89,6 +94,8 @@ impl NativeUi {
 impl NativeUi {
     pub(super) fn clear_device_navigation(&mut self) {
         // A new link must not inherit pending commands, reviews, or a worker's reply.
+        self.landing = None;
+        self.camera = None;
         self.devices = None;
     }
 
@@ -137,15 +144,37 @@ impl Panel {
         filter: String,
         ctx: &egui::Context,
     ) {
-        if !matches!(key, "audio" | "bluetooth") || self.native.guarded() {
+        if self.native.busy() {
             return;
         }
-        self.native.devices = Some(self.native.demo_snapshots.browse(
-            key,
-            filter,
-            ctx,
-            self.app.demo,
-        ));
+        match key {
+            "camera" | "speedtest" if filter.is_empty() => self.native.landing = Some(key),
+            "audio" | "bluetooth" => {
+                self.native.devices = Some(self.native.demo_snapshots.browse(
+                    key,
+                    filter,
+                    ctx,
+                    self.app.demo,
+                ));
+            }
+            _ => return,
+        }
+        ctx.request_repaint();
+    }
+
+    fn activate_landing(&mut self, ctx: &egui::Context) {
+        match self.native.landing.take() {
+            Some("camera") => self.start_native("camera", ctx, false),
+            Some("speedtest") => {
+                let _ = self.app.set_mode("plugin");
+                if self.app.demo {
+                    self.app.options.insert("_speed_demo".into(), true.into());
+                } else {
+                    self.plugin.open(&self.app, "ext:speedtest/run");
+                }
+            }
+            _ => return,
+        }
         ctx.request_repaint();
     }
 
@@ -277,6 +306,36 @@ impl Panel {
         }
     }
     pub(super) fn poll_native(&mut self, ctx: &egui::Context, escape: bool) -> bool {
+        if let Some(key) = self.native.landing {
+            let mut cancel = escape;
+            let mut start = false;
+            egui::CentralPanel::default().show(ctx, |ui| {
+                // Separate focus and click identities from the previous screen.
+                ui.push_id(("navigation-landing", key), |ui| {
+                    if key == "camera" {
+                        ui.heading("Camera");
+                        ui.label("Open camera controls. Choose Find cameras to list devices, then Start preview to use the camera.");
+                    } else {
+                        ui.heading("Speed test");
+                        ui.label("Check for a local speed test tool. Running a test requires a separate action and uses internet bandwidth.");
+                    }
+                    if self.app.demo {
+                        ui.weak("Demo uses simulated data only.");
+                    }
+                    ui.horizontal(|ui| {
+                        cancel |= ui.button("Cancel").clicked();
+                        start = ui.button("Start").clicked();
+                    });
+                });
+            });
+            if cancel {
+                self.native.landing = None;
+                ctx.request_repaint();
+            } else if start {
+                self.activate_landing(ctx);
+            }
+            return true;
+        }
         if let Some((op, title, path)) = self.native.lifecycle.take() {
             let mut cancel = escape || self.app.demo;
             let mut run = false;
@@ -489,8 +548,39 @@ fn link_opens_only_the_requested_device_list_and_back_clears_the_filter_first() 
     }
     panel.open_device_navigation("bluetooth", String::new(), &ctx);
     panel.native.clear_device_navigation();
-    panel.open_device_navigation("camera", String::new(), &ctx);
+    panel.open_device_navigation("camera", "start".into(), &ctx);
     assert!(!panel.native.busy());
+}
+
+#[test]
+fn landing_needs_explicit_start_and_cancel_discards_the_request() {
+    let ctx = egui::Context::default();
+    for key in ["camera", "speedtest"] {
+        let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+        panel.open_device_navigation(key, String::new(), &ctx);
+        for escape in [false, true] {
+            let _ = ctx.run(Default::default(), |ctx| {
+                assert!(panel.poll_native(ctx, escape));
+            });
+            assert!(panel.native.camera.is_none() && panel.native.task.is_none());
+            assert_eq!(panel.app.mode, "root");
+            assert!(!panel.app.options.contains_key("_speed_demo"));
+            assert_eq!(panel.native.landing, (!escape).then_some(key));
+        }
+        panel.activate_landing(&ctx);
+        assert!(!panel.native.busy());
+        assert_eq!(panel.app.mode, "root");
+        panel.open_device_navigation(key, String::new(), &ctx);
+        panel.activate_landing(&ctx);
+        assert!(panel.native.landing.is_none());
+        assert_eq!(panel.native.camera.is_some(), key == "camera");
+        assert_eq!(panel.app.mode == "plugin", key == "speedtest");
+        assert_eq!(
+            panel.app.options.contains_key("_speed_demo"),
+            key == "speedtest"
+        );
+        assert!(panel.native.task.is_none());
+    }
 }
 
 #[test]

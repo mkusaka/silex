@@ -253,9 +253,22 @@ impl PluginPanel {
         }
         let home = app.home.clone();
         self.key = id.to_owned();
-        if !root && let Some(command) = silex::extensions::command(&app.home.join("config"), id) {
-            self.pack = Some(pack::PackPanel::new(command));
-            return;
+        if !root {
+            // A missing or disabled speed test tool must never fall through
+            // to a plugin worker, including on Retry.
+            let speedtest = id == "ext:speedtest/run";
+            if let Some(command) = silex::extensions::command(&app.home.join("config"), id)
+                .filter(|command| !speedtest || command.speed.is_some())
+            {
+                self.pack = Some(pack::PackPanel::new(command));
+                return;
+            }
+            if speedtest {
+                self.error =
+                    "Speed test unavailable. Check the installed tool and extension settings."
+                        .into();
+                return;
+            }
         }
         let key = self.key.clone();
         let environment = plugin::Environment {

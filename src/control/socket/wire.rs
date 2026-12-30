@@ -318,6 +318,21 @@ mod tests {
             assert!(!app.options.contains_key("_overlay"));
             assert_eq!(app.options["_device_navigation"], mode);
         }
+        for (alias, mode) in [("mirror", "camera"), ("speedtest", "speedtest")] {
+            let line = json!({"op":"open_url","url":format!("silex://mode/{alias}")}).to_string();
+            let (receipt, query) = session
+                .execute_with_navigation(&mut app, &decode(&line).unwrap())
+                .unwrap();
+            assert_eq!(
+                receipt,
+                json!({"outcome":"opened","mode":mode,"visible":true})
+            );
+            assert_eq!(app.mode, "root");
+            assert_eq!(query.as_deref(), Some(""));
+            assert_eq!(app.options["_device_navigation"], mode);
+            assert!(!app.options.contains_key("_speed_demo"));
+            assert!(!app.options.contains_key("_overlay"));
+        }
         session
             .execute(&mut app, &["open_url".into(), "silex://mode/emoji".into()])
             .unwrap();

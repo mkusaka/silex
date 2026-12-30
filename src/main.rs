@@ -441,7 +441,7 @@ fn run() -> Result<(), String> {
         && link.contains("://")
     {
         let target = silex::links::navigation(link)?;
-        if matches!(target.mode.as_str(), "audio" | "bluetooth") {
+        if target.opens_overlay() {
             app.set_mode("root")?;
             app.options
                 .insert("_device_navigation".into(), target.mode.into());

@@ -143,7 +143,7 @@ pub(crate) fn open_url(app: &mut Launcher, args: &[String]) -> Result<(Value, St
     {
         return Err("settings tab unavailable on this platform".into());
     }
-    if matches!(target.mode.as_str(), "audio" | "bluetooth") {
+    if target.opens_overlay() {
         app.set_mode("root")?;
         app.options
             .insert("_device_navigation".into(), target.mode.clone().into());

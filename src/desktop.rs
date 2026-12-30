@@ -309,6 +309,8 @@ impl Panel {
             let name = match device.as_str() {
                 Some("audio") => Some("audio"),
                 Some("bluetooth") => Some("bluetooth"),
+                Some("camera") => Some("camera"),
+                Some("speedtest") => Some("speedtest"),
                 _ => None,
             };
             if let Some(name) = name {

@@ -523,7 +523,11 @@ by platform.
 ## Hyperkey mapping plans
 
 Saving the four Hyperkey preferences does not start a system keyboard hook.
-The editor reports an inactive remap. The demo can illustrate an active
+The editor reports an inactive system remap. During shortcut recording on
+macOS, holding F18 adds Control, Option and Command if Hyperkey is enabled.
+This works with a keyboard that already emits F18. The Shift option adds
+Shift, and physical Shift remains effective with the option off. The
+recorder ignores F18 during IME composition or after focus loss. The demo can illustrate an active
 keyboard without changing a device.
 
 The Rust mapping planner accepts decimal property lists and hexadecimal

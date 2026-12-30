@@ -225,6 +225,40 @@ impl super::Preferences {
     }
 }
 
+// The F18 bridge is scoped to the focused shortcut recorder. Winit reports
+// the final held keys for a frame, so recover the state before its first
+// transition and then consume transitions in event order.
+fn f18(event: &egui::Event) -> Option<(bool, bool)> {
+    match event {
+        egui::Event::Key {
+            key,
+            physical_key,
+            pressed,
+            repeat,
+            ..
+        } if *key == egui::Key::F18 || *physical_key == Some(egui::Key::F18) => {
+            Some((*pressed, *repeat))
+        }
+        _ => None,
+    }
+}
+
+fn held_before(events: &[egui::Event], down: bool) -> bool {
+    events
+        .iter()
+        .find_map(f18)
+        .map_or(down, |(pressed, repeat)| !pressed || repeat)
+}
+
+fn hyper_modifiers(mut modifiers: egui::Modifiers, shift: bool) -> egui::Modifiers {
+    modifiers.ctrl = true;
+    modifiers.alt = true;
+    modifiers.command = true;
+    modifiers.mac_cmd = true;
+    modifiers.shift |= shift;
+    modifiers
+}
+
 pub(super) fn capture(ui: &egui::Ui, app: &Launcher) -> Option<Capture> {
     use egui::{Event, Key};
     let hyper = app
@@ -243,9 +277,16 @@ pub(super) fn capture(ui: &egui::Ui, app: &Launcher) -> Option<Capture> {
     let result = ui.input_mut(|input| {
         let mut result = (!input.focused).then_some(Capture::Finish);
         let current = input.modifiers;
+        let bridge = mac && hyper && input.focused && !composing;
+        let mut down = bridge && held_before(&input.events, input.key_down(Key::F18));
+        let shift = app.options.get("hyperkey.shift").is_some_and(|v| v == true);
         // Capture before rendering any text field. Winit translates primary
         // C, V and X into editing events. Never treat their data as input.
         input.events.retain(|event| {
+            if bridge && let Some((pressed, _)) = f18(event) {
+                down = pressed;
+                return false;
+            }
             if held.consumed(event) {
                 return false;
             }
@@ -285,7 +326,8 @@ pub(super) fn capture(ui: &egui::Ui, app: &Launcher) -> Option<Capture> {
                 && result.is_none()
                 && let Some((key, physical, m)) = sample
             {
-                result = record_key(key, physical, m, mac, hyper);
+                let modifiers = if down { hyper_modifiers(m, shift) } else { m };
+                result = record_key(key, physical, modifiers, mac, hyper);
             }
             false
         });
@@ -799,6 +841,28 @@ mod tests {
             assert_eq!(recorder.filter, "clipboard");
             assert_eq!(recorder.saved, before);
         }
+    }
+
+    #[test]
+    fn f18_chords_respect_frame_order_and_keep_physical_shift() {
+        use egui::{Event, Key, Modifiers};
+        let press = key(Key::F18, Modifiers::NONE);
+        let mut release = press.clone();
+        if let Event::Key { pressed, .. } = &mut release {
+            *pressed = false;
+        }
+        assert!(!held_before(&[press.clone(), release.clone()], false));
+        assert!(held_before(&[release], false));
+        assert!(!held_before(&[press], true));
+        assert!(held_before(&[], true));
+        assert!(!held_before(&[], false));
+        let plain = hyper_modifiers(Modifiers::NONE, false);
+        assert_eq!(modifier_names(plain), ["Ctrl", "Alt", "Super"]);
+        assert_eq!(
+            hyper_modifiers(Modifiers::SHIFT, false),
+            hyper_modifiers(Modifiers::NONE, true)
+        );
+        assert!(hyper_modifiers(Modifiers::NONE, true).shift);
     }
 
     #[test]

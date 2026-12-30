@@ -50,7 +50,11 @@ fn parse(raw: &str, kind: Kind) -> Result<Endpoint> {
     })
 }
 
-fn list(kind: Kind, mut query: impl FnMut(Command) -> Result<String>) -> Result<Vec<Endpoint>> {
+fn list(
+    kind: Kind,
+    browsing: bool,
+    mut query: impl FnMut(Command) -> Result<String>,
+) -> Result<Vec<Endpoint>> {
     let arg = direction(kind)?;
     let raw = query(cmd("SwitchAudioSource", &["-f", "json", "-a", "-t", arg]))?;
     let mut result = Vec::new();
@@ -64,8 +68,14 @@ fn list(kind: Kind, mut query: impl FnMut(Command) -> Result<String>) -> Result<
         result.push(row);
     }
     if !result.is_empty() {
-        let raw = query(cmd("SwitchAudioSource", &["-f", "json", "-c", "-t", arg]))?;
-        let current = parse(raw.trim(), kind)?;
+        let current = query(cmd("SwitchAudioSource", &["-f", "json", "-c", "-t", arg]))
+            .and_then(|raw| parse(raw.trim(), kind));
+        let current = match current {
+            Ok(current) => current,
+            // A missing default does not invalidate the enumerated UIDs.
+            Err(_) if browsing => return Ok(result),
+            Err(error) => return Err(error),
+        };
         if let Some(endpoint) = result
             .iter_mut()
             .find(|row| row.device.same_endpoint(&current.device))
@@ -76,11 +86,21 @@ fn list(kind: Kind, mut query: impl FnMut(Command) -> Result<String>) -> Result<
     Ok(result)
 }
 
-pub(super) fn devices(kind: Kind) -> Result<Vec<Device>> {
-    Ok(list(kind, read)?
-        .into_iter()
-        .map(|row| row.device)
-        .collect())
+pub(super) fn devices(mut query: impl FnMut(Command) -> Result<String>) -> Result<Vec<Device>> {
+    let mut devices = Vec::new();
+    let mut failure = None;
+    for kind in [Kind::Output, Kind::Input] {
+        match list(kind, true, &mut query) {
+            Ok(rows) => devices.extend(rows.into_iter().map(|row| row.device)),
+            Err(error) => failure = Some(error),
+        }
+    }
+    if devices.is_empty()
+        && let Some(error) = failure
+    {
+        return Err(error);
+    }
+    Ok(devices)
 }
 
 fn resolve(device: &Device, fresh: &[Endpoint]) -> Result<Command> {
@@ -95,11 +115,11 @@ fn resolve(device: &Device, fresh: &[Endpoint]) -> Result<Command> {
 }
 
 pub(super) fn switch(device: &Device) -> Result<Command> {
-    resolve(device, &list(device.kind, read)?)
+    resolve(device, &list(device.kind, false, read)?)
 }
 
 pub(super) fn next(kind: Kind) -> Result<Command> {
-    let rows = list(kind, read)?;
+    let rows = list(kind, false, read)?;
     if rows.len() < 2 {
         return Err("No alternative device".into());
     }
@@ -117,7 +137,7 @@ mod tests {
     const FIRST: &str = r#"{"name":"Speakers","type":"output","id":"12","uid":"fixture-long"}"#;
     const SECOND: &str = r#"{"name":"Speakers","type":"output","id":"19","uid":"fixture"}"#;
     fn inventory(raw: &str, current: &str) -> Result<Vec<Endpoint>> {
-        list(Kind::Output, |c| {
+        list(Kind::Output, false, |c| {
             assert_eq!(c.get_program(), "SwitchAudioSource");
             let query: Vec<_> = c.get_args().collect();
             assert_eq!(query[0], "-f");
@@ -131,6 +151,38 @@ mod tests {
             }
         })
     }
+    #[test]
+    fn partial_inventory_never_invents_a_default_or_relaxes_switch_validation() {
+        let rows = devices(|command| {
+            let args = command.get_args().collect::<Vec<_>>();
+            if args[4] == "output" && args[2] == "-a" {
+                Ok(FIRST.to_owned())
+            } else {
+                Err("No default or microphone".into())
+            }
+        })
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, Kind::Output);
+        assert!(!rows[0].active);
+        assert!(inventory(FIRST, "").is_err());
+        assert!(devices(|_| Err("Disconnected".into())).is_err());
+        assert!(devices(|_| Ok(String::new())).unwrap().is_empty());
+
+        let mic = SECOND.replace("output", "input");
+        let rows = devices(|command| {
+            if command.get_args().last().unwrap() == "input" {
+                Ok(mic.clone())
+            } else {
+                Ok(format!("{FIRST}\n{FIRST}"))
+            }
+        })
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, Kind::Input);
+        assert!(rows[0].active);
+    }
+
     #[test]
     fn duplicate_labels_use_exact_uids_and_refresh_numeric_ids() {
         let original = inventory(&format!("{FIRST}\n{SECOND}"), SECOND).unwrap();

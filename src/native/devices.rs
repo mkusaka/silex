@@ -352,6 +352,18 @@ fn mac_settings(snapshot: &mut Snapshot, settings: &str) {
         .filter(|v| *v <= 100)
         .map(|v| v == 0);
 }
+fn mac_snapshot(settings: Result<String>, devices: Result<Vec<Device>>) -> Result<Snapshot> {
+    let mut snapshot = Snapshot {
+        devices: devices?,
+        ..Snapshot::default()
+    };
+    match settings {
+        Ok(raw) => mac_settings(&mut snapshot, &raw),
+        Err(error) if snapshot.devices.is_empty() => return Err(error),
+        Err(_) => {}
+    }
+    Ok(snapshot)
+}
 fn windows_audio(snapshot: &mut Snapshot, json: &str) -> Result<()> {
     let data: Value = serde_json::from_str(json).map_err(|_| "Invalid audio response")?;
     snapshot.volume = number(&data["Volume"]);
@@ -385,15 +397,13 @@ fn audio(os: &str) -> Result<Snapshot> {
         "macos" => {
             let settings = read(osascript(
                 "set s to get volume settings\nreturn {output volume of s, output muted of s, input volume of s}",
-            ))?;
-            mac_settings(&mut snapshot, &settings);
-            if audio_profile::has_helper() {
-                for kind in [Kind::Output, Kind::Input] {
-                    snapshot.devices.extend(core_audio::devices(kind)?);
-                }
+            ));
+            let devices = if audio_profile::has_helper() {
+                core_audio::devices(read)
             } else {
-                snapshot.devices = audio_profile::devices()?;
-            }
+                audio_profile::devices()
+            };
+            return mac_snapshot(settings, devices);
         }
         "windows" => {
             let json = read(windows::snapshot())?;
@@ -564,6 +574,19 @@ mod tests {
             "set-default-sink"
         );
     }
+    #[test]
+    fn mac_volume_failure_keeps_endpoints_without_faking_mute_or_volume() {
+        let demo = Snapshot::demo("audio");
+        let count = demo.devices.len();
+        let rows = mac_snapshot(Err("No volume settings".into()), Ok(demo.devices)).unwrap();
+        assert_eq!(rows.devices.len(), count);
+        assert_eq!(rows.volume, None);
+        assert_eq!(rows.muted, None);
+        assert_eq!(rows.microphone_muted, None);
+        assert!(mac_snapshot(Err("No settings".into()), Ok(Vec::new())).is_err());
+        assert!(mac_snapshot(Ok("80, false, 20".into()), Err("No inventory".into())).is_err());
+    }
+
     #[test]
     fn mac_volume_rejects_fixed_and_out_of_range_controls() {
         let mut snapshot = Snapshot::default();

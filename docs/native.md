@@ -176,8 +176,14 @@ default selections where reported. Enter opens Sound Settings. The panel
 keeps system volume and mute controls available. These rows have no
 stable UID, so they cannot switch devices directly, become favorites or
 produce root commands. Background search skips this profile entirely.
-Installing the helper and refreshing enables direct switching. A failed
-or ambiguous helper response still reports an error.
+Installing the helper and refreshing enables direct switching.
+
+The macOS panel keeps validated endpoints visible if volume settings
+are unavailable. A failed or ambiguous list in one direction does not hide
+the working direction. If reading the current default fails, the panel
+shows those devices without a default marker. Switching and cycling
+still require a fresh successful helper query. If discovery fails without
+any usable devices, the panel reports the error.
 
 Direct macOS switching and cycling require a [SwitchAudioSource](https://github.com/deweller/switchaudio-osx)
 build with JSON output, numeric device selection and UID fields. Display names

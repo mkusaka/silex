@@ -44,22 +44,28 @@ for timestamp, category, expression, title and copied answer. Writes use a
 profile lock and atomic replacement with private file permissions on Unix.
 The data is local plaintext. Treat the profile as private.
 
-Silex only records an arithmetic row after checking the expression against
-the offline calculator and comparing both the displayed and copied answer.
-Conversions, color and date answers, snippets and clipboard entries are
-excluded. Expressions longer than 512 UTF-8 bytes, control characters,
-backslashes, hexadecimal literals and runs of seven or more digits, including
-common phone or card number groupings, are skipped. These checks cannot
+Silex rechecks the answer against the local calculator, converter or
+rate cache before recording the displayed and copied values. An explicit
+copy of an eligible result is stored under Calculator, Convert, Crypto
+or Currency. Conversion rows preserve the amount at the time of the
+copy even when a later price changes. History never refreshes rates.
+Color, date, developer tools, snippets and clipboard entries are excluded.
+Expressions over 512 UTF-8 bytes, control characters, backslashes,
+hexadecimal literals and runs of seven or more digits, including common
+phone or card number groupings, are skipped. These checks cannot
 identify every sensitive calculation.
 
-Search the panel by expression or result. Every space-separated term must
-match. **Copy result** copies the answer and **Copy equation** includes the
-expression. **Clear all** includes filtered-out entries and requires a
-second confirmation. If another process updates history before confirmation,
-reload the list and review the newer entries before clearing it. Silex leaves
-unreadable files and unsupported history formats untouched.
+Search by category, expression, title or copied result. Every
+space-separated term must match. Use arrows to select a result, Return
+to copy its value, or Command-Return to start a [delayed paste](clipboard.md#paste-in-3s)
+on supported platforms. Use Ctrl in place of Command outside macOS.
+Command-Shift-C copies the full equation or conversion with its units.
+Command-K opens Actions. Command-Backspace removes the selected entry
+when the filter is empty. Clear Calculator History includes hidden entries
+and asks for confirmation. If another process has changed the list,
+reload before trying to remove entries again. Silex preserves unreadable
+files and unsupported formats.
 
-Demo mode shows six synthetic examples, disables copying and keeps changes
-in memory. **Reload** restores the examples. Tests cover filtering, repeated
-results, limits, demo isolation, private storage, confirmation and concurrent
-changes.
+Demo mode uses six synthetic arithmetic, currency, crypto and unit examples
+and keeps changes in memory. No demo action copies or pastes into the
+desktop. Reload in Actions restores the examples.

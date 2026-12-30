@@ -307,46 +307,133 @@ impl Rates {
         Self::from_json(&record, now)
     }
 }
-fn pair(q: &str) -> Option<(f64, String, String)> {
+fn ambiguous(s: &str) -> bool {
+    matches!(
+        s,
+        "ALL"
+            | "CUP"
+            | "TOP"
+            | "TRY"
+            | "PEN"
+            | "MAD"
+            | "BAM"
+            | "GEL"
+            | "BOB"
+            | "SOS"
+            | "RON"
+            | "ANG"
+            | "MOP"
+            | "STD"
+            | "IMP"
+            | "ERN"
+            | "KID"
+            | "MAN"
+            | "GIP"
+            | "BTN"
+            | "YER"
+            | "TON"
+            | "BAR"
+            | "BIT"
+    )
+}
+
+// Resolve physical units and core fiat before considering additional codes in a live table.
+fn money_pair(q: &str, preferred: &str, rates: Option<&Rates>) -> Option<(f64, String, String)> {
+    let q = q.trim();
     if q.len() > 128 {
         return None;
     }
-    let parts = q.split_ascii_whitespace().collect::<Vec<_>>();
-    let (x, from, sep, to) = match parts.as_slice() {
-        [amount, from, sep, to] => (*amount, *from, *sep, *to),
-        [amount, sep, to] => {
-            let c = amount.chars().next()?;
-            let from = match c {
-                '$' => "USD",
-                '€' => "EUR",
-                '¥' => "JPY",
-                '£' => "GBP",
-                _ => return None,
-            };
-            (&amount[c.len_utf8()..], from, *sep, *to)
-        }
+    let q = q.replace("->", " = ").replace(['→', '='], " = ");
+    let (symbol, rest) = match q.chars().next()? {
+        '$' => ("USD", &q[1..]),
+        '€' => ("EUR", &q['€'.len_utf8()..]),
+        '¥' => ("JPY", &q['¥'.len_utf8()..]),
+        '£' => ("GBP", &q['£'.len_utf8()..]),
+        _ => ("", q.as_str()),
+    };
+    let rest = rest.trim_start();
+    let n = rest
+        .bytes()
+        .take_while(|b| b.is_ascii_digit() || b"+-.,".contains(b))
+        .count();
+    let x = crate::answers::number(&rest[..n])?;
+    let mut words = rest[n..].split_ascii_whitespace();
+    let raw = if symbol.is_empty() {
+        words.next()?
+    } else {
+        symbol
+    };
+    if crate::answers::physical(raw) {
+        return None;
+    }
+    let known = |s: &str| rates.is_some_and(|r| r.values.contains_key(s));
+    let resolve = |word: &str, partial: bool| {
+        let upper = word.to_ascii_uppercase();
+        crate::answers::fiat(word, false)
+            .or_else(|| quotes::ticker(word))
+            .map(str::to_owned)
+            .or_else(|| (code(&upper) && known(&upper)).then_some(upper))
+            .or_else(|| {
+                if partial {
+                    crate::answers::fiat(word, true).map(str::to_owned)
+                } else {
+                    None
+                }
+            })
+    };
+    let from = resolve(raw, false)?;
+    let strict = ambiguous(&from) && raw != from;
+    let dst = match words.next().map(str::to_ascii_lowercase).as_deref() {
+        None | Some("i" | "int" | "t" | "a" | "-") => None,
+        Some("to" | "into" | "in" | "as" | "=") => words.next(),
         _ => return None,
     };
-    if !matches!(
-        sep.to_ascii_lowercase().as_str(),
-        "to" | "in" | "as" | "->" | "→" | "="
-    ) {
+    if words.next().is_some() {
         return None;
     }
-    let from = from.to_ascii_uppercase();
-    let to = to.to_ascii_uppercase();
-    if !(code(&from) || quotes::crypto(&from)) || !(code(&to) || quotes::crypto(&to)) {
-        return None;
-    }
-    Some((crate::answers::number(x)?, from, to))
+    let to = match dst {
+        Some(word) => resolve(word, !strict)?,
+        None if strict => return None,
+        None if from != preferred
+            && (known(preferred) || crate::answers::fiat(preferred, false).is_some()) =>
+        {
+            preferred.to_owned()
+        }
+        None if from == "USD" => "EUR".into(),
+        None => "USD".into(),
+    };
+    Some((x, from, to))
+}
+
+pub(crate) fn preferred(app: &crate::Launcher) -> &str {
+    app.options
+        .get("default_currency")
+        .and_then(Value::as_str)
+        .filter(|s| code(s))
+        .unwrap_or("USD")
 }
 pub fn cached_conversion(home: &Path, q: &str) -> Option<(&'static str, String, String, String)> {
-    let (x, from, to) = pair(q)?;
+    cached_for(home, q, "USD")
+}
+pub(crate) fn cached_for(
+    home: &Path,
+    q: &str,
+    preferred: &str,
+) -> Option<(&'static str, String, String, String)> {
+    if q.len() > 128
+        || !q
+            .trim_start()
+            .starts_with(|c: char| c.is_ascii_digit() || "+-.$€¥£".contains(c))
+    {
+        return None;
+    }
+    let rates = Rates::load(home, crate::now());
+    let (x, from, to) = money_pair(q, preferred, rates.as_ref())?;
     if quotes::crypto(&from) || quotes::crypto(&to) {
         let (title, copy, at) = quotes::conversion(home, x, &from, &to, crate::now())?;
         return Some(("convert", title, format!("Crypto · {at}"), copy));
     }
-    let rates = Rates::load(home, crate::now())?;
+    let rates = rates?;
     let (title, copy) = rates.convert(x, &from, &to)?;
     Some(("convert", title, format!("Rate · {}", rates.date()?), copy))
 }
@@ -469,9 +556,58 @@ mod tests {
         record["base_code"] = json!("EUR");
         assert!(Rates::from_json(&record, now).is_none());
         assert_eq!(
-            pair("$100 to eur"),
+            money_pair("$100 to eur", "USD", None),
             Some((100., "USD".into(), "EUR".into()))
         );
-        assert_eq!(pair("1 km to mi"), None);
+        assert_eq!(money_pair("1 km to mi", "USD", None), None);
     }
+}
+
+#[test]
+fn currency_defaults_and_cache_only_codes() {
+    let mut rates = Rates {
+        as_of: 1,
+        values: BTreeMap::new(),
+        provider: FX_SOURCE,
+    };
+    for c in ["TRY", "ALL", "CUP", "DZD", "USD", "JPY", "EUR"] {
+        rates.values.insert(c.into(), 1.);
+    }
+    let resolve = |s: &str| money_pair(s, "JPY", Some(&rates)).map(|(_, a, b)| format!("{a}/{b}"));
+    for (query, expected) in [
+        ("10 eur", "EUR/JPY"),
+        ("$10", "USD/JPY"),
+        ("1JPY", "JPY/USD"),
+        ("100 DZD into", "DZD/JPY"),
+        ("10 eur to dol", "EUR/USD"),
+        ("10 eur->DZD", "EUR/DZD"),
+        ("10 ALL", "ALL/JPY"),
+        ("10 try in usd", "TRY/USD"),
+        ("1 bitcoin", "BTC/JPY"),
+        ("1USD→bitcoin", "USD/BTC"),
+    ] {
+        assert_eq!(resolve(query).as_deref(), Some(expected), "{query}");
+    }
+    for q in [
+        "100 all",
+        "10 try to u",
+        "10 CUP",
+        "5 cups",
+        "1 km",
+        "1 kg to USD",
+        "1 usd to gbp extra",
+        "10 usd in xyz",
+    ] {
+        assert_eq!(resolve(q), None, "{q}");
+    }
+    let mut app = crate::Launcher::new(Default::default(), true);
+    app.options.insert("default_currency".into(), json!("JPY"));
+    assert_eq!(app.answer("$10"), app.answer("10 usd to jpy"));
+    assert_eq!(app.answer("10 yen"), app.answer("10 yen to usd"));
+    assert_eq!(
+        app.answer("1 usd to eur"),
+        crate::answers::row("1 usd to eur")
+    );
+    app.options.insert("default_currency".into(), json!("DZD"));
+    assert_eq!(app.answer("$10"), crate::answers::row("$10"));
 }

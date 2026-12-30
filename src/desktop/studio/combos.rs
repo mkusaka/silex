@@ -8,6 +8,9 @@ use silex::emoji::combos::{self, Store};
 #[derive(Clone, Default)]
 pub(super) struct Grid {
     store: Store,
+    favorites: silex::emoji::favorites::Store,
+    unreadable_favorites: bool,
+    pinned: usize,
     cache: bitmap::Cache,
     menu: bool,
     scroll: f32,
@@ -30,6 +33,13 @@ impl Grid {
             Ok(store) => self.store = store,
             Err(err) => {
                 self.failed = true;
+                self.message = err;
+            }
+        }
+        match silex::emoji::favorites::Store::load(&app.home, app.demo) {
+            Ok(favorites) => self.favorites = favorites,
+            Err(err) => {
+                self.unreadable_favorites = true;
                 self.message = err;
             }
         }
@@ -223,4 +233,55 @@ fn combo_cards_and_draft_edits_are_isolated() {
             }
         }
     }
+}
+
+#[test]
+fn command_p_ignores_combos_and_drafts_and_unpins_from_actions() {
+    let mut app = Launcher::new(Default::default(), true);
+    app.mode = "emoji".into();
+    let mut panel = Panel::new(app);
+    let ctx = egui::Context::default();
+    let frame = |panel: &mut Panel, key: Option<Key>| {
+        let modifiers = egui::Modifiers::COMMAND;
+        let events = key
+            .into_iter()
+            .map(|key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            })
+            .collect();
+        let input = egui::RawInput {
+            modifiers,
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| panel.emoji_ui(ctx));
+    };
+    frame(&mut panel, None);
+    panel.selected = 0;
+    frame(&mut panel, Some(Key::P));
+    assert_eq!(panel.studio.emoji.pinned, 0);
+    panel.selected = panel
+        .studio
+        .emoji
+        .hits
+        .iter()
+        .position(|(_, g)| g == "🔥")
+        .unwrap();
+    frame(&mut panel, Some(Key::P));
+    assert_eq!(panel.selected, 0);
+    assert_eq!(panel.studio.emoji.pinned, 1);
+    assert_eq!(panel.studio.emoji.hits[0].1, "🔥");
+    panel.studio.emoji.append("🚀");
+    frame(&mut panel, Some(Key::P));
+    assert_eq!(panel.studio.emoji.pinned, 1);
+    panel.studio.emoji.draft.clear();
+    frame(&mut panel, Some(Key::K));
+    assert!(panel.studio.emoji.menu);
+    frame(&mut panel, Some(Key::P));
+    assert!(!panel.studio.emoji.menu);
+    assert_eq!(panel.studio.emoji.pinned, 0);
 }

@@ -8,7 +8,7 @@ mod convert;
 #[path = "answers/time.rs"]
 mod time;
 pub(crate) use calc::number;
-pub(crate) use convert::money;
+pub(crate) use convert::{fiat, money, physical, row_for};
 type Row = (&'static str, String, String, String);
 
 /// Evaluate a query. A non-answer is a normal search, never an error row.

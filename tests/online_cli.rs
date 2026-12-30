@@ -250,3 +250,63 @@ fn selected_post_media_saves_in_a_disposable_library() {
     assert!(index.ends_with("https://x.com/demo/status/42/video/2\n"));
     assert_eq!(provider.hosts(), "api.fxtwitter.com\nvideo.twimg.com\n");
 }
+
+#[test]
+fn configured_currency_uses_cached_rates_without_network_access() {
+    let p = Provider::new("preferred-currency");
+    let root = p.0.join("cache");
+    fs::create_dir_all(&root).unwrap();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let record = serde_json::json!({
+        "result":"success","base_code":"USD","time_last_update_unix":now,"fetched":now,
+        "rates":{"USD":1,"EUR":0.5,"JPY":150,"ALL":100,"DZD":130,"TRY":30,"CUP":24}
+    });
+    fs::write(root.join("fiat.json"), record.to_string()).unwrap();
+    let choose = |s: &str| {
+        let result = p.run(
+            &[
+                "ctl",
+                "config.set-json",
+                "default_currency",
+                &serde_json::json!(s).to_string(),
+            ],
+            "",
+        );
+        assert_eq!(result["data"]["value"], s);
+    };
+    let search = |q: &str| p.run(&["ctl", "search", q], "")["data"][0].clone();
+    choose("JPY");
+    for (q, copy) in [
+        ("10 EUR", "3000"),
+        ("10EUR into", "3000"),
+        ("$10", "1500"),
+        ("€1 to", "300"),
+        ("150 yen", "1"),
+        ("10 EUR to dol", "20"),
+        ("10 EUR -> USD", "20"),
+        ("1 usd in DZD", "130"),
+        ("100 ALL", "150"),
+        ("100 all to usd", "1"),
+        ("30 try to dollars", "1"),
+        ("1 dollar to jpy", "150"),
+    ] {
+        let row = search(q);
+        assert_eq!(row["copy_text"], copy, "{q}: {row}");
+        assert!(row["subtitle"].as_str().unwrap().starts_with("Rate · "));
+    }
+    for q in ["100 all", "30 try to d", "5 cups", "10 km to mi"] {
+        assert!(
+            !search(q)["subtitle"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("Rate · "),
+            "{q}"
+        );
+    }
+    choose("DZD");
+    assert_eq!(search("$1")["copy_text"], "130");
+    assert_eq!(p.calls(), 0);
+}

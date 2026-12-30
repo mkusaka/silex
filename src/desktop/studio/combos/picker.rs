@@ -18,7 +18,138 @@ fn move_cursor(i: usize, key: Key, count: usize) -> usize {
     }
     .min(last)
 }
+#[derive(Clone, Copy)]
+struct Layout {
+    count: usize,
+    pinned: usize,
+}
+
+impl Layout {
+    fn split(self) -> usize {
+        self.pinned.div_ceil(COLS)
+    }
+    fn rows(self) -> usize {
+        self.split() + (self.count - self.pinned).div_ceil(COLS)
+    }
+    fn cell(self, i: usize) -> (usize, usize) {
+        if i < self.pinned {
+            (i / COLS, i % COLS)
+        } else {
+            let n = i - self.pinned;
+            (self.split() + n / COLS, n % COLS)
+        }
+    }
+    fn bounds(self, row: usize) -> std::ops::Range<usize> {
+        let (start, end) = if row < self.split() {
+            (row * COLS, self.pinned)
+        } else {
+            (self.pinned + (row - self.split()) * COLS, self.count)
+        };
+        start..(start + COLS).min(end)
+    }
+    fn y(self, row: usize) -> f32 {
+        let headers = if self.pinned == 0 {
+            0
+        } else if row < self.split() {
+            1
+        } else {
+            2
+        };
+        row as f32 * 72. + headers as f32 * 26.
+    }
+    fn visible_row(self, scroll: f32) -> usize {
+        let mut row = ((scroll / 72.) as usize).min(self.rows().saturating_sub(1));
+        while row > 0 && self.y(row - 1) + 66. > scroll {
+            row -= 1;
+        }
+        row
+    }
+    fn reveal(self, selected: usize, scroll: f32, height: f32) -> f32 {
+        let (row, _) = self.cell(selected);
+        let y = self.y(row);
+        let start = if self.pinned > 0 && (row == 0 || row == self.split()) {
+            y - 26.
+        } else {
+            y
+        };
+        scroll.clamp((y + 66. - height).max(0.), start)
+    }
+    fn step(self, i: usize, k: Key, top: usize, page: usize) -> usize {
+        if self.pinned == 0 {
+            return move_cursor(i, k, self.count);
+        }
+        let last = self.count - 1;
+        let (row, col) = self.cell(i);
+        let visible = (top..top + page).contains(&row);
+        let first = self.bounds(top).start;
+        let end = self.bounds((top + page - 1).min(self.rows() - 1)).end - 1;
+        let delta = match k {
+            Key::Home => return 0,
+            Key::End => return last,
+            Key::ArrowRight | Key::ArrowLeft | Key::ArrowDown if !visible => return first,
+            Key::ArrowUp if !visible => return end,
+            Key::ArrowLeft => return i.saturating_sub(1),
+            Key::ArrowRight => return (i + 1).min(last),
+            Key::ArrowUp => -1,
+            Key::ArrowDown => 1,
+            Key::PageUp => -(page as isize),
+            Key::PageDown => page as isize,
+            _ => return i,
+        };
+        let (r, c) = if visible { (row, col) } else { (top, 0) };
+        let next = r.saturating_add_signed(delta).min(self.rows() - 1);
+        let range = self.bounds(next);
+        (range.start + c).min(range.end - 1)
+    }
+}
+
 impl Grid {
+    fn rebuild(&mut self, query: &str) {
+        self.hits = self.store.search(query, 4096);
+        self.pinned = if query.trim().is_empty() {
+            self.favorites.promote(&mut self.hits)
+        } else {
+            0
+        };
+        self.loaded_query = Some(query.to_owned());
+    }
+    fn layout(&self) -> Layout {
+        Layout {
+            count: self.hits.len(),
+            pinned: self.pinned,
+        }
+    }
+    fn favorite(
+        &mut self,
+        app: &Launcher,
+        query: &str,
+        selected: &mut usize,
+        glyph: &str,
+        title: &str,
+    ) {
+        if self.unreadable_favorites {
+            self.message = "Cannot overwrite unreadable emoji-favorites.tsv".into();
+            return;
+        }
+        match self.favorites.toggle(&app.home, app.demo, glyph) {
+            Err(e) => self.message = e,
+            Ok(pinned) => {
+                self.message = format!(
+                    "{} {glyph} {title}",
+                    if pinned { "Pinned" } else { "Unpinned" }
+                );
+                self.rebuild(query);
+                if (pinned || !query.trim().is_empty())
+                    && let Some(i) = self.hits.iter().position(|(t, g)| t == title && g == glyph)
+                {
+                    *selected = i;
+                }
+                *selected = (*selected).min(self.hits.len().saturating_sub(1));
+                self.scroll = self.layout().reveal(*selected, self.scroll, 354.);
+            }
+        }
+    }
+
     pub(in crate::desktop::studio) fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -78,6 +209,20 @@ impl Grid {
         }
         let mut add = !self.menu && key(Modifiers::SHIFT, Key::Enter);
         let mut copy = !self.menu && !add && key(Modifiers::NONE, Key::Enter);
+        let mut toggle = key(Modifiers::COMMAND, Key::P);
+        let jump = if self.menu {
+            None
+        } else if key(Modifiers::COMMAND, Key::ArrowUp) {
+            Some(Key::Home)
+        } else if key(Modifiers::COMMAND, Key::ArrowDown) {
+            Some(Key::End)
+        } else if cfg!(target_os = "macos") && key(Modifiers::CTRL, Key::P) {
+            Some(Key::ArrowUp)
+        } else if key(Modifiers::CTRL, Key::N) {
+            Some(Key::ArrowDown)
+        } else {
+            None
+        };
         let mut paste = false;
         let mut edit = false;
         let mut make = false;
@@ -123,8 +268,7 @@ impl Grid {
             }
         }
         if self.loaded_query.as_ref() != Some(query) {
-            self.hits = self.store.search(query, 4096);
-            self.loaded_query = Some(query.clone());
+            self.rebuild(query);
             self.scroll = 0.;
         }
         let top = if self.draft.is_empty() { 56. } else { 102. };
@@ -152,6 +296,7 @@ impl Grid {
                 self.edit(&self.draft.clone());
             }
         }
+        let layout = self.layout();
         *selected = (*selected).min(self.hits.len().saturating_sub(1));
         if !self.menu {
             for k in [
@@ -164,10 +309,14 @@ impl Grid {
                 Key::Home,
                 Key::End,
             ] {
-                if ui.input(|i| i.key_pressed(k)) {
-                    *selected = move_cursor(*selected, k, self.hits.len());
-                    let y = (*selected / COLS) as f32 * 72.;
-                    self.scroll = self.scroll.clamp((y + 66. - (410. - top)).max(0.), y);
+                if jump.map_or_else(|| ui.input(|i| i.key_pressed(k)), |j| j == k) {
+                    *selected = layout.step(
+                        *selected,
+                        k,
+                        layout.visible_row(self.scroll),
+                        if self.draft.is_empty() { 5 } else { 4 },
+                    );
+                    self.scroll = layout.reveal(*selected, self.scroll, 410. - top);
                 }
             }
             let dy = ui.input(|i| {
@@ -177,7 +326,7 @@ impl Grid {
                     0.
                 }
             });
-            let max = (self.hits.len().div_ceil(COLS) as f32 * 72. - 6. - (410. - top)).max(0.);
+            let max = (layout.y(layout.rows().saturating_sub(1)) + 66. - (410. - top)).max(0.);
             self.scroll = (self.scroll - dy / scale).clamp(0., max);
         }
         if self.hits.is_empty() {
@@ -190,12 +339,26 @@ impl Grid {
                 dim,
             );
         }
-        let first = (self.scroll / 72.) as usize * COLS;
+        let first = layout.bounds(layout.visible_row(self.scroll)).start;
         let grid = p.with_clip_rect(view);
-        for (i, (title, glyph)) in self.hits.iter().enumerate().skip(first).take(6 * COLS) {
+        if self.pinned > 0 {
+            for (row, label) in [(0, "Favorites"), (layout.split(), "All")] {
+                if row < layout.rows() {
+                    grid.text(
+                        pos(18., top + layout.y(row) - 13. - self.scroll),
+                        Align2::LEFT_CENTER,
+                        label,
+                        FontId::proportional(13. * scale),
+                        dim,
+                    );
+                }
+            }
+        }
+        for (i, (title, glyph)) in self.hits.iter().enumerate().skip(first).take(7 * COLS) {
+            let (row, col) = layout.cell(i);
             let area = rect(
-                12. + (i % COLS) as f32 * 91.5,
-                top + (i / COLS) as f32 * 72. - self.scroll,
+                12. + col as f32 * 91.5,
+                top + layout.y(row) - self.scroll,
                 85.5,
                 66.,
             );
@@ -232,6 +395,9 @@ impl Grid {
             let w = if saved { 72. } else { 23. };
             self.cache
                 .paint(&p, rect(17., 423., w, 28.), &glyph, 17. * scale, ink);
+            let can_pin = !saved && self.draft.is_empty();
+            toggle &= can_pin;
+            let name = title.clone();
             let title = if !self.message.is_empty() {
                 self.message.clone()
             } else if saved {
@@ -289,6 +455,19 @@ impl Grid {
                             }
                             add |= ui.button("Add to combo    Shift + Enter").clicked();
                             edit = saved && ui.button("Edit combo").clicked();
+                            if can_pin {
+                                let label = if self.favorites.contains(&glyph) {
+                                    "Unpin Favorite"
+                                } else {
+                                    "Pin Favorite"
+                                };
+                                let shortcut = if cfg!(target_os = "macos") {
+                                    "Cmd P"
+                                } else {
+                                    "Ctrl P"
+                                };
+                                toggle |= ui.button(format!("{label}    {shortcut}")).clicked();
+                            }
                         });
                     })
                     .response;
@@ -296,10 +475,12 @@ impl Grid {
                     self.menu = false;
                 }
             }
-            if add || make || edit || paste || copy {
+            if add || make || edit || paste || copy || toggle {
                 self.menu = false;
             }
-            if add || make {
+            if toggle {
+                self.favorite(app, query, selected, &glyph, &name);
+            } else if add || make {
                 self.append(&glyph);
                 if make {
                     query.clear();
@@ -328,4 +509,43 @@ fn eight_column_navigation_clamps_incomplete_rows() {
     assert_eq!(move_cursor(14, Key::ArrowDown, 19), 18);
     assert_eq!(move_cursor(0, Key::PageDown, 110), 40);
     assert_eq!(move_cursor(0, Key::End, 0), 0);
+}
+
+#[test]
+fn partial_favorite_rows_keep_the_column_and_clip_offscreen_selection() {
+    let layout = Layout {
+        count: 23,
+        pinned: 3,
+    };
+    assert_eq!(layout.rows(), 4);
+    assert_eq!(layout.cell(2), (0, 2));
+    assert_eq!(layout.cell(3), (1, 0));
+    assert_eq!(layout.bounds(0), 0..3);
+    assert_eq!(layout.bounds(1), 3..11);
+    assert_eq!(layout.step(2, Key::ArrowRight, 0, 4), 3);
+    assert_eq!(layout.step(3, Key::ArrowLeft, 0, 4), 2);
+    assert_eq!(layout.step(1, Key::ArrowDown, 0, 4), 4);
+    assert_eq!(layout.step(4, Key::ArrowUp, 0, 4), 1);
+    assert_eq!(layout.step(9, Key::ArrowUp, 0, 4), 2);
+    assert_eq!(layout.step(17, Key::ArrowDown, 0, 4), 22);
+    assert_eq!(layout.step(1, Key::PageDown, 0, 2), 12);
+    assert_eq!(layout.step(17, Key::PageUp, 2, 2), 2);
+    assert_eq!(layout.step(0, Key::ArrowDown, 2, 2), 11);
+    assert_eq!(layout.step(0, Key::ArrowUp, 1, 2), 18);
+    for count in 0..40 {
+        for pinned in 0..=count {
+            let layout = Layout { count, pinned };
+            let cells: Vec<_> = (0..layout.rows())
+                .flat_map(|row| layout.bounds(row))
+                .collect();
+            assert_eq!(cells, (0..count).collect::<Vec<_>>());
+            for i in 0..count {
+                let (row, col) = layout.cell(i);
+                assert_eq!(layout.bounds(row).nth(col), Some(i));
+                assert_eq!(layout.visible_row(layout.y(row)), row);
+                let scroll = layout.reveal(i, 0., 354.);
+                assert!(layout.y(row) >= scroll && layout.y(row) + 66. <= scroll + 354.);
+            }
+        }
+    }
 }

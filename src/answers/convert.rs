@@ -327,7 +327,20 @@ fn format_unit(x: f64, label: &str) -> String {
     };
     format!("{value} {label}")
 }
-pub(super) fn convert(q: &str) -> Option<String> {
+pub(crate) fn fiat(token: &str, partial: bool) -> Option<&'static str> {
+    let name = token.to_ascii_lowercase();
+    if partial {
+        target("Money", &name).map(|u| u.3)
+    } else {
+        unit(&name).filter(|u| u.0 == "Money").map(|u| u.3)
+    }
+}
+
+pub(crate) fn physical(token: &str) -> bool {
+    unit(&token.to_ascii_lowercase()).is_some_and(|u| u.0 != "Money")
+}
+
+fn convert(q: &str, preferred: &str) -> Option<String> {
     let q = q.trim();
     let first = q.chars().next()?;
     if !first.is_ascii_digit() && !matches!(first, '+' | '-' | '.' | '$' | '£' | '€' | '¥') {
@@ -356,11 +369,20 @@ pub(super) fn convert(q: &str) -> Option<String> {
     } else {
         currency
     })?;
+    let counterpart = || {
+        if family == "Money"
+            && label != preferred
+            && let Some(u) = lookup(&preferred.to_ascii_lowercase()).filter(|u| u.0 == "Money")
+        {
+            return Some(u);
+        }
+        default_target(label, x)
+    };
     let target = match words.next() {
-        None => default_target(label, x)?,
-        Some("i" | "int" | "t" | "a" | "-") => default_target(label, x)?,
+        None => counterpart()?,
+        Some("i" | "int" | "t" | "a" | "-") => counterpart()?,
         Some("in" | "into" | "to" | "as" | "=") => match words.next() {
-            None => default_target(label, x)?,
+            None => counterpart()?,
             Some(name) => target(family, name)?,
         },
         _ => return None,
@@ -390,7 +412,7 @@ pub(super) fn convert(q: &str) -> Option<String> {
 fn reference_vectors() {
     for line in include_str!("units.tsv").lines() {
         let (q, expected) = line.split_once('\t').unwrap();
-        assert_eq!(convert(q).as_deref().unwrap_or("-"), expected, "{q}");
+        assert_eq!(convert(q, "USD").as_deref().unwrap_or("-"), expected, "{q}");
     }
 }
 
@@ -409,7 +431,10 @@ fn conversion_control_rows() {
 }
 
 pub(super) fn row(q: &str) -> Option<super::Row> {
-    let text = convert(q)?;
+    row_for(q, "USD")
+}
+pub(crate) fn row_for(q: &str, preferred: &str) -> Option<super::Row> {
+    let text = convert(q, preferred)?;
     if let Some(title) = text.strip_suffix(" (reference rate)") {
         let amount = title
             .split_ascii_whitespace()

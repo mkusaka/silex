@@ -21,6 +21,7 @@ const FILES: &[&str] = &[
     "config/glass-custom-6.tsv",
     "config/widgets.tsv",
     "config/emoji-combos.tsv",
+    "config/emoji-favorites.tsv",
     "config/snippets.tsv",
     "config/quicklinks.tsv",
     "share/timers.tsv",
@@ -150,6 +151,10 @@ fn validate(name: &str, raw: &str) -> Result<()> {
         }
         "config/quicklinks.tsv" => raw.lines().all(quicklink),
         "config/emoji-combos.tsv" => crate::emoji::combos::Store::decode(raw).is_ok(),
+        "config/emoji-favorites.tsv" => {
+            first == "SWITCHBLADE_EMOJI_FAVORITES_V1"
+                && crate::emoji::favorites::Store::decode(raw).is_ok()
+        }
         name if name.starts_with("config/glass-custom-") => {
             crate::settings::glass::Fill::decode(raw).is_some()
         }

@@ -4,9 +4,29 @@ Open Emoji and search for a name, alias, symbol or Unicode scalar. Examples incl
 
 Search first tries exact names, name prefixes, word boundaries, substrings, keywords and informal synonyms. All terms in multi-word input must match the same entry. A failed single-term search tries subsequences and single edits, including transpositions. A curated bonus and original catalog order break ties. The desktop grid shows saved combos before the built-in catalog on an empty query.
 
-The built-in catalog preserves all 1,979 distinct glyphs and names from the [Switchblade v0.1.3 catalog](https://github.com/anomalyco/switchblade/tree/v0.1.3/src/emoji), including 190 curated emoji, 1,717 additional entries and 72 Unicode symbols. The compact TSV has up to four columns per row, in order of glyph, display name, keywords and slang. It removes duplicate words and keywords already present in the name. It retains common slang on 308 rows. Some informal synonyms, personalized ranking, semantic suggestions and favorites remain outside this matcher.
+The built-in catalog preserves all 1,979 distinct glyphs and names from the [Switchblade v0.1.3 catalog](https://github.com/anomalyco/switchblade/tree/v0.1.3/src/emoji), including 190 curated emoji, 1,717 additional entries and 72 Unicode symbols. The compact TSV has up to four columns per row, in order of glyph, display name, keywords and slang. It removes duplicate words and keywords already present in the name. It retains common slang on 308 rows. Some informal synonyms, personalized ranking and semantic suggestions remain outside this matcher.
 
 The test suite checks unique catalog entries, stable top-k prefixes, common shortcodes, direct glyph lookup, developer aliases, multi-term exclusions, abbreviations and typos.
+
+## Favorites
+
+Select an individual tile and press **Ctrl+P** (**Command+P** on
+macOS), or choose **Pin Favorite** in Actions. Repeating the command
+removes the pin. The command works while Actions is open and leaves
+saved combos and active drafts alone.
+
+Clearing the search shows **Favorites** in saved order above **All**.
+Each section starts on a fresh row. Horizontal steps cross the section
+boundary. Vertical steps keep the current column or stop on the last
+available tile of a partial row. Filtering preserves the normal search
+order. Removing the final favorite restores the original unsectioned grid.
+
+The profile stores one glyph per line in `config/emoji-favorites.tsv`.
+Exact duplicates keep their first position. Both hash keycap spellings
+survive comments and round trips. An imported skin-tone variant without
+an exact catalog tile resolves to its base tile. Unpinning that tile
+also removes the variants it represents. The store rejects stale writes
+and files larger than one MiB. Demo edits stay in memory.
 
 ## Named combos
 

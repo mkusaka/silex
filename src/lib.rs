@@ -465,6 +465,21 @@ impl Launcher {
         self.mode = mode.into();
         Ok(())
     }
+    pub fn answer(&self, q: &str) -> Option<(&'static str, String, String, String)> {
+        if q.len() > 4096 {
+            return None;
+        }
+        let preferred = online::preferred(self);
+        (!self.demo)
+            .then(|| online::cached_for(&self.home, q, preferred))
+            .flatten()
+            .or_else(|| {
+                (preferred != "USD")
+                    .then(|| answers::row_for(q, preferred))
+                    .flatten()
+            })
+            .or_else(|| answers::row(q))
+    }
     pub fn search(&self, q: &str, limit: usize) -> Vec<Row> {
         let mut hits = vec![];
         let limit = if limit == 0 { 10 } else { limit.min(50) };
@@ -487,10 +502,7 @@ impl Launcher {
                 .collect();
         }
         if matches!(self.mode.as_str(), "root" | "calculator")
-            && let Some((kind, title, detail, value)) = (!self.demo)
-                .then(|| online::cached_conversion(&self.home, q))
-                .flatten()
-                .or_else(|| answers::row(q))
+            && let Some((kind, title, detail, value)) = self.answer(q)
         {
             hits.push(Row {
                 title,

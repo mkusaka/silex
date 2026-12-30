@@ -82,10 +82,7 @@ fn candidate(app: &Launcher, query: &str, row: &Row) -> Option<Entry> {
         return None;
     }
     let query = query.trim();
-    let (kind, title, detail, answer) = (!app.demo && row.kind == "convert")
-        .then(|| silex::online::cached_conversion(&app.home, query))
-        .flatten()
-        .or_else(|| silex::answers::row(query))?;
+    let (kind, title, detail, answer) = app.answer(query)?;
     if row.kind != kind || title != row.title || answer != *text || row.detail != detail {
         return None;
     }

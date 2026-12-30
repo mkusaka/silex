@@ -44,6 +44,12 @@ pub fn symbol(q: &str) -> Option<String> {
     }
     Some(s.to_ascii_uppercase())
 }
+pub(super) fn ticker(word: &str) -> Option<&'static str> {
+    COINS
+        .iter()
+        .find(|c| word.eq_ignore_ascii_case(c.0) || word.eq_ignore_ascii_case(c.1))
+        .map(|c| c.0)
+}
 pub fn crypto(s: &str) -> bool {
     COINS.iter().any(|c| c.0 == s)
 }
@@ -315,23 +321,7 @@ fn conversion_row(app: &Launcher, q: &str) -> Option<Row> {
             word.eq_ignore_ascii_case(ticker) || word.eq_ignore_ascii_case(name)
         })
     };
-    let words = q.split_ascii_whitespace().collect::<Vec<_>>();
-    let (amount, from, to) = match words.as_slice() {
-        [n, s] => {
-            let c = coin(s)?;
-            (
-                crate::answers::number(n)?,
-                c.0.to_string(),
-                "USD".to_owned(),
-            )
-        }
-        [n, a, sep, b] => {
-            let ticker =
-                |word: &str| coin(word).map_or(word.to_ascii_uppercase(), |c| c.0.to_owned());
-            pair(&format!("{n} {} {sep} {}", ticker(a), ticker(b)))?
-        }
-        _ => pair(q)?,
-    };
+    let (amount, from, to) = money_pair(q, preferred(app), None)?;
     let c = coin(&from).or_else(|| coin(&to))?;
     let price = (!app.demo)
         .then(|| conversion(&app.home, amount, &from, &to, crate::now()))

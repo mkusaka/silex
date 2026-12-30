@@ -40,3 +40,18 @@ Run `cargo test --locked --no-default-features answers::convert`
 with the local Ohm toolchain. Crypto availability, cached live rates
 and the choice of provider are separate from the offline conversion
 fixtures.
+
+## Configured targets and cache precedence
+
+A target omitted from a fiat or coin expression resolves to the configured
+`default_currency`. The same source and default select USD, or EUR for
+USD. A missing dynamic default falls back to the offline USD or EUR
+counterpart. The launcher and calculator history validate the same answer.
+
+Core units have priority over additional rate codes. For example, CUP is
+a volume unit in source position. An ambiguous lowercase code such as
+`all` needs an explicit complete currency target. Uppercase `ALL` can
+stand alone. A cached three-letter target takes precedence over a prefix
+when both exist. The CLI test runs 17 searches across two settings with
+a synthetic table, including incomplete separators and negative cases.
+The mock provider receives no calls.

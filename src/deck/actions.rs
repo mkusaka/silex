@@ -316,3 +316,62 @@ impl Deck {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn focused_search_supports_selection_review_and_queued_paste_without_os_access() {
+        let app = Launcher::new(Default::default(), true);
+        let ctx = egui::Context::default();
+        let mut deck = Deck::default();
+        let draw = |deck: &mut Deck, events| {
+            let output = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| deck.show(ui, &app));
+                },
+            );
+            assert!(output.platform_output.commands.is_empty());
+        };
+        let key = |key, modifiers| {
+            vec![egui::Event::Key {
+                key,
+                modifiers,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+            }]
+        };
+        draw(&mut deck, vec![]);
+        draw(&mut deck, key(Key::ArrowDown, Modifiers::NONE));
+        assert_eq!(deck.selected, Some(1));
+        draw(&mut deck, key(Key::Enter, Modifiers::ALT));
+        assert_eq!(deck.queue, [1]);
+        draw(&mut deck, key(Key::K, Modifiers::COMMAND));
+        assert!(deck.actions);
+        draw(&mut deck, key(Key::ArrowDown, Modifiers::NONE));
+        assert_eq!(deck.cursor, 1);
+        assert_eq!(deck.selected, Some(1));
+        assert!(deck.back());
+        deck.run(&ctx, &app, Action::Review);
+        draw(&mut deck, vec![]);
+        assert!(deck.preview && deck.prepared.is_some());
+        assert!(deck.back());
+        assert!(!deck.preview);
+        draw(&mut deck, key(Key::Enter, Modifiers::SHIFT));
+        assert!(deck.queue.is_empty());
+        assert!(deck.notice.contains("Demo"));
+        draw(&mut deck, key(Key::Num4, Modifiers::COMMAND));
+        assert_eq!(deck.selected, Some(3));
+        deck.run(&ctx, &app, Action::Delete);
+        assert_eq!(deck.confirm, Some(3));
+        assert!(deck.back());
+        assert_eq!(deck.history.items.len(), 9);
+        assert!(!deck.back());
+    }
+}

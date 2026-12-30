@@ -77,7 +77,10 @@ publisher. See [offline staging](updates.md) for digest verification.
 **Audio & Volume** reads the current default devices and available audio
 endpoints in a background worker. Search by display name, select an input
 or output, drag the volume slider or use the microphone and output mute
-controls. The slider appears when the backend reports a percentage. Linux
+controls. The volume strip reports Fixed for devices with no adjustable
+percentage. Dragging previews the value and applies it on release. A click
+on the speaker toggles mute. Left and Right change volume in five-point
+steps. Hold Ctrl (Command on macOS) when the filter has text. Linux
 omits PulseAudio monitor sources. The separate volume buttons call the
 same media controls as the launcher commands.
 
@@ -89,8 +92,8 @@ Names and addresses stay in memory. Refresh repeats discovery after a hardware
 change. System Settings remains available if a provider cannot start.
 
 Both panels open only after selecting the corresponding command. Changing a
-device queues a fresh snapshot. Escape cancels a pending disconnect or closes
-the panel. Closing a panel drops its receiver. A command already sent to the
+device queues a fresh snapshot. Escape cancels a pending disconnect, dismisses actions, clears the filter
+or closes the panel, in that order. Closing a panel drops its receiver. A command already sent to the
 OS may still finish. Demo mode never starts discovery or changes a device.
 Use `silex --demo --mode audio` or `silex --demo --mode bluetooth` for
 interactive sample devices. Volume, mute, defaults and connection changes

@@ -21,6 +21,26 @@ Use Add to deck on text clips, then switch to Paste Deck to preview, rotate or c
 
 The All, Pinned, Links, Code and Images filters combine with the query. Select a row or move with the up and down arrows. The preview supports simple code highlighting, six-digit color swatches, link titles and plain text. The underlying URL stays visible for links. No lookup starts on selection. Hover a row to check its source app. The details area shows the clip type, size and age.
 
+### Keyboard controls
+
+The clipboard list accepts navigation while the search field has focus.
+Command means Ctrl outside macOS. Open Actions with Command-K. Use Escape
+to leave the current action, review or filter before returning to the launcher.
+
+| Keys | Effect |
+| --- | --- |
+| Return | Uses the configured clipboard action, either paste or copy |
+| Command-1 through Command-9 | Selects and requests paste of the corresponding visible clip |
+| Command-P | Toggles a pin |
+| Command-Y | Opens available formats or image details |
+| Command-S / Command-J | Starts a snippet or AI draft without submitting it |
+| Command-Shift-M / Command-O | Copies a Markdown link or opens a web URL |
+| Alt-Return / Shift-Return | Toggles deck membership or requests the next queued paste |
+
+Native paste requests use the same delayed paste path as the buttons.
+An unavailable paste leaves the queue intact. Demo mode simulates the
+dequeue without changing the system clipboard.
+
 ### Save one paste
 
 Activate **Save next paste**, then use the system paste shortcut while Silex has focus. The first text paste on the prompt goes through the same size, marker, deduplication and retention checks as `clipboard add`. A successful save refreshes the snapshot and clears the deck. Cancel, loss of window focus, leaving Clipboard or a rejected paste ends the request. Ordinary pastes in search only change the filter. Demo mode disables capture.

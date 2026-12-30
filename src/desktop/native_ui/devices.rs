@@ -73,7 +73,153 @@ fn filtered<'a>(data: &'a Snapshot, filter: &str) -> Vec<&'a Device> {
     rows
 }
 
+fn volume_at(track: egui::Rect, x: f32) -> u8 {
+    (((x - track.left()) / track.width().max(1.)).clamp(0., 1.) * 100.).round() as u8
+}
+
+fn glyph(p: &egui::Painter, c: egui::Pos2, kind: Kind, muted: bool, ink: egui::Color32) {
+    use egui::{Rect, Stroke, StrokeKind, vec2};
+    let stroke = Stroke::new(1.4_f32, ink);
+    let at = |x, y| c + vec2(x, y);
+    match kind {
+        Kind::Output => {
+            let body = [
+                (-8., -2.5),
+                (-5., -2.5),
+                (-1., -6.),
+                (-1., 6.),
+                (-5., 2.5),
+                (-8., 2.5),
+            ]
+            .map(|(x, y)| at(x, y));
+            p.add(egui::Shape::convex_polygon(
+                body.to_vec(),
+                ink,
+                Stroke::NONE,
+            ));
+            if muted {
+                p.line_segment([at(2., -3.), at(8., 3.)], stroke);
+                p.line_segment([at(8., -3.), at(2., 3.)], stroke);
+            } else {
+                for radius in [4., 7.] {
+                    let points = (0..=8)
+                        .map(|i| c + egui::Vec2::angled((i as f32 - 4.) * 0.2) * radius)
+                        .collect();
+                    p.add(egui::Shape::line(points, stroke));
+                }
+            }
+        }
+        Kind::Input => {
+            p.rect_stroke(
+                Rect::from_center_size(at(0., -2.), vec2(6., 10.)),
+                3.,
+                stroke,
+                StrokeKind::Inside,
+            );
+            let arc = (0..=12)
+                .map(|i| c + egui::Vec2::angled(i as f32 * std::f32::consts::PI / 12.) * 5.)
+                .collect();
+            p.add(egui::Shape::line(arc, stroke));
+            p.line_segment([at(0., 5.), at(0., 8.)], stroke);
+        }
+        Kind::Bluetooth => {
+            let points = [
+                (-4., -4.),
+                (0., 0.),
+                (4., 4.),
+                (0., 8.),
+                (0., -8.),
+                (4., -4.),
+                (-4., 4.),
+            ]
+            .map(|(x, y)| at(x, y));
+            p.add(egui::Shape::line(points.to_vec(), stroke));
+        }
+    }
+}
+
 impl Devices {
+    fn volume_bar(&mut self, ui: &mut egui::Ui, action: &mut Option<Task>) {
+        use egui::{Align2, Color32, FontId, Rect, Sense, vec2};
+        let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
+        let track = Rect::from_min_max(
+            bar.left_center() + vec2(42., -3.),
+            bar.right_center() - vec2(59., -3.),
+        );
+        let muted = self.data.muted == Some(true);
+        let fixed = self.volume.is_none();
+        let quiet = muted || fixed;
+        let ink = ui.visuals().text_color();
+        let tone = if quiet {
+            ui.visuals().weak_text_color()
+        } else {
+            ink
+        };
+        let speaker = bar.left_center() + vec2(17., 0.);
+        glyph(ui.painter(), speaker, Kind::Output, muted, tone);
+        let mute_rect = Rect::from_center_size(speaker, vec2(30., 30.));
+        if ui
+            .interact(mute_rect, ui.id().with("output-mute"), Sense::click())
+            .on_hover_text(if muted { "Unmute" } else { "Mute" })
+            .clicked()
+        {
+            *action = Some(Task::Media("toggle-mute"));
+        }
+        let scrub = ui.interact(
+            track.expand2(vec2(8., 10.)),
+            ui.id().with("volume-strip"),
+            if fixed {
+                Sense::hover()
+            } else {
+                Sense::click_and_drag()
+            },
+        );
+        if !fixed && ui.is_enabled() {
+            if (scrub.dragged() || scrub.drag_stopped() || scrub.clicked())
+                && let Some(point) = scrub.interact_pointer_pos()
+            {
+                self.volume = Some(volume_at(track, point.x));
+            }
+            if (scrub.drag_stopped() || scrub.clicked())
+                && let Some(level) = self.volume
+                && self.data.volume != Some(level)
+            {
+                *action = Some(Task::Volume(level));
+            }
+        }
+        let p = ui.painter();
+        let level = f32::from(self.volume.unwrap_or_default()) / 100.;
+        let center = track.left_center() + vec2(track.width() * level, 0.);
+        p.rect_filled(track, 3., ink.gamma_multiply(0.15));
+        if !fixed {
+            let bar = Rect::from_min_size(track.min, vec2(level * track.width(), track.height()));
+            p.rect_filled(bar, 3., tone.gamma_multiply(0.72));
+            p.circle_filled(
+                center,
+                if scrub.hovered() || scrub.dragged() {
+                    8.
+                } else {
+                    7.
+                },
+                tone,
+            );
+        }
+        let label = if muted {
+            "Muted".to_owned()
+        } else {
+            self.volume
+                .map_or_else(|| "Fixed".into(), |n| format!("{n}%"))
+        };
+        p.text(
+            bar.right_center() - vec2(7., 0.),
+            Align2::RIGHT_CENTER,
+            label,
+            FontId::proportional(13.),
+            tone,
+        );
+        ui.add_space(2.);
+    }
+
     pub(super) fn close_actions(&mut self) -> bool {
         std::mem::take(&mut self.actions)
     }
@@ -230,8 +376,12 @@ impl Devices {
             if self.pending.take().is_some() {
                 return false;
             }
-            if self.actions {
-                self.actions = false;
+            if self.close_actions() {
+                return false;
+            }
+            if !self.filter.is_empty() {
+                self.filter.clear();
+                self.selected = 0;
                 return false;
             }
             return true;
@@ -295,16 +445,25 @@ impl Devices {
                 }
 
                 let ink = ui.visuals().text_color();
+                ui.add_space(3.);
                 ui.horizontal(|ui| {
-                    if ui.button("‹").on_hover_text("Back").clicked() {
+                    if ui
+                        .add(
+                            egui::Button::new(egui::RichText::new("‹").size(21.))
+                                .frame(false)
+                                .min_size(egui::vec2(30., 25.)),
+                        )
+                        .on_hover_text("Back")
+                        .clicked()
+                    {
                         close = true;
                     }
                     let search = ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
                             .hint_text(if audio {
-                                "Search audio devices..."
+                                "Search audio devices…"
                             } else {
-                                "Search Bluetooth devices..."
+                                "Search Bluetooth devices…"
                             })
                             .font(egui::FontId::proportional(19.))
                             .frame(false)
@@ -320,7 +479,7 @@ impl Devices {
                         ui.spinner();
                     }
                 });
-                ui.add_space(12.);
+                ui.add_space(if audio { 14. } else { 12. });
                 if !self.message.is_empty() {
                     ui.label(&self.message);
                 }
@@ -336,7 +495,18 @@ impl Devices {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.button("Actions   Ctrl K").clicked() {
+                                    let cmd = if cfg!(target_os = "macos") {
+                                        "Cmd"
+                                    } else {
+                                        "Ctrl"
+                                    };
+                                    if ui
+                                        .add(
+                                            egui::Button::new(format!("Actions   {cmd} K"))
+                                                .frame(false),
+                                        )
+                                        .clicked()
+                                    {
                                         self.actions = !self.actions;
                                     }
                                     ui.weak(if settings_only {
@@ -346,6 +516,13 @@ impl Devices {
                                     } else {
                                         "Connect / disconnect   Enter"
                                     });
+                                    if audio && self.volume.is_some() {
+                                        ui.weak(if self.filter.is_empty() {
+                                            "Volume   ←  →".to_owned()
+                                        } else {
+                                            format!("Volume   {cmd}  ←  →")
+                                        });
+                                    }
                                 },
                             );
                         });
@@ -396,32 +573,22 @@ impl Devices {
                         }
                         return;
                     }
-                    if audio && let Some(volume) = &mut self.volume {
-                        ui.horizontal(|ui| {
-                            if ui
-                                .button(if self.data.muted == Some(true) {
-                                    "Unmute"
-                                } else {
-                                    "◀"
-                                })
-                                .on_hover_text("Toggle mute")
-                                .clicked()
-                            {
-                                action = Some(Task::Media("toggle-mute"));
-                            }
-                            ui.spacing_mut().slider_width = (ui.available_width() - 70.).max(60.);
-                            let slide =
-                                ui.add(egui::Slider::new(volume, 0..=100).show_value(false));
-                            if slide.drag_stopped() || (slide.changed() && !slide.dragged()) {
-                                action = Some(Task::Volume(*volume));
-                            }
-                            ui.label(format!("{}%", *volume));
-                        });
-                        ui.add_space(12.);
+                    if audio {
+                        self.volume_bar(ui, &mut action);
                     }
                     let rows = filtered(&self.data, &self.filter);
                     if rows.is_empty() && self.tasks.is_none() {
-                        ui.weak("No devices found.");
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(48.);
+                            ui.heading(if self.data.devices.is_empty() {
+                                "No devices found"
+                            } else {
+                                "No matching devices"
+                            });
+                            if !self.filter.is_empty() {
+                                ui.weak("Try another device name or clear your filter");
+                            }
+                        });
                         if !self.demo && ui.button("Open System Settings").clicked() {
                             action = Some(Task::Settings);
                         }
@@ -449,7 +616,7 @@ impl Devices {
                                 Kind::Bluetooth if d.active => "Connected",
                                 Kind::Bluetooth => "Not Connected",
                             };
-                            if last != heading {
+                            if last != heading && self.filter.is_empty() {
                                 if !last.is_empty() {
                                     ui.add_space(15.);
                                 }
@@ -459,7 +626,7 @@ impl Devices {
                             }
                             let selected = self.selected == index;
                             let (rect, resp) = ui.allocate_exact_size(
-                                egui::vec2(ui.available_width(), 36.),
+                                egui::vec2(ui.available_width(), if audio { 40. } else { 36. }),
                                 egui::Sense::click(),
                             );
                             if selected && (up || down) {
@@ -478,16 +645,28 @@ impl Devices {
                                 );
                             }
                             let c = rect.left_center() + egui::vec2(18., 0.);
-                            p.circle_filled(c, 11., egui::Color32::from_gray(55));
-                            let line = egui::Stroke::new(1.4_f32, egui::Color32::LIGHT_GRAY);
-                            p.rect_stroke(
-                                egui::Rect::from_center_size(c, egui::vec2(11., 9.)),
-                                3.,
-                                line,
-                                egui::StrokeKind::Inside,
+                            let line = egui::Stroke::new(1.4_f32, ink);
+                            let tile = egui::Rect::from_center_size(c, egui::vec2(27., 27.));
+                            p.rect_filled(
+                                tile,
+                                7.,
+                                ink.gamma_multiply(if d.active { 0.18 } else { 0.10 }),
                             );
-                            let label = p.text(
-                                c + egui::vec2(21., 0.),
+                            glyph(
+                                p,
+                                c,
+                                d.kind,
+                                false,
+                                if d.active || selected {
+                                    ink
+                                } else {
+                                    ui.visuals().weak_text_color()
+                                },
+                            );
+                            let mut bounds = rect;
+                            bounds.max.x -= if audio { 40. } else { 100. };
+                            let label = p.with_clip_rect(bounds).text(
+                                c + egui::vec2(24., 0.),
                                 egui::Align2::LEFT_CENTER,
                                 &d.label,
                                 egui::FontId::proportional(15.),
@@ -649,6 +828,33 @@ mod tests {
         assert!(panel.filter.is_empty());
         press(&mut panel, &ctx, Key::Enter, M::NONE);
         assert!(panel.pending.is_some());
+        assert!(panel.tasks.is_none());
+    }
+
+    #[test]
+    fn volume_track_and_layered_escape() {
+        let rect = egui::Rect::from_min_size(egui::pos2(54., 75.), egui::vec2(625., 6.));
+        for (point, pct) in [(46., 0), (54., 0), (366.5, 50), (679., 100), (687., 100)] {
+            assert_eq!(volume_at(rect, point), pct);
+        }
+        let ctx = egui::Context::default();
+        let mut panel = Devices::open("audio", &ctx, true);
+        panel.filter = "air".into();
+        panel.actions = true;
+        panel.volume = None;
+        press(
+            &mut panel,
+            &ctx,
+            egui::Key::ArrowRight,
+            egui::Modifiers::COMMAND,
+        );
+        assert_eq!(panel.volume, None);
+        assert!(!panel.show(&ctx, true));
+        assert!(!panel.actions);
+        assert_eq!(panel.filter, "air");
+        assert!(!panel.show(&ctx, true));
+        assert!(panel.filter.is_empty());
+        assert!(panel.show(&ctx, true));
         assert!(panel.tasks.is_none());
     }
 

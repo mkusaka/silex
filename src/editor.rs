@@ -150,42 +150,13 @@ impl Editor {
         if self.demo {
             return Err("Editing disabled in demo".into());
         }
-        let (key, title, body) = self.draft.as_ref().ok_or("No item selected")?;
-        if key.is_empty() {
-            return Err("A keyword is required".into());
-        }
-        let entries = list(config, &self.mode, false)?;
-        let mut found = entries
-            .iter()
-            .filter(|(k, _, _)| k.eq_ignore_ascii_case(key));
-        let current = found.next();
-        if found.next().is_some() {
-            return Err("Ambiguous keyword".into());
-        }
-        if self.original.is_none() && current.is_some() {
-            return Err("Keyword already in use".into());
-        }
-        if self.original.as_ref() != current {
-            return Err("Collection changed. Refresh and retry.".into());
-        }
-        let args = if remove {
-            if current.is_none() {
-                return Err("No saved item selected".into());
-            }
-            vec![self.mode.clone(), "remove".into(), key.clone()]
-        } else {
-            if title.trim().is_empty() || body.is_empty() {
-                return Err("Enter a title and value".into());
-            }
-            vec![
-                self.mode.clone(),
-                "set".into(),
-                key.clone(),
-                title.clone(),
-                body.clone(),
-            ]
-        };
-        productivity::cli(&args, config).map(|_| ())
+        let draft = self.draft.as_ref().ok_or("No item selected")?;
+        productivity::editor::commit(
+            config,
+            &self.mode,
+            self.original.as_ref(),
+            (!remove).then_some(draft),
+        )
     }
     fn expanded(&self, config: &Path) -> Result<String, String> {
         if self.demo {
@@ -195,24 +166,13 @@ impl Editor {
         if self.draft.as_ref() != Some(original) {
             return Err("Save changes first".into());
         }
-        let current = list(config, &self.mode, false)?;
-        let mut matches = current
-            .iter()
-            .filter(|(k, _, _)| k.eq_ignore_ascii_case(&original.0));
-        if matches.next() != Some(original) || matches.next().is_some() {
-            return Err("Collection changed or keyword is ambiguous".into());
-        }
-        let mut args = vec![self.mode.clone(), "expand".into(), original.0.clone()];
-        if self.mode == "quicklinks" {
-            args.push(self.query.clone());
-        }
-        args.extend(
-            self.fields
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .map(str::to_owned),
-        );
-        productivity::cli(&args, config)
+        let fields = self
+            .fields
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        productivity::editor::resolve(config, &self.mode, original, &self.query, &fields)
     }
     fn form(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
         let config = app.home.join("config");
@@ -269,7 +229,7 @@ impl Editor {
             } else {
                 "Save this entry?"
             });
-            if let Some((key, title, _)) = &self.draft {
+            if let Some((key, title, _)) = if remove { &self.original } else { &self.draft } {
                 ui.strong(format!("{title} · {key}"));
             }
             ui.horizontal(|ui| {
@@ -313,13 +273,14 @@ impl Editor {
                 (false, false) => "Edit Snippet",
             });
         }
-        let edit = !self.demo && (creating || !key.is_empty());
+        let edit = !self.demo;
         ui.horizontal(|ui| {
-            ui.label("Keyword");
-            ui.add_enabled(
-                edit && creating,
-                egui::TextEdit::singleline(key).desired_width(110.),
-            );
+            ui.label(if link || self.demo {
+                "Keyword"
+            } else {
+                "Keyword (optional)"
+            });
+            ui.add_enabled(edit, egui::TextEdit::singleline(key).desired_width(110.));
             ui.label("Title");
             ui.add_enabled(
                 edit,
@@ -476,6 +437,34 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|v| v.0 == "testlookup")
+        );
+        std::fs::remove_dir_all(config).unwrap();
+    }
+    #[test]
+    fn manual_snippets_are_selected_by_their_saved_values() {
+        let config =
+            std::env::temp_dir().join(format!("silex-manual-{}", getrandom::u64().unwrap()));
+        std::fs::create_dir(&config).unwrap();
+        let mut editor = Editor {
+            mode: "snippets".into(),
+            ..Editor::default()
+        };
+        for title in ["First", "Second"] {
+            editor.begin(None);
+            editor.draft = Some((String::new(), title.into(), title.into()));
+            editor.commit(&config, false).unwrap();
+        }
+        let selected = list(&config, "snippets", false).unwrap().remove(1);
+        editor.begin(Some(selected));
+        assert_eq!(editor.expanded(&config).unwrap(), "Second");
+        editor.draft.as_mut().unwrap().0 = "🙂".repeat(20);
+        editor.commit(&config, false).unwrap();
+        assert!(editor.commit(&config, true).is_err());
+        editor.begin(editor.draft.clone());
+        editor.commit(&config, true).unwrap();
+        assert_eq!(
+            list(&config, "snippets", false).unwrap(),
+            vec![(String::new(), "First".into(), "First".into())]
         );
         std::fs::remove_dir_all(config).unwrap();
     }

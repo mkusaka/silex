@@ -1,5 +1,6 @@
 //! Profile-backed snippets and quicklinks. Template values are inserted once.
 mod collections;
+pub mod editor;
 use chrono::{Datelike, Duration, Local, Months, NaiveDateTime};
 pub use collections::starter_snippets;
 pub(crate) use collections::{control, initial_snippets, preview, records};
@@ -8,6 +9,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 type Entry = (String, String, String);
 type Fields = BTreeMap<String, String>;
 const HEADER: &str = "SWITCHBLADE_SNIPPETS_V1";
+pub(crate) const COMMENT_ROW: &str = "A snippet row cannot start with #. Use a keyword like ;note";
 
 fn unescape(s: &str) -> String {
     let mut out = String::new();
@@ -545,7 +547,7 @@ fn edit(raw: &str, is_link: bool, key: &str, set: Option<(&str, &str)>) -> Resul
             return Err("invalid keyword".into());
         }
     }
-    edit_metadata(raw, is_link, key, set, None)
+    edit_metadata(raw, is_link, key, set, None, None)
 }
 
 fn edit_metadata(
@@ -554,6 +556,7 @@ fn edit_metadata(
     key: &str,
     set: Option<(&str, &str)>,
     metadata: Option<(&str, &str)>,
+    original_snippet: Option<&Entry>,
 ) -> Result<String, String> {
     if is_link {
         if key.is_empty() {
@@ -566,11 +569,13 @@ fn edit_metadata(
             return Err("Keyword cannot start with - or #".into());
         }
     } else {
-        if key.is_empty() && set.is_none() {
+        if key.is_empty() && set.is_none() && original_snippet.is_none() {
             return Err("invalid keyword".into());
         }
-        if key.starts_with('#') {
-            return Err("A snippet row cannot start with #. Use a keyword like ;note".into());
+        if key.starts_with('#')
+            || (key.is_empty() && set.is_some_and(|(title, _)| title.trim_start().starts_with('#')))
+        {
+            return Err(COMMENT_ROW.into());
         }
         if key.contains(' ') || key.chars().any(char::is_control) {
             return Err("A keyword is one word, without spaces".into());
@@ -591,6 +596,8 @@ fn edit_metadata(
         let current = columns.next().unwrap_or_default().trim();
         let matches = if is_link {
             same_keyword(current.trim_start_matches('-'), key)
+        } else if let Some(original) = original_snippet {
+            snippet(line).as_ref() == Some(original)
         } else {
             !key.is_empty() && snippet(line).is_some_and(|(k, _, _)| same_keyword(&k, key))
         };
@@ -601,7 +608,7 @@ fn edit_metadata(
         if !is_link && found {
             return Err("ambiguous snippet keyword".into());
         }
-        if is_link && !found && !current.starts_with('-') {
+        if original_snippet.is_some() || (is_link && !found && !current.starts_with('-')) {
             position = Some(result.len());
         }
         found = true;
@@ -692,7 +699,14 @@ fn customize_link(
     } else {
         raw.to_owned()
     };
-    edit_metadata(&renamed, true, key, Some((name, body)), Some((symbol, app)))
+    edit_metadata(
+        &renamed,
+        true,
+        key,
+        Some((name, body)),
+        Some((symbol, app)),
+        None,
+    )
 }
 pub(crate) fn lock(config: &Path) -> Result<fs::File, String> {
     crate::private_dir(config).map_err(|_| "Cannot prepare collection")?;
@@ -716,11 +730,7 @@ pub fn cli(args: &[String], config: &Path) -> Result<String, String> {
     let path = config.join(format!("{kind}.tsv"));
     let write = matches!(rest.first().map(String::as_str), Some("set" | "remove"));
     let _lock = write.then(|| lock(config)).transpose()?;
-    let raw = match fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e.to_string()),
-    };
+    let raw = editor::read_collection(&path)?;
     if write {
         let updated = match rest {
             [verb, key, name, body, symbol, app, old] if is_link && verb == "set" => {
@@ -761,13 +771,17 @@ pub fn cli(args: &[String], config: &Path) -> Result<String, String> {
     } else {
         (None, tail)
     };
+    expand_input(&template, query, tail)
+}
+
+fn expand_input(template: &str, query: Option<&str>, tail: &[String]) -> Result<String, String> {
     let mut fields = Fields::new();
     for item in tail {
         let (k, v) = item.split_once('=').ok_or("expected NAME=VALUE")?;
         fields.insert(k.to_owned(), v.to_owned());
     }
-    let value = expand(&template, Local::now().naive_local(), &fields, query)?;
-    if is_link && !allowed(&value) {
+    let value = expand(template, Local::now().naive_local(), &fields, query)?;
+    if query.is_some() && !allowed(&value) {
         return Err("invalid expanded URL".into());
     }
     Ok(value)

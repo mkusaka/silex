@@ -34,6 +34,7 @@ impl Session {
             if cmd != "dev.set" && previous != app.mode {
                 app.options.remove("_dev_view");
                 app.options.remove("_dev_actions");
+                app.options.remove("_dev_inspect");
             }
             if self.socket_policy == Some(false) && !app.demo {
                 let rows = if value.is_array() {
@@ -106,6 +107,11 @@ impl Session {
                     .insert("_dev_view".into(), scene.view.encode().into());
                 app.options
                     .insert("_dev_actions".into(), scene.actions.into());
+                if let Some(index) = scene.inspect {
+                    app.options.insert("_dev_inspect".into(), index.into());
+                } else {
+                    app.options.remove("_dev_inspect");
+                }
                 Ok(value)
             }
             "mode" if allow && a.first().is_some_and(|x| x == "clipboard") => {

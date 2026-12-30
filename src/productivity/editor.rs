@@ -1,0 +1,204 @@
+//! Compare the exact selected row under the collection lock before saving.
+use super::*;
+
+pub(super) fn read_collection(path: &Path) -> Result<String, String> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() && meta.len() <= 8 << 20 => {
+            fs::read_to_string(path).map_err(|_| "Cannot read collection".into())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        _ => Err("Cannot read collection".into()),
+    }
+}
+
+fn snapshot(
+    config: &Path,
+    mode: &str,
+    original: Option<&Entry>,
+) -> Result<(String, Vec<Entry>), String> {
+    let links = match mode {
+        "quicklinks" => true,
+        "snippets" => false,
+        _ => return Err("Unknown collection".into()),
+    };
+    let raw = read_collection(&config.join(format!("{mode}.tsv")))?;
+    let rows = if links {
+        merged(&raw)
+    } else {
+        raw.lines().filter_map(snippet).collect()
+    };
+    if let Some(selected) = original {
+        let mut matches = rows.iter().filter(|row| {
+            if selected.0.is_empty() {
+                *row == selected
+            } else {
+                same_keyword(&row.0, &selected.0)
+            }
+        });
+        if matches.next() != Some(selected) || matches.next().is_some() {
+            return Err("Collection changed or entry is ambiguous. Refresh and retry.".into());
+        }
+    }
+    Ok((raw, rows))
+}
+
+/// Create, edit or remove one saved entry. Missing revisions indicate creation or deletion.
+pub fn commit(
+    config: &Path,
+    mode: &str,
+    original: Option<&Entry>,
+    draft: Option<&Entry>,
+) -> Result<(), String> {
+    let _lock = lock(config)?;
+    let (raw, rows) = snapshot(config, mode, original)?;
+    let links = mode == "quicklinks";
+    let updated = if let Some((key, title, body)) = draft {
+        let key = key.trim();
+        let title = title.trim();
+        if title.is_empty() || body.trim().is_empty() {
+            return Err("Enter a title and value".into());
+        }
+        if rows.iter().any(|row| {
+            Some(row) != original
+                && if key.is_empty() {
+                    row.0.is_empty() && row.1 == title && row.2 == *body
+                } else {
+                    same_keyword(&row.0, key)
+                }
+        }) {
+            return Err("Keyword or entry already in use".into());
+        }
+        if links && let Some((old, _, _)) = original {
+            let metadata = records(&raw, true);
+            let prior = metadata
+                .iter()
+                .find(|row| row["keyword"] == *old)
+                .ok_or("Unknown Quicklink")?;
+            customize_link(
+                &raw,
+                key,
+                title,
+                body,
+                prior["symbol"].as_str().unwrap_or_default(),
+                prior["app"].as_str().unwrap_or_default(),
+                old,
+            )?
+        } else {
+            edit_metadata(
+                &raw,
+                links,
+                key,
+                Some((title, body)),
+                None,
+                original.filter(|_| !links),
+            )?
+        }
+    } else {
+        let selected = original.ok_or("No saved item selected")?;
+        edit_metadata(
+            &raw,
+            links,
+            &selected.0,
+            None,
+            None,
+            original.filter(|_| !links),
+        )?
+    };
+    let path = config.join(format!("{mode}.tsv"));
+    if updated.len() > 8 << 20 {
+        return Err("Collection too large".into());
+    }
+    if read_collection(&path)? != raw {
+        return Err("Collection changed. Refresh and retry.".into());
+    }
+    crate::save(&path, &updated).map_err(|_| "Could not save collection".into())
+}
+
+/// Resolve only the selected, unchanged row, including a snippet with no trigger.
+pub fn resolve(
+    config: &Path,
+    mode: &str,
+    original: &Entry,
+    query: &str,
+    fields: &[String],
+) -> Result<String, String> {
+    snapshot(config, mode, Some(original))?;
+    expand_input(&original.2, (mode == "quicklinks").then_some(query), fields)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserve_manual_rows_reject_stale_edits_and_detect_unicode_collisions() {
+        let dir = std::env::temp_dir().join(format!("silex-editor-{}", getrandom::u64().unwrap()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("snippets.tsv");
+        let raw =
+            "# Before\r\n\tManual\tcup\tExample\r\n\tOther\tstar\tText\r\n;É\tNamed\tbook\tHi\r\n";
+        fs::write(&path, raw).unwrap();
+        let selected = (String::new(), "Other".into(), "Text".into());
+        assert_eq!(
+            resolve(&dir, "snippets", &selected, "", &[]).unwrap(),
+            "Text"
+        );
+        let comment = (String::new(), "#hidden".into(), "Body".into());
+        assert!(commit(&dir, "snippets", None, Some(&comment)).is_err());
+        let conflict = (";é".into(), "Clash".into(), "Override".into());
+        assert!(commit(&dir, "snippets", Some(&selected), Some(&conflict)).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+        let renamed = ("🙂".repeat(20), "New".into(), "Body".into());
+        commit(&dir, "snippets", Some(&selected), Some(&renamed)).unwrap();
+        assert!(commit(&dir, "snippets", Some(&selected), None).is_err());
+        assert!(resolve(&dir, "snippets", &selected, "", &[]).is_err());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            raw.replace(
+                "\tOther\tstar\tText",
+                &format!("{}\tNew\tstar\tBody", renamed.0)
+            )
+        );
+        commit(&dir, "snippets", Some(&renamed), None).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            raw.replace("\tOther\tstar\tText\r\n", "")
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn quicklink_rename_preserves_app_and_rejects_duplicate_targets() {
+        let dir =
+            std::env::temp_dir().join(format!("silex-link-editor-{}", getrandom::u64().unwrap()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("quicklinks.tsv");
+        let raw = "DÖcs\tDocs\thttps://example.invalid/\tbook\tBrowser\n";
+        fs::write(&path, raw).unwrap();
+        let initial = (
+            "DÖcs".into(),
+            "Docs".into(),
+            "https://example.invalid/".into(),
+        );
+        let mut draft = (
+            "döcs".into(),
+            "Manual".into(),
+            "https://example.invalid/{query}".into(),
+        );
+        assert!(commit(&dir, "quicklinks", None, Some(&draft)).is_err());
+        draft.0 = "gh".into();
+        assert!(commit(&dir, "quicklinks", Some(&initial), Some(&draft)).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+        draft.0 = "guide".into();
+        commit(&dir, "quicklinks", Some(&initial), Some(&draft)).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "guide\tManual\thttps://example.invalid/{query}\tbook\tBrowser\n"
+        );
+        assert_eq!(
+            resolve(&dir, "quicklinks", &draft, "A B", &[]).unwrap(),
+            "https://example.invalid/A%20B"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

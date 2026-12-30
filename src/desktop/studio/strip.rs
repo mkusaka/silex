@@ -40,6 +40,7 @@ pub(super) struct Strip {
     until: f64,
     paused: bool,
     playback_paused: bool,
+    meeting: Option<crate::people::upcoming::Meeting>,
     // None uses configured slots in the demo. Live slots depend on availability.
     active_timer: Option<bool>,
     has_player: Option<bool>,
@@ -124,13 +125,17 @@ impl Strip {
         };
         match k {
             "schedule" => {
-                card.title = if app.demo {
-                    "In 15m · Ranking & Motion Review"
+                if app.demo {
+                    card.title = "In 15m · Ranking & Motion Review".into();
+                    card.button = "Join Meet";
+                } else if let Some(event) = &self.meeting {
+                    card.title = event.title.clone();
+                    card.detail = event.badge();
+                    card.button = event.button;
                 } else {
-                    "Open schedule"
+                    card.title = "Open schedule".into();
+                    card.button = "Meetings";
                 }
-                .into();
-                card.button = if app.demo { "Join Meet" } else { "Meetings" };
             }
             "weather" => {
                 if app.demo {
@@ -269,6 +274,7 @@ impl Strip {
         ctx: &egui::Context,
         forecast: Option<&mut crate::forecast::Forecast>,
     ) {
+        self.finish_price();
         let now = ctx.input(|i| i.time);
         if self.until > now {
             return;
@@ -524,6 +530,27 @@ impl Strip {
 }
 
 impl Panel {
+    pub(crate) fn sync_meeting(&mut self, ctx: &egui::Context) {
+        let strip = &mut self.studio.strip;
+        let visible = !self.app.demo && strip.visible("schedule");
+        if self.people.sync_meeting(&mut strip.meeting, visible) {
+            strip.until = 0.;
+            // Discard the rendered title even if Root is currently hidden.
+            // Preserve a focused card until sync can remap it by kind.
+            for card in &mut strip.current {
+                if card.kind == "schedule" {
+                    card.title.clear();
+                    card.detail.clear();
+                    card.button = "";
+                }
+            }
+            ctx.request_repaint();
+        }
+        if let Some(event) = &strip.meeting {
+            ctx.request_repaint_after(event.remaining());
+        }
+    }
+
     pub(crate) fn release_or_park_chat(&mut self, ctx: &egui::Context) {
         let strip = &mut self.studio.strip;
         let turns = if self.app.mode == "root" && strip.visible("opencode") {
@@ -561,6 +588,18 @@ impl Panel {
         let strip = &mut self.studio.strip;
         strip.until = 0.;
         let mode = match card.kind {
+            "schedule" if primary && !self.app.demo && strip.meeting.is_some() => {
+                if let Some(event) = &strip.meeting
+                    && !event.remaining().is_zero()
+                    && let Some(link) = &event.link
+                {
+                    if silex::platform::open(link).is_err() {
+                        self.notice = "Could not open the meeting link".into();
+                    }
+                    return;
+                }
+                "schedule"
+            }
             "schedule" if primary => "join-meeting",
             "opencode" => {
                 if primary && strip.turns > 0 {

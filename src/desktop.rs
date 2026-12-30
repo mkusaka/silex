@@ -138,6 +138,7 @@ struct Panel {
     native: native_ui::NativeUi,
     browser: crate::browser_panel::BrowserPanel,
     inspection: Option<Vec<(String, String)>>,
+    field_index: usize,
     shell: crate::shell_prefs::ShellPrefs,
     monitor: crate::clipboard_os::Monitor,
     plugin: crate::plugin_panel::PluginPanel,
@@ -192,6 +193,7 @@ impl Panel {
             native: Default::default(),
             browser: Default::default(),
             inspection: None,
+            field_index: 0,
             shell: Default::default(),
             monitor: Default::default(),
             plugin: Default::default(),
@@ -457,6 +459,30 @@ impl Panel {
             _ => false,
         }
     }
+    fn open_inspection(&mut self, index: usize) {
+        let mut fields = silex::devtools::fields(&self.query);
+        if let Some(row) = self.rows.get(self.selected)
+            && matches!(row.kind, "convert" | "transform" | "color" | "datetime")
+            && let Action::Copy(text) = &row.action
+        {
+            if fields.is_empty() {
+                fields.push(("Result".into(), text.clone()));
+                if !row.detail.is_empty() {
+                    fields.push(("Details".into(), row.detail.clone()));
+                }
+                fields.extend(
+                    silex::devtools::runs(&self.query, chrono::Utc::now())
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, t)| (format!("Next run {}", i + 1), t)),
+                );
+            } else {
+                fields.push(("Result".into(), text.clone()));
+            }
+        }
+        self.field_index = index.min(fields.len().saturating_sub(1));
+        self.inspection = (!fields.is_empty()).then_some(fields);
+    }
     fn draw(&mut self, ctx: &egui::Context) {
         self.sync_tour(ctx);
         if ctx
@@ -616,32 +642,8 @@ impl Panel {
                 self.root_plugins.complete();
             } else if self.inspection.is_some() {
                 self.inspection = None;
-            } else if let Some(row) = self.rows.get(self.selected)
-                && matches!(row.kind, "convert" | "transform" | "color" | "datetime")
-                && let Action::Copy(value) = &row.action
-            {
-                let mut fields = vec![("Result".into(), value.clone())];
-                if !row.detail.is_empty() {
-                    fields.push(("Details".into(), row.detail.clone()));
-                }
-                fields.extend(
-                    silex::devtools::runs(&self.query, chrono::Utc::now())
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, t)| (format!("Next run {}", i + 1), t)),
-                );
-                if let Ok(url) = url::Url::parse(&self.query)
-                    && matches!(url.scheme(), "http" | "https")
-                    && url.password().is_none()
-                    && url.username().is_empty()
-                {
-                    fields.push(("Host".into(), url.host_str().unwrap_or_default().into()));
-                    fields.extend(
-                        url.query_pairs()
-                            .map(|(k, v)| (k.into_owned(), v.into_owned())),
-                    );
-                }
-                self.inspection = Some(fields);
+            } else {
+                self.open_inspection(0);
             }
         }
         if esc && self.app.mode == "tour" {
@@ -677,6 +679,7 @@ impl Panel {
         if !matches!(self.app.mode.as_str(), "ocr" | "screenshots") {
             self.vision = Default::default();
         }
+        self.sync_meeting(ctx);
         if !matches!(
             self.app.mode.as_str(),
             "contacts" | "schedule" | "create-event" | "join-meeting"
@@ -923,8 +926,41 @@ impl Panel {
                 self.selected == 0,
                 self.rows.is_empty(),
             );
-        let strip_input = inline_input || (!self.actions && self.strip_input(ctx, up, down, enter));
-        if menu && !inline_input {
+        let mut reveal_field = false;
+        if let Some(fields) = &self.inspection {
+            let previous = self.field_index;
+            let page = ctx
+                .input(|i| i.content_rect().height() as usize / 64)
+                .max(1);
+            let last = fields.len().saturating_sub(1);
+            self.field_index = ctx.input(|i| {
+                let current = self.field_index;
+                if up {
+                    current.saturating_sub(1)
+                } else if down {
+                    current.saturating_add(1).min(last)
+                } else if i.key_pressed(Key::PageUp) {
+                    current.saturating_sub(page)
+                } else if i.key_pressed(Key::PageDown) {
+                    current.saturating_add(page).min(last)
+                } else if i.key_pressed(Key::Home) {
+                    0
+                } else if i.key_pressed(Key::End) {
+                    last
+                } else {
+                    current
+                }
+            });
+            reveal_field = previous != self.field_index;
+            if enter && let Some((_, value)) = fields.get(self.field_index) {
+                ctx.copy_text(value.clone());
+                self.notice = "Copied".into();
+            }
+        }
+        let strip_input = self.inspection.is_some()
+            || inline_input
+            || (!self.actions && self.strip_input(ctx, up, down, enter));
+        if menu && !inline_input && self.inspection.is_none() {
             self.menu_index = 0;
             self.actions_query.clear();
             self.actions = !self.actions
@@ -1145,8 +1181,13 @@ impl Panel {
                                 .show(ui, |ui| {
                                     for (index, (label, value)) in fields.iter().enumerate() {
                                         ui.horizontal(|ui| {
-                                            ui.strong(label);
-                                            if ui.button("Copy").clicked()
+                                            let selected = index == self.field_index;
+                                            let heading = ui.selectable_label(selected, label);
+                                            if selected && reveal_field {
+                                                heading.scroll_to_me(None);
+                                            }
+                                            if heading.clicked()
+                                                || ui.button("Copy").clicked()
                                                 || (index == 0
                                                     && ctx.input_mut(|i| {
                                                         i.consume_key(
@@ -1155,6 +1196,7 @@ impl Panel {
                                                         )
                                                     }))
                                             {
+                                                self.field_index = index;
                                                 ctx.copy_text(value.clone());
                                                 self.notice = "Copied".into();
                                             }
@@ -1410,6 +1452,43 @@ mod tests {
         let _ = ctx.run(input(Key::Escape), |c| panel.draw(c));
         assert!(panel.inspection.is_none());
         assert_eq!(panel.query, "0 9 * * 1-5");
+    }
+    #[test]
+    fn inspector_navigation_copies_the_field_without_running_a_result() {
+        let ctx = egui::Context::default();
+        let mut panel = Panel::new(Launcher::new(Default::default(), true));
+        panel.query = r#"["zero","one"]"#.into();
+        panel.refresh();
+        let _ = ctx.run(Default::default(), |c| panel.draw(c));
+        let row = panel.selected;
+        let mut press = |key| {
+            ctx.run(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Default::default(),
+                    }],
+                    ..Default::default()
+                },
+                |c| panel.draw(c),
+            )
+        };
+        let _ = press(Key::Tab);
+        let _ = press(Key::ArrowDown);
+        let frame = press(Key::Enter);
+        assert!(
+            frame
+                .platform_output
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd,egui::OutputCommand::CopyText(value) if value=="one"))
+        );
+        assert_eq!(panel.selected, row);
+        assert_eq!(panel.field_index, 1);
+        assert!(panel.inspection.is_some());
     }
     #[test]
     fn render_and_type_without_display() {

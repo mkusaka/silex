@@ -229,6 +229,9 @@ impl Plan {
         if keyword.starts_with('#') {
             return self.skip(group, title, "keyword starts with #; review before saving");
         }
+        if !link && keyword.is_empty() && title.starts_with('#') {
+            return self.skip(group, title, crate::productivity::COMMENT_ROW);
+        }
         if link && keyword.starts_with('-') {
             return self.skip(group, title, "keyword starts with -; review before saving");
         }

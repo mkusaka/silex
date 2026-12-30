@@ -116,7 +116,7 @@ impl People {
                     &mut self.selected
                 };
                 *cursor = (*cursor + usize::from(down)).saturating_sub(usize::from(up));
-                self.action_index = self.action_index.min(5);
+                self.action_index = self.action_index.min(if app.demo { 5 } else { 6 });
                 moved = !self.actions;
             }
             if key(Modifiers::NONE, Key::Enter) {
@@ -209,6 +209,10 @@ impl People {
                 self.meetings = !self.meetings;
                 self.selected = 0;
             }
+            6 => {
+                self.request_meeting(app.demo);
+                return;
+            }
             _ => return,
         }
         self.refresh(app);
@@ -268,8 +272,14 @@ impl People {
                             } else {
                                 "Video meetings only"
                             },
+                            if self.meeting_shared {
+                                "Remove event from Root"
+                            } else {
+                                "Share next on Root · 30m"
+                            },
                         ]
                         .into_iter()
+                        .take(if app.demo { 6 } else { 7 })
                         .enumerate()
                         {
                             if ui.selectable_label(self.action_index == n, label).clicked() {

@@ -93,6 +93,9 @@ impl Bridge {
                 {
                     panel.restore_view(&scene.view);
                     panel.actions = scene.actions;
+                    if let Some(index) = scene.inspect {
+                        panel.open_inspection(index);
+                    }
                     if let Some((x, y)) = scene.view.origin {
                         ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(
                             x as f32 / 100.,

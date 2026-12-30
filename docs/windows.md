@@ -22,7 +22,7 @@ Results are constrained to the usable rectangle. Commands also accept upstream i
 | --- | --- |
 | macOS | JavaScript for Automation through osascript, AppKit screen geometry and System Events. Requires Accessibility permission. |
 | Windows | PowerShell, Windows Forms work areas, per-monitor DPI and User32 calls to position the foreground window. |
-| X11 | xdotool and wmctrl. Uses the active desktop work area and removes maximized state before positioning. |
+| X11 | x11rb and RandR with the default hotkeys feature. Builds without hotkeys use xdotool, xprop, wmctrl and optionally xrandr. |
 | sway | swaymsg workspace geometry and focused container. Enables floating mode for that container. |
 | Hyprland | hyprctl active window and monitor scale, rotation and reserved margins. Enables floating mode. |
 
@@ -70,9 +70,25 @@ windows and avoids activation or Z-order changes.
 
 Next Display and Previous Display preserve relative position and size across
 different work areas. The source display is selected by greatest overlap,
-then nearest center. Windows sorts monitors by their left and top edges. Other adapters retain OS order. Navigation wraps at each end.
-X11 uses xrandr for multiple monitors. A single workspace falls back to the
-wmctrl work area. Reserved bars on secondary outputs can affect the result.
+then nearest center. Windows and X11 sort monitors by their left and top edges. Navigation wraps at each end.
+X11 intersects each monitor with the active desktop work area and keeps
+the physical rectangle for disjoint monitors. Without RandR 1.5 the native
+adapter uses the root screen. The fallback uses the wmctrl work area
+when xrandr is missing.
+
+Both X11 paths check membership in the managed client list and recheck
+the active window, owner PID, decoration extents and fullscreen status
+before dispatch. Hidden windows, docks, desktop surfaces, windows on
+another workspace, missing PIDs and Silex itself are ineligible. Positioning
+removes maximization and fullscreen before requesting the outer top-left
+corner and client size. The window manager can still reject or adjust
+requests. The native path never retries through external tools after
+an error. XWayland in a Wayland session is excluded.
+
+The ignored `x11_layout_round_trip` test runs only with
+`SILEX_TEST_XVFB=1` on an isolated Xvfb server. It simulates EWMH
+properties and checks outgoing messages using two private, unmapped
+windows. No window manager is needed.
 
 Toggle Fullscreen uses the compositor or WM fullscreen request on Linux,
 the accessibility fullscreen attribute on macOS and maximize or restore
@@ -97,6 +113,9 @@ one second past the deadline cancels the action. Demo mode only shows a
 notice. The desktop reads the typed `window_gaps` setting, which defaults to zero.
 The CLI accepts an explicit `--gap` independently.
 
+A background worker checks the handoff deadline again before resolving
+the foreground window. Linux and macOS helper processes have a five-second
+limit per invocation and a four MiB response limit.
 The operating system resolves the foreground window at execution time.
 Another application taking focus can change the target. Use the CLI with
 explicit geometry for previews. Tests cover the timing and cancellation

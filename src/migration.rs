@@ -731,6 +731,7 @@ fn parse_entry(v: &Value, control: bool) -> Option<Entry> {
     if title.is_empty()
         || title.chars().any(char::is_control)
         || key.starts_with('#')
+        || (target.is_empty() && key.is_empty() && title.starts_with('#'))
         || key.contains(' ')
         || ((!control || !target.is_empty())
             && (key.starts_with('-') || key.contains(char::is_whitespace)))

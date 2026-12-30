@@ -1,11 +1,13 @@
 //! Integer geometry is independent of platform adapters and uses a top-left origin.
 use serde_json::{Value, json};
 #[cfg(not(windows))]
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 #[path = "window_extra.rs"]
 mod extra;
 pub mod layouts;
+#[cfg(target_os = "linux")]
+mod x11;
 
 pub const COMMANDS: &[&str] = &[
     "left-half",
@@ -150,15 +152,11 @@ fn plan_units(cmd: &str, v: Rect, w: Rect, gap: i64, dpi: i64) -> Result<Rect, S
 }
 #[cfg(not(windows))]
 fn run(tool: &str, args: &[&str]) -> Result<String, String> {
-    let response = Command::new(tool)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("could not start {tool} ({})", e.kind()))?;
-    if !response.status.success() {
-        return Err(format!("{tool} did not complete the window request"));
-    }
-    Ok(String::from_utf8_lossy(&response.stdout).trim().to_owned())
+    let mut command = Command::new(tool);
+    command.args(args);
+    crate::native::execute_bounded::<4_194_304>(command, None, true, 5)
+        .map(|output| output.trim().to_owned())
+        .map_err(|error| format!("{tool}: {error}"))
 }
 fn frames(values: &[i64]) -> Result<(Rect, Rect), String> {
     let [x, y, w, h, a, b, c, d] = *values else {
@@ -331,81 +329,18 @@ mod native {
             },
         )
     }
-    fn x11(cmd: &str, gap: i64) -> Result<Rect, String> {
-        let id = run("xdotool", &["getactivewindow"])?
-            .parse::<u64>()
-            .map_err(|_| "missing X11 window")?
-            .to_string();
-        let info = run("xdotool", &["getwindowgeometry", "--shell", &id])?;
-        let field = |key: &str| {
-            info.lines()
-                .filter_map(|line| line.split_once('='))
-                .find(|(k, _)| *k == key)
-                .and_then(|(_, s)| s.parse::<i64>().ok())
-                .ok_or("missing X11 geometry")
-        };
-        let current = Rect::checked([field("X")?, field("Y")?, field("WIDTH")?, field("HEIGHT")?])?;
-        let desktops = run("wmctrl", &["-d"])?;
-        let work = desktops
-            .lines()
-            .find(|l| l.split_whitespace().nth(1) == Some("*"))
-            .and_then(|l| l.split_once("WA:"))
-            .map(|p| p.1)
-            .ok_or("no X11 work area")?;
-        let mut words = work.split_whitespace();
-        let pair = |word: Option<&str>, sep: char| -> Option<(i64, i64)> {
-            let (x, y) = word?.split_once(sep)?;
-            Some((x.parse().ok()?, y.parse().ok()?))
-        };
-        let (x, y) = pair(words.next(), ',').ok_or("invalid X11 work area origin")?;
-        let (w, h) = pair(words.next(), 'x').ok_or("invalid X11 work area size")?;
-        let area = Rect::checked([x, y, w, h])?;
-        let mut screens = run("xrandr", &["--listmonitors"])
-            .map(|s| extra::xrandr(&s))
-            .unwrap_or_default();
-        if screens.len() <= 1 {
-            screens = vec![area];
-        }
-        let pid = run("xdotool", &["getwindowpid", &id])
-            .ok()
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or_default();
-        extra::change(
-            &format!("x11:{pid}:{id}"),
-            cmd,
-            &screens,
-            current,
-            gap,
-            |r| {
-                if cmd == "toggle-fullscreen" {
-                    run("wmctrl", &["-ir", &id, "-b", "toggle,fullscreen"])?;
-                    return Ok(());
-                }
-                run(
-                    "wmctrl",
-                    &["-ir", &id, "-b", "remove,maximized_vert,maximized_horz"],
-                )?;
-                run(
-                    "wmctrl",
-                    &[
-                        "-ir",
-                        &id,
-                        "-e",
-                        &format!("0,{},{},{},{}", r.x, r.y, r.w, r.h),
-                    ],
-                )?;
-                Ok(())
-            },
-        )
-    }
     pub(super) fn apply(cmd: &str, gap: i64) -> Result<Rect, String> {
         use std::env::var_os;
         if var_os("SWAYSOCK").is_some() {
             sway(cmd, gap)
         } else if var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
             hypr(cmd, gap)
-        } else if var_os("DISPLAY").is_some() && var_os("WAYLAND_DISPLAY").is_none() {
-            x11(cmd, gap)
+        } else if var_os("DISPLAY").is_some()
+            && var_os("WAYLAND_DISPLAY").is_none()
+            && !std::env::var("XDG_SESSION_TYPE")
+                .is_ok_and(|value| value.eq_ignore_ascii_case("wayland"))
+        {
+            super::x11::apply(cmd, gap)
         } else {
             Err("window commands require X11, sway or Hyprland".into())
         }

@@ -40,6 +40,7 @@ jobs:
           python3 -B tools/update_smoke.py --binary target/debug/silex
           python3 tools/offline_mcp.py --binary target/debug/silex
           xvfb-run -a env SILEX_TEST_XVFB=1 cargo +stable test --locked --bin silex x11_focus_round_trip -- --ignored
+          xvfb-run -a env SILEX_TEST_XVFB=1 cargo +stable test --locked --lib x11_layout_round_trip -- --ignored
           xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" python3 tools/offline_mcp.py --binary target/debug/silex --desktop
           python3 tools/visual_smoke.py --binary target/debug/silex
           python3 tools/fixture_matrix.py --binary target/debug/silex

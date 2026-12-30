@@ -267,7 +267,7 @@ pub(super) fn change(
         .change(id, cmd, screens, w, gap, send)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", any(test, not(feature = "hotkeys"))))]
 pub(super) fn xrandr(text: &str) -> Vec<Rect> {
     fn parse(token: &str) -> Option<Rect> {
         let (w, tail) = token.split_once('x')?;

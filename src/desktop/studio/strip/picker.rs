@@ -1,6 +1,8 @@
 //! Layout and controls for the seven configurable Root slots.
 use super::*;
 use egui::{Modifiers, Pos2, RichText};
+use silex::online::quotes;
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Edit {
@@ -9,6 +11,7 @@ enum Edit {
     Down,
     Price,
     Follow,
+    Refresh,
 }
 #[derive(Default, Clone)]
 pub(super) struct Picker {
@@ -16,6 +19,7 @@ pub(super) struct Picker {
     menu: bool,
     menu_index: usize,
     message: String,
+    pending: Option<(String, Arc<OnceLock<bool>>)>,
 }
 
 pub(super) fn glyph(p: &egui::Painter, kind: &str, c: Pos2, s: f32, ink: Color32) {
@@ -128,11 +132,77 @@ impl Strip {
             false
         }
     }
+    fn refresh_label(&self, app: &Launcher) -> Option<&'static str> {
+        let ticker = &self.config.price;
+        if app.demo
+            || !self.ticker.is_empty()
+            || self.picker.pending.is_some()
+            || self.config.slots[self.picker.focus].0 != "price"
+            || !self.visible("price")
+            || quotes::symbol(&format!("${ticker}")).as_ref() != Some(ticker)
+        {
+            return None;
+        }
+        Some(if quotes::crypto(ticker) {
+            "Refresh via Coinbase / CoinGecko"
+        } else {
+            "Refresh via Yahoo Finance"
+        })
+    }
+
+    fn refresh_price(
+        &mut self,
+        app: &Launcher,
+        ctx: &egui::Context,
+        fetch: impl FnOnce(&std::path::Path, &str) -> bool + Send + 'static,
+    ) {
+        if self.refresh_label(app).is_none() {
+            return;
+        }
+        self.picker.menu = false;
+        let result = Arc::new(OnceLock::new());
+        self.picker.pending = Some((self.config.price.clone(), result.clone()));
+        let ticker = self.config.price.clone();
+        let home = app.home.clone();
+        let ctx = ctx.clone();
+        if std::thread::Builder::new()
+            .spawn(move || {
+                let _ = result.set(fetch(&home, &ticker));
+                ctx.request_repaint();
+            })
+            .is_err()
+        {
+            self.picker.pending = None;
+            self.picker.message = "Could not start refresh".into();
+        } else {
+            self.picker.message = "Refreshing price…".into();
+        }
+        self.until = 0.;
+    }
+
+    pub(super) fn finish_price(&mut self) {
+        if let Some((ticker, result)) = &self.picker.pending
+            && let Some(&success) = result.get()
+        {
+            if ticker == &self.config.price {
+                self.picker.message = if success {
+                    "Price refreshed"
+                } else {
+                    "Price unavailable"
+                }
+                .into();
+                self.until = 0.;
+            }
+            self.picker.pending = None;
+        }
+    }
+
     fn edit(&mut self, app: &Launcher, edit: Edit) {
         self.picker.menu = false;
         let i = self.picker.focus;
         let mut next = self.clone();
         match edit {
+            Edit::Refresh => return,
             Edit::Toggle => {
                 next.config.slots[i].1 = !next.config.slots[i].1;
             }
@@ -236,14 +306,16 @@ impl Strip {
         } else {
             "Set Price Symbol"
         };
+        let refresh = self.refresh_label(app);
         let standard = [
             (price_label, Edit::Price),
             ("Toggle widget", Edit::Toggle),
             ("Move up", Edit::Up),
             ("Move down", Edit::Down),
+            (refresh.unwrap_or_default(), Edit::Refresh),
         ];
         let menu_actions: &[(&str, Edit)] = if self.ticker.is_empty() {
-            &standard
+            &standard[..if refresh.is_some() { 5 } else { 4 }]
         } else {
             &[("Follow price", Edit::Follow)]
         };
@@ -584,11 +656,12 @@ impl Strip {
                 .anchor(Align2::RIGHT_BOTTOM, vec2(-12., -38.))
                 .show(ui.ctx(), |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.set_width(190.);
+                        let width = if refresh.is_some() { 250. } else { 190. };
+                        ui.set_width(width);
                         for (index, &(label, edit)) in menu_actions.iter().enumerate() {
                             if ui
                                 .add_sized(
-                                    [190., 26.],
+                                    [width, 26.],
                                     egui::Button::selectable(
                                         self.picker.menu_index == index,
                                         label,
@@ -606,7 +679,11 @@ impl Strip {
                 self.picker.menu = false;
             }
         }
-        if let Some(edit) = action {
+        if action == Some(Edit::Refresh) {
+            self.refresh_price(app, ui.ctx(), |home, ticker| {
+                quotes::refresh(home, ticker, 0).is_ok()
+            });
+        } else if let Some(edit) = action {
             self.edit(app, edit);
             if edit == Edit::Price {
                 use egui::text::{CCursor, CCursorRange};
@@ -685,6 +762,44 @@ mod tests {
         assert_eq!(strip.config.price, "BTC");
         assert_eq!(strip.config.slots[strip.picker.focus], ("price", true));
         assert!(strip.ticker.is_empty());
+    }
+
+    #[test]
+    fn explicit_refresh_rechecks_provider_visibility_drafts_and_pending_requests() {
+        let ctx = egui::Context::default();
+        let mut app = Launcher::new(Default::default(), true);
+        let mut strip = Strip {
+            enabled: true,
+            config: Config::slugs("price:BTC"),
+            ..Default::default()
+        };
+        strip.refresh_price(&app, &ctx, |_, _| panic!("demo refresh"));
+        assert!(strip.picker.pending.is_none());
+        app.demo = false;
+        strip.config.slots[0].1 = false;
+        assert!(strip.refresh_label(&app).is_none());
+        strip.config.slots[0].1 = true;
+        strip.ticker = "AAPL".into();
+        assert!(strip.refresh_label(&app).is_none());
+        strip.ticker.clear();
+        assert_eq!(
+            strip.refresh_label(&app),
+            Some("Refresh via Coinbase / CoinGecko")
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        strip.refresh_price(&app, &ctx, move |_, ticker| {
+            tx.send(ticker.to_string()).unwrap();
+            true
+        });
+        assert!(strip.refresh_label(&app).is_none());
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "BTC");
+        strip.config.price = "AAPL".into();
+        strip.picker.message = "Saved".into();
+        let result = &strip.picker.pending.as_ref().unwrap().1;
+        assert!(*result.wait());
+        strip.finish_price();
+        assert_eq!(strip.picker.message, "Saved");
+        assert_eq!(strip.refresh_label(&app), Some("Refresh via Yahoo Finance"));
     }
 
     #[test]

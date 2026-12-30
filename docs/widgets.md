@@ -27,12 +27,42 @@ timer, then the first completed timer. Running and paused timers show
 elapsed progress. A finished card shows its duration and a Dismiss button. Stale actions leave the profile
 unchanged. Its body opens Timers. Weather shows the latest available
 conditions and saved city.
-Price displays a matching local `share/price-cache.tsv` quote when present
-and opens a cashtag query. The strip does not fetch prices.
+Price opens a cashtag query and uses the local quote cache. A matching
+`share/price-cache.tsv` quote is the fallback.
 
-Live Schedule and Meetings open the corresponding views. Ctrl+Enter
-or Command+Enter on the meeting card opens Schedule. Clipboard opens
-history without displaying its contents on Root.
+## Refreshing a price
+
+In Widgets, focus the enabled Price row while it is visible in the preview.
+Open Actions and choose the provider-labeled Refresh command. This is a
+one-time opt-in. A stock request sends the saved symbol to Yahoo Finance.
+The crypto action requests USD rates from Coinbase with CoinGecko as a
+fallback for the supported set of coins. The result uses the same local
+`cache/stock.json` or `cache/crypto.json` as the cashtag panel. A started
+request may finish after leaving Widgets or changing the symbol.
+
+Typing, following a ticker, opening Root and running the demo never
+trigger a provider request. Refresh is unavailable in the demo, while
+editing a symbol, for unsupported symbols, for hidden slots and during
+another widget refresh. A late result for the previous symbol cannot
+replace the current widget's label.
+
+Clipboard opens history without displaying its contents on Root.
+
+## Next Meeting
+
+By default, Schedule and Meetings open the corresponding views. With
+Next Meeting visible, open Schedule in a live profile, then choose
+**Actions → Share next on Root · 30m**. The first ongoing timed event or
+one starting within 30 minutes in this filtered view takes precedence
+over an all-day event in the Birthdays category. Only this one event's
+title, times and optional meeting link are retained in memory. The action
+does not read the calendar again. Return or the Join button opens a
+recognized meeting link. Ctrl+Enter or Command+Enter opens Schedule.
+
+The shared card expires at the event end or after 30 minutes, whichever
+comes first. Use **Actions → Remove event from Root** to clear it sooner.
+Hiding the slot also clears it. Changes in the source calendar do not
+update this snapshot. Demo events cannot be shared.
 
 ## Now Playing
 

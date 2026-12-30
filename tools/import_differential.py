@@ -129,6 +129,7 @@ def examples():
         {"name": "No-break", "keyword": "a\u00a0b", "text": "Space"},
         {"name": "Tab", "keyword": "a\tb", "text": "Tab"},
         {"name": "Comment", "keyword": "#note", "text": "Comment"},
+        {"name": "#Manual", "text": "Invisible comment"},
     ], []
     yield "triggers.json", [
         {"name": f"Message {i}", "keyword": f";trigger{i}", "text": f"Entry {i}"}

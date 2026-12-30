@@ -34,3 +34,11 @@ value. Random fields are then masked before comparing the remaining data.
 and how to avoid logging its output.
 These synthetic examples do not cover every locale or installed catalog.
 The harness reports changed field names without printing returned values.
+
+The root inspector expands up to 64 JSON object members or array elements.
+It keeps duplicate URL parameters in order and treats a plus as a space in
+the query only. IPv4 fields include the netmask, wildcard and endpoints,
+including /31 and /32. Explicit `unb64` input shows byte length, up to 64
+hex bytes and the text if valid UTF-8. Up and Down select a field. Home,
+End and the page keys move farther. Enter copies the selected value. The
+root result selection is unchanged. Escape or Tab closes the inspector.

@@ -40,7 +40,20 @@ and remove compare Unicode lowercase forms. For example, `DÖcs` and
 
 Writes are serialized under a profile lock and replace the destination atomically. The tests cover named fields, date offsets, UTF-8 escaping, TSV preservation, built-in removals and command round trips.
 
+## Saved edits
 
+Desktop snippets can have no keyword, including multiple manually selected
+snippets. The editor compares their saved title and template to identify
+the selection. It rejects indistinguishable duplicates. A named item can
+be renamed if its new keyword is available. Snippets keep their row and
+symbol. Renaming a Quicklink appends it and preserves its browser and icon.
+
+The editor rechecks the original row after acquiring the collection lock.
+It refuses an edit when the original has changed, checks the collection
+again before replacement and avoids following symlink destinations. The
+copy and open buttons resolve only the unchanged, saved template.
+Non-cooperating writers can still change a file between the final check and
+the atomic replacement.
 
 ## Editor captures
 

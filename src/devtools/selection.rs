@@ -1,7 +1,7 @@
 //! Inline selection transformations. Prefix matching never changes the argument.
 use super::{Row, pct, simple, web};
 
-fn decode(text: &str) -> String {
+pub(super) fn decode(text: &str) -> String {
     let mut bytes = text.as_bytes();
     let mut out = Vec::with_capacity(text.len());
     while let Some((&first, rest)) = bytes.split_first() {

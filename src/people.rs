@@ -2,6 +2,7 @@
 mod appointment;
 mod preview;
 mod schedule;
+pub(crate) mod upcoming;
 use eframe::egui::{self, Color32, RichText};
 use serde_json::Value;
 use silex::{
@@ -126,6 +127,8 @@ impl Source {
 #[derive(Default)]
 pub struct People {
     pub back: bool,
+    meeting_request: Option<bool>,
+    meeting_shared: bool,
     pub create_event: bool,
     pub return_schedule: bool,
     actions: bool,
@@ -548,6 +551,7 @@ impl People {
             };
             *self = Self {
                 mode: app.mode.clone(),
+                meeting_shared: self.meeting_shared,
                 demo: app.demo,
                 focus: true,
                 saved_demo,

@@ -31,6 +31,8 @@ fn pct(text: &str) -> String {
     }
     out
 }
+mod inspector;
+pub use inspector::fields;
 mod selection;
 fn network(s: &str) -> Option<Row> {
     let (host, n) = s.split_once('/')?;

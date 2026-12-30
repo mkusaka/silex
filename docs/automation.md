@@ -248,6 +248,6 @@ silex ctl --socket PATH '{"op":"dev.set","mode":"emoji","query":"rocket","select
 ```
 
 Live replies redact query text unless the owner opted into private access.
-Script argument staging and developer inspector overlays are unsupported.
+Set `dev_inspect` and `dev_inspect_selected` to open a field in the root inspector. Script argument staging is unsupported.
 A stored scene is a replay of the request. It does not capture subsequent
 manual edits to unrelated controls.

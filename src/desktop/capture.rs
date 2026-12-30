@@ -49,6 +49,9 @@ pub fn render_with(
     if let Some(scene) = silex::dev_session::Scene::current(&panel.app) {
         panel.restore_view(&scene.view);
         panel.actions = scene.actions;
+        if let Some(index) = scene.inspect {
+            panel.open_inspection(index);
+        }
     }
     panel.actions_query.clone_from(&start.actions_query);
     if let Some(query) = crate::preferences::prepare_card(&mut panel.app) {

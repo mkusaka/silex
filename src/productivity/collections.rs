@@ -263,7 +263,7 @@ pub(crate) fn control(
                 name.to_owned()
             };
             // Stored control snippets can exceed the automatic expansion limit.
-            edit_metadata(&raw, false, &key, Some((&title, &content)), None)?
+            edit_metadata(&raw, false, &key, Some((&title, &content)), None, None)?
         }
         _ => return Err("invalid collection operation".into()),
     };

@@ -55,7 +55,7 @@ The default view includes current and future events. An explicit day includes pa
 
 The desktop groups results by local date. Use the Upcoming menu for day and video filters. Categories are read from CATEGORIES and shown beside the time. The CLI demo uses a fixed 7:50 PM clock and six synthetic events, including a birthday. The desktop demo starts at the local time when the view opens. Its first two meetings start 15 and 90 minutes later, even across midnight. Relative labels round up to the next minute, show remaining time on ongoing events and disappear beyond four hours.
 
-Search matches all terms across the title, location, category and recognized provider. The reader recognizes HTTPS meeting links for Google Meet, Teams, Zoom and FaceTime. Opening a link requires activating the Join button in a live profile. Demo buttons never launch a browser. URLs and locations can contain private meeting details. Avoid sharing command output.
+Search matches all terms across the title, location, category and recognized provider. The reader recognizes HTTPS meeting links for Google Meet, Teams, Zoom and FaceTime. Only an explicit Join or Return action can open a link in a live profile. Demo buttons never launch a browser. URLs and locations can contain private meeting details. Avoid sharing command output.
 
 ## Contacts
 
@@ -74,6 +74,12 @@ are excluded. Check the title and provider before clicking **Join**.
 Refresh to recalculate after a calendar or clock change.
 
 ## Schedule controls
+
+**Actions → Share next on Root · 30m** places a single imminent event from
+the displayed rows on the [Next Meeting widget](widgets.md#next-meeting).
+Its title becomes visible on Root. This separate, in-memory card can
+outlive the source view. Choose **Remove event from Root** in Actions to
+clear the card before it expires.
 
 Use the arrow keys to select a visible event. Return opens the selected
 meeting link when available and displays the appointment details for a

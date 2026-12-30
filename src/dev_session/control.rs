@@ -5,6 +5,7 @@ use super::{FILTERS, Launcher, Snapshot, Value, centi, json};
 pub struct Scene {
     pub view: Snapshot,
     pub actions: bool,
+    pub inspect: Option<usize>,
 }
 
 impl Scene {
@@ -12,6 +13,11 @@ impl Scene {
         let view = Snapshot::decode(app.options.get("_dev_view")?.as_str()?)?;
         (view.mode == app.mode).then(|| Self {
             view,
+            inspect: app
+                .options
+                .get("_dev_inspect")
+                .and_then(Value::as_u64)
+                .and_then(|i| usize::try_from(i).ok()),
             actions: app.options.get("_dev_actions").is_some_and(|v| v == true),
         })
     }
@@ -32,6 +38,7 @@ impl Scene {
             s.query.clear();
             s.selected = 0;
             next.actions = false;
+            next.inspect = None;
         }
         let mut origin = (None, None);
         for (key, v) in fields {
@@ -65,7 +72,7 @@ impl Scene {
                     q.clone_into(&mut s.query);
                     s.cursor = q.len();
                 }
-                "query_cursor" => {}
+                "query_cursor" | "dev_inspect" | "dev_inspect_selected" => {}
                 "selected" => s.selected = usize::try_from(number()?).unwrap_or(usize::MAX),
                 "scroll_y" => s.scroll = point()?.max(0),
                 "win_x" => origin.0 = Some(point()?),
@@ -80,6 +87,25 @@ impl Scene {
                 "actions_open" => next.actions = v.as_bool().ok_or("expected action state")?,
                 _ => return Err("unsupported scene field".into()),
             }
+        }
+        if let Some(open) = fields.get("dev_inspect") {
+            next.inspect = if open.as_bool().ok_or("expected inspector state")? && s.mode == "root"
+            {
+                next.actions = false;
+                Some(
+                    usize::try_from(
+                        fields
+                            .get("dev_inspect_selected")
+                            .and_then(Value::as_u64)
+                            .unwrap_or_default(),
+                    )
+                    .unwrap_or(usize::MAX),
+                )
+            } else {
+                None
+            };
+        } else if next.actions || s.mode != "root" {
+            next.inspect = None;
         }
         if let Some(cursor) = fields.get("query_cursor") {
             let index = cursor.as_u64().ok_or("invalid cursor")?;

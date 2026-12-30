@@ -1,4 +1,6 @@
 //! Foreground clipboard controls. Consent lasts at most one Clipboard view.
+#[cfg(target_os = "linux")]
+mod x11;
 use eframe::egui;
 use serde_json::{Value, json};
 use silex::{Launcher, clipboard};
@@ -12,6 +14,16 @@ use std::{
 };
 
 pub const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+fn recording_available() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        x11::available()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        SUPPORTED
+    }
+}
 const UNAVAILABLE: &str = "Clipboard service unavailable. Check permissions or paste manually.";
 const DELAY: Duration = Duration::from_secs(3);
 const MAX: usize = 262144;
@@ -315,7 +327,7 @@ impl Monitor {
                 app.mode.as_str(),
                 "clipboard" | "history" | "ai" | "gif" | "snippets" | "emoji" | "plugin"
             )
-            || !SUPPORTED
+            || !recording_available()
         {
             *self = Self::default();
             ctx.data_mut(|d| d.remove::<Pending>(pending_id()));
@@ -394,7 +406,7 @@ impl Monitor {
     }
     pub fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
         if app.demo
-            || !SUPPORTED
+            || !recording_available()
             || app.options.get("clipboard.enabled") == Some(&Value::Bool(false))
         {
             return;
@@ -430,7 +442,7 @@ impl Monitor {
         } else if self.paste.is_none() {
             ui.collapsing("Record new copies from one app",|ui|{
                 ui.label("Saves text in local plaintext history while this view stays open. Privacy markers are imperfect. Avoid sensitive copies.");
-                let hint=if cfg!(target_os="macos"){"Foreground bundle ID, e.g. com.apple.TextEdit"}else{"Clipboard owner process, e.g. notepad"};
+                let hint=if cfg!(target_os="macos"){"Foreground bundle ID, e.g. com.apple.TextEdit"}else if cfg!(target_os="linux"){"X11 window class, e.g. Mousepad"}else{"Clipboard owner process, e.g. notepad"};
                 ui.add(egui::TextEdit::singleline(&mut self.source).hint_text(hint).char_limit(256));
                 ui.checkbox(&mut self.rich,"Include RTF and HTML (may contain hidden data)");
                 ui.checkbox(&mut self.images,"Include PNG images (pixels are stored without OCR)");
@@ -478,6 +490,10 @@ fn start(ctx: &egui::Context, payload: Value) -> Receiver<Result<Value, String>>
 // Fixed programs receive JSON over stdin. Neither clipboard text nor app
 // identifiers appear in process arguments. Never relay service diagnostics.
 fn native(payload: Value) -> Result<Value, String> {
+    #[cfg(target_os = "linux")]
+    if payload.get("source").is_some() {
+        return x11::read(&payload);
+    }
     let mut cmd = if cfg!(target_os = "macos") {
         let mut cmd = Command::new("/usr/bin/osascript");
         cmd.args(["-l", "JavaScript", "-e", MAC]);

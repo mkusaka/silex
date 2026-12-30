@@ -11,7 +11,7 @@ without claiming the device, permissions or operating system were tested.
 
 | Action | Silex key | Reference | Linux | macOS | Windows | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| `OpenClipboard` | `command:clipboard` | All | History and manual copy | History and opt-in source filter | History and opt-in owner filter | [clipboard_os](../src/clipboard_os.rs) |
+| `OpenClipboard` | `command:clipboard` | All | History, manual copy and opt-in X11 class filter | History and opt-in source filter | History and opt-in owner filter | [clipboard_os](../src/clipboard_os.rs) |
 | `OpenEmoji` | `command:emoji` | All | Bundled emoji search | Bundled emoji search | Bundled emoji search | [emoji](../src/emoji.rs) |
 | `OpenCamera` | `command:camera` | MacAndWindows | FFmpeg V4L2 | FFmpeg AVFoundation | FFmpeg DirectShow | [camera](../src/desktop/native_ui/camera.rs) |
 | `OpenProcesses` | `command:processes` | All | Procfs and reviewed pidfd actions | Read-only process snapshot | Read-only CIM snapshot | [processes](../src/processes.rs) |

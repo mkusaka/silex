@@ -167,9 +167,11 @@ Activate **Save next paste**, then use the system paste shortcut while Silex has
 
 Save next paste receives plain text without a source app or concealment flag. App exclusion rules cannot identify its origin. History is a local plaintext file, so avoid pasting sensitive material. This action uses no synthetic keystrokes and does not poll. Tests inject synthetic egui events and verify the persisted snapshot in a temporary profile. They do not exercise a native clipboard service.
 
-### Session recording on macOS and Windows
+### Session recording on macOS, Windows and X11
 
-Open **Record new copies from one app**, enter a bundle identifier on macOS or a process name without the extension on Windows, and select **Start recording**. Wait for the ready message. Leave Clipboard open while copying text, then select **Stop recording** and **Refresh**. Leaving this mode ends recording. The setting is never saved. Demo mode and other platforms have no automatic reader.
+Open **Record new copies from one app**, enter a bundle identifier on macOS, a process name without the extension on Windows or the selection owner’s window class on X11, and select **Start recording**. Wait for the ready message. Leave Clipboard open while copying text, then select **Stop recording** and **Refresh**. Leaving this mode ends recording. The setting is never saved. Demo mode and other platforms have no automatic reader.
+
+On Linux, recording requires an X11 session. Wayland sessions are excluded even when XWayland is running. The reader checks the second string of the owner’s WM_CLASS property, ignoring ASCII case. A class is self-reported and cannot authenticate an application. A clipboard manager can replace the original owner. The reader skips unknown owners, common password manager classes, private formats and selections without a usable TIMESTAMP. It checks the owner and timestamp again after transfer. Only direct transfers of UTF-8 text and optional HTML, RTF or PNG are supported. Incremental transfers are skipped. Paste manually on Linux.
 
 The first sample establishes a sequence number without fetching text. Subsequent samples run roughly every two seconds, so fast changes can be missed. A stopped session discards outstanding results. The service skips known concealment and history-exclusion markers before requesting text. The normal insertion filters still apply. Windows checks the clipboard owner. macOS checks the foreground app and any available pasteboard source marker. Foreground attribution is approximate, especially if you switch apps before sampling. **Sensitive text can still enter history.** Use this feature only with nonsensitive copies. Refresh the list to see new entries.
 
@@ -226,7 +228,7 @@ LP1 bounds, Markdown escaping and stale-result handling without network access.
 
 ### Formatted text and images
 
-Recording still starts with text alone. On macOS and Windows enable
+Recording still starts with text alone. On macOS, Windows and X11 enable
 **Include RTF and HTML** or **Include PNG images** before starting the
 single-app recording session. Stopping resets both permissions. The
 service checks the owner, privacy markers and clipboard sequence before

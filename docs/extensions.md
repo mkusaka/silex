@@ -37,8 +37,10 @@ with a letter or digit.
 for schema 2. A terminal displays target kinds or requested capabilities and
 asks for confirmation. Pass `--yes` or `-y` for a reviewed pack in a script.
 The summary omits command payloads, URLs and machine paths. Installation
-uses the same bytes that were checked. Existing installations are never
-overwritten.
+uses the same bytes that were checked. The installer writes all files to a
+private staging directory outside the catalog and renames it into place.
+A write failure leaves no partially installed package. A process crash can
+leave an unlisted staging directory. Existing installations are preserved.
 
 `ext remove SLUG` archives the package and retains its private data. To
 also remove the plugin's key-value store, grants, diagnostics and matching
@@ -46,6 +48,14 @@ legacy private data, use `ext remove SLUG --purge`. This only applies to an
 installed package. The purge checks file types before archiving and rejects
 links in the data locations. The package archive remains available. A
 filesystem failure after archival may leave some data in place.
+
+Installation, removal, grant changes, store requests and log snapshots share
+a per-slug advisory lock. A concurrent operation can report a busy extension.
+Log snapshots are best effort and are skipped on contention. Silex retains
+lock files across removals and checks the installation directory identity
+before writing session state. Close stale panels and reopen a reinstalled
+plugin to grant permissions again. These guarantees cover cooperating Silex
+processes. Avoid editing the profile externally during these operations.
 
 ## Registry
 
@@ -106,10 +116,10 @@ The offline tests parse all six starter packs, check precedence, toggles and arc
 
 ## Create a Rust plugin
 
-Run `silex ext new hello --dir ./examples` to generate a self-contained Rust guest, ABI manifest, dependency-free SDK source and license. This operation never downloads dependencies, builds the module or starts a guest. In the generated folder, use the local Ohm distribution with the WebAssembly standard library.
+Run `silex ext new hello --dir ./examples` to generate a self-contained Rust guest, ABI manifest, lockfile, dependency-free SDK source and license. This operation never downloads dependencies, builds the module or starts a guest. In the generated folder, use the local Ohm distribution with the WebAssembly standard library.
 
 ```sh
-cargo build --target wasm32-unknown-unknown --release
+cargo build --locked --target wasm32-unknown-unknown --release
 cp target/wasm32-unknown-unknown/release/plugin.wasm .
 silex ext validate .
 silex ext install . --yes

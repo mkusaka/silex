@@ -250,7 +250,7 @@ pub(super) fn scaffold(parent: &Path, name: &str) -> Result<String, String> {
     }
     crate::private_dir(parent).map_err(|_| "Cannot create parent directory.")?;
     let dest = parent.join(name);
-    fs::create_dir(&dest).map_err(|_| "Directory already exists or is inaccessible.")?;
+
     let manifest = format!(
         r#"schema = 2
 abi = 1
@@ -302,7 +302,7 @@ fn run(_: &Context) -> Result {
 }
 instant!(run);
 "#;
-    let write = || -> std::io::Result<()> {
+    let write = |dest: &Path| -> std::io::Result<()> {
         fs::create_dir(dest.join("src"))?;
         fs::create_dir(dest.join("sdk"))?;
         fs::create_dir(dest.join("sdk/src"))?;
@@ -324,7 +324,7 @@ instant!(run);
         }
         Ok(())
     };
-    write().map_err(|_| "Could not finish creating the guest directory.")?;
+    lifecycle::stage(parent, &dest, write)?;
     Ok(json!({"slug":name,"language":"rust","wasm":"plugin.wasm","target":"wasm32-unknown-unknown"}).to_string())
 }
 

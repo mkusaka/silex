@@ -442,27 +442,7 @@ fn describe(p: &Pack) -> Json {
 }
 
 fn install(config: &Path, p: &Pack, raw: &str) -> Result<(), String> {
-    let parent = config.join("extensions");
-    crate::private_dir(&parent).map_err(|_| "cannot create extensions directory")?;
-    if !parent.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-        return Err("expected local directory".into());
-    }
-    let dest = parent.join(&p.slug);
-    fs::create_dir(&dest).map_err(|_| "extension already exists or is inaccessible")?;
-    let tmp = dest.join(".new");
-    let result = (|| {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        file.write_all(raw.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp, dest.join(MANIFEST))
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(tmp);
-        let _ = fs::remove_dir(dest);
-        return Err("cannot store manifest".into());
-    }
-    Ok(())
+    lifecycle::publish(config, &p.slug, &[(MANIFEST, raw.as_bytes())])
 }
 
 pub fn cli(args: &[String], config: &Path) -> Result<String, String> {
@@ -484,7 +464,10 @@ pub fn cli(args: &[String], config: &Path) -> Result<String, String> {
             }
         }
         [op @ ("enable" | "disable"), id] => registry::toggle(config, id, *op == "enable"),
-        ["remove", id] => registry::archive(config, id),
+        ["remove", id] => {
+            let _guard = lifecycle::guard(config, id)?;
+            registry::archive(config, id)
+        }
         ["inspect", id] if slug(id) && !Path::new(id).exists() => registry::list(config)
             .into_iter()
             .find(|p| p["slug"] == *id)

@@ -27,6 +27,80 @@ fn existing(path: &Path, directory: bool) -> Result<bool, String> {
     }
 }
 
+// Take this before any per-store lock. Keep the inode in place between
+// acquisitions so contenders always lock the same file, even after a purge.
+pub(crate) fn guard(config: &Path, id: &str) -> Result<File, &'static str> {
+    if !slug(id) || !config.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err(UNSAFE);
+    }
+    let path = config.join(format!(".extension-{id}.lock"));
+    existing(&path, false).map_err(|_| UNSAFE)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|_| UNSAFE)?;
+    file.try_lock().map_err(|_| "Extension is busy.")?;
+    Ok(file)
+}
+
+// Stage outside the search root. Readers see either a complete package or
+// no package, including when writing a module fails before its manifest.
+pub(super) fn stage(
+    parent: &Path,
+    dest: &Path,
+    write: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<(), String> {
+    const FAILED: &str = "Could not publish extension.";
+    let vacant = || match existing(dest, true)? {
+        false => Ok(()),
+        true => Err(String::from("Extension directory already exists.")),
+    };
+    vacant()?;
+    let tmp = parent.join(format!(
+        ".silex-stage-{:x}",
+        getrandom::u64().map_err(|_| FAILED)?
+    ));
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&tmp).map_err(|_| FAILED)?;
+    let result = write(&tmp)
+        .map_err(|_| FAILED.to_owned())
+        .and_then(|()| vacant())
+        .and_then(|()| fs::rename(&tmp, dest).map_err(|_| FAILED.to_owned()));
+    if result.is_err() {
+        let _ = fs::remove_dir_all(tmp);
+    }
+    result
+}
+
+pub(crate) fn publish(config: &Path, id: &str, files: &[(&str, &[u8])]) -> Result<(), String> {
+    existing(config, true)?;
+    crate::private_dir(config).map_err(|_| UNSAFE)?;
+    let _guard = guard(config, id)?;
+    let root = config.join("extensions");
+    existing(&root, true)?;
+    crate::private_dir(&root).map_err(|_| UNSAFE)?;
+    stage(config, &root.join(id), |dir| {
+        for &(name, bytes) in files {
+            if Path::new(name).file_name().and_then(|s| s.to_str()) != Some(name) {
+                return Err(io::Error::other(UNSAFE));
+            }
+            let mut file = File::create_new(dir.join(name))?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+        }
+        Ok(())
+    })
+}
+
 fn create(args: &[String]) -> Result<String, String> {
     let mut name = None;
     let mut parent = Path::new(".");
@@ -177,6 +251,7 @@ fn remove(home: &Path, args: &[String]) -> Result<String, String> {
     let id = id.ok_or(REMOVE)?;
     let config = home.join("config");
     existing(&config, true)?;
+    let _guard = guard(&config, id)?;
     let paths = if purge {
         purge_paths(home, id)?
     } else {
@@ -228,4 +303,50 @@ pub fn cli(home: &Path, args: &[String], demo: bool) -> Option<Result<String, St
         "remove" => remove(home, tail),
         _ => add(home, tail),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_failure_never_publishes_partial_package() {
+        let config =
+            std::env::temp_dir().join(format!("silex-stage-{}", getrandom::u64().unwrap()));
+        let root = config.join("extensions");
+        fs::create_dir_all(&root).unwrap();
+        let dest = root.join("sample");
+        assert!(
+            stage(&config, &dest, |dir| {
+                fs::write(dir.join("plugin.wasm"), [])?;
+                assert!(!dest.exists());
+                Err(io::Error::other("simulated manifest write failure"))
+            })
+            .is_err()
+        );
+        assert!(!dest.exists());
+        assert_eq!(fs::read_dir(&config).unwrap().count(), 1);
+        fs::remove_dir_all(config).unwrap();
+    }
+
+    #[test]
+    fn lock_excludes_install_and_purge_before_first_store_write() {
+        let home = std::env::temp_dir().join(format!("silex-busy-{}", getrandom::u64().unwrap()));
+        let config = home.join("config");
+        fs::create_dir_all(&config).unwrap();
+        let install = || publish(&config, "sample", &[(MANIFEST, b"fixture")]);
+        let lock = guard(&config, "sample").unwrap();
+        assert!(install().is_err());
+        drop(lock);
+        install().unwrap();
+        let purge = || remove(&home, &["sample".into(), "--purge".into()]);
+        let lock = guard(&config, "sample").unwrap();
+        assert!(purge().is_err());
+        assert!(config.join("extensions/sample/switchblade.toml").exists());
+        assert!(!home.join("data").exists());
+        drop(lock);
+        purge().unwrap();
+        assert!(!config.join("extensions/sample").exists());
+        fs::remove_dir_all(home).unwrap();
+    }
 }

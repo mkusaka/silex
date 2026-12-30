@@ -9,7 +9,7 @@ use minicbor::{Decoder, Encoder};
 use serde_json::{Value as Json, json};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -240,9 +240,52 @@ impl Pack {
     }
 }
 
+// A session can outlive removal and reinstallation of identical bytes.
+// Check the installation directory while holding the same lock as removal.
+#[derive(Clone)]
+struct Origin {
+    home: std::path::PathBuf,
+    dir: std::path::PathBuf,
+    metadata: fs::Metadata,
+}
+
+impl Origin {
+    fn current(&self) -> bool {
+        let Ok(now) = self.dir.symlink_metadata() else {
+            return false;
+        };
+        if !now.is_dir() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            now.dev() == self.metadata.dev() && now.ino() == self.metadata.ino()
+        }
+        #[cfg(not(unix))]
+        {
+            self.metadata
+                .created()
+                .is_ok_and(|created| now.created().ok() == Some(created))
+        }
+    }
+
+    fn guard(&self) -> KvResult<File> {
+        let id = self
+            .dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or("denied")?;
+        let file = crate::extensions::lifecycle::guard(&self.home.join("config"), id)
+            .map_err(|_| "conflict")?;
+        self.current().then_some(file).ok_or("denied")
+    }
+}
+
 /// Access is scoped to the exact bytes the user approved, including the manifest.
 #[derive(Clone)]
 pub struct Storage {
+    origin: Option<Origin>,
     root: std::path::PathBuf,
     fingerprint: String,
 }
@@ -479,14 +522,17 @@ impl Storage {
             .chain_update(binary)
             .finalize();
         Self {
+            origin: None,
             root: home.join("data").join(format!("plugin-{slug}")),
             fingerprint: format!("{digest:x}"),
         }
     }
     pub fn allowed(&self) -> bool {
-        self.root
-            .parent()
-            .is_some_and(|dir| dir.symlink_metadata().is_ok_and(|m| m.is_dir()))
+        self.origin.as_ref().is_none_or(Origin::current)
+            && self
+                .root
+                .parent()
+                .is_some_and(|dir| dir.symlink_metadata().is_ok_and(|m| m.is_dir()))
             && bounded_read(&self.root.with_extension("grant"), 64)
                 .is_ok_and(|s| s == self.fingerprint.as_bytes())
     }
@@ -506,6 +552,7 @@ impl Storage {
         Ok(lock)
     }
     pub fn set(&self, grant: bool) -> Result<(), &'static str> {
+        let _guard = self.origin.as_ref().map(Origin::guard).transpose()?;
         let dir = self.root.parent().ok_or("io")?;
         crate::private_dir(dir).map_err(|_| "io")?;
         if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
@@ -525,6 +572,7 @@ impl Storage {
         if !self.allowed() {
             return Err("denied");
         }
+        let _guard = self.origin.as_ref().map(Origin::guard).transpose()?;
         let _lock = self.lock()?;
         if !self.allowed() {
             return Err("denied");
@@ -1421,7 +1469,7 @@ impl Event<'_> {
     }
 }
 pub struct Session {
-    log_home: Option<std::path::PathBuf>,
+    log_origin: Option<Origin>,
     store: Store<Host>,
     instance: wasmi::Instance,
     mem: Memory,
@@ -1435,8 +1483,11 @@ pub struct Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.mem.data_mut(&mut self.store).fill(0);
-        if let Some(home) = &self.log_home {
-            logs::flush(home, &self.slug, &self.store.data().logs);
+        if !self.store.data().logs.is_empty()
+            && let Some(origin) = &self.log_origin
+            && let Ok(_guard) = origin.guard()
+        {
+            logs::flush(&origin.home, &self.slug, &self.store.data().logs);
         }
     }
 }
@@ -1510,7 +1561,7 @@ impl Session {
         })();
         match result {
             Ok((handle, used)) => Ok(Self {
-                log_home: None,
+                log_origin: None,
                 store,
                 instance,
                 mem,
@@ -1725,12 +1776,27 @@ impl Session {
             .into_iter()
             .find(|dir| dir.file_name().and_then(|s| s.to_str()) == Some(slug))
             .ok_or("Plugin is not installed.")?;
-        let (mut p, raw, binary, module) = load(&dir)?;
+        let origin = Origin {
+            home: home.to_path_buf(),
+            metadata: dir
+                .symlink_metadata()
+                .map_err(|_| "Plugin directory unavailable.")?,
+            dir,
+        };
+        let (mut p, raw, binary, module) = load(&origin.dir)?;
+        if !origin.current() {
+            return Err("Plugin installation changed during loading.".into());
+        }
         if slug != p.slug {
             return Err("Unexpected plugin slug.".into());
         }
+        let storage = || {
+            let mut store = Storage::new(home, slug, &raw, &binary);
+            store.origin = Some(origin.clone());
+            store
+        };
         if p.requests_store {
-            p.storage = Some(Storage::new(home, slug, &raw, &binary));
+            p.storage = Some(storage());
         }
         let input = p.input(name, arg)?;
         p.style = p.styles.remove(name).unwrap_or_default();
@@ -1739,7 +1805,7 @@ impl Session {
             .iter()
             .find(|(n, mode)| n == name && matches!(mode.as_str(), "widget" | "inline"))
             .map(|(_, mode)| {
-                let mut grant = Storage::new(home, slug, &raw, &binary);
+                let mut grant = storage();
                 grant.root = home.join("data").join(format!("root-{mode}-{slug}+{name}"));
                 grant
             });
@@ -1761,7 +1827,7 @@ impl Session {
             60
         };
         Ok(Prepared {
-            log_home: Some(home.to_path_buf()),
+            log_origin: Some(origin),
             module,
             p,
             input,
@@ -1771,7 +1837,7 @@ impl Session {
     }
 }
 pub struct Prepared {
-    log_home: Option<std::path::PathBuf>,
+    log_origin: Option<Origin>,
     refresh: u64,
     root: Option<Storage>,
     module: Module,
@@ -1789,7 +1855,7 @@ impl Prepared {
             .filter(Storage::allowed)
             .ok_or("Root integration has not been approved for this build.")?;
         self.p.root_grant = Some(grant);
-        self.log_home = None;
+        self.log_origin = None;
         self.p.review = false;
         self.p.storage = None;
         self.p.clipboard = None;
@@ -1812,7 +1878,7 @@ impl Prepared {
     pub fn launch(self) -> Result<(Session, Json), String> {
         let mut state =
             Session::start(&self.module, &self.p, self.input).map_err(|e| e.to_string())?;
-        state.log_home = self.log_home;
+        state.log_origin = self.log_origin;
         let mut view = state.step(None).map_err(|e| e.to_string())?;
         if view["view"] == "widget" {
             view["metadata"]["refresh_s"] = json!(self.refresh);
@@ -2009,27 +2075,11 @@ impl Installation {
     }
     pub(crate) fn apply(self, home: &Path) -> Result<String, String> {
         let Self { pack, raw, bytes } = self;
-        let root = home.join("config/extensions");
-        crate::private_dir(&root).map_err(|_| "Cannot create plugin directory.")?;
-        let dest = root.join(&pack.slug);
-        fs::create_dir(&dest).map_err(|_| "Plugin already installed or inaccessible.")?;
-        let write = |name: &str, data: &[u8]| -> std::io::Result<()> {
-            let mut f = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(dest.join(name))?;
-            f.write_all(data)?;
-            f.sync_all()
-        };
-        if write(&pack.wasm, &bytes)
-            .and_then(|_| write("switchblade.toml", &raw))
-            .is_err()
-        {
-            let _ = fs::remove_file(dest.join(&pack.wasm));
-            let _ = fs::remove_file(dest.join("switchblade.toml"));
-            let _ = fs::remove_dir(dest);
-            return Err("Could not install plugin.".into());
-        }
+        crate::extensions::lifecycle::publish(
+            &home.join("config"),
+            &pack.slug,
+            &[(&pack.wasm, &bytes), ("switchblade.toml", &raw)],
+        )?;
         Ok(json!({"installed":pack.slug,"commands":pack.commands.len()}).to_string())
     }
 }
@@ -2218,6 +2268,58 @@ mode="no-view"
         assert!(session.send(Event::Refresh).is_err());
         fs::remove_dir_all(home).unwrap();
     }
+    #[test]
+    fn stale_session_cannot_restore_grants_or_logs_after_purge_and_reinstall() {
+        let home = std::env::temp_dir().join(format!("silex-purge-{}", getrandom::u64().unwrap()));
+        let src = home.join("source");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("switchblade.toml"),
+            SAMPLE.replace("notify=true", "notify=true\nstore=true"),
+        )
+        .unwrap();
+        fs::write(src.join("plugin.wasm"), GUEST_WASM).unwrap();
+        install(&home, &src).unwrap();
+        let prepared = Session::prepare(&home, "ext:test/show").unwrap();
+        let store = prepared.storage().unwrap();
+        let (mut session, _) = prepared.launch().unwrap();
+        session
+            .store
+            .data_mut()
+            .logs
+            .push_back(logs::Entry::new("info", "started"));
+        let lock = crate::extensions::lifecycle::guard(&home.join("config"), "test").unwrap();
+        assert!(store.set(true).is_err());
+        assert!(!home.join("data").exists());
+        drop(lock);
+        store.set(true).unwrap();
+        let args = ["ext", "remove", "test", "--purge"].map(String::from);
+        crate::extensions::lifecycle::cli(&home, &args, false)
+            .unwrap()
+            .unwrap();
+        install(&home, &src).unwrap();
+        assert!(store.set(true).is_err());
+        assert!(!home.join("data/plugin-test.grant").exists());
+        drop(session);
+        assert!(!home.join("share/plugin-test.log").exists());
+        let prepared = Session::prepare(&home, "ext:test/show").unwrap();
+        prepared.storage().unwrap().set(true).unwrap();
+        assert!(!store.allowed());
+        let (mut session, _) = prepared.launch().unwrap();
+        session
+            .store
+            .data_mut()
+            .logs
+            .push_back(logs::Entry::new("info", "ready"));
+        drop(session);
+        assert!(
+            fs::read_to_string(home.join("share/plugin-test.log"))
+                .unwrap()
+                .ends_with("[INFO] ready\n")
+        );
+        fs::remove_dir_all(home).unwrap();
+    }
+
     #[test]
     fn grant_revoke_and_atomic_storage() {
         let home = std::env::temp_dir().join(format!("silex-store-{}", getrandom::u64().unwrap()));

@@ -285,7 +285,7 @@ impl Device {
     }
 }
 pub(super) fn cycle_linux(input: bool) -> Result<String> {
-    apply(pulse::next(input, read)?)
+    apply(pulse::next(input, pulse::read)?)
 }
 pub(super) fn cycle_macos(input: bool) -> Result<String> {
     apply(core_audio::next(if input {
@@ -381,7 +381,7 @@ fn windows_audio(snapshot: &mut Snapshot, json: &str) -> Result<()> {
 fn audio(os: &str) -> Result<Snapshot> {
     let mut snapshot = Snapshot::default();
     match os {
-        "linux" => return pulse::inventory(read),
+        "linux" => return pulse::inventory(pulse::read),
         "macos" => {
             let settings = read(osascript(
                 "set s to get volume settings\nreturn {output volume of s, output muted of s, input volume of s}",

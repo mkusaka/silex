@@ -100,6 +100,14 @@ Opening a desktop application reports when the launch was requested. The
 launcher leaves the external app running until the user closes it.
 Short-lived provider commands still have a timeout.
 
+On Linux the Audio & Volume panel and both Next Device commands try
+`pactl` JSON first. If the list command exits with code 1, older clients
+get a second read using the C-locale text list. These clients can also
+supply defaults through `pactl info`. The launcher rejects conflicting
+names and ignores monitor inputs. A missing default still allows browsing
+but prevents cycling. A timeout or malformed JSON never triggers a text
+retry. All fallback calls are read-only.
+
 Linux [microphone mute](../src/native/linux_microphone.rs) toggles the
 default input with `pactl` and reads its mute state. If the executable is
 missing, the command uses `wpctl` and reads the WirePlumber mute flag.

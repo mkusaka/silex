@@ -748,6 +748,41 @@ mod tests {
     }
 
     #[test]
+    fn stale_assistive_action_cannot_open_replacement_setting() {
+        use egui::accesskit::{Action, ActionRequest};
+        let mut f = Fixture::new(true);
+        f.ctx.enable_accesskit();
+        f.type_text("accent");
+        let nodes = f
+            .frame(vec![])
+            .platform_output
+            .accesskit_update
+            .unwrap()
+            .nodes;
+        let (id, _) = nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some("Accent"))
+            .unwrap();
+        assert!(f.panel.back());
+        f.type_text("retention");
+        let frame = f.frame(vec![Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Click,
+            target: *id,
+            data: None,
+        })]);
+        assert!(f.panel.page == Page::Overview);
+        assert!(
+            frame
+                .platform_output
+                .accesskit_update
+                .unwrap()
+                .nodes
+                .iter()
+                .any(|(new, n)| new != id && n.label() == Some("Retention"))
+        );
+    }
+
+    #[test]
     fn overview_filters_saved_shortcuts_and_opens_the_matching_item() {
         let mut f = Fixture::new(false);
         let config = f.path.join("config");

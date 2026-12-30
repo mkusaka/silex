@@ -1,3 +1,4 @@
+mod status;
 mod tiles;
 use super::Row;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Stroke, vec2};
@@ -186,6 +187,16 @@ pub(super) struct RowView {
     pub painter: egui::Painter,
 }
 
+fn display_title(row: &Row) -> String {
+    row.title
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(180)
+        .collect::<String>()
+}
+
 pub(super) fn row(
     ui: &mut egui::Ui,
     row: &Row,
@@ -197,17 +208,20 @@ pub(super) fn row(
 ) -> RowView {
     let equation = row.kind == "calculator" && !query.is_empty() && ui.available_width() > 480.;
     let answer = matches!(row.kind, "calculator" | "convert" | "datetime" | "color");
-    let (rect, response) = ui.allocate_exact_size(
-        vec2(
-            ui.available_width(),
-            if equation {
-                108.
-            } else if answer {
-                100.
-            } else {
-                40.
-            },
-        ),
+    let size = vec2(
+        ui.available_width(),
+        if equation {
+            108.
+        } else if answer {
+            100.
+        } else {
+            40.
+        },
+    );
+    let (rect, response) = crate::preferences::contrast::item(
+        ui,
+        size,
+        (&row.key, &row.title, query),
         if matches!(motion, Some((_, true))) {
             egui::Sense::click_and_drag()
         } else {
@@ -293,14 +307,7 @@ pub(super) fn row(
     let mut clip = rect.shrink(4.);
     clip.max.x -= 105.;
     let left = rect.left_center();
-    let title = row
-        .title
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .chars()
-        .take(180)
-        .collect::<String>();
+    let title = display_title(row);
     view.response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, &title)
     });
@@ -533,6 +540,71 @@ fn accesskit_exposes_displayed_result_titles_and_selection_only() {
         assert_eq!(node.1.toggled(), Some(Toggled::from(selected)));
         assert!(node.1.value().is_none());
     }
+}
+
+#[test]
+fn duplicate_titles_have_distinct_targets_and_replacement_rejects_old_clicks() {
+    use egui::accesskit::{Action, ActionRequest, Toggled};
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let item = |key: &str| Row {
+        key: key.into(),
+        title: "Orbit".into(),
+        kind: "app",
+        detail: String::new(),
+        action: silex::Action::Open(key.into()),
+    };
+    let a = item("app:a");
+    let b = item("app:b");
+    let paint = |items: [&Row; 2], events| {
+        let mut clicked = None;
+        let out = ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    for (i, item) in items.iter().enumerate() {
+                        if row(ui, item, i == 0, true, true, "", None)
+                            .response
+                            .clicked()
+                        {
+                            clicked = Some(i);
+                        }
+                    }
+                });
+            },
+        );
+        let tree = out.platform_output.accesskit_update.unwrap();
+        let targets: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.label() == Some("Orbit"))
+            .map(|(id, n)| (*id, n.toggled()))
+            .collect();
+        assert_eq!(targets.len(), 2);
+        assert_ne!(targets[0].0, targets[1].0);
+        let selected = targets
+            .iter()
+            .find(|(_, state)| *state == Some(Toggled::True))
+            .unwrap()
+            .0;
+        (selected, clicked)
+    };
+    let click = |target| {
+        vec![egui::Event::AccessKitActionRequest(ActionRequest {
+            target,
+            action: Action::Click,
+            data: None,
+        })]
+    };
+    let (first, _) = paint([&a, &b], vec![]);
+    assert_eq!(paint([&a, &b], click(first)).1, Some(0));
+    let (changed, clicked) = paint([&b, &a], click(first));
+    assert_ne!(changed, first);
+    assert_eq!(clicked, None);
+    assert_eq!(paint([&b, &a], click(changed)).1, Some(0));
 }
 
 #[test]

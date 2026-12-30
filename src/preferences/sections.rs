@@ -540,10 +540,9 @@ impl Preferences {
                 }
                 let ink = super::contrast::ink(ui.ctx());
                 for (i, (key, label, value)) in rows.iter().enumerate() {
-                    let (rect, response) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), 36.),
-                        egui::Sense::click(),
-                    );
+                    let size = egui::vec2(ui.available_width(), 36.);
+                    let (rect, response) =
+                        super::contrast::item(ui, size, (key, label), egui::Sense::click());
                     let selected = i == self.nav.row;
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(

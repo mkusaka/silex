@@ -164,6 +164,7 @@ impl Panel {
         enter: bool,
         was_open: bool,
     ) -> (bool, Option<bool>) {
+        self.announce_running(ctx);
         let opacity = self.motion.opacity(ctx, self.actions);
         let Some(row) = self.rows.get(self.selected).filter(|_| opacity > 0.) else {
             return (false, None);

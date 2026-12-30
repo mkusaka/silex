@@ -359,10 +359,17 @@ title, selection state and click action. Result labels use the visible
 first line, without attaching internal keys or action targets. Other
 controls use egui's built-in semantics. CLI-only builds omit the bridge.
 
-Synthetic tests inspect emitted nodes and send a click request to a
-filtered setting. Physical screen reader checks with VoiceOver, Narrator
-and Orca remain outstanding. Custom painted views still need individual
-coverage, including announcements for transient footer messages.
+Result and settings actions are bound to the item and its list position.
+A late accessibility click cannot activate a replacement after a filter
+or ordering change. The focused app also gets a polite status announcement
+when its catalog entry changes to running or stops running. An open
+action menu, inspector or focused widget suspends these announcements.
+The catalog supplies the state, so a change may wait for a refresh.
+
+Synthetic tests cover duplicate labels, stale actions, filtered settings
+and running-state announcements. Physical screen reader checks with
+VoiceOver, Narrator and Orca remain outstanding. Custom painted views
+still need individual coverage, including transient footer messages.
 
 ## Saved glass slots
 

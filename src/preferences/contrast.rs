@@ -51,6 +51,20 @@ pub(crate) fn ink(ctx: &Context) -> Option<Color32> {
     ctx.data(|data| data.get_temp(id()))
 }
 
+/// Preserve the layout of allocate_exact_size and bind assistive clicks to
+/// both slot and item. A stale click must never activate a replacement row.
+pub(crate) fn item(
+    ui: &mut egui::Ui,
+    size: egui::Vec2,
+    identity: impl std::hash::Hash,
+    sense: egui::Sense,
+) -> (egui::Rect, egui::Response) {
+    let (slot, bounds) = ui.allocate_space(size);
+    let mut response = ui.interact(bounds, slot.with(identity), sense);
+    response.intrinsic_size = Some(size);
+    (ui.layout().align_size_within_rect(size, bounds), response)
+}
+
 pub(crate) fn outline(p: &egui::Painter, rect: egui::Rect, radius: f32, color: Color32) {
     p.rect_stroke(
         rect,

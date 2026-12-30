@@ -165,6 +165,62 @@ fn record_key(
     Some(Capture::Chord(bindings::recorded(&chord(key, m))))
 }
 
+// egui-winit turns the press into Copy, Cut or Paste, but still sends a
+// normal release. Remember only key identities, never clipboard contents.
+#[derive(Default, Clone)]
+struct RecordedKeys(Vec<egui::Key>);
+
+impl RecordedKeys {
+    fn id() -> egui::Id {
+        egui::Id::new("silex-recorded-editing-keys")
+    }
+
+    fn consumed(&mut self, event: &egui::Event) -> bool {
+        use egui::{Event, Key};
+        let key = match event {
+            Event::Copy => Key::C,
+            Event::Cut => Key::X,
+            Event::Paste(_) => Key::V,
+            Event::Key {
+                key,
+                pressed: false,
+                ..
+            } => {
+                let len = self.0.len();
+                self.0.retain(|held| held != key);
+                return self.0.len() != len;
+            }
+            Event::Key { key, .. } => *key,
+            _ => return false,
+        };
+        self.0.contains(&key)
+    }
+
+    fn store(self, ctx: &egui::Context) {
+        if !self.0.is_empty() && ctx.input(|i| i.focused) {
+            ctx.data_mut(|data| data.insert_temp(Self::id(), self));
+        }
+    }
+}
+
+impl super::Preferences {
+    /// Consume repeats and releases before launcher-local shortcuts, including
+    /// the release-only fallback for primary+Shift+V with an empty clipboard.
+    pub(crate) fn guard_recorded_keys(ctx: &egui::Context) {
+        if let Some(mut held) =
+            ctx.data_mut(|data| data.remove_temp::<RecordedKeys>(RecordedKeys::id()))
+        {
+            ctx.input_mut(|input| input.events.retain(|event| !held.consumed(event)));
+            held.store(ctx);
+        }
+    }
+
+    #[cfg(any(test, feature = "hotkeys"))]
+    pub(crate) fn recorded_keys_down(ctx: &egui::Context) -> bool {
+        ctx.data(|data| data.get_temp::<RecordedKeys>(RecordedKeys::id()).is_some())
+    }
+}
+
 pub(super) fn capture(ui: &egui::Ui, app: &Launcher) -> Option<Capture> {
     use egui::{Event, Key};
     let hyper = app
@@ -176,12 +232,19 @@ pub(super) fn capture(ui: &egui::Ui, app: &Launcher) -> Option<Capture> {
         .ctx()
         .data(|d| d.get_temp::<bool>(egui::Id::new("silex-ime-preedit")))
         .unwrap_or(false);
-    ui.input_mut(|input| {
+    let mut held = ui
+        .ctx()
+        .data_mut(|d| d.remove_temp::<RecordedKeys>(RecordedKeys::id()))
+        .unwrap_or_default();
+    let result = ui.input_mut(|input| {
         let mut result = (!input.focused).then_some(Capture::Finish);
         let current = input.modifiers;
         // Capture before rendering any text field. Winit translates primary
         // C, V and X into editing events. Never treat their data as input.
         input.events.retain(|event| {
+            if held.consumed(event) {
+                return false;
+            }
             let sample = match event {
                 Event::Key {
                     key,
@@ -208,6 +271,12 @@ pub(super) fn capture(ui: &egui::Ui, app: &Launcher) -> Option<Capture> {
                 | Event::Ime(_) => None,
                 _ => return true,
             };
+            if let Some((key @ (Key::C | Key::V | Key::X), _, modifiers)) = sample
+                && modifiers.command
+                && !matches!(event, Event::Key { pressed: false, .. })
+            {
+                held.0.push(key);
+            }
             if !composing
                 && result.is_none()
                 && let Some((key, physical, m)) = sample
@@ -217,7 +286,9 @@ pub(super) fn capture(ui: &egui::Ui, app: &Launcher) -> Option<Capture> {
             false
         });
         result
-    })
+    });
+    held.store(ui.ctx());
+    result
 }
 
 impl ItemShortcuts {
@@ -744,5 +815,58 @@ fn shortcut_capture_exits_on_back_focus_loss_and_navigation() {
         assert_eq!(prefs.recording_scope(true, true), (false, false));
         prefs.page = page;
         assert_eq!(prefs.recording_scope(true, false), (false, false));
+    }
+}
+
+#[test]
+fn translated_shortcuts_consume_repeats_and_release_without_replaying_commands() {
+    use super::Preferences;
+    use egui::{Event, Key, Modifiers};
+    let app = Launcher::new(Default::default(), true);
+    let modifiers = Modifiers {
+        ctrl: true,
+        command: true,
+        shift: true,
+        ..Default::default()
+    };
+    for (key, event) in [
+        (Key::C, Event::Copy),
+        (Key::X, Event::Cut),
+        (Key::V, Event::Paste("synthetic".into())),
+    ] {
+        let ctx = egui::Context::default();
+        let mut result = None;
+        let frame = |events| egui::RawInput {
+            modifiers,
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(frame(vec![event.clone()]), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                if result.is_none() {
+                    result = capture(ui, &app);
+                }
+            });
+        });
+        assert!(matches!(result, Some(Capture::Chord(Ok(_)))));
+        assert!(Preferences::recorded_keys_down(&ctx));
+        let release = Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: false,
+            repeat: false,
+            modifiers,
+        };
+        let _ = ctx.run(frame(vec![event.clone(), release]), |ctx| {
+            Preferences::guard_recorded_keys(ctx);
+            assert!(ctx.input(|i| i.events.is_empty()));
+        });
+        assert!(!Preferences::recorded_keys_down(&ctx));
+        let mut passed = false;
+        let _ = ctx.run(frame(vec![event]), |ctx| {
+            Preferences::guard_recorded_keys(ctx);
+            passed |= ctx.input(|i| !i.events.is_empty());
+        });
+        assert!(passed);
     }
 }

@@ -11,6 +11,7 @@ pub(super) struct Routes {
 
 impl Routes {
     pub(super) fn reconcile(
+        &self,
         held: &mut Vec<HotKey>,
         summon: HotKey,
         saved: &bindings::Bindings,
@@ -19,7 +20,20 @@ impl Routes {
         mut unregister: impl FnMut(HotKey) -> bool,
     ) -> (Self, usize) {
         let mut next = Self::default();
-        let mut failures = 0;
+        // A failed release may have already detached the backend's local
+        // handler. Only a routed key is known to be reusable. Retry cleanup
+        // first, and never publish an unverified registration as active.
+        let mut uncertain = Vec::new();
+        held.retain(|key| {
+            if self.dispatch.contains_key(&key.id()) {
+                return true;
+            }
+            if !unregister(*key) {
+                uncertain.push(*key);
+            }
+            false
+        });
+        let mut failures = uncertain.len();
         for (target, label) in saved {
             if !eligible(target) {
                 continue;
@@ -28,6 +42,9 @@ impl Routes {
                 failures += 1;
                 continue;
             };
+            if uncertain.contains(&key) {
+                continue;
+            }
             if key == summon
                 || next.dispatch.contains_key(&key.id())
                 || (!held.contains(&key) && !register(key))
@@ -54,6 +71,7 @@ impl Routes {
                 true
             }
         });
+        held.extend(uncertain);
         (next, failures)
     }
 }
@@ -148,7 +166,7 @@ impl Shortcut {
         if let Ok(mut state) = self.state.lock() {
             state.pending = None;
         }
-        let (routes, failures) = Routes::reconcile(
+        let (routes, failures) = self.routes.reconcile(
             &mut self.items,
             self.key,
             saved,
@@ -194,7 +212,7 @@ mod tests {
             let request = recorder.transition(recording, down);
             assert_eq!(request.as_ref().map(|map| !map.is_empty()), expected);
             if let Some(request) = request {
-                let (routes, failures) = Routes::reconcile(
+                let (routes, failures) = Routes::default().reconcile(
                     &mut held,
                     summon,
                     &request,
@@ -226,7 +244,7 @@ mod tests {
         for available in [false, true] {
             assert!(recorder.transition(true, false).unwrap().is_empty());
             let request = recorder.transition(false, false).unwrap();
-            let (routes, failures) = Routes::reconcile(
+            let (routes, failures) = Routes::default().reconcile(
                 &mut held,
                 summon,
                 &request,
@@ -239,7 +257,7 @@ mod tests {
             assert_eq!(recorder.desired, saved);
         }
         let pause = recorder.transition(true, false).unwrap();
-        Routes::reconcile(
+        Routes::default().reconcile(
             &mut held,
             summon,
             &pause,
@@ -259,9 +277,10 @@ mod tests {
         let mut held = Vec::new();
         let mut additions = Vec::new();
         let mut removals = Vec::new();
+        let mut previous = Routes::default();
         for target in ["clipboard", "clipboard", "emoji"] {
             let saved = bindings::Bindings::from([(target.into(), "Ctrl+Shift+V".into())]);
-            let (routes, failures) = Routes::reconcile(
+            let (routes, failures) = previous.reconcile(
                 &mut held,
                 summon,
                 &saved,
@@ -279,10 +298,11 @@ mod tests {
             assert_eq!(routes.dispatch[&chord.id()].0, target);
             assert_eq!(routes.labels.len(), 1);
             assert_eq!(routes.labels[target], "Ctrl+Shift+V");
+            previous = routes;
         }
         assert_eq!(additions, [chord]);
         assert!(removals.is_empty());
-        let (routes, failures) = Routes::reconcile(
+        let (routes, failures) = previous.reconcile(
             &mut held,
             summon,
             &Default::default(),
@@ -299,6 +319,45 @@ mod tests {
     }
 
     #[test]
+    fn cleanup_entries_require_fresh_registration_before_reuse() {
+        let stale = parse("Alt+K").unwrap();
+        let summon = parse("Alt+Space").unwrap();
+        let mut held = vec![stale];
+        let desired = bindings::Bindings::from([("emoji".into(), "Alt+K".into())]);
+        let (blocked, failures) = Routes::default().reconcile(
+            &mut held,
+            summon,
+            &desired,
+            |_| true,
+            |_| panic!("cannot reuse a key pending cleanup"),
+            |_| false,
+        );
+        assert_eq!(failures, 1);
+        assert!(blocked.labels.is_empty() && blocked.dispatch.is_empty());
+        assert_eq!(held, [stale]);
+        let registered = std::cell::Cell::new(false);
+        let (routes, failures) = blocked.reconcile(
+            &mut held,
+            summon,
+            &desired,
+            |_| true,
+            |key| {
+                assert_eq!(key, stale);
+                registered.set(true);
+                true
+            },
+            |key| {
+                assert_eq!(key, stale);
+                assert!(!registered.get());
+                true
+            },
+        );
+        assert!(registered.get());
+        assert_eq!(failures, 0);
+        assert_eq!(routes.labels["emoji"], "Alt+K");
+    }
+
+    #[test]
     fn failed_os_operations_and_hidden_targets_do_not_dispatch() {
         let stale = parse("Ctrl+Shift+V").unwrap();
         let summon = parse("Alt+Space").unwrap();
@@ -309,7 +368,7 @@ mod tests {
             ("occupied".into(), "Alt+K".into()),
             ("free".into(), "F13".into()),
         ]);
-        let (routes, failures) = Routes::reconcile(
+        let (routes, failures) = Routes::default().reconcile(
             &mut held,
             summon,
             &saved,
@@ -324,7 +383,7 @@ mod tests {
         assert_eq!(routes.dispatch.len(), 1);
         assert_eq!(routes.labels["free"], "F13");
         assert!(held.contains(&stale));
-        let (routes, failures) = Routes::reconcile(
+        let (routes, failures) = Routes::default().reconcile(
             &mut held,
             summon,
             &Default::default(),

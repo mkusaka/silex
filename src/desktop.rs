@@ -1530,7 +1530,9 @@ impl eframe::App for Panel {
             let focused = self.app.mode == "settings"
                 && crate::hotkeys::visibility(ctx) != Some(false)
                 && ctx.input(|input| input.focused);
-            let key_down = focused && ctx.input(|input| !input.keys_down.is_empty());
+            let key_down = focused
+                && (ctx.input(|input| !input.keys_down.is_empty())
+                    || crate::preferences::Preferences::recorded_keys_down(ctx));
             let (listening, wait_release) = self.preferences.recording_scope(focused, key_down);
             if let Err(error) = shortcut.record_items(&self.app, listening, wait_release) {
                 self.notice.clone_from(&error);

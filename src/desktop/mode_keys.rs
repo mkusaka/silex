@@ -48,6 +48,7 @@ fn chord(
 
 impl Panel {
     pub(super) fn mode_keys(&mut self, ctx: &egui::Context) -> bool {
+        crate::preferences::Preferences::guard_recorded_keys(ctx);
         if self.script.is_some()
             || self.layout.is_some()
             || self.layout_job.is_some()

@@ -22,22 +22,24 @@ enum Delivery {
 
 struct Listener {
     tx: mpsc::Sender<Delivery>,
+    active: Arc<std::sync::atomic::AtomicU32>,
     routes: Arc<Routes>,
 }
 static LISTENER: Mutex<Option<Listener>> = Mutex::new(None);
 
 impl Listener {
-    fn accepts(&self, snapshot: &Arc<Routes>, key: u32, summon: u32) -> bool {
+    fn accepts(&self, snapshot: &Arc<Routes>, key: u32) -> bool {
+        let summon = self.active.load(std::sync::atomic::Ordering::Acquire);
         Arc::ptr_eq(&self.routes, snapshot)
             && (key == summon || snapshot.dispatch.contains_key(&key))
     }
 }
 
-fn current_routes(snapshot: &Arc<Routes>, key: u32, summon: u32) -> bool {
+fn current_routes(snapshot: &Arc<Routes>, key: u32) -> bool {
     LISTENER.lock().is_ok_and(|guard| {
         guard
             .as_ref()
-            .is_some_and(|listener| listener.accepts(snapshot, key, summon))
+            .is_some_and(|listener| listener.accepts(snapshot, key))
     })
 }
 const RETRY: Duration = Duration::from_millis(80);
@@ -211,7 +213,7 @@ pub(super) fn sync_visibility(ctx: &Context, show: bool) {
     }
 }
 
-fn toggle(ctx: &Context, state: &Shared, routes: &Arc<Routes>, id: u32, summon: u32) {
+fn toggle(ctx: &Context, state: &Shared, routes: &Arc<Routes>, id: u32) {
     let item = routes.dispatch.get(&id);
     let (hide, generation) = {
         let Ok(s) = state.lock() else { return };
@@ -224,7 +226,7 @@ fn toggle(ctx: &Context, state: &Shared, routes: &Arc<Routes>, id: u32, summon: 
     let target = if hide { None } else { focus::capture() };
     {
         let Ok(mut s) = state.lock() else { return };
-        if generation != s.generation || !current_routes(routes, id, summon) {
+        if generation != s.generation || !current_routes(routes, id) {
             return;
         }
         if !hide {
@@ -437,6 +439,7 @@ impl Shortcut {
         GlobalHotKeyEvent::set_event_handler(Some(|e: GlobalHotKeyEvent| {
             if let Ok(listener) = LISTENER.lock()
                 && let Some(active) = listener.as_ref()
+                && (e.state() != HotKeyState::Pressed || active.accepts(&active.routes, e.id()))
             {
                 let _ = active.tx.send(Delivery::Key(e, active.routes.clone()));
             }
@@ -447,7 +450,7 @@ impl Shortcut {
             .ok_or("No available launcher shortcut")?;
         let mut items = Vec::new();
         let saved = bindings::load(config).unwrap_or_default();
-        let (routes, _) = Routes::reconcile(
+        let (routes, _) = Routes::default().reconcile(
             &mut items,
             key,
             &saved,
@@ -461,13 +464,14 @@ impl Shortcut {
         let weak = Arc::downgrade(&state);
         let ctx = ctx.clone();
         let (tx, rx) = mpsc::channel();
+        let active = Arc::new(std::sync::atomic::AtomicU32::new(key.id()));
         *LISTENER
             .lock()
             .map_err(|_| "Shortcut listener unavailable")? = Some(Listener {
             tx,
+            active: active.clone(),
             routes: routes.clone(),
         });
-        let active = Arc::new(std::sync::atomic::AtomicU32::new(key.id()));
         let listener_key = active.clone();
         std::thread::spawn(move || {
             let mut previous = key.id();
@@ -492,14 +496,14 @@ impl Shortcut {
                     down.remove(&previous);
                     previous = current;
                 }
-                if !current_routes(&snapshot, id, current) {
+                if !current_routes(&snapshot, id) {
                     continue;
                 }
                 if !pressed_once(&mut down, id, true) {
                     continue;
                 }
                 let Some(state) = weak.upgrade() else { break };
-                toggle(&ctx, &state, &snapshot, id, current);
+                toggle(&ctx, &state, &snapshot, id);
             }
         });
         Ok(Self {
@@ -725,17 +729,25 @@ mod tests {
         let (tx, _rx) = mpsc::channel();
         let mut listener = Listener {
             tx,
+            active: Arc::new(std::sync::atomic::AtomicU32::new(summon)),
             routes: old.clone(),
         };
-        assert!(listener.accepts(&old, item, summon));
+        assert!(listener.accepts(&old, item));
         let transferred = binding("command:emoji");
         listener.routes = transferred.clone();
-        assert!(!listener.accepts(&old, item, summon));
-        assert!(listener.accepts(&transferred, item, summon));
+        assert!(!listener.accepts(&old, item));
+        assert!(listener.accepts(&transferred, item));
         listener.routes = Arc::default();
-        assert!(!listener.accepts(&transferred, item, summon));
-        assert!(!listener.accepts(&listener.routes, item, summon));
-        assert!(listener.accepts(&listener.routes, summon, summon));
+        assert!(!listener.accepts(&transferred, item));
+        assert!(!listener.accepts(&listener.routes, item));
+        assert!(listener.accepts(&listener.routes, summon));
+        let next = parse("Ctrl+Space").unwrap().id();
+        assert!(!listener.accepts(&listener.routes, next));
+        listener
+            .active
+            .store(next, std::sync::atomic::Ordering::Release);
+        assert!(!listener.accepts(&listener.routes, summon));
+        assert!(listener.accepts(&listener.routes, next));
     }
 
     #[test]

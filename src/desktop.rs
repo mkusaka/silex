@@ -369,6 +369,7 @@ impl Panel {
             "snippets" | "quicklinks" => self.editor.navigation_filter(query),
             "tabs" | "windows" | "menus" => self.browser.navigation_filter(query),
             "processes" => self.processes.navigation_filter(query),
+            "storage" | "monitor" => self.inspector.navigation(&self.app.mode, query),
             "history" => self.calc_history.navigation_filter(query),
             "contacts" | "schedule" => self.people.navigation_filter(query),
             _ => self.query = query,
@@ -377,6 +378,7 @@ impl Panel {
     }
 
     fn refresh(&mut self) {
+        self.inspector.retain_for_mode(&self.app.mode);
         if self.app.mode != "root" || self.query.is_empty() {
             self.local_results_only = false;
         }
@@ -1904,6 +1906,26 @@ mod tests {
         assert!(panel.inspection.is_none());
         assert_eq!(panel.query, "0 9 * * 1-5");
     }
+    #[test]
+    fn storage_navigation_keeps_the_filter_out_of_root_and_clears_it_on_leave() {
+        let ctx = egui::Context::default();
+        let mut panel = Panel::new(Launcher::new(Default::default(), true));
+        panel.app.set_mode("storage").unwrap();
+        panel.apply_navigation_query("zip".into());
+        assert!(panel.query.is_empty());
+        let _ = ctx.run(Default::default(), |ctx| panel.draw(ctx));
+        assert!(panel.back_within_view(&ctx));
+        assert!(!panel.back_within_view(&ctx));
+        panel.apply_navigation_query("library".into());
+        let _ = ctx.run(Default::default(), |ctx| panel.draw(ctx));
+        panel.app.set_mode("root").unwrap();
+        panel.refresh();
+        panel.app.set_mode("storage").unwrap();
+        panel.refresh();
+        let _ = ctx.run(Default::default(), |ctx| panel.draw(ctx));
+        assert!(!panel.back_within_view(&ctx));
+    }
+
     #[test]
     fn stage_selects_one_builtin_without_activation() {
         let mut panel = Panel::new(Launcher::new(Default::default(), true));

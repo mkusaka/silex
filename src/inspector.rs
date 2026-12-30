@@ -3,6 +3,7 @@ mod browser;
 mod cleanup;
 mod dashboard;
 mod drill;
+mod navigation;
 mod scan;
 mod storage;
 use eframe::egui::{self, Color32, RichText};
@@ -291,6 +292,8 @@ pub struct Inspector {
     cleanup: cleanup::Cleanup,
     preview: storage::View,
     storage_filter: String,
+    navigation_filter: Option<String>,
+    storage_visible: bool,
     path: String,
     scanned: String,
     scan_started: Option<f64>,
@@ -341,6 +344,7 @@ impl Inspector {
                 demo,
                 fixture: fixture.to_string(),
                 scan_started: self.scan_started,
+                navigation_filter: self.navigation_filter.take(),
                 ..Default::default()
             };
             if demo {
@@ -369,7 +373,10 @@ impl Inspector {
         }
         match mode {
             "monitor" => self.monitor(ui),
-            "storage" => self.storage(ui),
+            "storage" => {
+                self.enter_storage();
+                self.storage(ui);
+            }
             _ => {}
         }
     }
@@ -580,7 +587,9 @@ impl Inspector {
             self.browser = Default::default();
             self.cleanup = Default::default();
             self.parents.clear();
-            self.storage_filter.clear();
+            if self.storage.data.is_some() {
+                self.storage_filter.clear();
+            }
             self.scanned = self.path.clone();
             self.storage.data = None;
             self.storage
@@ -599,6 +608,13 @@ impl Inspector {
             .map(|s| &s.report)
             .or(self.storage.data.as_ref())
         else {
+            if !self.demo && !self.storage_filter.is_empty() {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.storage_filter)
+                        .hint_text("Filter files and folders…")
+                        .desired_width(f32::INFINITY),
+                );
+            }
             if !busy && !start && !self.demo {
                 ui.weak("Scan results stay in this window.");
                 if !self.browser.message.is_empty() {

@@ -21,9 +21,23 @@ pub(super) struct Cleanup {
     selected: usize,
     painted: Option<u64>,
     moving: Option<Receiver<Vec<bool>>>,
+    left_during_move: bool,
 }
 
 impl Cleanup {
+    pub(super) fn moving(&self) -> bool {
+        self.moving.is_some()
+    }
+
+    pub(super) fn leave(&mut self) {
+        if self.moving() {
+            self.left_during_move = true;
+            self.painted = None;
+        } else {
+            *self = Self::default();
+        }
+    }
+
     pub fn count(&self) -> usize {
         self.marks.len()
     }
@@ -227,6 +241,9 @@ impl Inspector {
                         self.browser.cursor = 0;
                         self.scan_started = None;
                     }
+                    if self.cleanup.left_during_move {
+                        self.cleanup.leave();
+                    }
                     if !self.cleanup.review {
                         return;
                     }
@@ -303,12 +320,20 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(1);
         panel.cleanup.moving = Some(rx);
         assert!(panel.storage_back() && panel.cleanup.review);
+        panel.storage_visible = true;
+        panel.retain_for_mode("root");
+        assert!(panel.cleanup.moving());
+        panel.navigation("storage", "after".into());
+        panel.enter_storage();
+        assert!(panel.navigation_filter.is_some());
         tx.send(vec![true]).unwrap();
         let _ = ctx.run(Default::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| panel.review_storage(ui));
         });
         assert!(panel.scanned.is_empty() && panel.storage.data.is_none());
         assert!(panel.cleanup.marks.is_empty() && !panel.cleanup.review);
+        panel.enter_storage();
+        assert_eq!(panel.storage_filter, "after");
     }
     #[test]
     fn review_navigation_never_confirms_and_clamps_after_removal() {

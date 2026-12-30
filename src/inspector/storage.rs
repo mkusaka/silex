@@ -175,6 +175,16 @@ pub(super) fn navigate(
 }
 
 impl View {
+    pub(super) fn reset_filter(&mut self, filter: String) {
+        self.actions = Default::default();
+        self.review = false;
+        self.review_cursor = 0;
+        self.marks.clear();
+        self.page.cursor = 0;
+        self.page.filter = filter;
+        self.message.clear();
+    }
+
     pub(super) fn back(&mut self) -> bool {
         self.message.clear();
         if self.actions.back() || std::mem::take(&mut self.review) {
@@ -760,6 +770,32 @@ mod tests {
         press(&ctx, &mut v, Key::Backspace, plain);
         assert!(!v.review && v.marks.is_empty());
         assert_eq!(v.page.cursor, 8);
+    }
+
+    #[test]
+    fn linked_storage_reuses_the_folder_without_review_or_old_marks() {
+        let ctx = egui::Context::default();
+        let mut pane = super::super::Inspector::default();
+        let draw = |pane: &mut super::super::Inspector| {
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| pane.show(ui, "storage", true, ""));
+            });
+        };
+        pane.navigation("storage", "Library".into());
+        draw(&mut pane);
+        assert_eq!(pane.preview.page.visible(), vec![0]);
+        pane.preview.apply(Command::Explore(0));
+        pane.preview.apply(Command::Mark(1));
+        pane.preview.apply(Command::Review);
+        pane.retain_for_mode("root");
+        draw(&mut pane);
+        assert_eq!(pane.preview.page.path, "Home/Library");
+        assert!(!pane.preview.review && pane.preview.marks.is_empty());
+        pane.preview.actions.toggle();
+        pane.navigation("storage", "dev".into());
+        draw(&mut pane);
+        assert_eq!(pane.preview.page.visible(), vec![1]);
+        assert!(!pane.preview.actions.open && pane.storage.pending.is_none());
     }
 
     #[test]

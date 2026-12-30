@@ -4,16 +4,37 @@ use super::{Context, Id, ViewportCommand};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
 use silex::{Launcher, Row, settings::bindings};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     path::Path,
     sync::{Arc, Mutex, Weak, mpsc},
     time::{Duration, Instant},
 };
 #[path = "focus.rs"]
 mod focus;
+mod items;
 mod presets;
+use items::Routes;
 
-static LISTENER: Mutex<Option<mpsc::Sender<GlobalHotKeyEvent>>> = Mutex::new(None);
+struct Listener {
+    tx: mpsc::Sender<(GlobalHotKeyEvent, Arc<Routes>)>,
+    routes: Arc<Routes>,
+}
+static LISTENER: Mutex<Option<Listener>> = Mutex::new(None);
+
+impl Listener {
+    fn accepts(&self, snapshot: &Arc<Routes>, key: u32, summon: u32) -> bool {
+        Arc::ptr_eq(&self.routes, snapshot)
+            && (key == summon || snapshot.dispatch.contains_key(&key))
+    }
+}
+
+fn current_routes(snapshot: &Arc<Routes>, key: u32, summon: u32) -> bool {
+    LISTENER.lock().is_ok_and(|guard| {
+        guard
+            .as_ref()
+            .is_some_and(|listener| listener.accepts(snapshot, key, summon))
+    })
+}
 const RETRY: Duration = Duration::from_millis(80);
 fn grace(mode: &str) -> Duration {
     Duration::from_secs(match mode {
@@ -185,7 +206,8 @@ pub(super) fn sync_visibility(ctx: &Context, show: bool) {
     }
 }
 
-fn toggle(ctx: &Context, state: &Shared, item: Option<(String, String)>) {
+fn toggle(ctx: &Context, state: &Shared, routes: &Arc<Routes>, id: u32, summon: u32) {
+    let item = routes.dispatch.get(&id);
     let (hide, generation) = {
         let Ok(s) = state.lock() else { return };
         (s.visible && s.focused, s.generation)
@@ -197,14 +219,14 @@ fn toggle(ctx: &Context, state: &Shared, item: Option<(String, String)>) {
     let target = if hide { None } else { focus::capture() };
     {
         let Ok(mut s) = state.lock() else { return };
-        if generation != s.generation {
+        if generation != s.generation || !current_routes(routes, id, summon) {
             return;
         }
         if !hide {
             s.previous = target;
         }
         s.record(true, item.is_none(), Instant::now());
-        s.pending = item;
+        s.pending = item.cloned();
     }
     super::remember_visibility(ctx, true);
     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
@@ -303,7 +325,7 @@ pub struct Shortcut {
     key: HotKey,
     active: Arc<std::sync::atomic::AtomicU32>,
     items: Vec<HotKey>,
-    labels: HashMap<String, String>,
+    routes: Arc<Routes>,
     state: Shared,
 }
 fn configured(config: &Path) -> Result<Option<HotKey>, String> {
@@ -408,32 +430,26 @@ impl Shortcut {
         let manager = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
         GlobalHotKeyEvent::set_event_handler(Some(|e: GlobalHotKeyEvent| {
             if let Ok(listener) = LISTENER.lock()
-                && let Some(tx) = listener.as_ref()
+                && let Some(active) = listener.as_ref()
             {
-                let _ = tx.send(e);
+                let _ = active.tx.send((e, active.routes.clone()));
             }
         }));
         let key = keys
             .into_iter()
             .find(|key| manager.register(*key).is_ok())
             .ok_or("No available launcher shortcut")?;
-        let mut dispatch = HashMap::new();
         let mut items = Vec::new();
-        let mut labels = HashMap::new();
-        if let Ok(saved) = bindings::load(config) {
-            for (id, chord) in saved {
-                if bindings::dispatch(app, &id).is_some()
-                    && let Ok(binding) = chord.parse::<HotKey>()
-                    && binding.id() != key.id()
-                    && !dispatch.contains_key(&binding.id())
-                    && manager.register(binding).is_ok()
-                {
-                    labels.insert(id.clone(), chord.clone());
-                    dispatch.insert(binding.id(), (id, chord));
-                    items.push(binding);
-                }
-            }
-        }
+        let saved = bindings::load(config).unwrap_or_default();
+        let (routes, _) = Routes::reconcile(
+            &mut items,
+            key,
+            &saved,
+            |id| bindings::dispatch(app, id).is_some(),
+            |binding| manager.register(binding).is_ok(),
+            |binding| manager.unregister(binding).is_ok(),
+        );
+        let routes = Arc::new(routes);
         let state = Arc::new(Mutex::new(Session::new()));
         ctx.data_mut(|d| d.insert_temp(id(), Arc::downgrade(&state)));
         let weak = Arc::downgrade(&state);
@@ -441,28 +457,34 @@ impl Shortcut {
         let (tx, rx) = mpsc::channel();
         *LISTENER
             .lock()
-            .map_err(|_| "Shortcut listener unavailable")? = Some(tx);
+            .map_err(|_| "Shortcut listener unavailable")? = Some(Listener {
+            tx,
+            routes: routes.clone(),
+        });
         let active = Arc::new(std::sync::atomic::AtomicU32::new(key.id()));
         let listener_key = active.clone();
         std::thread::spawn(move || {
             let mut previous = key.id();
             let mut down = HashSet::new();
-            for event in rx {
+            for (event, snapshot) in rx {
                 let id = event.id();
-                let item = dispatch.get(&id);
+                if event.state() != HotKeyState::Pressed {
+                    down.remove(&id);
+                    continue;
+                }
                 let current = listener_key.load(std::sync::atomic::Ordering::Acquire);
                 if current != previous {
                     down.remove(&previous);
                     previous = current;
                 }
-                if id != current && item.is_none() {
+                if !current_routes(&snapshot, id, current) {
                     continue;
                 }
-                if !pressed_once(&mut down, id, event.state() == HotKeyState::Pressed) {
+                if !pressed_once(&mut down, id, true) {
                     continue;
                 }
                 let Some(state) = weak.upgrade() else { break };
-                toggle(&ctx, &state, item.cloned());
+                toggle(&ctx, &state, &snapshot, id, current);
             }
         });
         Ok(Self {
@@ -470,13 +492,13 @@ impl Shortcut {
             key,
             active,
             items,
-            labels,
+            routes,
             state,
         })
     }
 
     pub fn label(&self, id: &str) -> Option<&str> {
-        self.labels.get(id).map(String::as_str)
+        self.routes.labels.get(id).map(String::as_str)
     }
     pub fn matches(&self, spec: &str) -> bool {
         parse(spec).is_ok_and(|key| key == self.key)
@@ -485,7 +507,10 @@ impl Shortcut {
     /// Resolve at dispatch time. A removal, hide or reassignment disables the old target.
     pub fn take_item(&self, app: &Launcher) -> Option<Row> {
         let (id, chord) = self.state.lock().ok()?.pending.take()?;
-        if app.demo || bindings::load(&app.home.join("config")).ok()?.get(&id) != Some(&chord) {
+        if app.demo
+            || self.label(&id) != Some(chord.as_str())
+            || bindings::load(&app.home.join("config")).ok()?.get(&id) != Some(&chord)
+        {
             return None;
         }
         bindings::dispatch(app, &id)
@@ -667,6 +692,34 @@ mod tests {
             )
         );
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn queued_presses_cannot_cross_transfers_or_removals() {
+        let summon = parse("Alt+Space").unwrap().id();
+        let item = parse("Ctrl+Shift+V").unwrap().id();
+        let binding = |target: &str| {
+            let mut routes = Routes::default();
+            routes
+                .dispatch
+                .insert(item, (target.into(), "Ctrl+Shift+V".into()));
+            Arc::new(routes)
+        };
+        let old = binding("command:clipboard");
+        let (tx, _rx) = mpsc::channel();
+        let mut listener = Listener {
+            tx,
+            routes: old.clone(),
+        };
+        assert!(listener.accepts(&old, item, summon));
+        let transferred = binding("command:emoji");
+        listener.routes = transferred.clone();
+        assert!(!listener.accepts(&old, item, summon));
+        assert!(listener.accepts(&transferred, item, summon));
+        listener.routes = Arc::default();
+        assert!(!listener.accepts(&transferred, item, summon));
+        assert!(!listener.accepts(&listener.routes, item, summon));
+        assert!(listener.accepts(&listener.routes, summon, summon));
     }
 
     #[test]

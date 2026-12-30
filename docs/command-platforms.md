@@ -154,7 +154,7 @@ calendar and contact readers use app automation. Storage and import use
 explicit local paths.
 
 [Process control](system.md#reviewing-a-process) requires Linux pidfds. Other platforms support inspection.
-**Shared limitations** include registering item shortcuts at launch. An active launcher can switch its summon shortcut immediately. Glass preferences control tint and opacity, with compositor-dependent
+An active shortcut listener applies summon and item shortcut changes on save. Without a listener, registration waits for the next launch. Glass preferences control tint and opacity, with compositor-dependent
 results. Check for Updates displays the current build and offers a link to releases. See [native actions](native.md),
 [window handling](windows.md), [clipboard](clipboard.md), [OCR](vision.md),
 [calendar and contacts](agenda.md) and [desktop settings](settings.md) for

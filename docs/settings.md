@@ -147,9 +147,11 @@ never uses the pasted text as a binding or filter value. The summon editor inclu
 Alt+Space and Ctrl+Space presets, plus Super+Space outside Windows.
 Recording and choosing presets change a draft. Silex leaves Spotlight
 preferences untouched.
-Choose **Save shortcut** or **Assign shortcut** to persist it, then
-restart to request registration. The hotkeys feature and a free OS
-binding are required.
+Choose **Save shortcut** or **Assign shortcut** to persist it. An active
+shortcut listener reconciles item bindings on save. Transferring a chord
+changes the target without registering the same key twice. A failed OS
+registration leaves the saved item visible in Settings with an error and
+no active binding. Without a listener the next launch retries registration.
 
 The Hotkeys tab lists saved item shortcuts. Click an available item or
 press Enter to start recording. The recorder shows held modifiers as
@@ -159,8 +161,11 @@ is empty and separates search terms once you start typing.
 Click the × on a saved
 binding, or select its row and press Ctrl+Backspace (Cmd+Backspace
 on macOS) to remove it. The filter stays in place. A concurrent change
-to the saved bindings cancels removal. The listener rejects removed
-targets immediately and releases the OS registration on restart.
+to the saved bindings cancels removal. The listener drops pending events
+from the previous assignment and releases removed shortcuts immediately.
+A failed release stays inactive and is retried on the next edit or exit.
+Each item press rechecks its saved target before activation. External edits
+are not watched and need a restart to register new keys.
 
 The main settings search and
 the item shortcut filter match all entered terms across the displayed title,
@@ -207,9 +212,10 @@ order, rejects duplicate modifiers, reserves the summon chord and rejects
 common system shortcuts. Scripts, media controls, external URLs and
 destructive commands cannot be assigned from this editor.
 
-Restart to activate new bindings and release old chords. At startup the
-desktop attempts to register available assignments with the global
-shortcut manager. A busy system binding, an unavailable summon listener
+At launch and after a successful edit, the desktop requests available
+assignments from the global shortcut manager. Reassignment keeps the
+existing OS registration and changes the target. Events queued before
+the edit cannot activate the new owner. A busy system binding, an unavailable summon listener
 or the `SILEX_NO_HOTKEY` environment variable can prevent registration.
 Before dispatch, Silex checks the saved chord and resolves its current
 catalog entry again. A hidden or removed target cannot run. Holding a key

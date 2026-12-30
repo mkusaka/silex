@@ -187,10 +187,15 @@ impl Panel {
     fn show_preferences(&mut self, ui: &mut egui::Ui) {
         #[cfg(feature = "hotkeys")]
         if let Some(shortcut) = &mut self.shortcut {
+            self.preferences.active_summon(shortcut.active_id());
             self.preferences
                 .show_with_summon(ui, &mut self.app, |app, spec| {
                     shortcut.set_summon(app, spec)
                 });
+            self.preferences.apply_item_edits(|saved| {
+                ui.ctx().request_repaint();
+                shortcut.sync_items(&self.app, saved)
+            });
             return;
         }
         self.preferences.show(ui, &mut self.app);

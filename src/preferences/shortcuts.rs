@@ -5,12 +5,35 @@ use silex::settings::bindings::{self, Bindings};
 #[derive(Default)]
 pub(super) struct ItemShortcuts {
     saved: Bindings,
+    #[cfg(feature = "hotkeys")]
+    active_summon: Option<u32>,
+    #[cfg(feature = "hotkeys")]
+    changed: bool,
     filter: String,
     selected: String,
     draft: String,
     message: String,
     transfer: Option<String>,
     recording: bool,
+}
+
+#[cfg(feature = "hotkeys")]
+impl super::Preferences {
+    pub(crate) fn active_summon(&mut self, id: u32) {
+        self.bindings.active_summon = Some(id);
+    }
+
+    pub(crate) fn apply_item_edits(&mut self, apply: impl FnOnce(&Bindings) -> Result<(), String>) {
+        if !std::mem::take(&mut self.bindings.changed) {
+            return;
+        }
+        let result = apply(&self.bindings.saved);
+        if self.page == super::Page::Bindings {
+            self.bindings.message = result.err().unwrap_or_else(|| "Shortcuts updated".into());
+        } else {
+            self.report(result, "Shortcuts updated");
+        }
+    }
 }
 
 // Missing application IDs can contain absolute paths. Keep those out of labels and filters.
@@ -271,6 +294,14 @@ impl ItemShortcuts {
         let raw = (!remove).then_some(self.draft.as_str());
         if let Some(raw) = raw {
             let spec = bindings::canonical(raw)?;
+            #[cfg(feature = "hotkeys")]
+            if let Some(active) = self.active_summon
+                && spec
+                    .parse::<global_hotkey::hotkey::HotKey>()
+                    .is_ok_and(|key| key.id() == active)
+            {
+                return Err("Shortcut already used to open Silex".into());
+            }
             if let Some((owner, _)) = self.saved.iter().find(|(id, v)| *id != key && **v == spec)
                 && self.transfer.as_ref() != Some(owner)
             {
@@ -295,6 +326,10 @@ impl ItemShortcuts {
                 raw,
                 self.transfer.as_deref(),
             )?;
+            #[cfg(feature = "hotkeys")]
+            {
+                self.changed = true;
+            }
         }
         self.transfer = None;
         self.draft = self.saved.get(key).cloned().unwrap_or_default();
@@ -330,7 +365,7 @@ impl ItemShortcuts {
             Ok(()) => if app.demo {
                 "Preview updated"
             } else {
-                "Saved · restart to apply"
+                "Saved · requires an active shortcut listener"
             }
             .into(),
             Err(error) => error,
@@ -378,7 +413,7 @@ impl ItemShortcuts {
         ui.weak(if app.demo {
             "Demo · assignments stay in memory"
         } else if cfg!(feature = "hotkeys") {
-            "Assign explicitly to enable a global shortcut on next launch."
+            "Assign a shortcut to request a global binding."
         } else {
             "This build cannot register global shortcuts."
         });
@@ -633,4 +668,32 @@ mod tests {
         assert_eq!(recorder.saved["command:clipboard"], "Ctrl+Shift+E");
         assert!(!recorder.saved.contains_key("command:emoji"));
     }
+}
+
+#[cfg(all(test, feature = "hotkeys"))]
+#[test]
+fn only_committed_item_edits_trigger_a_single_registration_update() {
+    let mut preferences = super::Preferences {
+        page: super::Page::Bindings,
+        ..Default::default()
+    };
+    preferences.apply_item_edits(|_| panic!("no edit"));
+    preferences
+        .bindings
+        .saved
+        .insert("command:clipboard".into(), "Alt+K".into());
+    preferences.bindings.changed = true;
+    preferences.apply_item_edits(|map| {
+        assert_eq!(map["command:clipboard"], "Alt+K");
+        Err("Unavailable".into())
+    });
+    assert_eq!(preferences.bindings.message, "Unavailable");
+    preferences.apply_item_edits(|_| panic!("no repeat"));
+    preferences.bindings.saved.clear();
+    preferences.bindings.changed = true;
+    preferences.apply_item_edits(|map| {
+        assert!(map.is_empty());
+        Ok(())
+    });
+    assert_eq!(preferences.bindings.message, "Shortcuts updated");
 }

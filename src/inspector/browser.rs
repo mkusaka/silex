@@ -1,5 +1,6 @@
 //! Live storage commands resolve against the displayed report and never
 //! against unsubmitted edits in the directory field.
+use super::storage::actions::{Menu, Target, copy_key};
 use super::{Inspector, Value, bytes, drill::child_path, egui};
 use egui::Key;
 use std::{
@@ -11,7 +12,7 @@ use std::{
 pub(super) struct Browser {
     pub cursor: usize,
     pub message: String,
-    pub actions: bool,
+    pub actions: Menu,
     pub reveal: bool,
 }
 #[derive(Clone, Copy)]
@@ -133,7 +134,7 @@ impl Browser {
         path_focus: bool,
         editing: bool,
     ) -> Option<usize> {
-        if !path_focus && !self.actions {
+        if !path_focus && !self.actions.open {
             self.reveal |=
                 super::storage::navigate(ui.ctx(), &mut self.cursor, visible.len(), 7, editing);
         }
@@ -143,7 +144,7 @@ impl Browser {
     pub fn controls(
         &mut self,
         ui: &mut egui::Ui,
-        current: Option<usize>,
+        current: Option<Target>,
         marked: usize,
         allow_keys: bool,
     ) -> Option<Action> {
@@ -151,26 +152,23 @@ impl Browser {
         let cmd =
             |key| allow_keys && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, key));
         if cmd(Key::K) {
-            self.actions = !self.actions;
+            self.actions.toggle();
         }
-        if cmd(Key::R) {
+        if !self.actions.open && cmd(Key::R) {
             action = Some(Action::Rescan);
         }
-        if marked > 0 && cmd(Key::L) {
+        if !self.actions.open && marked > 0 && cmd(Key::L) {
             action = Some(Action::Review);
         }
-        if let Some(i) = current
+        if let Some(Target { index: i, .. }) = current
+            && !self.actions.open
             && allow_keys
         {
             if cmd(Key::Enter) {
                 action = Some(Action::Reveal(i));
             } else if ui.input(|i| i.key_pressed(Key::Enter)) {
                 action = Some(Action::Explore(i));
-            } else if ui.input(|i| {
-                i.modifiers.command
-                    && i.modifiers.shift
-                    && (i.key_pressed(Key::C) || i.events.contains(&egui::Event::Copy))
-            }) {
+            } else if copy_key(ui.ctx()) {
                 action = Some(Action::Copy(i));
             } else if cfg!(target_os = "macos") && cmd(Key::D) {
                 action = Some(Action::Mark(i));
@@ -178,7 +176,7 @@ impl Browser {
         }
         ui.horizontal_wrapped(|ui| {
             if ui.button("Actions").clicked() {
-                self.actions = !self.actions;
+                self.actions.toggle();
             }
             if marked > 0 && ui.button(format!("Review ({marked})")).clicked() {
                 action = Some(Action::Review);
@@ -187,35 +185,8 @@ impl Browser {
                 ui.weak(&self.message);
             }
         });
-        if self.actions {
-            egui::Area::new("storage-live-actions".into())
-                .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-14., 52.))
-                .order(egui::Order::Foreground)
-                .show(ui.ctx(), |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        let mut option = |title: &str, choice| {
-                            if ui.button(title).clicked() {
-                                action = Some(choice);
-                            }
-                        };
-                        if let Some(i) = current {
-                            option("Explore or reveal", Action::Explore(i));
-                            option("Show in file manager", Action::Reveal(i));
-                            option("Copy path", Action::Copy(i));
-                            if cfg!(target_os = "macos") {
-                                option("Mark or unmark for Trash", Action::Mark(i));
-                            }
-                        }
-                        if marked > 0 {
-                            option("Review marked items", Action::Review);
-                        }
-                        option("Rescan", Action::Rescan);
-                        option("Scan Home Folder", Action::Home);
-                        if cfg!(target_os = "macos") {
-                            option("Scan Data Volume", Action::Disk);
-                        }
-                    });
-                });
+        if self.actions.open && action.is_none() {
+            action = self.actions.show(ui.ctx(), current, marked > 0, false);
         }
         action
     }
@@ -226,7 +197,7 @@ impl Inspector {
         if self.demo || self.storage.pending.is_some() || self.cleanup.review {
             return;
         }
-        self.browser.actions = false;
+        self.browser.actions = Menu::default();
         self.browser.message.clear();
         match action {
             Action::Parent => {

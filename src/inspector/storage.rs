@@ -1,4 +1,5 @@
 //! Disposable Storage demo. Navigation, marks and review never touch the host.
+pub(super) mod actions;
 use super::{Color32, Value, demo_storage, egui, json, palette, storage_chart, storage_size};
 use crate::desktop::navigation::{Page as ListPage, Step};
 use egui::{Align2, FontId, Key, Rect, Sense, vec2};
@@ -95,7 +96,7 @@ pub(super) struct View {
     marks: Vec<(String, u64)>,
     review_cursor: usize,
     review: bool,
-    actions: bool,
+    actions: actions::Menu,
     message: String,
 }
 
@@ -176,7 +177,7 @@ pub(super) fn navigate(
 impl View {
     pub(super) fn back(&mut self) -> bool {
         self.message.clear();
-        if std::mem::take(&mut self.actions) || std::mem::take(&mut self.review) {
+        if self.actions.back() || std::mem::take(&mut self.review) {
             return true;
         }
         if !self.page.filter.is_empty() {
@@ -195,7 +196,7 @@ impl View {
         if matches!(command, Command::Back) {
             return !self.back();
         }
-        self.actions = false;
+        self.actions = Default::default();
         match command {
             Command::Explore(i) if self.page.rows()[i]["folder"] == true => {
                 let path = self.page.name(i);
@@ -352,20 +353,21 @@ impl View {
         }
         let key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, k));
         if key(Key::K) {
-            self.actions = !self.actions;
+            self.actions.toggle();
         }
-        if key(Key::L) {
+        if !self.actions.open && key(Key::L) {
             command = Some(Command::Review);
         }
-        if key(Key::R) {
+        if !self.actions.open && key(Key::R) {
             command = Some(Command::Refresh);
         }
-        let mark = key(Key::D);
-        let reveal = key(Key::Enter);
+        let copy = !self.actions.open && actions::copy_key(ui.ctx());
+        let mark = !self.actions.open && key(Key::D);
+        let reveal = !self.actions.open && key(Key::Enter);
         let pressed = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
         let drill =
-            super::browser::drill_key(ui.ctx(), !self.actions && self.page.filter.is_empty());
-        let enter = !self.actions && (pressed(Key::Enter) || drill == Some(Key::ArrowRight));
+            super::browser::drill_key(ui.ctx(), !self.actions.open && self.page.filter.is_empty());
+        let enter = !self.actions.open && (pressed(Key::Enter) || drill == Some(Key::ArrowRight));
         if matches!(drill, Some(Key::ArrowLeft | Key::Backspace)) {
             command = Some(Command::Back);
         }
@@ -374,7 +376,7 @@ impl View {
             ui,
             roots,
             self.page.path.starts_with("Data volume"),
-            !self.actions,
+            !self.actions.open,
         ) {
             command = Some(Command::Root(if disk { "Data volume" } else { "Home" }));
         }
@@ -400,7 +402,7 @@ impl View {
         let search = ui.put(
             edit,
             egui::TextEdit::singleline(&mut page.filter)
-                .interactive(!self.actions)
+                .interactive(!self.actions.open)
                 .char_limit(256)
                 .font(font(19.5))
                 .hint_text(
@@ -410,7 +412,7 @@ impl View {
                 .frame(false)
                 .desired_width(edit.width()),
         );
-        if !self.actions {
+        if !self.actions.open {
             search.request_focus();
         }
         if search.changed() {
@@ -418,7 +420,7 @@ impl View {
             self.message.clear();
         }
         let visible = page.visible();
-        let moved = !self.actions
+        let moved = !self.actions.open
             && navigate(
                 ui.ctx(),
                 &mut page.cursor,
@@ -431,7 +433,7 @@ impl View {
             if mark {
                 command = Some(Command::Mark(i));
             }
-            if reveal {
+            if reveal || copy {
                 command = Some(Command::Reveal(i));
             }
             if enter && !search.changed() {
@@ -505,7 +507,7 @@ impl View {
                                 quiet,
                             );
                         }
-                        if response.clicked() {
+                        if !self.actions.open && response.clicked() {
                             cursor = n;
                             command = Some(
                                 if response
@@ -571,7 +573,7 @@ impl View {
         footer.visuals_mut().override_text_color = Some(quiet);
         use crate::desktop::results::shortcut;
         if shortcut(&mut footer, "Actions", &[modifier, "K"]).clicked() {
-            self.actions = !self.actions;
+            self.actions.toggle();
         }
         if let Some(i) = current {
             if footer.available_width() > 140.
@@ -618,46 +620,25 @@ impl View {
                 quiet,
             );
         }
-        if self.actions {
-            egui::Area::new("storage-actions".into())
-                .order(egui::Order::Foreground)
-                .anchor(Align2::RIGHT_BOTTOM, vec2(-10., -40.))
-                .show(ui.ctx(), |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.set_width(198.);
-                        if let Some(i) = current {
-                            if page.rows()[i]["folder"] == true
-                                && ui.button("Explore Folder").clicked()
-                            {
-                                command = Some(Command::Explore(i));
-                            }
-                            if ui.button("Reveal in Demo").clicked() {
-                                command = Some(Command::Reveal(i));
-                            }
-                            if ui
-                                .button(if marked(page.name(i)) {
-                                    "Unmark"
-                                } else {
-                                    "Mark for Trash"
-                                })
-                                .clicked()
-                            {
-                                command = Some(Command::Mark(i));
-                            }
-                        }
-                        if !self.marks.is_empty() && ui.button("Review Marked Items").clicked() {
-                            command = Some(Command::Review);
-                        }
-                        for (label, choice) in [
-                            ("Rescan", Command::Refresh),
-                            ("Scan Home Folder", Command::Root("Home")),
-                            ("Scan Data Volume", Command::Root("Data volume")),
-                        ] {
-                            if ui.button(label).clicked() {
-                                command = Some(choice);
-                            }
-                        }
-                    });
+        if self.actions.open {
+            use super::browser::Action;
+            let target = current.map(|index| actions::Target {
+                index,
+                folder: page.rows()[index]["folder"] == true,
+                marked: marked(page.name(index)),
+            });
+            command = self
+                .actions
+                .show(ui.ctx(), target, !self.marks.is_empty(), true)
+                .map(|action| match action {
+                    Action::Explore(i) => Command::Explore(i),
+                    Action::Reveal(i) | Action::Copy(i) => Command::Reveal(i),
+                    Action::Mark(i) => Command::Mark(i),
+                    Action::Review => Command::Review,
+                    Action::Rescan => Command::Refresh,
+                    Action::Home => Command::Root("Home"),
+                    Action::Disk => Command::Root("Data volume"),
+                    Action::Parent => Command::Back,
                 });
         }
         page.cursor = cursor;
@@ -689,6 +670,41 @@ mod tests {
             });
         });
         assert!(output.platform_output.commands.is_empty());
+    }
+
+    #[test]
+    fn actions_menu_filters_without_typing_into_the_folder_and_escapes_in_layers() {
+        let ctx = egui::Context::default();
+        let mut v = View::default();
+        let cmd = egui::Modifiers::COMMAND;
+        let plain = egui::Modifiers::NONE;
+        v.page.filter = "library".into();
+        press(&ctx, &mut v, Key::K, cmd);
+        press(&ctx, &mut v, Key::ArrowDown, plain);
+        assert_eq!(v.page.cursor, 0);
+        let type_filter = |v: &mut View| {
+            let input = egui::RawInput {
+                events: vec![egui::Event::Text("copy path".into())],
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    assert!(!v.show(ui));
+                });
+            });
+            assert!(output.platform_output.commands.is_empty());
+        };
+        type_filter(&mut v);
+        assert_eq!(v.page.filter, "library");
+        assert!(v.back() && v.actions.open);
+        assert!(v.back() && !v.actions.open);
+        press(&ctx, &mut v, Key::K, cmd);
+        type_filter(&mut v);
+        press(&ctx, &mut v, Key::Enter, plain);
+        assert_eq!(v.message, "Demo · Home/Library");
+        assert_eq!(v.page.path, "Home");
+        assert_eq!(v.page.filter, "library");
+        assert!(!v.actions.open);
     }
 
     #[test]

@@ -481,7 +481,7 @@ impl Inspector {
         if self.demo {
             return self.preview.back();
         }
-        if self.cleanup.back() || std::mem::take(&mut self.browser.actions) {
+        if self.cleanup.back() || self.browser.actions.back() {
             return true;
         }
         if !self.storage_filter.is_empty() {
@@ -615,10 +615,14 @@ impl Inspector {
         };
         let drill = browser::drill_key(
             ui.ctx(),
-            !self.demo && !path_focus && !self.browser.actions && self.storage_filter.is_empty(),
+            !self.demo
+                && !path_focus
+                && !self.browser.actions.open
+                && self.storage_filter.is_empty(),
         );
         let search = ui.add(
             egui::TextEdit::singleline(&mut self.storage_filter)
+                .interactive(!self.browser.actions.open)
                 .hint_text("Filter files and folders…")
                 .desired_width(f32::INFINITY),
         );
@@ -626,7 +630,7 @@ impl Inspector {
             self.browser.cursor = 0;
             self.browser.reveal = true;
         }
-        if !path_focus && !self.demo && !self.browser.actions {
+        if !path_focus && !self.demo && !self.browser.actions.open {
             search.request_focus();
         }
         ui.add_space(5.);
@@ -646,10 +650,23 @@ impl Inspector {
         let mut action = if self.demo {
             None
         } else {
-            self.browser
-                .controls(ui, current, self.cleanup.count(), !path_focus)
+            let target = current.map(|index| storage::actions::Target {
+                index,
+                folder: rows[index]["folder"] == true,
+                marked: self.cleanup.count() > 0
+                    && rows[index]["name"]
+                        .as_str()
+                        .and_then(|name| drill::child_path(title, name))
+                        .is_some_and(|path| self.cleanup.marked(&path)),
+            });
+            self.browser.controls(
+                ui,
+                target,
+                self.cleanup.count(),
+                !path_focus && !search.changed(),
+            )
         };
-        if action.is_none() && !search.changed() && !self.browser.actions {
+        if action.is_none() && !search.changed() && !self.browser.actions.open {
             action = match drill {
                 Some(egui::Key::ArrowLeft | egui::Key::Backspace) if !self.parents.is_empty() => {
                     Some(Action::Parent)
@@ -730,7 +747,7 @@ impl Inspector {
                                 Color32::from_gray(if response.hovered() { 47 } else { 37 }),
                             );
                         }
-                        if response.clicked() {
+                        if !self.browser.actions.open && response.clicked() {
                             self.browser.cursor = row;
                             if cfg!(target_os = "macos")
                                 && response
@@ -830,7 +847,7 @@ impl Inspector {
                 ui.colored_label(MINT, "Scan complete");
             }
         });
-        if let Some(i) = click {
+        if let Some(i) = click.filter(|_| !self.browser.actions.open && action.is_none()) {
             if let Some(row) = visible.iter().position(|&idx| idx == i) {
                 self.browser.cursor = row;
             }

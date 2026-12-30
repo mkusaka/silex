@@ -76,17 +76,18 @@ for “startup” or “launch at login” also finds this row.
   **Refresh startup status** checks for changes and cancels pending review.
   Keep a portable copy in a stable local folder. Remove its entry before
   moving the executable. See [setup ownership](windows-setup.md#registry-ownership).
-- **macOS** uses **Open Login Items** to open System Settings. In the installed
-  app, select **Reveal Silex.app in Finder**, then drag Silex.app into
-  **Open at Login**. Remove it from that list to stop it. The profile
-  checkbox only remembers the choice. Direct registration needs an
-  in-process ServiceManagement binding for the running bundle. An external
-  script would represent a different application.
-- **Linux** delegates startup to the desktop environment.
+- **macOS** uses the installed app’s bundled Service Management helper.
+  Select **Start Silex at sign-in** or **Remove startup entry**, then
+  confirm. If approval is required, use **Open Login Items** to allow
+  Silex. Refresh the status before retrying. A different registration
+  state at confirmation time cancels the request. When using an older
+  bundle without the helper, use **Reveal Silex.app in Finder** and drag
+  the application into Open at Login in System Settings. Remove it from
+  that list to disable launch at login.
 
 Demo toggles stay in memory. The profile value `launch_at_login` records
-intent. Importing or editing it does not register an app. Windows stores
-the choice after a verified change and reports a separate profile write
+intent. Importing or editing it does not register an app. Both systems store
+the choice after a verified change and report a separate profile write
 failure if the operating system already accepted the change.
 
 ## Desktop icons

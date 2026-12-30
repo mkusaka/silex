@@ -90,7 +90,7 @@ def check_tree(root, expected, *, volume=False):
             else:
                 require(stat.S_ISREG(mode), "Expected a regular disk image file")
                 require(digest(item) == digest(original), "Payload differs from preview ZIP")
-                if item.relative_to(root).as_posix() == EXECUTABLE:
+                if original.stat().st_mode & stat.S_IXUSR:
                     require(mode & stat.S_IXUSR, "Application executable bit is missing")
     compare(root, expected)
 

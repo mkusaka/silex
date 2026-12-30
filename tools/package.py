@@ -88,6 +88,8 @@ class Signing:
         if self.system == "Darwin":
             command = ["/usr/bin/codesign", "--force", "--timestamp", "--sign", self.identity]
             if path.suffix == ".app":
+                # Sign the nested Mach-O first so the outer seal records it.
+                run_private([*command, "--options", "runtime", path.parent / LOGIN_HELPER])
                 entitlements = path.parent.parent / "entitlements.plist"
                 entitlements.write_bytes(plistlib.dumps(ENTITLEMENTS))
                 command.extend(["--options", "runtime", "--entitlements", entitlements])
@@ -108,7 +110,10 @@ class Signing:
             requirement = ('=anchor apple generic and '
                            'certificate leaf[field.1.2.840.113635.100.6.1.13] exists and '
                            f'certificate leaf = H"{self.identity}"')
-            run_private(["/usr/bin/codesign", "--verify", "--strict", "-R", requirement, path])
+            verify = ["/usr/bin/codesign", "--verify", "--strict", "-R", requirement]
+            if path.suffix == ".app":
+                run_private([*verify, path.parent / LOGIN_HELPER])
+            run_private([*verify, path])
         elif self.system == "Windows":
             run_private(["signtool.exe", "verify", "/pa", "/all", "/tw", path])
             # The store selector is a public certificate thumbprint. Only a
@@ -143,6 +148,7 @@ class Signing:
 
 
 APP_ICON = "Silex.app/Contents/Resources/Silex.icns"
+LOGIN_HELPER = "Silex.app/Contents/MacOS/silex-login"
 
 
 @lru_cache(maxsize=7)
@@ -188,6 +194,18 @@ def app_icon():
     return block(b"icns", b"".join(block(tag, images[size]) for tag, size in entries))
 
 
+def build_login_helper(output):
+    machine = platform.machine()
+    if machine not in ("arm64", "x86_64"):
+        raise SystemExit("Expected a native macOS release host")
+    project = Path(__file__).resolve().parents[1]
+    source = project / "packaging/macos/login.swift"
+    run_private(["/usr/bin/xcrun", "--sdk", "macosx", "swiftc", "-parse-as-library",
+                 "-module-name", "SilexLogin", "-target", f"{machine}-apple-macosx15.0",
+                 "-O", "-file-prefix-map", f"{project}=.", source, "-o", output])
+    output.chmod(0o755)
+
+
 def stage_files(root, binary, version, system):
     """Copy only the release payload, excluding filesystem extended attributes."""
     executable = root / binary.name
@@ -213,6 +231,7 @@ def stage_files(root, binary, version, system):
         (root / APP_ICON).parent.mkdir()
         (root / APP_ICON).write_bytes(app_icon())
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+        build_login_helper(root / LOGIN_HELPER)
     shutil.copyfile(binary, executable)
     executable.chmod(0o755)
     for name in ("README.md", "LICENSE"):
@@ -245,7 +264,8 @@ def write_archive(base, root, executable, system):
             for path in files:
                 member = zipfile.ZipInfo(path.relative_to(root).as_posix())
                 member.create_system = 3  # Unix permissions, including the macOS executable bit.
-                member.external_attr = (0o100755 if path == executable else 0o100644) << 16
+                runnable = path == executable or path == root / LOGIN_HELPER
+                member.external_attr = (0o100755 if runnable else 0o100644) << 16
                 member.compress_type = zipfile.ZIP_DEFLATED
                 with path.open("rb") as source, bundle.open(member, "w") as out:
                     shutil.copyfileobj(source, out)

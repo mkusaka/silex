@@ -1,6 +1,7 @@
 """Rehearse owned installation layouts with tiny, inert payloads."""
 
 import json
+import os
 from pathlib import Path
 import tempfile
 from unittest.mock import patch
@@ -40,7 +41,7 @@ def check(system, root):
     binary = install.LAYOUT[system][1]
     targets = [binary, "LICENSE", "README.md", "install.py", "INSTALL.md"]
     if system == "Darwin":
-        targets.extend([install.PLIST, install.RESOURCES, install.APP_ICON])
+        targets.extend([install.PLIST, install.RESOURCES, install.APP_ICON, install.LOGIN_HELPER])
     for name in targets:
         path = source / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -160,6 +161,8 @@ def check(system, root):
     receipt = target / install.RECEIPT
     data = json.loads(receipt.read_bytes())
     if system == "Darwin":
+        del data["files"][install.LOGIN_HELPER]
+        (target / install.LOGIN_HELPER).unlink()
         del data["files"][install.APP_ICON]
         old_icon = target / install.APP_ICON
         old_icon.unlink()
@@ -173,6 +176,9 @@ def check(system, root):
     require(run("status") == "Verified installation.", "Bad upgrade receipt")
     require((target / "INSTALL.md").is_file(), "Upgrade omitted the new guide")
     if system == "Darwin":
+        helper = target / install.LOGIN_HELPER
+        require(helper.read_bytes() == b"sample" and os.access(helper, os.X_OK),
+                "Upgrade lost executable login helper")
         require((target / install.APP_ICON).read_bytes() == b"sample", "Upgrade omitted icon")
     require(run("recover") == "No pending upgrade.", "Unexpected recovery work")
     run("uninstall")

@@ -20,11 +20,11 @@ from unittest.mock import patch
 if __package__:
     from . import package
     from .deb_smoke import check_linux_icons
-    from .native_archive import check_bundle_icon
+    from .native_archive import check_bundle_icon, check_login_status
 else:
     import package
     from deb_smoke import check_linux_icons
-    from native_archive import check_bundle_icon
+    from native_archive import check_bundle_icon, check_login_status
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -55,6 +55,45 @@ def check_cli(binary, expected_hash, version, env):
     require(not any(Path(env["HOME"]).iterdir()), "Demo wrote to the test home")
 
 
+def check_mac_helper(stage):
+    """Check packaging commands without a compiler, signing keys or login service."""
+    root = stage / "signing" / "payload"
+    bundle = root / "Silex.app"
+    helper = root / package.LOGIN_HELPER
+    helper.parent.mkdir(parents=True)
+    helper.write_bytes(b"fixture")
+    with patch.object(package, "run_private") as invoke, patch.object(
+        platform, "machine", return_value="arm64"
+    ):
+        package.build_login_helper(helper)
+        command = invoke.call_args.args[0]
+        require(command[:4] == ["/usr/bin/xcrun", "--sdk", "macosx", "swiftc"]
+                and "arm64-apple-macosx15.0" in command and command[-1] == helper
+                and command[-3].is_file(), "Missing login helper source or build target")
+        invoke.reset_mock()
+        with patch.dict(os.environ, SILEX_SIGN_IDENTITY="0" * 40):
+            package.Signing("Darwin", signing=True).sign(bundle)
+        calls = [call.args[0] for call in invoke.call_args_list]
+        require([args[-1] for args in calls] == [helper, bundle, helper, bundle]
+                and all("--sign" in args and "runtime" in args for args in calls[:2])
+                and all("--verify" in args and "--strict" in args for args in calls[2:]),
+                "Expected inside-out signing and verification")
+    with patch.object(subprocess, "run") as run:
+        for status, output, valid in ((0, b"on\n", True), (0, b"off\n", True),
+                                      (0, b"approval\n", True), (1, b"on\n", False),
+                                      (0, b"on\noff\n", False)):
+            run.return_value = subprocess.CompletedProcess([], status, stdout=output)
+            try:
+                check_login_status(root, {})
+            except SystemExit:
+                require(not valid, "Rejected a valid login status")
+            else:
+                require(valid, "Accepted an invalid login status")
+        require(run.call_count == 5 and all(call.args[0] == [helper, "status"]
+                                            for call in run.call_args_list),
+                "Packaged login check must only request status")
+
+
 def check_zip_layouts(stage, version, env):
     """Exercise the real ZIP paths with placeholder bytes, without a native toolchain."""
     driver = """
@@ -63,8 +102,11 @@ system, script = sys.argv[1:]
 platform.system = lambda: system
 platform.machine = lambda: "fixture"
 sys.argv = [script, "--archive-only"]
-runpy.run_path(script, run_name="__main__")
+entry = runpy.run_path(script)["main"]
+entry.__globals__["build_login_helper"] = lambda path: path.write_bytes(b"helper fixture")
+entry()
 """
+    check_mac_helper(stage)
     for system in ("Darwin", "Windows"):
         project = stage / system
         release = project / "target/release"
@@ -96,7 +138,10 @@ runpy.run_path(script, run_name="__main__")
                 icon = "Silex.app/Contents/Resources/Silex.icns"
                 require(info["CFBundleIconFile"] == Path(icon).name, "Wrong bundle icon")
                 check_bundle_icon(bundle.read(icon))
-                expected.extend([plist, icon])
+                helper = "Silex.app/Contents/MacOS/silex-login"
+                require(bundle.read(helper) == b"helper fixture" and
+                        bundle.getinfo(helper).external_attr >> 16 == 0o100755, "Wrong helper")
+                expected.extend([plist, icon, helper])
             expected.append(exe)
             require(sorted(bundle.namelist()) == sorted(expected), "Wrong ZIP layout")
             require(bundle.getinfo(exe).external_attr >> 16 == 0o100755, "Wrong ZIP mode")

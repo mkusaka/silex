@@ -20,11 +20,11 @@ import zlib
 if __package__:
     from .install import destination
     from .footprint import environment, measure
-    from .package import APP_ICON, CODE_RESOURCES, PRIVACY, Signing
+    from .package import APP_ICON, CODE_RESOURCES, LOGIN_HELPER, PRIVACY, Signing
 else:
     from install import destination
     from footprint import environment, measure
-    from package import APP_ICON, CODE_RESOURCES, PRIVACY, Signing
+    from package import APP_ICON, CODE_RESOURCES, LOGIN_HELPER, PRIVACY, Signing
 
 ROOT = Path(__file__).resolve().parents[1]
 EXECUTABLES = {
@@ -105,7 +105,7 @@ def unpack(archive, root, system, version, *, signed=False):
     exe = EXECUTABLES[system]
     expected = {exe, "README.md", "LICENSE", "install.py", "INSTALL.md"}
     if system == "Darwin":
-        expected.update((PLIST, APP_ICON))
+        expected.update((PLIST, APP_ICON, LOGIN_HELPER))
         if signed:
             expected.add(CODE_RESOURCES)
 
@@ -116,7 +116,7 @@ def unpack(archive, root, system, version, *, signed=False):
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("xb") as out:
             shutil.copyfileobj(source, out)
-        if name == exe and system != "Windows":
+        if name in (exe, LOGIN_HELPER) and system != "Windows":
             require(mode & stat.S_IXUSR, "Missing executable mode")
             path.chmod(0o755)
 
@@ -209,6 +209,16 @@ def smoke(binary, home, version, *, reinstall=False, upgraded=False):
             "Configuration escaped the selected profile")
 
 
+def check_login_status(root, env):
+    # Never change the host login item in package verification.
+    result = subprocess.run(
+        [root / LOGIN_HELPER, "status"], cwd=root, env=env,
+        stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+    )
+    require(result.returncode == 0 and result.stdout in (b"off\n", b"on\n", b"approval\n"),
+            "Unexpected macOS login helper status")
+
+
 def install_cycle(archive, system, version, signer):
     # Install, remove and reinstall only under this temporary prefix. Keep
     # the profile outside the prefix and never invoke a package manager.
@@ -248,6 +258,8 @@ def install_cycle(archive, system, version, signer):
             binary = installed / EXECUTABLES[system]
             if signer and system != "Linux":
                 signer.verify(installed / "Silex.app" if system == "Darwin" else binary)
+            if system == "Darwin":
+                check_login_status(installed, env)
             if not reinstall:
                 report = measure(binary, 3)
             smoke(binary, home, version, reinstall=reinstall)

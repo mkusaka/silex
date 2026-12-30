@@ -272,7 +272,7 @@ impl Preferences {
     }
 
     pub(crate) fn leave_settings(&mut self) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         self.cancel_startup();
         if self.nav.presets.take().is_some() {
             self.nav.focus = true;
@@ -283,7 +283,7 @@ impl Preferences {
     }
 
     pub fn back(&mut self) -> bool {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if self.page == Page::Login && self.cancel_startup() {
             return true;
         }

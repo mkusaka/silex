@@ -17,6 +17,7 @@ LAYOUT = {
     "Darwin": ("Applications/Silex", "Silex.app/Contents/MacOS/silex"),
     "Windows": ("AppData/Local/Programs/Silex", "silex.exe"),
 }
+LOGIN_HELPER = "Silex.app/Contents/MacOS/silex-login"
 APP_ICON = "Silex.app/Contents/Resources/Silex.icns"
 PLIST = "Silex.app/Contents/Info.plist"
 RESOURCES = "Silex.app/Contents/_CodeSignature/CodeResources"
@@ -66,8 +67,11 @@ def files(root, system, *, installed):
     if system == "Darwin":
         names.append(PLIST)
         signatures = root / RESOURCES
-        for parent in ("Silex.app", "Silex.app/Contents"):
+        for parent in ("Silex.app", "Silex.app/Contents", "Silex.app/Contents/MacOS"):
             check(root / parent, True, owned=False)
+        # Verify older receipts against their original file set.
+        if not installed or os.path.lexists(root / LOGIN_HELPER):
+            names.append(LOGIN_HELPER)
         # An earlier valid receipt can describe a bundle without Resources.
         if not installed or os.path.lexists((root / APP_ICON).parent):
             names.append(APP_ICON)
@@ -117,7 +121,7 @@ def stage(source, target, system, payload):
             with (source / name).open("rb") as src, path.open("xb") as dst:
                 rollback.callback(path.unlink)
                 shutil.copyfileobj(src, dst)
-            path.chmod(0o700 if name == LAYOUT[system][1] else 0o600)
+            path.chmod(0o700 if name in (LAYOUT[system][1], LOGIN_HELPER) else 0o600)
         with (target / RECEIPT).open("xb") as stream:
             rollback.callback((target / RECEIPT).unlink)
             stream.write(receipt)

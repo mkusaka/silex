@@ -30,7 +30,7 @@ enum Page {
 pub struct Preferences {
     page: Page,
     nav: sections::Nav,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     startup: login::Startup,
     bindings: shortcuts::ItemShortcuts,
     filter: String,
@@ -147,7 +147,7 @@ impl Preferences {
         apply: impl FnOnce(&mut Launcher, &str) -> Result<String, String>,
     ) {
         self.init_settings(app);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if self.page != Page::Login {
             self.cancel_startup();
         }

@@ -115,7 +115,7 @@ Bulk quit requests normal shutdown only. Keeping the original foreground applica
 | --- | --- | --- | --- |
 | [Restore focus](../src/hotkeys/focus.rs) | x11rb window and PID | NSWorkspace running app | Foreground HWND and owning process |
 | [Dock, menu bar and Spotlight](../src/shell_prefs.rs) | None of these integrations | AppKit Dock and status item, explicit symbolic shortcut repair | Windows Forms tray only |
-| [Launch at login](../src/preferences/login.rs) | Desktop managed | Reveals installed app and opens Login Items | Reviews and changes owned startup entry, opens Startup Apps |
+| [Launch at login](../src/preferences/login.rs) | Desktop managed | Reviews registration through the bundled Service Management helper and opens Login Items | Reviews and changes owned startup entry, opens Startup Apps |
 | [Tabs and menus](../src/browser.rs) | Unavailable | Running browsers and System Events | UI Automation controls exposed by each application |
 | [List and activate windows](../src/browser.rs) | X11 wmctrl | System Events | UI Automation |
 | [Contacts and calendar](agenda.md) | Local exports | Contacts and Calendar automation | Local Contacts and open classic Outlook |

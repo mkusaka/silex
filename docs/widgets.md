@@ -13,7 +13,9 @@ slot order. Inactive timers and players leave space for later cards. The default
 Type a symbol and press Enter to follow it. From a Root cashtag such as
 `$NVDA`, open Actions, filter for **Follow** and choose **Follow Price on
 Root**. Live quote cards also have a **Follow on Root** button. Following
-changes the saved ticker without fetching a price or moving the slot. Saving a ticker such
+changes the saved ticker without fetching a price or moving the slot.
+On an unconfigured Root, following a cashtag enables only Price. Existing
+widget configurations keep their order and other switches. Saving a ticker such
 as `AAPL`, `BRK-B` or `BTC` enables Price. Move it into the first three
 available slots to make it visible. A fresh installation keeps the Root
 strip hidden until the first edit. Changes save immediately in a live profile.

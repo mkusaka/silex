@@ -260,14 +260,25 @@ impl Strip {
             _ => {
                 card.title = self.config.price.clone();
                 card.detail = if app.demo {
+                    use silex::online::quotes;
+                    let value = quotes::view(app, &card.title, 0);
                     match app.options.get("_card").and_then(|v| v.as_str()) {
-                        Some("quote-unavailable") => "Unavailable",
-                        Some("quote-loading") => "Fetching price",
-                        _ if self.config.price == "BTC" => "$98,425.37 USD",
-                        _ if self.config.price == "AAPL" => "$238.90 USD",
-                        _ => "Unavailable",
+                        Some("quote-unavailable") => "Unavailable".into(),
+                        Some("quote-loading") => "Fetching price".into(),
+                        _ if value["price"].is_number() => {
+                            card.time = "Just now".into();
+                            if quotes::crypto(&card.title) {
+                                value["title"].as_str().unwrap_or("Unavailable").into()
+                            } else {
+                                let currency = value["currency"].as_str().unwrap_or("USD");
+                                format!(
+                                    "{} {currency}",
+                                    quotes::format_price(&value["price"], currency)
+                                )
+                            }
+                        }
+                        _ => "Unavailable".into(),
                     }
-                    .into()
                 } else {
                     cached_price(&app.home, &self.config.price)
                         .unwrap_or_else(|| "Unavailable".into())
@@ -578,6 +589,12 @@ impl Panel {
             return;
         };
         let mut next = self.studio.strip.clone();
+        if !next.enabled {
+            // Following a first ticker should not opt into unrelated slots.
+            for (_, enabled) in &mut next.config.slots {
+                *enabled = false;
+            }
+        }
         next.ticker.clone_from(&ticker);
         if let Err(error) = next.save(&self.app) {
             self.notice = error;
@@ -852,6 +869,26 @@ mod tests {
         assert_eq!(panel.app.mode, "widgets");
         assert_eq!(panel.studio.strip.ticker, "BTC");
         assert!(!panel.price_focused());
+    }
+
+    #[test]
+    fn first_follow_only_shows_the_requested_quote_and_reuses_demo_values() {
+        let mut panel = Panel::new(Launcher::new(Default::default(), true));
+        let ctx = egui::Context::default();
+        for (symbol, value) in [
+            ("NVDA", "$141.82 USD"),
+            ("AMZN", "$262.47 USD"),
+            ("ETH", "$3,640.00 USD"),
+        ] {
+            panel.query = format!("${symbol}");
+            panel.follow_root_price();
+            let strip = &mut panel.studio.strip;
+            strip.sync(&panel.app, &ctx, None);
+            assert_eq!(strip.current.len(), 1);
+            assert_eq!(strip.current[0].title, symbol);
+            assert_eq!(strip.current[0].detail, value);
+            assert_eq!(strip.current[0].time, "Just now");
+        }
     }
 
     #[test]

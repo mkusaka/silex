@@ -141,8 +141,18 @@ fn add_link(raw: &str, rows: &[Value], key: &str, args: &[String]) -> Result<Str
         url,
         field("--symbol", "symbol").unwrap_or("globe").trim(),
         field("--app", "app").unwrap_or("").trim(),
-        old,
+        // An unknown original is a create request. A taken destination still fails above.
+        if prior.is_some() { old } else { "" },
     )
+}
+
+#[test]
+fn renaming_a_missing_original_creates_only_if_the_destination_is_free() {
+    let args = ["https://example.invalid/docs", "--orig-keyword", "gone"].map(String::from);
+    let now = add_link("", &records("", true), "manual", &args).unwrap();
+    let rows = records(&now, true);
+    assert_eq!(find(&rows, "manual").unwrap()["name"], "manual");
+    assert!(add_link(&now, &rows, "manual", &args).is_err());
 }
 
 pub(crate) fn preview(body: &str) -> String {

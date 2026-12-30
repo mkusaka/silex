@@ -60,6 +60,30 @@ def verify_dist(dist, *, detached=False):
     return artifacts
 
 
+def check_tile_png(image, edge):
+    require(image.startswith(b"\x89PNG\r\n\x1a\n"), "Expected embedded PNG")
+    pos = 8
+    for expected in (b"IHDR", b"IDAT", b"IEND"):
+        size, kind = struct.unpack_from(">I4s", image, pos)
+        payload = image[pos + 8:pos + 8 + size]
+        checksum = struct.unpack_from(">I", image, pos + 8 + size)[0]
+        require(kind == expected and checksum == zlib.crc32(kind + payload), "Bad PNG chunk")
+        pos += size + 12
+        if kind == b"IHDR":
+            require(struct.unpack(">IIBBBBB", payload) == (edge, edge, 8, 6, 0, 0, 0),
+                    "Wrong icon dimensions or format")
+        if kind == b"IDAT":
+            pixels = zlib.decompress(payload)
+            stride = edge * 4 + 1
+            center = (edge // 2) * stride + (edge // 2) * 4 + 1
+            require(len(pixels) == stride * edge and not any(pixels[::stride])
+                    and pixels[4] == 0 and pixels[center + 3] == 255, "Wrong tile opacity")
+            if edge >= 128:
+                require(pixels[center:center + 3] == bytes((255, 123, 105)),
+                        "Unexpected default tile color")
+    require(pos == len(image), "Unexpected bytes after PNG")
+
+
 def check_bundle_icon(data):
     """Check the ICNS directory and independently decode each unfiltered RGBA image."""
     require(data[:8] == b"icns" + struct.pack(">I", len(data)), "Invalid icon header")
@@ -73,27 +97,7 @@ def check_bundle_icon(data):
         require(edge and length > 8 and offset + length <= len(data), "Bad icon entry")
         image = data[offset + 8:offset + length]
         offset += length
-        require(image.startswith(b"\x89PNG\r\n\x1a\n"), "Expected embedded PNG")
-        pos = 8
-        for expected in (b"IHDR", b"IDAT", b"IEND"):
-            size, kind = struct.unpack_from(">I4s", image, pos)
-            payload = image[pos + 8:pos + 8 + size]
-            checksum = struct.unpack_from(">I", image, pos + 8 + size)[0]
-            require(kind == expected and checksum == zlib.crc32(kind + payload), "Bad PNG chunk")
-            pos += size + 12
-            if kind == b"IHDR":
-                require(struct.unpack(">IIBBBBB", payload) == (edge, edge, 8, 6, 0, 0, 0),
-                        "Wrong icon dimensions or format")
-            if kind == b"IDAT":
-                pixels = zlib.decompress(payload)
-                stride = edge * 4 + 1
-                center = (edge // 2) * stride + (edge // 2) * 4 + 1
-                require(len(pixels) == stride * edge and not any(pixels[::stride])
-                        and pixels[4] == 0 and pixels[center + 3] == 255, "Wrong tile opacity")
-                if edge >= 128:
-                    require(pixels[center:center + 3] == bytes((255, 123, 105)),
-                            "Unexpected default tile color")
-        require(pos == len(image), "Unexpected bytes after PNG")
+        check_tile_png(image, edge)
     require(not sizes, "Missing icon representation")
 
 

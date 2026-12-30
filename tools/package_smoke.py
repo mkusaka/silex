@@ -19,9 +19,11 @@ from unittest.mock import patch
 
 if __package__:
     from . import package
+    from .deb_smoke import check_linux_icons
     from .native_archive import check_bundle_icon
 else:
     import package
+    from deb_smoke import check_linux_icons
     from native_archive import check_bundle_icon
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -226,7 +228,9 @@ def smoke(stage, source):
                    if p.is_symlink() or not p.is_dir())
     require(files == ["usr/bin/silex", "usr/share/applications/io.github.mkusaka.silex.desktop",
                       "usr/share/doc/silex/INSTALL.md",
-                      "usr/share/doc/silex/copyright"], "Unexpected Debian payload")
+                      "usr/share/doc/silex/copyright", *sorted(package.HICOLOR)],
+            "Unexpected Debian payload")
+    check_linux_icons(prefix)
     require(digest(prefix / "usr/share/doc/silex/INSTALL.md") == digest(ROOT / "docs/INSTALL.md"), "Wrong Debian guide")
     require(digest(prefix / "usr/share/doc/silex/copyright") == digest(stage / "LICENSE"), "Wrong Debian license")
     check_cli(prefix / "usr/bin/silex", expected_hash, version, env)

@@ -42,8 +42,11 @@ python3 -B tools/linux_formats.py --runtime runtime-x86_64
 
 This builds both formats in one invocation. Add `--appimage-only` to
 omit RPM. The AppDir has relative links for `AppRun`, the desktop file
-and `.DirIcon`. A relocatable desktop entry and an SVG icon accompany
-the executable, license and installation guide. The image uses root
+and both `.DirIcon` and `silex.png`. The two icon links resolve to the
+same packaged 1024-pixel Silex tile. A relocatable desktop entry and
+the original SVG accompany the executable, license and installation guide.
+Extracted RPM and AppImage payloads both undergo the same hicolor PNG
+checks as the Debian package. The image uses root
 ownership and gzip compression. Validation extracts the complete image,
 checks its tree including link destinations and runs the version and demo
 checks through the bundled runtime in extract-and-run mode.

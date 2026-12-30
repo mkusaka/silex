@@ -12,12 +12,12 @@ import tomllib
 
 if __package__:
     from .footprint import QUERY, environment, validate
-    from .native_archive import ROOT, require, verify_dist
-    from .package import DESKTOP
+    from .native_archive import ROOT, check_tile_png, require, verify_dist
+    from .package import DESKTOP, HICOLOR
 else:
     from footprint import QUERY, environment, validate
-    from native_archive import ROOT, require, verify_dist
-    from package import DESKTOP
+    from native_archive import ROOT, check_tile_png, require, verify_dist
+    from package import DESKTOP, HICOLOR
 
 EXE = "usr/bin/silex"
 DESKTOP_FILE = "usr/share/applications/io.github.mkusaka.silex.desktop"
@@ -61,6 +61,14 @@ def digest(path):
         return hashlib.file_digest(source, "sha256").digest()
 
 
+def check_linux_icons(root):
+    for name, edge in HICOLOR.items():
+        check_tile_png((root / name).read_bytes(), edge)
+    desktop = (root / DESKTOP_FILE).read_text(encoding="utf-8").splitlines()
+    require("Icon=silex" in desktop and "StartupNotify=false" in desktop
+            and f"StartupWMClass={Path(DESKTOP_FILE).stem}" in desktop, "Wrong shell identity")
+
+
 def main():
     require(platform.system() == "Linux", "Linux required for Debian preview validation")
     version = tomllib.loads((Path.cwd() / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
@@ -88,13 +96,14 @@ def main():
     inspect_tar(deb, "--ctrl-tarfile", {"control"})
     files = {EXE: Path.cwd() / "target/release/silex",
              GUIDE: ROOT / "docs/INSTALL.md", LICENSE: Path.cwd() / "LICENSE"}
-    inspect_tar(deb, "--fsys-tarfile", {*files, DESKTOP_FILE})
+    inspect_tar(deb, "--fsys-tarfile", {*files, DESKTOP_FILE, *HICOLOR})
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         prefix = work / "Debian Preview"
         invoke("dpkg-deb", "--extract", deb, prefix)
         for name, source in files.items():
             require(digest(prefix / name) == digest(source), "Debian payload differs from source")
+        check_linux_icons(prefix)
         desktop = prefix / DESKTOP_FILE
         require(desktop.read_bytes() == DESKTOP.encode("utf-8"), "Unexpected desktop entry")
         if shutil.which("desktop-file-validate"):

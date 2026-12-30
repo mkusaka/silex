@@ -61,6 +61,11 @@ fn run(
         centered: true,
         ..Default::default()
     };
+    #[cfg(target_os = "linux")]
+    {
+        // Match the installed desktop entry for Wayland and the X11 window class.
+        opts.viewport = opts.viewport.with_app_id("io.github.mkusaka.silex");
+    }
     if let Some(session) = &session {
         let s = &session.initial;
         opts.viewport = opts

@@ -14,7 +14,7 @@ python3 -B tools/deb_smoke.py
 The command starts with the release binary for the build host's
 architecture. Cross-packaging is unsupported. The archive uses root
 ownership, directories and an executable with mode 0755, and data
-files with mode 0644. The payload contains exactly four regular files.
+files with mode 0644. The payload contains exactly seven regular files.
 
 | Package path | Content |
 | --- | --- |
@@ -22,6 +22,14 @@ files with mode 0644. The payload contains exactly four regular files.
 | `usr/share/applications/io.github.mkusaka.silex.desktop` | Freedesktop launcher using the installed executable |
 | `usr/share/doc/silex/copyright` | Repository license |
 | `usr/share/doc/silex/INSTALL.md` | Installation and recovery guide |
+| `usr/share/icons/hicolor/512x512/apps/silex.png` | 512-pixel Vamp tile |
+| `usr/share/icons/hicolor/512x512@2/apps/silex.png` | 1024-pixel tile for a high-density display |
+| `usr/share/icons/hicolor/1024x1024/apps/silex.png` | 1024-pixel compatibility entry |
+
+The launcher entry uses the Silex icon name and disables startup
+notification. The installed desktop file stem and window class are
+`io.github.mkusaka.silex`. The package contains no maintainer scripts.
+Icon cache updates depend on the distribution's desktop integration.
 
 ## Runtime dependencies
 
@@ -63,7 +71,7 @@ extraction. Unexpected entries, duplicates, links, maintainer scripts,
 incorrect owners and incorrect permissions fail the test. A disposable
 prefix with a space in its name receives the extracted files. The test
 compares the binary and documentation to their sources, validates the
-desktop entry, and launches the extracted binary with an empty home.
+desktop entry, decodes the three PNG icons, and launches the extracted binary with an empty home.
 The version must match and the demo discount must return 120 without
 creating profile data.
 

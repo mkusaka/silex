@@ -23,3 +23,6 @@ cp -a "%{_sourcedir}/usr" "%{buildroot}/"
 %attr(0644,root,root) /usr/share/applications/io.github.mkusaka.silex.desktop
 %attr(0644,root,root) %license /usr/share/doc/silex/copyright
 %attr(0644,root,root) %doc /usr/share/doc/silex/INSTALL.md
+%attr(0644,root,root) /usr/share/icons/hicolor/512x512/apps/silex.png
+%attr(0644,root,root) /usr/share/icons/hicolor/512x512@2/apps/silex.png
+%attr(0644,root,root) /usr/share/icons/hicolor/1024x1024/apps/silex.png

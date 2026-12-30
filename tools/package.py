@@ -1,6 +1,7 @@
 """Build native packages locally. Signing requires explicit opt-in."""
 
 import argparse
+from functools import lru_cache
 import gzip
 import hashlib
 import math
@@ -144,6 +145,7 @@ class Signing:
 APP_ICON = "Silex.app/Contents/Resources/Silex.icns"
 
 
+@lru_cache(maxsize=7)
 def icon_png(edge):
     """Render the default Vamp tile from src/shell_prefs.rs at native resolution."""
     def chunk(tag, data):
@@ -253,6 +255,10 @@ def write_archive(base, root, executable, system):
     return archive
 
 
+HICOLOR = {
+    f"usr/share/icons/hicolor/{name}/apps/silex.png": edge
+    for name, edge in (("512x512", 512), ("512x512@2", 1024), ("1024x1024", 1024))
+}
 DESKTOP = """[Desktop Entry]
 Type=Application
 Name=Silex
@@ -260,7 +266,9 @@ Comment=Search applications, files and commands
 TryExec=/usr/bin/silex
 Exec=/usr/bin/silex %u
 MimeType=x-scheme-handler/silex;
-Icon=system-search
+Icon=silex
+StartupNotify=false
+StartupWMClass=io.github.mkusaka.silex
 Terminal=false
 Categories=Utility;
 """
@@ -326,6 +334,10 @@ def linux_payload(pkg, executable):
                     pkg / "usr/share/doc/silex/INSTALL.md")
     (pkg / "usr/share/applications/io.github.mkusaka.silex.desktop").write_text(
         DESKTOP, encoding="utf-8")
+    for name, edge in HICOLOR.items():
+        icon = pkg / name
+        icon.parent.mkdir(parents=True, exist_ok=True)
+        icon.write_bytes(icon_png(edge))
     pkg.chmod(0o755)
     for item in pkg.rglob("*"):
         item.chmod(0o755 if item.is_dir() or item == binary else 0o644)

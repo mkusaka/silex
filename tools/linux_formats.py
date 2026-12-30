@@ -13,20 +13,20 @@ import tempfile
 import tomllib
 
 if __package__:
-    from .deb_smoke import DESKTOP_FILE, EXE, GUIDE, LICENSE, digest
+    from .deb_smoke import DESKTOP_FILE, EXE, GUIDE, LICENSE, check_linux_icons, digest
     from .footprint import QUERY, environment, validate
     from .native_archive import ROOT, require
-    from .package import DESKTOP, Signing, linux_payload
+    from .package import DESKTOP, HICOLOR, Signing, linux_payload
 else:
-    from deb_smoke import DESKTOP_FILE, EXE, GUIDE, LICENSE, digest
+    from deb_smoke import DESKTOP_FILE, EXE, GUIDE, LICENSE, check_linux_icons, digest
     from footprint import QUERY, environment, validate
     from native_archive import ROOT, require
-    from package import DESKTOP, Signing, linux_payload
+    from package import DESKTOP, HICOLOR, Signing, linux_payload
 
 # AppImage/type2-runtime, release 20251108, runtime-x86_64.
 RUNTIME = "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
 ASSETS = ROOT / "packaging/linux"
-FILES = {EXE, GUIDE, LICENSE, DESKTOP_FILE}
+FILES = {EXE, GUIDE, LICENSE, DESKTOP_FILE, *HICOLOR}
 
 
 def run(*args, cwd, env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE):
@@ -97,6 +97,7 @@ def build_rpm(work, dest, binary, version):
         run("cpio", "-id", "--no-absolute-filenames", "--no-preserve-owner",
             cwd=out, env=env, stdin=stream)
     verify_tree(out, source, FILES, {})
+    check_linux_icons(out)
     smoke(out / EXE, work / "rpm-home", version)
 
 
@@ -108,11 +109,12 @@ def build_appimage(work, dest, binary, version, runtime):
     source = work / "AppDir"
     linux_payload(source, binary)
     desktop = DESKTOP.replace("TryExec=/usr/bin/silex\n", "").replace(
-        "Exec=/usr/bin/silex", "Exec=silex").replace("Icon=system-search", "Icon=silex")
+        "Exec=/usr/bin/silex", "Exec=silex")
     (source / DESKTOP_FILE).write_text(desktop, encoding="utf-8")
     shutil.copyfile(ASSETS / "silex.svg", source / "silex.svg")
     (source / "silex.svg").chmod(0o644)
-    links = {"AppRun": EXE, "silex.desktop": DESKTOP_FILE, ".DirIcon": "silex.svg"}
+    icon = "usr/share/icons/hicolor/1024x1024/apps/silex.png"
+    links = {"AppRun": EXE, "silex.desktop": DESKTOP_FILE, ".DirIcon": icon, "silex.png": icon}
     for name, target in links.items():
         (source / name).symlink_to(target)
     if shutil.which("desktop-file-validate"):
@@ -126,6 +128,7 @@ def build_appimage(work, dest, binary, version, runtime):
     dest.chmod(0o755)
     run(dest, "--appimage-extract", cwd=work, env=environment(work))
     verify_tree(work / "squashfs-root", source, FILES | {"silex.svg"}, links)
+    check_linux_icons(work / "squashfs-root")
     smoke(dest, work / "image-home", version, "--appimage-extract-and-run")
 
 

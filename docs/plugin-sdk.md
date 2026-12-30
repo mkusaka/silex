@@ -217,6 +217,37 @@ the repeating timer leaves only the continuation, and that no wakeup is
 pending once the continuation finishes. The test does not measure
 the accuracy of a system clock or wakeups after the device sleeps.
 
+## Host randomness
+
+`silex_sdk::random::bytes(count)` requests exactly `count` bytes from
+the host using ABI operation 61. Silex uses the operating system through
+`getrandom`. There is no guest-side fallback. A zero-byte request
+returns an empty vector without consulting the entropy provider.
+The limit is `random::MAX_BYTES` (4,096 bytes) per request. The SDK
+rejects larger requests before crossing the ABI. The host returns
+`InvalidInput` for the same oversized call from a raw guest. Incorrect
+reply lengths and non-binary values fail the transfer. The SDK tests
+use synthetic buffers and check lengths without printing their contents.
+
+## Remaining differences from v0.1.3
+
+The comparison uses the pinned plugin types, host-call and view codecs,
+guest adapter and dispatch code. The Rust SDK recognizes the reference
+event tags and all seven view kinds. The following differences matter
+when porting a guest.
+
+| Area | Silex behavior |
+| --- | --- |
+| Initialization | Launches support commands, inline providers and widgets. The SDK decodes schedule, alarm and notification triggers but the launcher does not start plugins for them. There is no initial system selection or per-plugin settings feed. |
+| Updates | The decoder understands composition, poll refresh and settings changes. The host sends plain query events and manual refreshes. Root widget refreshes create a new instance. Unknown event tags are ignored by the SDK. |
+| Views | Lists and grids support 128 items, 64 actions per collection and text-only empty states. Grids support two through eight columns. Action shortcut labels are hints. Local symbol rendering covers a subset of the icon catalog. |
+| HTTP | The desktop supports reviewed HTTPS GET requests. Arbitrary methods, request bodies, custom headers and host-injected secrets are unavailable. Response headers are not forwarded. Root providers and the CLI stay offline. |
+| Clipboard and shell | The SDK supports plain text. The host accepts explicitly shared text and previews copy, paste, web links and panel closure for review. HTML, concealed clipboard items, automatic expiration and custom URL schemes are unavailable. |
+| Secrets | No secret storage service is exposed. The SDK omits secret form controls. The host disables submission of forms containing a secret field. |
+
+See the [host permission boundaries](plugin.md#permission-boundaries)
+for per-session grants and transport limits.
+
 ## Verification
 
 Use the local Ohm toolchain from the repository root. The guest tests
@@ -244,11 +275,11 @@ cargo test --locked --lib plugin::tests::sdk_stream_round_trip -- --ignored --ex
 
 | Check | Observed result | Scope |
 | --- | --- | --- |
-| SDK unit tests | 28 passed | Synthetic ABI frames, malformed inputs, view encoding, launch dispatch, HTTP options, clipboard, link previews and diagnostic levels |
+| SDK unit tests | 31 passed | Synthetic ABI frames, rejected inputs, view status and encoding, launch dispatch, HTTP, clipboard, links, logs and random byte limits |
 | SDK Clippy | Passed with warnings denied | All SDK targets |
 | Release build | Five modules built | Smoke, stream, store, choices and timer for `wasm32-unknown-unknown` |
 | Switchblade v0.1.3 validator | Both accepted | Fresh timer and choices modules, covering implicit and explicit initialization |
-| Standalone Silex tests | 34 passed, none skipped | 33 plugin host tests plus one extracted widget label test |
+| Standalone Silex tests | 35 passed, none skipped | 34 plugin host tests plus one extracted widget label test |
 
 The standalone run compiled the plugin host and its submodules with
 Ohm and mold. It reused cached Silex library helpers and exercised the
@@ -261,7 +292,10 @@ the expanded URL and replayed binary responses in both modes.
 The upstream fixture test used coin-flip, UUID, Hacker News and GitHub
 without contacting live services.
 
-That snapshot covered Suspend, Resume, stale paste receipts, environment
+The host returned a typed error for a request over 4,096 random bytes
+and then accepted a zero-byte request in the same session. The test
+did not sample entropy. That snapshot also covered Suspend, Resume,
+stale paste receipts, environment
 defaults, the reduced motion flag, one-use trap history, widget icon
 fallbacks and loading or error text replacing stale widget data. The
 standalone results do not measure desktop rendering, native clipboard

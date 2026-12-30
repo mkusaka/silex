@@ -1041,26 +1041,54 @@ impl Host {
                 e.map(1).unwrap().str("t").unwrap().str("ok").unwrap();
             }
             61 => {
-                if d.map().ok() != Some(Some(1)) || d.str().ok() != Some("n") {
+                let mut count = None;
+                for _ in 0..pairs(&mut d)? {
+                    match d.str().map_err(|_| malformed())? {
+                        "n" if count.is_none() => count = Some(d.u32().map_err(|_| malformed())?),
+                        "n" => return Err(malformed()),
+                        _ => skip(&mut d)?,
+                    }
+                }
+                if d.position() != payload.len() {
                     return Err(malformed());
                 }
-                let n = d.u32().map_err(|_| malformed())? as usize;
+                let n = count.ok_or_else(malformed)? as usize;
                 if n > 4096 {
-                    return Err(Error::new("random request too large"));
+                    e.map(2)
+                        .unwrap()
+                        .str("t")
+                        .unwrap()
+                        .str("err")
+                        .unwrap()
+                        .str("e")
+                        .unwrap()
+                        .map(2)
+                        .unwrap()
+                        .str("k")
+                        .unwrap()
+                        .str("invalid_input")
+                        .unwrap()
+                        .str("d")
+                        .unwrap()
+                        .str("random byte request exceeds MAX_RANDOM_BYTES")
+                        .unwrap();
+                } else {
+                    self.charge(n)?;
+                    let mut buf = vec![0; n];
+                    if n != 0 {
+                        getrandom::fill(&mut buf).map_err(|_| Error::new("random unavailable"))?;
+                    }
+                    e.map(2)
+                        .unwrap()
+                        .str("t")
+                        .unwrap()
+                        .str("b")
+                        .unwrap()
+                        .str("v")
+                        .unwrap()
+                        .bytes(&buf)
+                        .unwrap();
                 }
-                self.charge(n)?;
-                let mut buf = vec![0; n];
-                getrandom::fill(&mut buf).map_err(|_| Error::new("random unavailable"))?;
-                e.map(2)
-                    .unwrap()
-                    .str("t")
-                    .unwrap()
-                    .str("b")
-                    .unwrap()
-                    .str("v")
-                    .unwrap()
-                    .bytes(&buf)
-                    .unwrap();
             }
             11 | 12 | 30 if (matches!(op, 11 | 12) && self.copy) || (op == 30 && self.notify) => {
                 if self.effects.len() >= 64 {
@@ -2414,6 +2442,33 @@ mode="no-view"
                 assert_eq!(d.position(), raw.len());
             }
         }
+    }
+    #[test]
+    fn oversized_random_request_returns_typed_error_and_empty_request_still_works() {
+        let pack = Pack::parse(SAMPLE).unwrap();
+        let module = Module::new(&engine(), GUEST).unwrap();
+        let mut session = Session::start(&module, &pack, pack.input("show", "").unwrap()).unwrap();
+        let host = session.store.data_mut();
+        host.allow = true;
+        host.dispatch(61, b"\xa1\x61n\x19\x10\x01", 0).unwrap();
+        let mut d = Decoder::new(&host.reply);
+        assert_eq!(d.map().unwrap(), Some(2));
+        assert_eq!(d.str().unwrap(), "t");
+        assert_eq!(d.str().unwrap(), "err");
+        assert_eq!(d.str().unwrap(), "e");
+        assert_eq!(d.map().unwrap(), Some(2));
+        assert_eq!(d.str().unwrap(), "k");
+        assert_eq!(d.str().unwrap(), "invalid_input");
+        assert_eq!(d.str().unwrap(), "d");
+        assert_eq!(
+            d.str().unwrap(),
+            "random byte request exceeds MAX_RANDOM_BYTES"
+        );
+        assert_eq!(d.position(), host.reply.len());
+        host.dispatch(61, b"\xa2\x61x\xf5\x61n\x00", 0).unwrap();
+        assert_eq!(host.reply, b"\xa2\x61t\x61b\x61v\x40");
+        assert!(host.dispatch(61, b"\xa1\x61n\x00\x00", 0).is_err());
+        assert!(host.dispatch(61, b"\xa2\x61n\x00\x61n\x00", 0).is_err());
     }
     #[test]
     fn web_preview_and_manual_input() {

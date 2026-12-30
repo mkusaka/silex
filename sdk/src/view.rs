@@ -785,7 +785,7 @@ pub fn render(callback: fn() -> Result<View>) -> u32 {
             abi::view(&bytes);
             0
         }
-        Err(_) => 1,
+        Err(_) => 2,
     }
 }
 
@@ -818,6 +818,19 @@ macro_rules! interactive {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn view_failure_matches_abi_status_for_callbacks_and_encoding() {
+        assert_eq!(render(|| Ok(View::None)), 0);
+        assert_eq!(render(|| Err(Error::Rejected)), 2);
+        assert_eq!(
+            render(|| Ok(View::Grid(Grid {
+                columns: Some(0),
+                ..Default::default()
+            }))),
+            2
+        );
+    }
 
     #[test]
     fn triggers_and_keyboard_actions_keep_their_identifiers() {

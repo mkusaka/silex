@@ -541,6 +541,79 @@ fn unsigned(out: &mut Vec<u8>, n: u64) {
     }
 }
 
+/// Random bytes from the launcher's entropy provider. No guest-side fallback.
+pub mod random {
+    use super::{Error, FailureKind, Result, abi, header, reply};
+
+    pub const MAX_BYTES: u32 = 4096;
+
+    /// Request exactly `count` bytes in one host call.
+    pub fn bytes(count: u32) -> Result<Vec<u8>> {
+        fetch(count, abi::request)
+    }
+
+    fn fetch(count: u32, request: impl FnOnce(u32, &[u8]) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
+        if count > MAX_BYTES {
+            return Err(Error::Host(FailureKind::InvalidInput));
+        }
+        let mut data = b"\xa1\x61n".to_vec();
+        header(&mut data, 0, count);
+        let raw = request(61, &data)?;
+        let bytes = reply(&raw, "b")?.required("v")?.data(2)?;
+        if bytes.len() != count as usize {
+            return Err(Error::Transfer);
+        }
+        Ok(bytes.to_vec())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn zero_and_maximum_use_exact_abi_lengths() {
+            for (count, encoded) in [(0, &[0][..]), (MAX_BYTES, &[0x19, 0x10, 0][..])] {
+                let result = fetch(count, |op, payload| {
+                    assert_eq!(op, 61);
+                    assert_eq!(payload, [b"\xa1\x61n".as_slice(), encoded].concat());
+                    let mut raw = b"\xa2\x61t\x61b\x61v".to_vec();
+                    header(&mut raw, 0x40, count);
+                    raw.resize(raw.len() + count as usize, 0);
+                    Ok(raw)
+                });
+                assert_eq!(result.unwrap().len(), count as usize);
+            }
+        }
+
+        #[test]
+        fn invalid_counts_and_malformed_replies_never_produce_bytes() {
+            for count in [MAX_BYTES + 1, u32::MAX] {
+                assert!(matches!(
+                    fetch(count, |_, _| panic!("oversized call reached the host")),
+                    Err(Error::Host(FailureKind::InvalidInput))
+                ));
+            }
+            for raw in [
+                &b"\xa2\x61t\x61b\x61v\x40"[..],
+                b"\xa2\x61t\x61b\x61v\x42\0\0",
+                b"\xa2\x61t\x61b\x61v\x61x",
+                b"\xa1\x61t\x61b",
+            ] {
+                assert!(matches!(
+                    fetch(1, |_, _| Ok(raw.to_vec())),
+                    Err(Error::Transfer)
+                ));
+            }
+            assert!(matches!(
+                fetch(1, |_, _| Ok(
+                    b"\xa2\x61t\x63err\x61e\xa1\x61k\x66denied".to_vec()
+                )),
+                Err(Error::Host(FailureKind::Denied))
+            ));
+        }
+    }
+}
+
 /// Session timers. Use these calls during initialization or an update.
 pub mod timer {
     use super::{Fields, Result, abi, reply, unsigned};

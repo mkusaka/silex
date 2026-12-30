@@ -33,8 +33,8 @@ pub(super) fn cpu(p: &egui::Painter, center: egui::Pos2, scale: f32, ink: Color3
         );
     }
     for i in [-2.5, 0., 2.5] {
-        for sign in [-1., 1.] {
-            let pin = |n| {
+        for sign in [-1_f32, 1.] {
+            let pin = |n: f32| {
                 [
                     center + vec2(i, n * sign) * scale,
                     center + vec2(n * sign, i) * scale,

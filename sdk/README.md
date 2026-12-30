@@ -65,6 +65,10 @@ the current turn's fuel. After calling `budget::yield_now()`, return
 from the callback so the host can deliver the continuation. Keep
 all host calls out of the render callback.
 
+Call `random::bytes(count)` during initialization or updates to request
+up to 4,096 bytes from the host entropy provider. The SDK checks the
+reply length. It never substitutes a local generator on failure.
+
 After building the examples, run the host test from the repository root.
 
 ```sh

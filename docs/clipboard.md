@@ -65,7 +65,8 @@ to leave the current action, review or filter before returning to the launcher.
 Command-K opens a separate search for the selected clip’s actions. Type
 several terms in any order. Title matches rank above keyword matches such
 as `unformatted`, `template` and `explain`. Page keys and arrows move within
-the menu. Return on an empty result set does nothing. Escape clears the
+the menu. Return on an empty result set closes the menu without acting.
+Modified Return only runs a matching visible shortcut. Escape clears the
 action search first, then closes the menu and restores history search focus.
 Demo mode ignores clipboard pastes into the action filter.
 

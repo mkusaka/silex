@@ -33,6 +33,85 @@ fn score(text: &str, terms: &[&str]) -> Option<i64> {
     })
 }
 
+#[derive(Clone, Copy)]
+enum Pick {
+    Current,
+    Shortcut(Action),
+}
+
+// egui's consume_key accepts extra Shift or Alt. A modified Return must
+// never activate the selected row if the requested action was filtered out.
+fn pick(key: Key, mods: Modifiers, empty: bool) -> Option<Pick> {
+    use Action::*;
+    if key == Key::Enter && mods.matches_exact(Modifiers::NONE) {
+        return Some(Pick::Current);
+    }
+    let action = if mods.matches_exact(Modifiers::COMMAND) {
+        match key {
+            Key::Backspace if empty => Delete,
+            Key::S => Snippet,
+            Key::J => Question,
+            Key::Y => Inspect,
+            Key::D => Review,
+            Key::P => Pin,
+            Key::O => Open,
+            _ => return None,
+        }
+    } else if key == Key::M && mods.matches_exact(Modifiers::COMMAND | Modifiers::SHIFT) {
+        Markdown
+    } else if key == Key::Enter && mods.matches_exact(Modifiers::SHIFT | Modifiers::ALT) {
+        Plain
+    } else if key == Key::Enter && mods.matches_exact(Modifiers::ALT) {
+        Toggle
+    } else if key == Key::Enter && mods.matches_exact(Modifiers::SHIFT) {
+        Next
+    } else {
+        return None;
+    };
+    Some(Pick::Shortcut(action))
+}
+
+fn read_pick(ctx: &egui::Context, empty: bool) -> Option<Pick> {
+    if ctx
+        .data(|d| d.get_temp::<bool>(egui::Id::new("silex-ime-preedit")))
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    ctx.input_mut(|input| {
+        if !input.focused
+            || input
+                .events
+                .iter()
+                .any(|e| matches!(e, egui::Event::Ime(_)))
+        {
+            return None;
+        }
+        let mut result = None;
+        input.events.retain(|event| {
+            let egui::Event::Key {
+                key,
+                modifiers,
+                pressed: true,
+                repeat,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            let candidate = pick(*key, *modifiers, empty);
+            if candidate.is_none() && *key != Key::Enter {
+                return true;
+            }
+            if !*repeat {
+                result = candidate;
+            }
+            false
+        });
+        result
+    })
+}
+
 impl Deck {
     pub(crate) fn back_actions(&mut self) -> bool {
         if !self.actions {
@@ -84,7 +163,7 @@ impl Deck {
         }
         ui.memory_mut(|m| m.request_focus(id));
         let step = Step::filtered_list(ui.ctx(), !self.menu.query.is_empty());
-        let enter = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+        let pick = read_pick(ui.ctx(), self.menu.query.is_empty());
         if demo {
             ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Paste(_))));
         }
@@ -104,13 +183,17 @@ impl Deck {
             self.scroll_actions = true;
         }
         self.cursor = self.cursor.min(rows.len().saturating_sub(1));
-        let mut action = None;
+        let mut action = match pick.filter(|_| !response.changed()) {
+            Some(Pick::Current) => {
+                self.actions = false;
+                rows.get(self.cursor).map(|r| r.0)
+            }
+            Some(Pick::Shortcut(wanted)) => rows.iter().find(|r| r.0 == wanted).map(|r| r.0),
+            None => None,
+        };
         if rows.is_empty() {
             ui.weak("No matching actions");
             return None;
-        }
-        if enter && !response.changed() {
-            action = Some(rows[self.cursor].0);
         }
         let scroll = std::mem::take(&mut self.scroll_actions);
         self.menu.page.begin(ui.ctx());
@@ -188,41 +271,53 @@ mod tests {
             );
             assert!(output.platform_output.commands.is_empty());
         };
-        let key = |key, modifiers| egui::Event::Key {
-            key,
-            modifiers,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
+        let key = |key, modifiers| {
+            [true, false]
+                .map(|pressed| egui::Event::Key {
+                    key,
+                    modifiers,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                })
+                .to_vec()
         };
         draw(&mut deck, vec![]);
         draw(&mut deck, vec![egui::Event::Text("clamp".into())]);
         let selection = deck.selected;
         assert_eq!(selection, Some(0));
-        draw(&mut deck, vec![key(Key::K, Modifiers::COMMAND)]);
-        draw(&mut deck, vec![key(Key::PageDown, Modifiers::NONE)]);
+        draw(&mut deck, key(Key::K, Modifiers::COMMAND));
+        draw(&mut deck, key(Key::PageDown, Modifiers::NONE));
         assert!(deck.cursor > 0);
         draw(&mut deck, vec![egui::Event::Text("zzzzzzz".into())]);
         assert!(deck.actions && deck.filtered_actions().is_empty());
         assert_eq!(deck.cursor, 0);
-        draw(&mut deck, vec![key(Key::Enter, Modifiers::NONE)]);
-        assert!(deck.actions && deck.notice.is_empty());
+        draw(&mut deck, key(Key::Enter, Modifiers::NONE));
+        assert!(!deck.actions && deck.notice.is_empty());
         assert_eq!(deck.selected, selection);
         assert_eq!(deck.query, "clamp");
+        draw(&mut deck, key(Key::K, Modifiers::COMMAND));
+        draw(&mut deck, vec![egui::Event::Text("snippet".into())]);
+        draw(&mut deck, key(Key::Enter, Modifiers::ALT));
+        assert!(deck.actions && deck.draft.is_none() && deck.queue.is_empty());
         assert!(deck.back() && deck.actions && deck.menu.query.is_empty());
         assert!(deck.back() && !deck.actions);
         draw(&mut deck, vec![egui::Event::Text("_u64".into())]);
         assert_eq!(deck.query, "clamp_u64");
-        draw(&mut deck, vec![key(Key::K, Modifiers::COMMAND)]);
+        draw(&mut deck, key(Key::K, Modifiers::COMMAND));
         draw(
             &mut deck,
             vec![egui::Event::Paste("ignored in demo".into())],
         );
         assert!(deck.menu.query.is_empty());
         draw(&mut deck, vec![egui::Event::Text("template".into())]);
-        draw(&mut deck, vec![key(Key::Enter, Modifiers::NONE)]);
+        draw(&mut deck, key(Key::Enter, Modifiers::NONE));
         assert!(!deck.actions && deck.draft.is_some());
         assert_eq!(deck.query, "clamp_u64");
         assert_eq!(deck.selected, selection);
+        draw(&mut deck, key(Key::K, Modifiers::COMMAND));
+        draw(&mut deck, key(Key::Enter, Modifiers::ALT));
+        assert_eq!(deck.queue, [0]);
+        assert!(!deck.actions);
     }
 }

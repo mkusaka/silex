@@ -6,9 +6,25 @@ The live catalog reads application folders when the launcher starts. Demo data i
 |---|---|---|
 | Linux | XDG user and system applications directories, including nested entries | gio launch for desktop entries, xdg-open for documents and web links |
 | macOS | User, local and system application directories | System open utility |
-| Windows | User and common Start Menu program shortcuts | Explorer |
+| Windows | User and common Start Menu shortcuts, plus packaged Start applications | Explorer |
 
-Linux desktop entries use their unlocalized Name. The first desktop ID wins across XDG roots, including when a user entry hides a system entry. Entries with Hidden or NoDisplay set are omitted. Exec values are never interpolated into a shell command. macOS currently derives display names from bundle paths. Windows discovery currently covers Start Menu shortcut files.
+Linux desktop entries use their unlocalized Name. The first desktop ID wins across XDG roots, including when a user entry hides a system entry. Entries with Hidden or NoDisplay set are omitted. Exec values are never interpolated into a shell command. macOS currently derives display names from bundle paths.
+
+Windows uses a bounded Get-StartApps query during a live launcher catalog
+build. A package family, publisher and application component must be
+present in the returned ID. Repeated package IDs are deduplicated
+case-insensitively, while different packages may share the same title.
+Explorer receives one AppsFolder argument only for an exact package
+identity from the current in-memory scan. No namespace items or executable
+arguments are accepted from free text. A lookup failure still leaves
+ordinary Start Menu shortcuts available. Use Reload Applications or
+Reindex Apps & Files after changing installed apps to replace the scan.
+Explicit directory scans and demo catalogs do not run the package query.
+A shortcut and package entry for the same app can both appear when the
+shortcut's package identity is unavailable. Filesystem actions and
+process controls are omitted for packaged rows.
+
+For per-file handler choice on macOS and Windows see [Open In](open-in.md).
 
 ## File discovery
 

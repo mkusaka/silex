@@ -15,6 +15,22 @@ pub fn fields(query: &str) -> Fields {
     if q.is_empty() || q.len() > 4096 {
         return out;
     }
+    if let Some(summary) = super::explain(q) {
+        out.push(("Summary".into(), summary));
+        out.extend(
+            ["Minute", "Hour", "Day", "Month", "Weekday"]
+                .into_iter()
+                .zip(q.split_whitespace())
+                .map(|(label, value)| (label.into(), value.into())),
+        );
+        out.extend(
+            super::runs(q, chrono::Utc::now())
+                .into_iter()
+                .enumerate()
+                .map(|(i, t)| (format!("Next run {}", i + 1), t)),
+        );
+        return out;
+    }
     if let Some(items) = super::claims::fields(q) {
         return items;
     }

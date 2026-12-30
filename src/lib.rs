@@ -212,7 +212,8 @@ impl Launcher {
             platform::ranked_catalog(&config, roots)
         };
         for (title, path, icon) in apps {
-            let kind = if path.ends_with(".app")
+            let kind = if platform::packaged_app(&path)
+                || path.ends_with(".app")
                 || path.ends_with(".desktop")
                 || Path::new(&path)
                     .extension()

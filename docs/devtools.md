@@ -7,9 +7,11 @@ locally. The inspector does not request the entered URL.
 
 Use Tab on an answer to show its copy value and metadata. Escape dismisses
 the inspector before clearing the query. Cron previews use UTC and skip the
-current minute. The date scan is bounded to 41 years, including schedules
-that can never occur. Numeric masks support lists, ranges and positive
-steps. Named months and temporal extensions are outside this parser.
+current minute. The scan stops after the eighth following calendar year. Sparse
+schedules can yield fewer than five runs. The summary and each raw field
+can be copied separately. At least one field must begin with a wildcard.
+Lists, ranges and wildcard steps are supported. A wildcard in either day
+field requires both day masks to match. Otherwise either match is enough. Named months and temporal extensions are outside this parser.
 
 Inspecting input and launching a fallback are separate actions. When no
 answer or catalog item matches, the selected Quicklink opens in a browser
@@ -25,7 +27,7 @@ prefixes style ASCII while retaining other Unicode scalars. Pretty JSON
 uses a single-line label and copies the indented value. URL decoding keeps
 malformed escapes literal. IPv4 ranges separate thousands in host counts.
 
-The Linux differential suite compares ordered result arrays for 608
+The Linux differential suite compares ordered result arrays for 616
 isolated queries against v0.1.3. Fixtures include invalid arithmetic,
 malformed escapes, styles, dictionary fallback, Unicode and command keywords.
 Generated answers are checked for the expected shape and matching copy

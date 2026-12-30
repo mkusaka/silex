@@ -84,7 +84,8 @@ fn duration_spec(mut s: &str) -> Option<(i64, &str)> {
     let total = (sum + SCALE / 2) / SCALE;
     (1..=MAX).contains(&total).then_some((total, s))
 }
-fn parse(q: &str, bare: bool) -> Option<(i64, &str)> {
+/// Parse durations and the optional display label, allowing a bare span only inside Timers.
+pub fn parse(q: &str, bare: bool) -> Option<(i64, &str)> {
     let q = q.trim();
     let (word, rest) = q.split_once(char::is_whitespace).unwrap_or((q, ""));
     let pomodoro = word.eq_ignore_ascii_case("pomodoro");

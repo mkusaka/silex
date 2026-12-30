@@ -479,13 +479,7 @@ impl Panel {
                 if !row.detail.is_empty() {
                     fields.push(("Details".into(), row.detail.clone()));
                 }
-                fields.extend(
-                    silex::devtools::runs(&self.query, chrono::Utc::now())
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, t)| (format!("Next run {}", i + 1), t)),
-                );
-            } else {
+            } else if fields[0].0 != "Summary" || fields[0].1 != *text {
                 fields.push(("Result".into(), text.clone()));
             }
         }
@@ -1476,7 +1470,10 @@ mod tests {
         };
         let _ = ctx.run(Default::default(), |c| panel.draw(c));
         let _ = ctx.run(input(Key::Tab), |c| panel.draw(c));
-        assert_eq!(panel.inspection.as_ref().unwrap().len(), 6);
+        let fields = panel.inspection.as_ref().unwrap();
+        assert_eq!(fields.len(), 11);
+        assert_eq!(fields[5], ("Weekday".into(), "1-5".into()));
+        assert_eq!(fields[6].0, "Next run 1");
         let _ = ctx.run(input(Key::Escape), |c| panel.draw(c));
         assert!(panel.inspection.is_none());
         assert_eq!(panel.query, "0 9 * * 1-5");

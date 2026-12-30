@@ -36,14 +36,16 @@ pub(crate) fn progress(row: &Value) -> f32 {
 }
 
 impl Countdown {
+    fn now(&self) -> i64 {
+        if self.demo == Some(true) && !self.fixture.is_empty() {
+            1_800_000_000
+        } else {
+            chrono::Utc::now().timestamp()
+        }
+    }
     fn command(&mut self, app: &Launcher, args: &[String]) -> Result<Value, String> {
         if app.demo {
-            let now = if self.fixture.is_empty() {
-                chrono::Utc::now().timestamp()
-            } else {
-                1_800_000_000
-            };
-            return self.session.execute(args, now);
+            return self.session.execute(args, self.now());
         }
         timers::interact(args, &app.home.join("share"), &self.rows)
     }
@@ -239,8 +241,12 @@ impl Countdown {
             self.refresh(app);
         }
         ui.ctx().request_repaint_after(Duration::from_secs(1));
+        let submitting = !self.menu && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if let Some(args) = self.dashboard(ui, app) {
             self.apply(app, &args);
+            if submitting && self.notice.is_empty() {
+                self.text.clear();
+            }
         }
     }
 }

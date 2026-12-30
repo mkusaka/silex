@@ -89,7 +89,7 @@ impl Countdown {
         }
     }
     fn primary(&self) -> Option<Command> {
-        if !self.text.trim().is_empty() {
+        if timers::parse(&self.text, true).is_some() {
             return Some(vec!["start".into(), self.text.clone()]);
         }
         if let Some(row) = self.rows.get(self.selected) {
@@ -270,7 +270,7 @@ impl Countdown {
                 if key(Modifiers::COMMAND, Key::R) {
                     action = Some(target(row, "reset"));
                 }
-                if key(Modifiers::COMMAND, Key::Backspace) {
+                if self.text.is_empty() && key(Modifiers::COMMAND, Key::Backspace) {
                     action = Some(target(row, "remove"));
                 }
             }
@@ -330,7 +330,7 @@ impl Countdown {
             );
             hit.clicked()
         };
-        let preview = timers::preview(&self.text, true);
+        let preview = timers::parse(&self.text, true);
         let hero = self.hero_index();
         self.last_timer = hero;
         let bar = |x, y, w: f32, row: &Value, c: Color32| {
@@ -349,10 +349,59 @@ impl Countdown {
         if preview.is_some() || count == 0 {
             self.wheel = Default::default();
         }
-        if let Some((label, _, _)) = &preview {
-            p.rect_filled(rect(12., 68., 726., 44.), 9., sel);
-            text(26., 90., Align2::LEFT_CENTER, 16., label, ink);
-            if button(640., 76., 80., 28., "Start", true) {
+        if let Some((seconds, label)) = preview {
+            let area = rect(12., 68., 726., 44.);
+            let hit = ui.interact(
+                area,
+                ui.id().with(("timer-start", &self.text)),
+                Sense::click(),
+            );
+            p.rect_filled(area, 9., if hit.hovered() { pill } else { sel });
+            p.circle_filled(pt(28., 90.), 7. * s, blue);
+            for (x, y) in [(4., 0.), (0., 4.)] {
+                p.line_segment(
+                    [pt(28. - x, 90. - y), pt(28. + x, 90. + y)],
+                    Stroke::new(1.5 * s, sel),
+                );
+            }
+            let details = p.with_clip_rect(rect(45., 69., 558., 42.));
+            let label_box = details.text(
+                pt(45., 90.),
+                Align2::LEFT_CENTER,
+                if label.is_empty() { "New Timer" } else { label },
+                FontId::proportional(15. * s),
+                ink,
+            );
+            if label_box.right() + 50. * s <= details.clip_rect().right()
+                && let Some(end) = chrono::DateTime::from_timestamp(self.now() + seconds, 0)
+            {
+                let clock = end.with_timezone(&chrono::Local).format("%-I:%M %p");
+                details.text(
+                    label_box.right_center() + vec2(12. * s, 0.),
+                    Align2::LEFT_CENTER,
+                    format!("Ends {clock} · {}", timers::duration(seconds)),
+                    FontId::proportional(13. * s),
+                    dim,
+                );
+            }
+            p.text(
+                pt(701., 90.),
+                Align2::RIGHT_CENTER,
+                timers::clock(seconds),
+                FontId::monospace(15. * s),
+                blue,
+            );
+            p.rect_filled(rect(713., 81., 18., 18.), 4., pill);
+            let arrow = Stroke::new(1.2 * s, ink);
+            for (a, b) in [
+                ((726., 86.), (726., 91.)),
+                ((726., 91.), (718., 91.)),
+                ((718., 91.), (721., 88.)),
+                ((718., 91.), (721., 94.)),
+            ] {
+                p.line_segment([pt(a.0, a.1), pt(b.0, b.1)], arrow);
+            }
+            if hit.on_hover_text("Start Timer").clicked() && !self.menu {
                 action = self.primary();
             }
         } else if let Some(row) = self.rows.get(hero) {
@@ -398,7 +447,7 @@ impl Countdown {
             }
             bar(19., 128., 712., row, tint(row));
         }
-        if count == 0 {
+        if count == 0 && preview.is_none() {
             p.circle_stroke(pt(375., 162.), 17. * s, Stroke::new(2. * s, dim));
             p.line_segment([pt(375., 162.), pt(382., 153.)], Stroke::new(1.8 * s, dim));
             text(
@@ -417,7 +466,7 @@ impl Countdown {
                 "Type “5m” or “25m focus” to start one",
                 dim,
             );
-        } else {
+        } else if count > 0 {
             p.line_segment([pt(19., 366.), pt(731., 366.)], Stroke::new(s, sel));
             text(19., 388., Align2::LEFT_CENTER, 12., "Quick start", dim);
             text(
@@ -580,35 +629,44 @@ impl Countdown {
             hit.clicked()
         };
         let was_open = self.menu;
-        if footer("Actions", &[cmd, "K"]) {
-            self.menu_key = None;
-            self.menu = !self.menu;
+        if count > 0 {
+            if footer("Actions", &[cmd, "K"]) {
+                self.menu_key = None;
+                self.menu = !self.menu;
+            }
+        } else if preview.is_none() && footer("Presets", &[cmd, "1–6"]) {
+            self.selected = 0;
         }
         if preview.is_some() || self.selected >= count {
-            if footer(
-                if preview.is_some() {
-                    "Start Timer"
-                } else {
-                    "Start Preset"
-                },
-                &["Enter"],
-            ) {
+            let label = if preview.is_some() {
+                "Start Timer"
+            } else {
+                "Start Preset"
+            };
+            if footer(label, &["Enter"]) {
                 action = self.primary();
             }
         } else if let Some(row) = self.rows.get(self.selected) {
-            if footer("Delete", &[cmd, "⌫"]) {
+            let editing = !self.text.is_empty();
+            if !editing && footer("Delete", &[cmd, "⌫"]) {
                 action = Some(target(row, "remove"));
             }
-            if footer("Reset", &[cmd, "R"]) {
-                action = Some(target(row, "reset"));
-            }
-            let label = match row["state"].as_str() {
-                Some("paused") => "Resume",
-                Some("running") => "Pause",
-                _ => "Restart",
-            };
-            if footer(label, &["Space"]) {
-                action = Some(toggle(row));
+            if row["state"] == "done" {
+                if footer("Restart", &["Enter"]) {
+                    action = Some(target(row, "reset"));
+                }
+            } else {
+                if footer("Reset", &[cmd, "R"]) {
+                    action = Some(target(row, "reset"));
+                }
+                let label = if row["state"] == "paused" {
+                    "Resume"
+                } else {
+                    "Pause"
+                };
+                if !editing && footer(label, &["Space"]) {
+                    action = Some(toggle(row));
+                }
             }
         }
         if self.menu && was_open {
@@ -648,39 +706,124 @@ mod tests {
         });
     }
     #[test]
+    fn footer_shows_only_shortcuts_for_the_current_draft_and_selection() {
+        let ctx = egui::Context::default();
+        let mut app = Launcher::new(Default::default(), true);
+        let mut panel = Countdown::default();
+        let labels = |panel: &mut Countdown, app: &mut Launcher| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(750., 460.))),
+                ..Default::default()
+            };
+            let frame = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, app));
+            });
+            frame
+                .shapes
+                .into_iter()
+                .filter_map(|s| match s.shape {
+                    egui::Shape::Text(text) if text.pos.y > 417. => {
+                        Some(text.galley.text().to_owned())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let initial = labels(&mut panel, &mut app);
+        assert!(initial.contains(&"Delete".into()) && initial.contains(&"Pause".into()));
+        panel.text = "draft".into();
+        let invalid = labels(&mut panel, &mut app);
+        assert!(invalid.contains(&"Reset".into()) && invalid.contains(&"Actions".into()));
+        assert!(!invalid.contains(&"Delete".into()) && !invalid.contains(&"Pause".into()));
+        panel.selected = 0;
+        let done = labels(&mut panel, &mut app);
+        assert!(done.contains(&"Restart".into()) && !done.contains(&"Reset".into()));
+        press(&mut panel, &mut app, &ctx, Key::Enter, Modifiers::NONE);
+        assert!(panel.text.is_empty());
+        assert_eq!(panel.rows[0]["state"], "running");
+        app.options.insert("_timers".into(), "empty".into());
+        let empty = labels(&mut panel, &mut app);
+        assert!(empty.contains(&"Presets".into()) && empty.contains(&"Start Preset".into()));
+        panel.text = "12m Pasta".into();
+        let start = labels(&mut panel, &mut app);
+        assert!(start.contains(&"Start Timer".into()) && !start.contains(&"Actions".into()));
+    }
+
+    fn click(panel: &mut Countdown, app: &mut Launcher, ctx: &egui::Context, y: f32) {
+        let pos = egui::pos2(235., y);
+        for pressed in [true, false] {
+            let input = egui::RawInput {
+                events: vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(750., 460.))),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, app));
+            });
+        }
+    }
+
+    #[test]
+    fn clicking_the_draft_body_starts_exactly_the_displayed_countdown() {
+        let mut app = Launcher::new(Default::default(), true);
+        app.options.insert("_timers".into(), "empty".into());
+        let mut panel = Countdown::default();
+        let ctx = egui::Context::default();
+        panel.prepare(&app);
+        panel.text = "1h 2m 59s Toast".into();
+        let frame = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(750., 460.))),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
+            },
+        );
+        let labels = frame
+            .shapes
+            .into_iter()
+            .filter_map(|s| match s.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(labels.iter().any(|s| s == "Toast"));
+        assert!(labels.iter().any(|s| s == "1:02:59"));
+        assert!(
+            labels
+                .iter()
+                .any(|s| s.starts_with("Ends ") && s.ends_with("1h 2m 59s"))
+        );
+        assert!(!labels.iter().any(|s| s == "No active timers"));
+        click(&mut panel, &mut app, &ctx, 90.);
+        assert_eq!(panel.rows.len(), 1);
+        assert_eq!(panel.rows[0]["total_s"], 3779);
+        assert_eq!(panel.rows[0]["label"], "Toast");
+        assert!(panel.text.is_empty());
+    }
+
+    #[test]
     fn clicking_the_selected_row_toggles_only_unfinished_timers() {
         let mut app = Launcher::new(Default::default(), true);
         let mut panel = Countdown::default();
         let ctx = egui::Context::default();
-        let click = |panel: &mut Countdown, app: &mut Launcher, row: usize| {
-            let pos = egui::pos2(235., 164. + row as f32 * 40.);
-            for pressed in [true, false] {
-                let input = egui::RawInput {
-                    events: vec![
-                        egui::Event::PointerMoved(pos),
-                        egui::Event::PointerButton {
-                            pos,
-                            button: egui::PointerButton::Primary,
-                            pressed,
-                            modifiers: Modifiers::NONE,
-                        },
-                    ],
-                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(750., 460.))),
-                    ..Default::default()
-                };
-                let _ = ctx.run(input, |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, app));
-                });
-            }
-        };
         press(&mut panel, &mut app, &ctx, Key::F1, Modifiers::NONE);
-        click(&mut panel, &mut app, 1);
+        click(&mut panel, &mut app, &ctx, 204.);
         assert_eq!(panel.selected, 1);
         assert_eq!(panel.rows[1]["state"], "paused");
-        click(&mut panel, &mut app, 1);
+        click(&mut panel, &mut app, &ctx, 204.);
         assert_eq!(panel.rows[1]["state"], "running");
-        click(&mut panel, &mut app, 0);
-        click(&mut panel, &mut app, 0);
+        click(&mut panel, &mut app, &ctx, 164.);
+        click(&mut panel, &mut app, &ctx, 164.);
         assert_eq!(panel.rows[0]["state"], "done");
     }
 

@@ -3,6 +3,8 @@ import json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
 queries = ["20% off 150", "72 F to C", "3pm pst in est", "oklch(55% 0.186 23)", "#fff", "5 km to m", "1+2"]
+queries += ["0 */4 * * *", "15 9 * * 6,0", "0,30 9 * * 1,3", "0 1 2 3 4",
+            "*/60 * * * *", "0 1-5/2 * * *", "0 0 *,2 * *", "0 9 */2 * 1"]
 queries += ["*/15 * * * *", "0 9 * * 1-5", "0 0 * * 0", "0 0 29 2 *", "0 0 1 * *",
             "b64 hello", "url hello world", "url encode hello world", "url decode hello%20there",
             "uppercase hello", "192.0.2.12/24", "192.0.2.2/32", '{"b": 2, "a": 1}',

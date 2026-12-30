@@ -1,4 +1,6 @@
 //! Native app discovery and shell-free activation.
+#[cfg(any(windows, test))]
+mod packages;
 use crate::search::FileIndex;
 use std::{
     collections::HashSet,
@@ -137,7 +139,13 @@ fn apps(roots: Vec<PathBuf>) -> Vec<(String, String, bool)> {
 }
 
 fn collect(roots: Vec<PathBuf>, files: &str) -> Vec<(String, String, bool)> {
-    let mut entries = apps(roots);
+    collect_entries(apps(roots), files)
+}
+
+fn collect_entries(
+    mut entries: Vec<(String, String, bool)>,
+    files: &str,
+) -> Vec<(String, String, bool)> {
     let mut paths = HashSet::new();
     entries.retain(|(_, path, _)| paths.insert(path.clone()));
     #[cfg(not(target_os = "linux"))]
@@ -183,13 +191,37 @@ fn paths(entries: Vec<(String, String, bool)>) -> Vec<(String, String)> {
         .collect()
 }
 
+fn system_entries(files: &str, refresh: bool) -> Vec<(String, String, bool)> {
+    let entries = apps(application_roots());
+    #[cfg(windows)]
+    let entries = entries
+        .into_iter()
+        .chain(packages::catalog(refresh))
+        .collect();
+    #[cfg(not(windows))]
+    let _ = refresh;
+    collect_entries(entries, files)
+}
+
+pub fn packaged_app(target: &str) -> bool {
+    #[cfg(windows)]
+    {
+        packages::valid(target)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = target;
+        false
+    }
+}
+
 pub(crate) fn ranked_catalog(config: &Path, roots: &[String]) -> Vec<(String, String, bool)> {
     let files = if roots.is_empty() {
         fs::read_to_string(config.join("roots.txt")).unwrap_or_default()
     } else {
         roots.join("\n")
     };
-    collect(application_roots(), &files)
+    system_entries(&files, true)
 }
 
 /// Discover applications under explicitly supplied directories in platform order.
@@ -200,11 +232,11 @@ pub fn applications_in(roots: Vec<PathBuf>) -> Vec<(String, String)> {
 
 /// Only application roots, excluding the user's general file search paths.
 pub fn application_catalog() -> Vec<(String, String)> {
-    applications_in(application_roots())
+    paths(system_entries("", false))
 }
 
 pub fn explicit_catalog(roots: &[String]) -> Vec<(String, String)> {
-    paths(collect(application_roots(), &roots.join("\n")))
+    paths(system_entries(&roots.join("\n"), true))
 }
 
 pub fn catalog(config: &Path) -> Vec<(String, String)> {
@@ -219,6 +251,11 @@ fn launch_command(target: &str) -> Result<Command, String> {
     if web {
         if !url::Url::parse(target).is_ok_and(|u| u.has_host()) {
             return Err("Invalid web address".into());
+        }
+    } else if packaged_app(target) {
+        #[cfg(windows)]
+        if !packages::known(target) {
+            return Err("Application unavailable. Reload Applications and try again.".into());
         }
     } else {
         let path = Path::new(target);

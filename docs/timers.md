@@ -33,10 +33,17 @@ label, local end time or paused state, elapsed progress and two controls.
 The list below has its own progress bars. The panel refreshes once a second
 while visible. The live panel and CLI share the same profile.
 
-Type a duration and label and press Enter to start the preview. With an
+Type a duration and optional label. The preview shows the local end time,
+duration and initial countdown. Click anywhere on the preview or press
+Enter to start that timer. With an
 empty field, Up and Down wrap through timers and six presets.
 Enter toggles a running or paused timer, restarts a finished one or starts
-the selected preset. Space also works with an empty field. Click a timer
+the selected preset. If the text is not a valid duration, Enter still acts
+on the current selection and clears the draft after success. The footer
+hides Pause, Resume and Delete while editing. Backspace with the primary
+modifier edits a nonempty field instead of deleting a timer. With no timers,
+the footer shows the Presets shortcut until a valid start preview appears.
+Space also works with an empty field. Click a timer
 to select it. Clicking an already selected running or paused timer toggles
 its state. Clicking a finished row leaves it finished. The +1m button
 extends the highlighted timer. Finished timers offer Dismiss and Restart.

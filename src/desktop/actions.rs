@@ -110,12 +110,15 @@ impl Panel {
             return (false, None);
         };
         let app = row.kind == "app";
-        let folder = matches!(row.action, Action::Open(_)) && (app || row.kind == "file");
+        let packaged =
+            matches!(&row.action, Action::Open(path) if app && silex::platform::packaged_app(path));
+        let folder =
+            !packaged && matches!(row.action, Action::Open(_)) && (app || row.kind == "file");
         let pinned = self.app.profile.pins().contains(&row.key);
         let mut rows = lines(
             app,
             folder,
-            self.app.demo || cfg!(any(windows, target_os = "macos")),
+            !packaged && (self.app.demo || cfg!(any(windows, target_os = "macos"))),
             pinned,
             &self.actions_query,
         );

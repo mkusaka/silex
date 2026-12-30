@@ -112,9 +112,12 @@ an error object on standard output and exit status 1.
 ```
 
 Run `python3 -B tools/raw_control_differential.py REFERENCE SILEX` with
-the pinned Linux executable and the candidate binary to compare 47 requests
-in separate temporary profiles. The check compares responses after omitting
-the app-specific version string from status replies.
+the pinned Linux executable and the candidate binary to compare 68 requests
+in separate temporary profiles. The search checks cover empty and Unicode
+queries, option-like text and ordered results at the limit boundaries.
+Omitting the JSON limit or passing zero requests ten rows. The upper bound
+is 50. Discovery and status are checked again after collection edits.
+The check omits the app-specific version string from status replies.
 
 ### Collection commands
 

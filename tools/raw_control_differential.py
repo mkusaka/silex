@@ -11,6 +11,13 @@ def steps():
     yield {"op": "state"}
     yield {"op": "commands"}
     yield {"op": "search", "query": "weather", "limit": 1}
+    # Linux has at least 50 matches for this prefix. Check the exact ordered
+    # results around the default and maximum without relying on installed apps.
+    yield {"op": "search", "query": "s"}
+    for limit in (0, 1, 9, 10, 11, 49, 50, 51, 2**32 - 1):
+        yield {"op": "search", "query": "s", "limit": limit}
+    for query in ("", "  ", "日本語", "--socket", "--limit 1", "settings clipboard"):
+        yield {"op": "search", "query": query}
     yield {"op": "config.list"}
     for key, value in [
         ("window_gaps", 9),
@@ -30,6 +37,8 @@ def steps():
     yield {"op": "snippets.add", "keyword": ";sample", "name": "Fixture", "content": "One\nTwo"}
     yield {"op": "snippets.add", "name": "Generated", "content": "Sample text"}
     yield {"op": "snippets.list"}
+    yield {"op": "status"}
+    yield {"op": "search", "query": ";sample"}
     yield {"op": "snippets.remove", "keyword": ";sample"}
     yield {"op": "snippets.remove", "keyword": ";sample2"}
     yield {"op": "snippets.list"}
@@ -39,6 +48,9 @@ def steps():
     yield {"op": "quicklinks.add", "keyword": "sample2", "orig_keyword": "sample",
            "url": "https://example.invalid/new"}
     yield {"op": "quicklinks.list"}
+    yield {"op": "state"}
+    yield {"op": "commands"}
+    yield {"op": "search", "query": "sample2"}
     yield {"op": "quicklinks.remove", "keyword": "sample2"}
     yield {"op": "quicklinks.list"}
 
@@ -69,6 +81,14 @@ def run(binary, profile, request, success):
     if success and request["op"] in ("status", "state"):
         if not response["data"].pop("version"):
             raise ValueError("missing build version")
+    if success and request["op"] == "commands":
+        sizes = tuple(len(response["data"][key]) for key in ("views", "commands", "settings_tabs"))
+        if sizes != (19, 79, 9):
+            raise ValueError("unexpected Linux discovery inventory")
+    if success and request["op"] == "search" and request["query"] == "s":
+        expected = min(request.get("limit") or 10, 50)
+        if len(response["data"]) != expected:
+            raise ValueError("unexpected search boundary")
     return response
 
 

@@ -20,3 +20,7 @@ strip = true
 panic = "abort"
 
 [workspace]
+
+[[example]]
+name = "stream"
+crate-type = ["cdylib"]

@@ -24,7 +24,7 @@ mod abi {
         fn plugin_output_write(ptr: *const u8, len: u32);
     }
     pub(super) fn input(len: u32) -> Result<Vec<u8>> {
-        if len as usize > MAX {
+        if len as usize > MAX + 64 {
             return Err(Error::TooLarge);
         }
         let mut buf = vec![0; len as usize];
@@ -135,6 +135,9 @@ impl Context {
 
 #[doc(hidden)]
 pub fn init(len: u32, run: fn(&Context) -> Result) -> u64 {
+    if len as usize > MAX {
+        return 0;
+    }
     u64::from(
         abi::input(len)
             .and_then(|bytes| run(&Context(bytes)))
@@ -150,6 +153,12 @@ pub fn empty_view() {
 #[macro_export]
 macro_rules! instant {
     ($run:path) => {
+        $crate::instant!(@export $run, |_| 0);
+    };
+    ($run:path, on_http = $handler:path) => {
+        $crate::instant!(@export $run, |len| $crate::http::update(len, $handler));
+    };
+    (@export $run:path, $update:expr) => {
         #[unsafe(no_mangle)]
         pub extern "C" fn plugin_abi_version() -> u32 {
             1
@@ -159,8 +168,9 @@ macro_rules! instant {
             $crate::init(len, $run)
         }
         #[unsafe(no_mangle)]
-        pub extern "C" fn plugin_update(_: u64, _: u32) -> u32 {
-            0
+        pub extern "C" fn plugin_update(_: u64, len: u32) -> u32 {
+            let update: fn(u32) -> u32 = $update;
+            update(len)
         }
         #[unsafe(no_mangle)]
         pub extern "C" fn plugin_view(_: u64, _: u32) -> u32 {
@@ -192,5 +202,445 @@ mod tests {
             );
         }
         assert_eq!(encode(&[], "a".repeat(MAX).as_str()), Err(Error::TooLarge));
+    }
+}
+
+/// HTTP events in the schema 2, ABI 1 guest protocol.
+/// The host controls the domain list, user approval and transport.
+pub mod http {
+    use super::{Error, MAX, Result, abi, encode};
+
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum Event<'a> {
+        Head {
+            id: u64,
+            status: u16,
+            headers: Vec<Header<'a>>,
+        },
+        Chunk {
+            id: u64,
+            bytes: &'a [u8],
+        },
+        Done {
+            id: u64,
+            result: std::result::Result<Response<'a>, Failure<'a>>,
+        },
+    }
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct Header<'a> {
+        pub name: &'a str,
+        pub value: &'a str,
+    }
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct Response<'a> {
+        pub status: u16,
+        pub headers: Vec<Header<'a>>,
+        pub body: &'a [u8],
+        pub streamed: bool,
+    }
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct Failure<'a> {
+        pub kind: FailureKind,
+        pub detail: &'a str,
+    }
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum FailureKind {
+        Denied,
+        NotFound,
+        Timeout,
+        RateLimited,
+        InvalidInput,
+        Tls,
+        Network,
+        Quota,
+        Conflict,
+        Io,
+    }
+
+    // Decode definite-length CBOR from the host. Fields borrow input spans
+    // so a chunk never needs a second body allocation.
+    #[derive(Clone, Copy)]
+    struct Reader<'a>(&'a [u8]);
+    impl<'a> Reader<'a> {
+        fn take(&mut self, n: usize) -> Result<&'a [u8]> {
+            let (head, rest) = self.0.split_at_checked(n).ok_or(Error::Transfer)?;
+            self.0 = rest;
+            Ok(head)
+        }
+        fn count(&mut self, major: u8) -> Result<u64> {
+            let first = self.take(1)?[0];
+            if first >> 5 != major {
+                return Err(Error::Transfer);
+            }
+            let n = first & 31;
+            match n {
+                0..=23 => Ok(n.into()),
+                24..=27 => Ok(self
+                    .take(1 << (n - 24))?
+                    .iter()
+                    .fold(0, |acc, &b| (acc << 8) | u64::from(b))),
+                _ => Err(Error::Transfer),
+            }
+        }
+        fn size(&mut self, major: u8) -> Result<usize> {
+            self.count(major)?.try_into().map_err(|_| Error::TooLarge)
+        }
+        fn data(&mut self, major: u8) -> Result<&'a [u8]> {
+            let n = self.size(major)?;
+            self.take(n)
+        }
+        fn text(&mut self) -> Result<&'a str> {
+            std::str::from_utf8(self.data(3)?).map_err(|_| Error::Transfer)
+        }
+        fn skip(&mut self, depth: u8) -> Result {
+            if depth == 0 {
+                return Err(Error::TooLarge);
+            }
+            let major = self.0.first().ok_or(Error::Transfer)? >> 5;
+            match major {
+                2 | 3 => {
+                    self.data(major)?;
+                }
+                4 | 5 => {
+                    let n = self.size(major)?;
+                    if n > self.0.len() {
+                        return Err(Error::Transfer);
+                    }
+                    for _ in 0..n {
+                        self.skip(depth - 1)?;
+                        if major == 5 {
+                            self.skip(depth - 1)?;
+                        }
+                    }
+                }
+                6 => {
+                    self.count(major)?;
+                    self.skip(depth - 1)?;
+                }
+                _ => {
+                    self.count(major)?;
+                }
+            }
+            Ok(())
+        }
+        fn fields(&mut self) -> Result<Fields<'a>> {
+            let n = self.size(5)?;
+            if n > 32 {
+                return Err(Error::TooLarge);
+            }
+            let mut entries = Fields(Vec::with_capacity(n));
+            for _ in 0..n {
+                let key = self.text()?;
+                if entries.get(key).is_some() {
+                    return Err(Error::Transfer);
+                }
+                let start = self.0;
+                self.skip(12)?;
+                entries
+                    .0
+                    .push((key, Reader(&start[..start.len() - self.0.len()])));
+            }
+            Ok(entries)
+        }
+    }
+    struct Fields<'a>(Vec<(&'a str, Reader<'a>)>);
+    impl<'a> Fields<'a> {
+        fn get(&self, key: &str) -> Option<Reader<'a>> {
+            self.0.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+        }
+        fn required(&self, key: &str) -> Result<Reader<'a>> {
+            self.get(key).ok_or(Error::Transfer)
+        }
+        fn status(&self) -> Result<u16> {
+            self.required("s")?
+                .count(0)?
+                .try_into()
+                .map_err(|_| Error::Transfer)
+        }
+        fn body(&self, max: usize) -> Result<&'a [u8]> {
+            let bytes = self.get("b").map_or(Ok(&[][..]), |mut v| v.data(2))?;
+            if bytes.len() > max {
+                return Err(Error::TooLarge);
+            }
+            Ok(bytes)
+        }
+        fn headers(&self) -> Result<Vec<Header<'a>>> {
+            let Some(mut r) = self.get("h") else {
+                return Ok(Vec::new());
+            };
+            let n = r.size(4)?;
+            if n > 256 {
+                return Err(Error::TooLarge);
+            }
+            let mut out = Vec::with_capacity(n);
+            for _ in 0..n {
+                let h = r.fields()?;
+                out.push(Header {
+                    name: h.required("n")?.text()?,
+                    value: h.get("v").map_or(Ok(""), |mut v| v.text())?,
+                });
+            }
+            Ok(out)
+        }
+    }
+    fn frame(bytes: &[u8]) -> Result<Fields<'_>> {
+        if bytes.len() > MAX + 64 {
+            return Err(Error::TooLarge);
+        }
+        let mut reader = Reader(bytes);
+        let values = reader.fields()?;
+        if !reader.0.is_empty() {
+            return Err(Error::Transfer);
+        }
+        Ok(values)
+    }
+    fn failure(fields: Fields<'_>) -> Result<Failure<'_>> {
+        let kind = match fields.required("k")?.text()? {
+            "denied" => FailureKind::Denied,
+            "not_found" => FailureKind::NotFound,
+            "timeout" => FailureKind::Timeout,
+            "rate_limited" => FailureKind::RateLimited,
+            "invalid_input" => FailureKind::InvalidInput,
+            "tls" => FailureKind::Tls,
+            "network" => FailureKind::Network,
+            "quota" => FailureKind::Quota,
+            "conflict" => FailureKind::Conflict,
+            "io" => FailureKind::Io,
+            _ => return Err(Error::Transfer),
+        };
+        Ok(Failure {
+            kind,
+            detail: fields.get("d").map_or(Ok(""), |mut v| v.text())?,
+        })
+    }
+
+    /// Decode an update. Other event tags return `Ok(None)`.
+    pub fn decode(bytes: &[u8]) -> Result<Option<Event<'_>>> {
+        let fields = frame(bytes)?;
+        let tag = fields.required("t")?.text()?;
+        let id = || fields.required("i")?.count(0);
+        Ok(Some(match tag {
+            "hhead" => Event::Head {
+                id: id()?,
+                status: fields.status()?,
+                headers: fields.headers()?,
+            },
+            "chunk" => Event::Chunk {
+                id: id()?,
+                bytes: fields.body(32768)?,
+            },
+            "hdone" => {
+                let result = match (fields.get("ok"), fields.get("err")) {
+                    (Some(mut ok), None) => {
+                        let response = ok.fields()?;
+                        let streamed = match response.get("st").map(|v| v.0) {
+                            None | Some([0xf4]) => false,
+                            Some([0xf5]) => true,
+                            _ => return Err(Error::Transfer),
+                        };
+                        Ok(Response {
+                            status: response.status()?,
+                            headers: response.headers()?,
+                            body: response.body(MAX)?,
+                            streamed,
+                        })
+                    }
+                    (None, Some(mut err)) => Err(failure(err.fields()?)?),
+                    _ => return Err(Error::Transfer),
+                };
+                Event::Done { id: id()?, result }
+            }
+            _ => return Ok(None),
+        }))
+    }
+    fn request(url: &str) -> Result<Vec<u8>> {
+        if url.len() > 2048 {
+            return Err(Error::TooLarge);
+        }
+        let authority = url
+            .strip_prefix("https://")
+            .and_then(|s| s.split(['/', '?']).next())
+            .ok_or(Error::Rejected)?;
+        if authority.is_empty()
+            || authority.contains(['@', ':'])
+            || url.contains(['#', '\\'])
+            || url.chars().any(char::is_control)
+        {
+            return Err(Error::Rejected);
+        }
+        let mut data = encode(b"\xa2\x61u", url)?;
+        data.extend_from_slice(b"\x61s\x66stream");
+        Ok(data)
+    }
+    fn request_id(bytes: &[u8]) -> Result<u64> {
+        let reply = frame(bytes)?;
+        if reply.required("t")?.text()? != "req" {
+            return Err(Error::Rejected);
+        }
+        reply.required("i")?.count(0)
+    }
+    /// Queue a credential-free HTTPS GET for host review. The returned
+    /// request identifier does not imply approval or successful delivery.
+    pub fn get_stream(url: &str) -> Result<u64> {
+        request_id(&abi::request(1, &request(url)?)?)
+    }
+
+    #[doc(hidden)]
+    pub fn update(len: u32, handler: fn(Event<'_>) -> Result) -> u32 {
+        let result = abi::input(len).and_then(|bytes| match decode(&bytes)? {
+            Some(event) => handler(event),
+            None => Ok(()),
+        });
+        if result.is_ok() { 0 } else { 2 }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn request_and_reply_match_host_codec() {
+            assert_eq!(
+                request("https://example.invalid").unwrap(),
+                b"\xa2\x61u\x77https://example.invalid\x61s\x66stream"
+            );
+            assert_eq!(request_id(b"\xa2\x61t\x63req\x61i\x19\x01\x00"), Ok(256));
+            assert_eq!(
+                request_id(b"\xa2\x61t\x63err\x61e\xa1\x61k\x66denied"),
+                Err(Error::Rejected)
+            );
+            for invalid in [
+                "http://example.invalid",
+                "https://",
+                "https://example.invalid#fragment",
+                "https://example.invalid:1234",
+            ] {
+                assert_eq!(request(invalid), Err(Error::Rejected));
+            }
+        }
+
+        #[test]
+        fn host_stream_frames_keep_request_id_and_binary_body() {
+            let head = b"\xa3\x61t\x65hhead\x61i\x01\x61s\x18\xc8";
+            let chunk = b"\xa3\x61t\x65chunk\x61i\x01\x61b\x43\x00\xff\x7f";
+            let done = b"\xa3\x61t\x65hdone\x61i\x01\x62ok\xa2\x61s\x18\xc8\x62st\xf5";
+            assert_eq!(
+                decode(head),
+                Ok(Some(Event::Head {
+                    id: 1,
+                    status: 200,
+                    headers: vec![]
+                }))
+            );
+            let Event::Chunk { id, bytes } = decode(chunk).unwrap().unwrap() else {
+                panic!()
+            };
+            assert_eq!(id, 1);
+            assert_eq!(bytes, [0, 255, 127]);
+            assert!(std::ptr::eq(bytes, &chunk[chunk.len() - 3..]));
+            assert_eq!(
+                decode(done),
+                Ok(Some(Event::Done {
+                    id: 1,
+                    result: Ok(Response {
+                        status: 200,
+                        headers: vec![],
+                        streamed: true,
+                        body: &[]
+                    })
+                }))
+            );
+            for frame in [&head[..], &chunk[..], &done[..]] {
+                for end in 0..frame.len() {
+                    assert!(decode(&frame[..end]).is_err());
+                }
+            }
+        }
+
+        #[test]
+        fn optional_headers_and_buffered_responses() {
+            let head=b"\xa4\x61t\x65hhead\x61i\x1b\xff\xff\xff\xff\xff\xff\xff\xff\x61s\x19\x01\x94\x61h\x81\xa2\x61n\x61x\x61v\x62ok";
+            assert_eq!(
+                decode(head),
+                Ok(Some(Event::Head {
+                    id: u64::MAX,
+                    status: 404,
+                    headers: vec![Header {
+                        name: "x",
+                        value: "ok"
+                    }]
+                }))
+            );
+            let done = b"\xa3\x61i\x01\x61t\x65hdone\x62ok\xa2\x61s\x18\xc8\x61b\x42ok";
+            assert_eq!(
+                decode(done),
+                Ok(Some(Event::Done {
+                    id: 1,
+                    result: Ok(Response {
+                        status: 200,
+                        headers: vec![],
+                        streamed: false,
+                        body: b"ok"
+                    })
+                }))
+            );
+            assert_eq!(
+                decode(b"\xa2\x61i\x01\x61t\x65chunk"),
+                Ok(Some(Event::Chunk { id: 1, bytes: &[] }))
+            );
+            assert_eq!(decode(b"\xa1\x61t\x64back"), Ok(None));
+        }
+
+        #[test]
+        fn terminal_errors_are_not_successful_empty_responses() {
+            for (raw, kind, detail) in [
+                (
+                    &b"\xa3\x61t\x65hdone\x61i\x01\x63err\xa1\x61k\x66denied"[..],
+                    FailureKind::Denied,
+                    "",
+                ),
+                (
+                    b"\xa3\x61t\x65hdone\x61i\x01\x63err\xa2\x61k\x65quota\x61d\x65limit",
+                    FailureKind::Quota,
+                    "limit",
+                ),
+                (
+                    b"\xa3\x61t\x65hdone\x61i\x01\x63err\xa1\x61k\x67network",
+                    FailureKind::Network,
+                    "",
+                ),
+            ] {
+                assert_eq!(
+                    decode(raw),
+                    Ok(Some(Event::Done {
+                        id: 1,
+                        result: Err(Failure { kind, detail })
+                    }))
+                );
+            }
+        }
+
+        #[test]
+        fn malformed_and_oversize_events_fail_closed() {
+            for raw in [
+                &b"\xa2\x61t\x65chunk\x61i\x01\x00"[..],
+                b"\xa2\x61t\x65chunk\x61i\xf5",
+                b"\xa3\x61t\x65chunk\x61i\x01\x61i\x02",
+                b"\xa3\x61t\x65chunk\x61i\x01\x61b\x61x",
+                b"\xa3\x61t\x65hhead\x61i\x01\x61s\x1a\x00\x01\x00\x00",
+                b"\xa4\x61t\x65hdone\x61i\x01\x62ok\xa0\x63err\xa0",
+                b"\xa2\x61t\x65hdone\x61i\x01",
+                b"\xa1\x61t\x61\xff",
+                b"\xa1\x61t\x9f\xff",
+            ] {
+                assert!(decode(raw).is_err());
+            }
+            for size in [32768, 32769] {
+                let mut raw = b"\xa3\x61t\x65chunk\x61i\x01\x61b".to_vec();
+                crate::header(&mut raw, 0x40, size);
+                raw.resize(raw.len() + size as usize, 0);
+                assert_eq!(decode(&raw).is_ok(), size == 32768);
+            }
+        }
     }
 }

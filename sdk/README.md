@@ -15,6 +15,14 @@ instant!(run);
 
 The macro exports the ABI version, init, update and view functions once per module. A command receives its initialization context as raw CBOR. The SDK supports plain text clipboard writes, toast notifications and info-level diagnostics. The copy and toast requests need the corresponding manifest permissions. It emits an unchanged status on update and an empty view. Command errors return a zero initialization handle.
 
+## HTTP callbacks
+
+A guest can call `http::get_stream` to queue an HTTPS GET for review. Use
+`instant!(run, on_http = receive)` to receive typed response events.
+The [stream example](examples/stream.rs) counts bytes without retaining
+the body. See the [guest protocol notes](../docs/plugin-sdk.md) for
+permissions, event order, limits and test commands.
+
 ## Smoke check
 
 From the repository root, use the local Ohm distribution with its WASM standard library installed. CI uses Cargo. With a nondefault target directory, adjust the copy source accordingly.

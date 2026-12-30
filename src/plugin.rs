@@ -2247,6 +2247,46 @@ mode="no-view"
         assert_eq!(host.effects[1]["kind"], "close");
     }
     #[test]
+    #[ignore = "requires the compiled stream SDK example"]
+    fn sdk_stream_round_trip() {
+        let example = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("sdk/target/wasm32-unknown-unknown/release/examples/stream.wasm");
+        let bytes = fs::read(example).unwrap();
+        let module = Module::new(&engine(), &bytes[..]).unwrap();
+        let mut pack =
+            Pack::parse(&SAMPLE.replace("notify=true", "notify=true\nhttp=['example.invalid']"))
+                .unwrap();
+        pack.review = true;
+        for approve in [false, true] {
+            let mut guest =
+                Session::start(&module, &pack, pack.input("show", "").unwrap()).unwrap();
+            let (&id, request) = guest.store.data().queue.pending.first_key_value().unwrap();
+            assert_eq!(request.url, "https://example.invalid/fixture");
+            assert!(request.stream);
+            // Replay the network boundary locally, including non-UTF-8 content.
+            let (view, expected) = if approve {
+                guest.send(Event::HttpHead(id, 200)).unwrap();
+                guest.send(Event::HttpChunk(id, b"hello")).unwrap();
+                guest.send(Event::HttpChunk(id, &[0, 255])).unwrap();
+                (
+                    guest.send(Event::HttpFinished(id, 200)).unwrap(),
+                    "Received 7 bytes",
+                )
+            } else {
+                let url = request.url.clone();
+                (
+                    guest
+                        .review_get(id, &url, false, &Default::default())
+                        .unwrap(),
+                    "Request incomplete",
+                )
+            };
+            assert!(guest.store.data().queue.pending.is_empty());
+            assert_eq!(view["previews"], json!([{"kind":"toast","text":expected}]));
+        }
+    }
+
+    #[test]
     fn http_stream_stays_pending_until_the_terminal_event() {
         let mut pack = Pack::parse(SAMPLE).unwrap();
         pack.review = true;

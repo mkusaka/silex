@@ -420,13 +420,17 @@ mod tests {
         let press = |panel: &mut Panel, key: Key, modifiers: egui::Modifiers| {
             let input = egui::RawInput {
                 modifiers,
-                events: vec![egui::Event::Key {
-                    key,
-                    modifiers,
-                    pressed: true,
-                    repeat: false,
-                    physical_key: None,
-                }],
+                // A second key-down without key-up is an auto-repeat.
+                events: [true, false]
+                    .into_iter()
+                    .map(|pressed| egui::Event::Key {
+                        key,
+                        modifiers,
+                        pressed,
+                        repeat: false,
+                        physical_key: None,
+                    })
+                    .collect(),
                 ..Default::default()
             };
             let output = ctx.run(input, |ctx| {

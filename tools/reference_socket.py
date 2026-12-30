@@ -85,6 +85,10 @@ def main(reference, binary, desktop):
                 raw("quit", extra=True, error="invalid control arguments")
                 assert raw("config.get", key="appearance") == before
                 assert raw("state")["running"]
+                view = call("inspect")
+                assert raw("tree", mode="  ")["mode"] == view["mode"]
+                lines = call("logs", "--limit", "0")["lines"]
+                assert lines and lines == raw("logs", limit=50)["lines"]
                 assert call("show")["visible"]
                 if desktop:
                     def wait_for_shader(previous):

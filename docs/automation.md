@@ -51,8 +51,12 @@ Session commands accept `inspect --mode MODE`, `mode MODE --reveal`,
 `logs [--limit N] [--clear]`. Use `open silex://mode/emoji` to resolve a
 navigation link. A standalone invocation creates a fresh session. Use
 `ctl --socket PATH` to read prior log entries or reveal an existing panel.
-A missing mode, invalid log count or repeated save option fails before
-dispatch. Search text and snippet content keep literal `--reveal` words.
+An empty inspection mode in a socket request selects the current view.
+For a socket log request, a limit of zero selects the default 50 entries.
+The named CLI rejects a missing mode value, invalid log count or repeated
+log or save option before dispatch. The reference client accepts repeated
+log options and defaults invalid log counts to 50. Search text and snippet
+content keep literal `--reveal` words.
 
 The `active-tab` command can return a private URL and page title.
 `quicklinks save-tab [--keyword K] [--name N]` writes to the profile.

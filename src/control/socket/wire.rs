@@ -43,10 +43,31 @@ fn normalize_config(op: &str, value: &mut Value) -> Result<(), String> {
     Ok(())
 }
 
+// A reference client sends an empty mode even when --mode was omitted.
+// Remove it before the session checks whether the current view is private.
+fn session_defaults(mut args: Vec<String>) -> Vec<String> {
+    match args.as_mut_slice() {
+        [cmd, mode] if cmd == "inspect" || cmd == "tree" => {
+            if mode.trim().is_empty() {
+                args.truncate(1);
+            } else if mode.trim().len() != mode.len() {
+                *mode = mode.trim().to_owned();
+            }
+        }
+        [cmd, limit, ..] if cmd == "logs.tail" && limit == "0" => {
+            *limit = "50".into();
+        }
+        _ => {}
+    }
+    args
+}
+
 pub(super) fn decode(line: &str) -> Result<Vec<String>, String> {
     let mut value: Value = serde_json::from_str(line).map_err(|_| "invalid request")?;
     if value.is_array() {
-        return serde_json::from_value(value).map_err(|_| "invalid arguments".into());
+        return serde_json::from_value(value)
+            .map(session_defaults)
+            .map_err(|_| "invalid arguments".into());
     }
     let op = value
         .as_object_mut()
@@ -136,7 +157,9 @@ pub(super) fn decode(line: &str) -> Result<Vec<String>, String> {
         },
         json!({"jsonrpc":"2.0","id":0,"method":"tools/call","params":{"name":format!("switchblade_{name}"),"arguments":value}}),
     );
-    decoded.ok_or_else(|| "invalid control arguments".into())
+    decoded
+        .map(session_defaults)
+        .ok_or_else(|| "invalid control arguments".into())
 }
 #[cfg(test)]
 mod tests {
@@ -176,11 +199,17 @@ mod tests {
             (json!({"op":"pin","mode":"off"}), vec!["pin", "off"]),
             (json!({"op":"quit"}), vec!["quit"]),
             (json!({"op":"state"}), vec!["status"]),
+            (json!({"op":"inspect","mode":""}), vec!["inspect"]),
+            (json!({"op":"tree","mode":"  "}), vec!["inspect"]),
             (
                 json!({"op":"tree","mode":"emoji"}),
                 vec!["inspect", "emoji"],
             ),
             (json!({"op":"logs"}), vec!["logs.tail", "50", "false"]),
+            (
+                json!({"op":"logs.tail","limit":0,"clear":true}),
+                vec!["logs.tail", "50", "true"],
+            ),
             (
                 json!({"op":"config.set","key":"search.files","value":false}),
                 vec!["config.set-json", "search.files", "false"],
@@ -200,6 +229,26 @@ mod tests {
         ] {
             assert_eq!(decode(&object.to_string()).unwrap(), expected);
             assert_eq!(decode(&json!(expected).to_string()).unwrap(), expected);
+        }
+    }
+    #[test]
+    fn socket_defaults_retain_private_view_checks_and_log_history() {
+        let mut session = crate::automation::Session {
+            socket_policy: Some(false),
+            ..Default::default()
+        };
+        let mut app = crate::Launcher::new(Default::default(), true);
+        app.demo = false;
+        app.mode = "clipboard".into();
+        for line in [r#"{"op":"inspect","mode":""}"#, r#"["inspect","  "]"#] {
+            let args = decode(line).unwrap();
+            let error = session.execute(&mut app, &args).unwrap_err();
+            assert!(error.starts_with("privacy_gate"));
+        }
+        for line in [r#"{"op":"logs","limit":0}"#, r#"["logs.tail","0","false"]"#] {
+            let args = decode(line).unwrap();
+            let logs = session.execute(&mut app, &args).unwrap();
+            assert_eq!(logs["lines"].as_array().unwrap().len(), 2);
         }
     }
     #[test]

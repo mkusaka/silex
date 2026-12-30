@@ -246,6 +246,17 @@ fn navigation_reveals_and_refilters_the_live_panel_without_dispatching_a_result(
     assert_eq!(panel.app.mode, "root");
     assert_eq!(panel.query, "Calculator");
     assert!(panel.local_results_only);
+    for _ in 0..2 {
+        let _ = ctx.run(Default::default(), |c| panel.draw(c));
+        assert!(panel.local_results_only);
+    }
+    let input = egui::RawInput {
+        events: vec![egui::Event::Text("s".into())],
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |c| panel.draw(c));
+    assert_ne!(panel.query, "Calculator");
+    assert!(!panel.local_results_only);
     send("silex://mode/settings?tab=appearance", &mut panel).unwrap();
     assert_eq!(panel.app.mode, "settings");
     assert!(!panel.local_results_only);

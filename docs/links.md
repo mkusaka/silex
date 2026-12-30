@@ -20,8 +20,9 @@ visibility without showing a window. See [automation](automation.md).
 ## Routing
 
 Silex accepts `silex://` and the reference `switchblade://` scheme in
-explicit input. For a live `switchblade://command/` request the action must
-also be listed for the current platform. The Silex scheme can reach
+explicit input. Live `switchblade://` commands and views must be listed for
+the current platform. This includes aliases. The Permissions tab requires
+macOS or Windows, and Storage requires macOS. The Silex scheme can reach
 additional portable implementations. Demo lookup covers all platforms.
 Scheme, route and mode names are case insensitive.
 `search` selects the root. `mode/NAME` selects one of the views below.

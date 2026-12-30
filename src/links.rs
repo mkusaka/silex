@@ -73,27 +73,95 @@ fn split(input: &str) -> Result<(String, &str), String> {
     Ok((route, args))
 }
 
-/// Check reference command availability independently of the URL policy.
-/// Silex's own scheme can additionally reach portable implementations.
+/// Resolve reference aliases before applying the platform catalog.
 pub fn check_platform(input: &str) -> Result<(), String> {
-    let (route, _) = split(input)?;
-    if let Some(name) = route.strip_prefix("command/")
-        && input
-            .split_once("://")
-            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("switchblade"))
-    {
-        let platform = if cfg!(windows) {
+    check_on(
+        input,
+        if cfg!(windows) {
             'w'
         } else if cfg!(target_os = "macos") {
             'm'
         } else {
             'l'
-        };
-        if !available(name, platform) {
-            return Err("command unavailable on this platform".into());
+        },
+    )
+}
+
+fn check_on(input: &str, platform: char) -> Result<(), String> {
+    let (route, _) = split(input)?;
+    if input
+        .split_once("://")
+        .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("silex"))
+    {
+        return Ok(());
+    }
+    if let Some(name) = route.strip_prefix("command/") {
+        return available(name, platform)
+            .then_some(())
+            .ok_or_else(|| "command unavailable on this platform".into());
+    }
+    let target = navigation(input)?;
+    if platform == 'l' && target.settings_tab.as_deref() == Some("permissions") {
+        return Err("settings tab unavailable on this platform".into());
+    }
+    let slug = match target.mode.as_str() {
+        "ai" => "chat",
+        "menus" => "menu_items",
+        "history" => "calc-history",
+        "shell" => "studio3d",
+        "tour" => "onboarding",
+        mode => mode,
+    };
+    if include_str!("control/offline/discovery.tsv")
+        .lines()
+        .any(|line| {
+            let mut fields = line.split('\t');
+            fields.next().is_some_and(|mask| mask.contains(platform))
+                && fields.next() == Some("mode")
+                && fields.next() == Some(slug)
+        })
+    {
+        Ok(())
+    } else {
+        Err("mode unavailable on this platform".into())
+    }
+}
+
+#[test]
+fn live_reference_modes_and_settings_respect_platforms_after_alias_resolution() {
+    for line in include_str!("control/offline/discovery.tsv").lines() {
+        let mut fields = line.split('\t');
+        let mask = fields.next().unwrap();
+        if fields.next() != Some("mode") {
+            continue;
+        }
+        let url = format!("switchblade://mode/{}", fields.next().unwrap());
+        for platform in ['l', 'm', 'w'] {
+            assert_eq!(
+                check_on(&url, platform).is_ok(),
+                mask.contains(platform),
+                "{platform} {url}"
+            );
         }
     }
-    Ok(())
+    for alias in [
+        "CAM/",
+        "bt",
+        "cal",
+        "tab",
+        "switcher",
+        "menus",
+        "icon",
+        "people",
+        "prefs?tab=%50ermissions",
+    ] {
+        let url = format!("SwItChBlAdE://mode/{alias}");
+        assert!(check_on(&url, 'l').is_err());
+        assert!(check_on(&url, 'w').is_ok());
+    }
+    assert!(check_on("switchblade://mode/disk", 'w').is_err());
+    assert!(check_on("silex://mode/disk", 'w').is_ok());
+    assert!(check_on("switchblade://search?q=test", 'l').is_ok());
 }
 
 fn available(name: &str, platform: char) -> bool {

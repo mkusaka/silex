@@ -2,6 +2,65 @@ mod config;
 use crate::Launcher;
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
+fn typed(cmd: &str, rest: &[String]) -> bool {
+    cmd == "config"
+        || matches!(
+            cmd,
+            "config.set" | "config.reset" | "config.list" | "config.get" | "config.set-json"
+        ) && !rest.first().is_some_and(|k| k == "hotkey")
+}
+fn collection(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "quicklinks.add"
+            | "quicklinks.remove"
+            | "quicklinks.list"
+            | "snippets.add"
+            | "snippets.remove"
+            | "snippets.list"
+    )
+}
+
+fn configuration(
+    config: &std::path::Path,
+    demo: bool,
+    cmd: &str,
+    rest: &[String],
+) -> Result<Value, String> {
+    let rest = rest.strip_suffix(&["--json".to_owned()]).unwrap_or(rest);
+    let (op, fields) = if cmd == "config" {
+        rest.split_first()
+            .map_or(("list", &[][..]), |(op, args)| (op.as_str(), args))
+    } else {
+        (&cmd[7..], rest)
+    };
+    config::command(config, demo, op, fields)
+}
+
+/// Plain offline control calls do not need an application or file catalog.
+/// Socket and MCP callers keep their session-specific visibility and state.
+pub fn offline(home: &std::path::Path, args: &[String]) -> Option<Result<Value, String>> {
+    let (cmd, rest) = args.split_first()?;
+    let config = home.join("config");
+    if typed(cmd, rest) {
+        return Some(configuration(&config, false, cmd, rest));
+    }
+    if collection(cmd) {
+        return Some(crate::productivity::control(&config, false, cmd, rest));
+    }
+    if cmd == "status" && (rest.is_empty() || rest == ["--json"]) {
+        let count = |command| {
+            crate::productivity::control(&config, false, command, &[])
+                .ok()
+                .and_then(|v| v.as_array().map(Vec::len))
+        };
+        return Some(Ok(
+            json!({"running":false,"version":env!("CARGO_PKG_VERSION"),"channel":"stable","visible":false,"mode":"root","quicklinks":count("quicklinks.list"),"snippets":count("snippets.list")}),
+        ));
+    }
+    None
+}
+
 pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
     let (cmd, rest) = args.split_first().ok_or("expected a command")?;
     match cmd.as_str() {
@@ -27,22 +86,8 @@ pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
             app.set_mode(&mode)?;
             dispatch(app, &["search".into(), query])
         }
-        "config" | "config.set" | "config.reset" | "config.list" | "config.get"
-        | "config.set-json"
-            if cmd == "config" || !rest.first().is_some_and(|k| k == "hotkey") =>
-        {
-            let args: Vec<_> = rest
-                .iter()
-                .filter(|arg| arg.as_str() != "--json")
-                .cloned()
-                .collect();
-            let (op, fields) = if cmd == "config" {
-                args.split_first()
-                    .map_or(("list", &[][..]), |(op, args)| (op.as_str(), args))
-            } else {
-                (&cmd[7..], args.as_slice())
-            };
-            let report = config::command(&app.home.join("config"), app.demo, op, fields)?;
+        _ if typed(cmd, rest) => {
+            let report = configuration(&app.home.join("config"), app.demo, cmd, rest)?;
             if report["changed"] == true {
                 let mode = app.mode.clone();
                 *app = Launcher::new(app.home.clone(), app.demo);
@@ -95,8 +140,7 @@ pub fn dispatch(app: &mut Launcher, args: &[String]) -> Result<Value, String> {
                     .ok_or("unknown key".into())
             }
         }
-        "quicklinks.add" | "quicklinks.remove" | "quicklinks.list" | "snippets.add"
-        | "snippets.remove" | "snippets.list" => {
+        _ if collection(cmd) => {
             let response =
                 crate::productivity::control(&app.home.join("config"), app.demo, cmd, rest)?;
             if !cmd.ends_with(".list") {

@@ -48,6 +48,7 @@ fn run() -> Result<(), String> {
     #[cfg(feature = "desktop")]
     let bare_launch = args.is_empty() && !cfg!(test) && env::var_os("SILEX_NO_HOTKEY").is_none();
     let mut socket = None;
+    let plain_ctl = args.first().is_some_and(|arg| arg == "ctl");
     let mut ctl = false;
     let mut demo = false;
     while !args.is_empty() {
@@ -164,6 +165,12 @@ fn run() -> Result<(), String> {
             drop(path);
             return Err("Unix sockets unavailable".into());
         }
+    }
+    if plain_ctl
+        && !demo
+        && let Some(result) = control::offline(&home, &args)
+    {
+        return reply(result);
     }
     if let [op, tail @ ..] = args.as_slice()
         && op == "migrate-profile"
@@ -330,16 +337,17 @@ fn run() -> Result<(), String> {
                 Err("desktop feature disabled".into())
             }
         }
-        _ => {
-            let r = control_session().execute(&mut app, &args);
-            let failed = r.is_err();
-            println!("{}", control::wrap(r));
-            if failed {
-                Err("command failed".into())
-            } else {
-                Ok(())
-            }
-        }
+        _ => reply(control_session().execute(&mut app, &args)),
+    }
+}
+
+fn reply(result: Result<serde_json::Value, String>) -> Result<(), String> {
+    let failed = result.is_err();
+    println!("{}", control::wrap(result));
+    if failed {
+        Err("command failed".into())
+    } else {
+        Ok(())
     }
 }
 fn main() -> std::process::ExitCode {

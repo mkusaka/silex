@@ -33,6 +33,46 @@ Keep logs private. Search and collection results can include local paths,
 snippet text and personal URLs. Use the AF_UNIX socket only inside a private
 directory. A process with access to it can modify collections.
 
+## Offline control commands
+
+Plain `ctl status`, typed config and collection commands read the target
+profile without building an application or file catalog. Offline status
+reports the local build version, `running: false` and counts for
+quicklinks and snippets. A count is null if the store is unreadable.
+Use an explicit socket to inspect a running session.
+
+```sh
+silex ctl snippets list
+silex ctl snippets add ';demo' Greeting 'Hello {date}'
+silex ctl snippets remove ';demo'
+silex ctl quicklinks add example 'https://example.invalid/?q={query}' --name Example --symbol book
+silex ctl quicklinks list
+silex ctl quicklinks remove example
+```
+
+The CLI and MCP collection commands return structured records with raw
+templates. Add returns the saved record and remove returns its keyword.
+A missing snippet store shows six starter snippets without creating a
+file. An existing empty store stays empty. The first control edit saves
+the starter rows along with the change. A duplicate keyword fails unless
+the caller explicitly identifies an original quicklink to edit. Omitted
+name, symbol and application fields then retain their saved values.
+Use the separate `silex snippets set` or `silex quicklinks set` syntax
+for the standalone editor commands.
+
+Configuration commands accept comma-separated lists or JSON string
+arrays. Quicklink keywords in `search.fallbacks` acquire the `ql:` prefix,
+`ask` and `ai` select `cmd:chat`, and `none` disables fallbacks. Repeated
+entries are removed in input order. Clipboard exclusions have limits of
+64 entries and 128 bytes per entry. Typed Boolean edits accept `true`
+or `false` case-insensitively. OpenCode URLs and models are validated
+offline. Provider requests still require an explicit separate operation.
+
+The [differential check](../tools/differential.py) uses isolated homes
+and a pinned v0.1.3 reference. It compares 39 config operations, 15
+collection CLI operations and 12 MCP collection replies, including
+failed edits, repeated reads, optional metadata and template preservation.
+
 ## Offline MCP smoke check
 
 Run the check against the default binary with a working GPU or software Vulkan adapter.

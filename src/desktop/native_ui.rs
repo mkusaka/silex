@@ -47,6 +47,10 @@ impl NativeUi {
     }
 }
 impl NativeUi {
+    #[cfg(feature = "capture")]
+    pub(super) fn camera_actions_open(&self) -> bool {
+        self.camera.as_ref().is_some_and(camera::Camera::menu_open)
+    }
     pub(super) fn overlay(&self) -> Option<&'static str> {
         if self.camera.is_some() {
             Some("camera")

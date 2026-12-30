@@ -91,8 +91,78 @@ fn tour_index(number: &str) -> Result<usize, String> {
         .ok_or_else(|| "expected lesson 1 through 4".into())
 }
 
+/// A bounded synthetic scan uses the camera service's six-column wire format.
+/// The scan is a transient demo override and can never start a device.
+pub(crate) fn camera_fixture(raw: &str) -> Option<(&'static str, String, [f32; 4])> {
+    if raw.len() > 8192 {
+        return None;
+    }
+    let mut fields = raw.strip_suffix('\r').unwrap_or(raw).split('\t');
+    let name = fields.next()?;
+    if name.len() > 32 || name.contains(char::is_control) {
+        return None;
+    }
+    let kind = match name.trim().to_ascii_uppercase().as_str() {
+        "QR" => "QR",
+        "EAN13" | "EAN-13" | "BARCODE" => "EAN-13",
+        "EAN8" | "EAN-8" => "EAN-8",
+        "UPC-E" | "UPCE" => "UPC-E",
+        "CODE-39" | "CODE39" => "CODE-39",
+        "CODE-128" | "CODE128" => "CODE-128",
+        "PDF417" => "PDF417",
+        "DATA-MATRIX" | "DATAMATRIX" => "DATA-MATRIX",
+        "AZTEC" => "AZTEC",
+        _ => return None,
+    };
+    let mut payload = String::new();
+    let mut chars = fields.next()?.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_control() {
+            return None;
+        }
+        if c == '\\' {
+            let replacement = match chars.peek() {
+                Some('r') => Some('\r'),
+                Some('n') => Some('\n'),
+                Some('t') => Some('\t'),
+                Some('\\') => Some('\\'),
+                _ => None,
+            };
+            if let Some(ch) = replacement {
+                chars.next();
+                payload.push(ch);
+                continue;
+            }
+        }
+        payload.push(c);
+    }
+    if payload.trim().is_empty() || payload.len() > 4096 {
+        return None;
+    }
+    let mut unit = || {
+        let token = fields.next()?;
+        if token.len() > 32 || token.contains(char::is_control) {
+            return None;
+        }
+        let value = token.trim().parse::<f32>().ok()?;
+        value.is_finite().then_some(value.clamp(0., 1.))
+    };
+    let (x, y, w, h) = (unit()?, unit()?, unit()?, unit()?);
+    let right = (x + w).min(1.);
+    let bottom = (y + h).min(1.);
+    if fields.next().is_some() || right <= x || bottom <= y {
+        return None;
+    }
+    Some((kind, payload, [x, y, right, bottom]))
+}
+
 // Normalize proof flags without widening the persistent settings schema.
 fn proof_value(flag: &str, raw: &str) -> Result<(&'static str, String), String> {
+    if flag == "--headless-camera-scan" && raw.contains('\t') {
+        return camera_fixture(raw)
+            .map(|_| ("_scan", raw.to_owned()))
+            .ok_or_else(|| "invalid camera scan fixture".into());
+    }
     let value = raw.trim().to_ascii_lowercase();
     let (key, canonical) = match (flag, value.as_str()) {
         ("--headless-monitor", v @ ("spikes" | "dense" | "desktop" | "empty")) => ("_monitor", v),
@@ -832,4 +902,44 @@ fn proof_aliases_are_local_to_demo_launches() {
     );
     assert!(proof_fallbacks("none, ,None").unwrap().is_empty());
     assert!(proof_fallbacks("cmd:quit").is_err());
+}
+
+#[test]
+fn camera_proofs_validate_bounded_tsv_without_changing_payload_case() {
+    let flag = "--headless-camera-scan";
+    let raw = "qr\tAbC\\n東京\\tZ\\\\Q\t-1\t.25\t0.5\t2";
+    assert_eq!(proof_value(flag, raw).unwrap(), ("_scan", raw.to_owned()));
+    assert_eq!(
+        camera_fixture(raw).unwrap(),
+        ("QR", "AbC\n東京\tZ\\Q".to_owned(), [0., 0.25, 0.5, 1.])
+    );
+    for invalid in [
+        "QR\tok\t0\t0\tNaN\t1",
+        "QR\tok\t0\t0\t1\tinf",
+        "QR\tok\t0\t0\t1\t1\textra",
+        "QR\t\\n\t0\t0\t1\t1",
+        "unknown\tok\t0\t0\t1\t1",
+        "QR\n\tok\t0\t0\t1\t1",
+        "QR\tok\t1\t0\t1\t1",
+        "QR\tok\nnew\t0\t0\t1\t1",
+        "QR\tok\t0\t0\t0\t1",
+    ] {
+        assert!(proof_value(flag, invalid).is_err());
+    }
+    assert!(proof_value(flag, &format!("QR\t{}\t0\t0\t1\t1", "x".repeat(4097))).is_err());
+    for alias in ["cam", "mirror", "camera"] {
+        let mut start = Start::default();
+        let mut args = ["--headless-mode", alias, flag, raw]
+            .map(String::from)
+            .to_vec();
+        while start.parse(&mut args).unwrap() {}
+        let mut app = Launcher::new(Default::default(), true);
+        start.apply(&mut app).unwrap();
+        assert_eq!(app.options["_overlay"], "camera");
+        assert_eq!(app.options["_scan"], raw);
+        let mut live = Launcher::new(Default::default(), true);
+        live.demo = false;
+        start.apply(&mut live).unwrap();
+        assert!(!live.options.contains_key("_scan"));
+    }
 }

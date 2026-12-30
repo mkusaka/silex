@@ -1,5 +1,6 @@
 //! A camera command always opens a primer. Discovery, live preview, copying
 //! and saving each require a separate user action.
+mod actions;
 mod scan;
 mod stream;
 
@@ -79,6 +80,7 @@ fn save(dir: &Path, rgba: &[u8]) -> Result<PathBuf, String> {
 
 pub(super) struct Camera {
     demo: bool,
+    menu: Option<actions::Menu>,
     devices: Vec<Device>,
     selected: usize,
     discovering: Option<Receiver<Result<Vec<Device>, String>>>,
@@ -93,9 +95,15 @@ pub(super) struct Camera {
     count: u32,
 }
 impl Camera {
+    #[cfg(feature = "capture")]
+    pub(super) fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
     pub(super) fn new(ctx: &egui::Context, demo: bool, scan: Option<&str>) -> Self {
         let mut panel = Self {
             demo,
+            menu: None,
             devices: Vec::new(),
             selected: 0,
             discovering: None,
@@ -110,12 +118,24 @@ impl Camera {
             count: 0,
         };
         if demo && let Some(code) = scan {
-            let rgba = if code == "qr" {
-                scan::qr_fixture()
-            } else {
-                scan::fixture()
-            };
-            panel.sample(ctx, rgba);
+            match code {
+                "qr" => panel.sample(ctx, scan::qr_fixture()),
+                "barcode" => panel.sample(ctx, scan::fixture()),
+                _ => {
+                    if let Some((kind, payload, bounds)) = crate::startup::camera_fixture(code) {
+                        // Raw scanner records describe overlays, not encoded image data.
+                        panel.update(ctx, &[35, 38, 42, 255].repeat(W * H));
+                        panel.hit = Some((
+                            scan::Hit {
+                                kind,
+                                payload,
+                                bounds,
+                            },
+                            Instant::now(),
+                        ));
+                    }
+                }
+            }
         }
         panel
     }
@@ -291,25 +311,15 @@ impl Camera {
 
     fn controls(&mut self, ui: &mut egui::Ui, home: &Path) {
         let ctx = ui.ctx().clone();
-        let (enter, space, copy, save, mirror) = ctx.input(|i| {
-            (
-                i.key_pressed(egui::Key::Enter),
-                i.key_pressed(egui::Key::Space),
-                i.events.contains(&egui::Event::Copy),
-                i.modifiers.command && i.key_pressed(egui::Key::S),
-                !i.modifiers.command && i.key_pressed(egui::Key::M),
-            )
-        });
-        if mirror {
-            self.mirrored = !self.mirrored;
-        }
+        use actions::Action;
+        let mut selected = None;
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.mirrored, "Mirror preview");
             if !self.demo {
-                if ui.button("Copy photo").clicked() || space || (enter && self.hit.is_none()) {
-                    self.snap(&ctx, home, false);
-                } else if ui.button("Save and copy").clicked() || save {
-                    self.snap(&ctx, home, true);
+                if ui.button("Copy photo").clicked() {
+                    selected = Some(Action::Photo);
+                } else if ui.button("Save and copy").clicked() {
+                    selected = Some(Action::Save);
                 }
                 ui.weak(format!("{} taken", self.count));
             }
@@ -318,36 +328,30 @@ impl Camera {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(hit.kind);
                 ui.label(egui::RichText::new(hit.preview(70)).monospace());
-                if !self.demo {
-                    let url = hit.url();
-                    if ui
-                        .button(if url.is_none() {
-                            "Copy code ↵"
-                        } else if cfg!(target_os = "macos") {
-                            "Copy code ⌘C"
-                        } else {
-                            "Copy code Ctrl+C"
-                        })
+                let url = hit.url();
+                if ui
+                    .button(if url.is_none() {
+                        "Copy code ↵"
+                    } else if cfg!(target_os = "macos") {
+                        "Copy code ⌘C"
+                    } else {
+                        "Copy code Ctrl+C"
+                    })
+                    .clicked()
+                {
+                    selected = Some(Action::Copy);
+                } else if let Some(url) = url
+                    && ui
+                        .button("Open URL ↵")
+                        .on_hover_text(url.as_str())
                         .clicked()
-                        || copy
-                        || (enter && url.is_none())
-                    {
-                        ctx.copy_text(hit.payload.clone());
-                        self.message = "Code copied".into();
-                    } else if let Some(url) = url
-                        && (ui
-                            .button("Open URL ↵")
-                            .on_hover_text(url.as_str())
-                            .clicked()
-                            || enter)
-                    {
-                        self.message = match silex::platform::open(url.as_str()) {
-                            Ok(()) => "Opened scanned URL".into(),
-                            Err(e) => e,
-                        };
-                    }
+                {
+                    selected = Some(Action::Open);
                 }
             });
+        }
+        if let Some(action) = selected {
+            self.run_action(&ctx, home, action);
         }
         if let Some(path) = &self.saved
             && !self.demo
@@ -361,9 +365,11 @@ impl Camera {
 
     pub(super) fn show(&mut self, ctx: &egui::Context, home: &Path, escape: bool) -> bool {
         if escape {
-            return true;
+            return self.menu.take().is_none();
         }
         self.poll(ctx);
+        let was_open = self.menu.is_some();
+        self.camera_keys(ctx, home);
         let mut close = false;
         egui::CentralPanel::default()
             .frame(
@@ -377,6 +383,9 @@ impl Camera {
                     .inner_margin(14),
             )
             .show(ctx, |ui| {
+                if was_open || self.menu.is_some() {
+                    ui.disable();
+                }
                 if self.demo && self.frame.is_none() {
                     if ui.button(" ‹ ").on_hover_text("Back").clicked() {
                         close = true;
@@ -397,6 +406,9 @@ impl Camera {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
+                                    if ui.button("Actions").clicked() {
+                                        self.open_menu();
+                                    }
                                     for (label, qr) in [("Barcode", false), ("QR scan", true)] {
                                         if ui.button(label).clicked() {
                                             let rgba = if qr {
@@ -418,6 +430,9 @@ impl Camera {
                         close = true
                     }
                     ui.heading("Camera");
+                    if ui.button("Actions").clicked() {
+                        self.open_menu();
+                    }
                     if self.demo {
                         ui.menu_button("Sample code", |ui| {
                             if ui.button("QR").clicked() {

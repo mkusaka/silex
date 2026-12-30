@@ -284,13 +284,46 @@ mod tests {
         let seen = Instant::now() - Duration::from_millis(500);
         samples.send((Arc::clone(&pixels), seen)).unwrap();
         let (hit, at) = hits.recv().unwrap();
-        assert_eq!(hit.payload, "SILEX");
+        assert_eq!(hit.payload, "https://github.com/anomalyco/switchblade");
         assert_eq!(seen, at);
         stop.store(true, Ordering::Release);
         let _ = samples.send((pixels, Instant::now()));
         drop(samples);
         assert!(hits.recv().is_err());
     }
+    #[test]
+    fn switching_a_discovered_camera_never_starts_it() {
+        let ctx = egui::Context::default();
+        let mut cam = super::super::Camera::new(&ctx, false, None);
+        cam.devices = normalize(
+            "windows",
+            "[dshow] \"First\" (video)\n[dshow] \"Second\" (video)",
+        );
+        assert_eq!(cam.devices.len(), 2);
+        for expected in [1, 0] {
+            let output = ctx.run(
+                egui::RawInput {
+                    events: [true, false]
+                        .map(|pressed| egui::Event::Key {
+                            key: egui::Key::S,
+                            physical_key: None,
+                            pressed,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        })
+                        .into(),
+                    ..Default::default()
+                },
+                |ctx| {
+                    cam.camera_keys(ctx, std::path::Path::new(""));
+                },
+            );
+            assert_eq!(cam.selected, expected);
+            assert!(cam.preview.is_none() && cam.discovering.is_none());
+            assert!(output.platform_output.commands.is_empty());
+        }
+    }
+
     #[test]
     fn enumerate_only_video_without_launching_a_provider() {
         let mac = normalize(

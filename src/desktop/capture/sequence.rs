@@ -153,6 +153,7 @@ impl Sequence {
                     repeat: false,
                 }));
         } else if (panel.actions
+            || panel.native.camera_actions_open()
             || (panel.app.mode == "dictionary" && panel.services.dictionary_actions_open()))
             && frame > after_pin
             && let Some(ch) = self.filter.get(frame - after_pin - 1)
@@ -260,6 +261,37 @@ mod tests {
                 }
             }
             assert!(panel.query.is_empty());
+        }
+    }
+
+    #[test]
+    fn camera_action_filter_targets_the_simulated_scan() {
+        let mut app = Launcher::demo_catalog(Default::default(), true);
+        app.options.insert("_overlay".into(), "camera".into());
+        app.options.insert(
+            "_scan".into(),
+            "QR\thttps://example.org/Fixture\t.25\t.1\t.5\t.8".into(),
+        );
+        let mut panel = Panel::new(app);
+        panel.actions = true;
+        panel.actions_query = "scanned".into();
+        let sequence = Sequence::prepare(&mut panel, 0, false, Some(0), false);
+        let ctx = egui::Context::default();
+        for frame in 0..sequence.frames {
+            let output = ctx.run(sequence.input(frame, &panel, false), |ctx| panel.draw(ctx));
+            if frame + 1 == sequence.frames {
+                assert!(panel.native.camera_actions_open());
+                let visible = |label: &str| {
+                    output.shapes.iter().any(|shape| {
+                        matches!(
+                            &shape.shape, egui::Shape::Text(text) if text.galley.text() == label
+                        )
+                    })
+                };
+                assert!(visible("Open Scanned URL") && visible("Copy Scanned URL"));
+                assert!(!visible("Copy Photo"));
+                assert!(panel.query.is_empty());
+            }
         }
     }
 

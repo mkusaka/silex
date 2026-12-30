@@ -233,17 +233,20 @@ pub(super) fn fixture() -> Vec<u8> {
 }
 
 pub(super) fn qr_fixture() -> Vec<u8> {
-    // Version 1-L byte-mode "SILEX", low bit is the leftmost module.
-    let rows: [u32; 21] = [
-        0x1fda7f, 0x104e41, 0x175b5d, 0x174a5d, 0x17545d, 0x105041, 0x1fd57f, 0x001b00, 0x046ff7,
-        0x0e41a0, 0x1f14c3, 0x10472d, 0x15504f, 0x04af00, 0x1ce97f, 0x01bd41, 0x1ce95d, 0x08c45d,
-        0x17175d, 0x08c141, 0x1e537f,
+    // Version 3-L byte mode, encoded offline with libqrencode. The low bit
+    // is the leftmost module. This fixture exercises URL action routing.
+    let rows: [u32; 29] = [
+        0x1fcef27f, 0x105efc41, 0x1749d75d, 0x1744ce5d, 0x174cc45d, 0x104aa241, 0x1fd5557f,
+        0x16f700, 0x47badf7, 0x12512dad, 0x1d6003e6, 0x98a290b, 0x1a733170, 0x127539b7, 0x1b451e63,
+        0xa77f511, 0x1ada4e64, 0x1663083e, 0x19a623f1, 0xbfe88b6, 0x1fb9341, 0x1d193d00,
+        0x1b5a597f, 0xb177141, 0x1f64b5d, 0x1d91485d, 0x138a215d, 0x93e0f41, 0x19ba157f,
     ];
     let mut frame = vec![255; W * H * 4];
-    for y in 0..210 {
-        for x in 0..210 {
-            if rows[y / 10] & (1 << (x / 10)) != 0 {
-                let start = ((y + 100) * W + x + 100) * 4;
+    const SIDE: usize = 29 * 9;
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            if rows[y / 9] & (1 << (x / 9)) != 0 {
+                let start = ((y + (H - SIDE) / 2) * W + x + (W - SIDE) / 2) * 4;
                 frame[start..start + 3].fill(0);
             }
         }
@@ -304,7 +307,8 @@ mod tests {
         let frame = qr_fixture();
         let hit = detect(&frame).unwrap();
         assert_eq!(hit.kind, "QR");
-        assert_eq!(hit.payload, "SILEX");
+        assert_eq!(hit.payload, "https://github.com/anomalyco/switchblade");
+        assert!(hit.url().is_some());
         assert!(hit.bounds[2] > hit.bounds[0] && hit.bounds[3] > hit.bounds[1]);
     }
 }

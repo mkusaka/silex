@@ -23,10 +23,16 @@ struct Files {
 }
 
 impl Files {
-    fn new(enabled: bool, entries: Vec<(String, String, bool)>, demo: bool) -> Self {
+    fn new(enabled: bool, entries: Vec<platform::CatalogEntry>, demo: bool) -> Self {
         let mut rows = Vec::with_capacity(entries.len());
         let mut items = Vec::with_capacity(entries.len());
-        for (title, path, icon) in entries {
+        for platform::CatalogEntry {
+            title,
+            path,
+            icon,
+            fields,
+        } in entries
+        {
             let kind = if platform::packaged_app(&path)
                 || path.ends_with(".app")
                 || path.ends_with(".desktop")
@@ -46,6 +52,19 @@ impl Files {
             let key = format!("{kind}:{path}");
             let mut item = Item::new(&key, &title);
             item.icon = icon;
+            if let Some(fields) = fields {
+                use crate::search::Field;
+                item.alternatives.extend(
+                    fields
+                        .generic
+                        .split('|')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(Field::new),
+                );
+                item.keywords
+                    .extend(fields.keywords.split_whitespace().map(Field::new));
+            }
             items.push(item);
             rows.push(Row {
                 title,
@@ -95,7 +114,7 @@ impl Launcher {
                 "Maps",
             ]
             .into_iter()
-            .map(|a| (a.into(), format!("{a}.app"), false))
+            .map(|a| platform::CatalogEntry::new(a, format!("{a}.app"), false))
             .collect()
         } else {
             platform::ranked_catalog(&config, roots)
@@ -240,14 +259,29 @@ impl Launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_metadata_matches_without_changing_the_activation_path() {
+        let mut entry = platform::CatalogEntry::new("Fixture", "fixture.desktop", true);
+        entry.fields = Some(Box::new(platform::DesktopFields {
+            generic: "Image Editor|Illustrator".into(),
+            keywords: "vector paint".into(),
+        }));
+        let files = Files::new(false, vec![entry], true);
+        let index = crate::search::Index(files.items);
+        for query in ["illustrator", "editor", "vector", "paint"] {
+            assert_eq!(index.search(query, &Default::default(), 0, 5), [0]);
+        }
+        assert!(matches!(&files.rows[0].action,Action::Open(target) if target=="fixture.desktop"));
+    }
+
     fn synthetic(app: &Launcher) -> Update {
         Update {
             roots: app.catalog_roots.clone(),
             data: Data::Files(Files::new(
                 true,
                 vec![
-                    ("LocalDocument".into(), "LocalDocument.txt".into(), false),
-                    ("LocalEditor".into(), "example.app".into(), true),
+                    platform::CatalogEntry::new("LocalDocument", "LocalDocument.txt", false),
+                    platform::CatalogEntry::new("LocalEditor", "example.app", true),
                 ],
                 true,
             )),

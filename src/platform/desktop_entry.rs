@@ -20,14 +20,16 @@ impl Session {
         }
     }
 
-    pub(super) fn read(&self, text: &str) -> Option<(String, bool)> {
+    pub(super) fn read(&self, text: &str, path: &str) -> Option<super::CatalogEntry> {
         use std::os::unix::fs::PermissionsExt;
-        parse(text, &self.desktops, |name| {
+        let mut entry = parse(text, &self.desktops, |name| {
             available(name, &self.dirs, |path| {
                 path.metadata()
                     .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
             })
-        })
+        })?;
+        entry.path = path.into();
+        Some(entry)
     }
 }
 
@@ -53,10 +55,12 @@ pub(super) fn parse(
     text: &str,
     current: &str,
     executable: impl FnOnce(&str) -> bool,
-) -> Option<(String, bool)> {
+) -> Option<super::CatalogEntry> {
     let mut active = false;
     let mut title = None;
     let mut icon = false;
+    let mut generic = "";
+    let mut keywords = "";
     let mut launchable = false;
     let mut required = None;
     let mut only = None;
@@ -78,6 +82,8 @@ pub(super) fn parse(
             (_, "") => (),
             ("Name", name) if title.is_none() => title = Some(name),
             ("Icon", _) => icon = true,
+            ("GenericName", value) if generic.is_empty() => generic = value,
+            ("Keywords", value) if keywords.is_empty() => keywords = value,
             ("Exec", _) => launchable = true,
             ("TryExec", name) if required.is_none() => required = Some(name),
             ("OnlyShowIn", names) if only.is_none() => only = Some(names),
@@ -94,12 +100,35 @@ pub(super) fn parse(
     {
         return None;
     }
-    Some((name.replace("\\s", " "), icon))
+    let mut entry = super::CatalogEntry::new(name.replace("\\s", " "), "", icon);
+    if !generic.is_empty() || !keywords.is_empty() {
+        entry.fields = Some(Box::new(super::DesktopFields {
+            generic: generic[..generic.floor_char_boundary(255)].replace(char::is_control, " "),
+            keywords: keywords[..keywords.floor_char_boundary(1023)]
+                .replace(|c: char| c == ';' || c.is_control(), " "),
+        }));
+    }
+    Some(entry)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_metadata_uses_the_first_unlocalized_application_fields() {
+        let raw = "[Desktop Entry]\nName=Example\nGenericName[fr]=Localized\nGenericName=Design Tool\nKeywords=draw;line art;\nExec=fixture\n[Desktop Action Extra]\nKeywords=ignored";
+        let row = parse(raw, "", |_| true).unwrap();
+        let fields = row.fields.unwrap();
+        assert_eq!(fields.generic, "Design Tool");
+        assert_eq!(fields.keywords, "draw line art ");
+        let long = raw
+            .replace("Design Tool", &"絵".repeat(300))
+            .replace("draw;line art;", &"é".repeat(600));
+        let fields = parse(&long, "", |_| true).unwrap().fields.unwrap();
+        assert_eq!(fields.generic.len(), 255);
+        assert_eq!(fields.keywords.len(), 1022);
+    }
 
     #[test]
     fn desktop_lists_compare_whole_case_sensitive_tokens() {
@@ -125,7 +154,7 @@ mod tests {
     fn try_exec_is_checked_only_for_visible_apps_and_never_executed() {
         let entry = "[Desktop Entry]\nType=Application\nName=One\nName=Two\nTryExec=fixture helper\nExec=example";
         assert_eq!(
-            parse(entry, "", |file| file == "fixture helper"),
+            parse(entry, "", |file| file == "fixture helper").map(|row| (row.title, row.icon)),
             Some(("One".into(), false))
         );
         assert!(parse(entry, "", |_| false).is_none());

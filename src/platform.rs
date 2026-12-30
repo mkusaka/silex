@@ -55,7 +55,31 @@ fn application_roots() -> Vec<PathBuf> {
 #[cfg(any(target_os = "linux", test))]
 mod desktop_entry;
 
-fn apps(roots: Vec<PathBuf>) -> Vec<(String, String, bool)> {
+#[derive(Default)]
+pub(crate) struct CatalogEntry {
+    pub title: String,
+    pub path: String,
+    pub icon: bool,
+    pub fields: Option<Box<DesktopFields>>,
+}
+
+pub(crate) struct DesktopFields {
+    pub generic: String,
+    pub keywords: String,
+}
+
+impl CatalogEntry {
+    pub(crate) fn new(title: impl Into<String>, path: impl Into<String>, icon: bool) -> Self {
+        Self {
+            title: title.into(),
+            path: path.into(),
+            icon,
+            fields: None,
+        }
+    }
+}
+
+fn apps(roots: Vec<PathBuf>) -> Vec<CatalogEntry> {
     let mut out = Vec::new();
     #[cfg(target_os = "linux")]
     let mut seen = HashSet::new();
@@ -82,7 +106,7 @@ fn apps(roots: Vec<PathBuf>) -> Vec<(String, String, bool)> {
                 let Some(s) = path.to_str() else { continue };
                 #[cfg(target_os = "macos")]
                 if name.ends_with(".app") && path.join("Contents/Info.plist").is_file() {
-                    out.push((name.trim_end_matches(".app").into(), s.into(), false));
+                    out.push(CatalogEntry::new(name.trim_end_matches(".app"), s, false));
                     continue;
                 }
                 if kind.is_dir() && level < 8 {
@@ -99,16 +123,16 @@ fn apps(roots: Vec<PathBuf>) -> Vec<(String, String, bool)> {
                     if seen.insert(id)
                         && path.metadata().is_ok_and(|m| m.len() <= 1024 * 1024)
                         && let Ok(data) = fs::read_to_string(&path)
-                        && let Some((title, icon)) = session.read(&data)
+                        && let Some(entry) = session.read(&data, s)
                     {
-                        out.push((title, s.to_owned(), icon));
+                        out.push(entry);
                     }
                 }
                 #[cfg(windows)]
                 if kind.is_file()
                     && let Some(title) = shortcuts::title(name)
                 {
-                    out.push((title.into(), s.into(), false));
+                    out.push(CatalogEntry::new(title, s, false));
                 }
             }
         }
@@ -116,18 +140,15 @@ fn apps(roots: Vec<PathBuf>) -> Vec<(String, String, bool)> {
     out
 }
 
-fn collect(roots: Vec<PathBuf>, files: &str) -> Vec<(String, String, bool)> {
+fn collect(roots: Vec<PathBuf>, files: &str) -> Vec<CatalogEntry> {
     collect_entries(apps(roots), files)
 }
 
-fn collect_entries(
-    mut entries: Vec<(String, String, bool)>,
-    files: &str,
-) -> Vec<(String, String, bool)> {
+fn collect_entries(mut entries: Vec<CatalogEntry>, files: &str) -> Vec<CatalogEntry> {
     let mut paths = HashSet::new();
-    entries.retain(|(_, path, _)| paths.insert(path.clone()));
+    entries.retain(|entry| paths.insert(entry.path.clone()));
     #[cfg(not(target_os = "linux"))]
-    entries.sort_by_cached_key(|(title, path, _)| (title.to_lowercase(), path.clone()));
+    entries.sort_by_cached_key(|entry| (entry.title.to_lowercase(), entry.path.clone()));
     // Linux matches the scan-order tie breaker in the reference app rank.
     // Only file-root entries are alphabetized after application discovery.
     let first_file = entries.len();
@@ -151,46 +172,47 @@ fn collect_entries(
         for s in index.paths() {
             if let Some(title) = Path::new(s).file_name().and_then(|v| v.to_str()) {
                 if paths.insert(s.to_owned()) {
-                    entries.push((title.to_owned(), s.to_owned(), false));
+                    entries.push(CatalogEntry::new(title, s.to_owned(), false));
                 }
                 remaining -= 1;
             }
         }
     }
     entries[first_file..]
-        .sort_by_cached_key(|(title, path, _)| (title.to_lowercase(), path.clone()));
+        .sort_by_cached_key(|entry| (entry.title.to_lowercase(), entry.path.clone()));
     entries
 }
 
-fn paths(entries: Vec<(String, String, bool)>) -> Vec<(String, String)> {
+fn paths(entries: Vec<CatalogEntry>) -> Vec<(String, String)> {
     entries
         .into_iter()
-        .map(|(title, path, _)| (title, path))
+        .map(|entry| (entry.title, entry.path))
         .collect()
 }
 
-fn system_entries(files: &str, refresh: bool) -> Vec<(String, String, bool)> {
+fn system_entries(files: &str, refresh: bool) -> Vec<CatalogEntry> {
     let entries = apps(application_roots());
     #[cfg(target_os = "macos")]
     let entries = {
         // Finder lives beside CoreServices/Applications, outside the normal roots.
-        let finder = (
-            "Finder".into(),
-            "/System/Library/CoreServices/Finder.app".into(),
-            false,
-        );
+        let finder = CatalogEntry::new("Finder", "/System/Library/CoreServices/Finder.app", false);
         let mut seen = HashSet::new();
         std::iter::once(finder)
             .chain(entries)
-            .filter(|(_, path, _)| {
-                macos::bundle(Path::new(path)).is_some_and(|canonical| seen.insert(canonical))
+            .filter(|entry| {
+                macos::bundle(Path::new(&entry.path))
+                    .is_some_and(|canonical| seen.insert(canonical))
             })
             .collect()
     };
     #[cfg(windows)]
     let entries = entries
         .into_iter()
-        .chain(packages::catalog(refresh))
+        .chain(
+            packages::catalog(refresh)
+                .into_iter()
+                .map(|(title, path, icon)| CatalogEntry::new(title, path, icon)),
+        )
         .collect();
     #[cfg(not(windows))]
     let _ = refresh;
@@ -209,7 +231,7 @@ pub fn packaged_app(target: &str) -> bool {
     }
 }
 
-pub(crate) fn ranked_catalog(config: &Path, roots: &[String]) -> Vec<(String, String, bool)> {
+pub(crate) fn ranked_catalog(config: &Path, roots: &[String]) -> Vec<CatalogEntry> {
     let files = if roots.is_empty() {
         fs::read_to_string(config.join("roots.txt")).unwrap_or_default()
     } else {
@@ -289,7 +311,9 @@ mod tests {
     use super::*;
     #[test]
     fn desktop_sections_and_visibility() {
-        let desktop_entry = |text: &str| super::desktop_entry::parse(text, "", |_| true);
+        let desktop_entry = |text: &str| {
+            super::desktop_entry::parse(text, "", |_| true).map(|row| (row.title, row.icon))
+        };
         let raw = "[Desktop Entry]\nType=Application\nName=Foo\\sBar\nExec=fake %U\n[Desktop Action Test]\nName=Wrong";
         assert_eq!(desktop_entry(raw), Some(("Foo Bar".into(), false)));
         assert_eq!(

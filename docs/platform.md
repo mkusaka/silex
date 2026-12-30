@@ -13,7 +13,11 @@ the first unlocalized name and requires a nonempty Exec field. A conflicting
 Type or a D-Bus-only entry is excluded. OnlyShowIn and NotShowIn compare
 case-sensitive names against the current desktop list when known. TryExec
 requires an executable file at the given absolute path or in an absolute
-PATH directory. Discovery checks file mode bits without executing the program. Exec values are never interpolated into a shell command. macOS retains bundle filenames as display titles.
+PATH directory. Discovery checks file mode bits without executing the program. Exec values are never interpolated into a shell command. Linux indexes unlocalized GenericName alternatives and Keywords from the
+same desktop entry scan. Semicolon and whitespace delimit keywords. Search
+metadata does not change the title or activation target.
+
+macOS retains bundle filenames as display titles.
 
 The macOS live catalog also includes Finder from CoreServices. A canonical
 bundle may contribute only once, and Trash entries are excluded. A single

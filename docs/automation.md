@@ -5,6 +5,35 @@ Use a disposable SILEX_HOME when testing. Each process owns its launcher
 state. It does not attach to a running GUI. A desktop that was already open
 needs a restart to see edits.
 
+The stdio handshake advertises MCP `2024-11-05`, the protocol version
+returned by the pinned v0.1.3 executable. Discovery keeps its 24 tool
+names, order and input schemas. Neither inventory includes a separate
+`annotations` field. Silex reports its own server identity and describes
+the supported operations in its own words. In particular, `inspect`
+returns rows and a mode, and `screenshot` reports the output path and
+dimensions. Neither operation promises a GPU layout audit.
+
+Each stdio request can contain up to 16 MiB before its line ending.
+Blank lines and notifications produce no response. An oversized frame
+produces error `-32600` and malformed UTF-8 or JSON produces `-32700`.
+The next frame remains readable. Unknown methods return `-32601`.
+Unknown tools and invalid tool arguments return `-32602` before dispatch.
+A rejected operation after dispatch returns `result.isError = true`
+with the control response encoded in a single text item.
+
+The MCP adapter treats null optional fields as omitted and checks
+numeric limits and numeric setting values as exact unsigned 32-bit
+integers. This accepts `1e2` and rejects fractional values, including
+those close enough to round to an integer in floating-point arithmetic.
+The socket decoder retains its separate argument validation and frame
+limit.
+
+Run `python3 -B tools/mcp_differential.py REFERENCE SILEX` to compare
+30 replies for discovery, handshake, framing, error envelopes and
+synthetic configuration requests. The comparison checks the server
+name, version and tool descriptions for presence, then compares the
+remaining metadata and decoded control responses in order.
+
 The tools use the upstream switchblade_ prefix. Discovery via tools/list
 returns the accepted fields. Status, inspect, switch_mode, search, config_get,
 config_list, snippets_list and quicklinks_list are available. The add and

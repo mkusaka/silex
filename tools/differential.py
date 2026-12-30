@@ -673,3 +673,5 @@ with tempfile.TemporaryDirectory() as tmp:
         sys.exit(1)
     subprocess.run([sys.executable, "-B", Path(__file__).with_name("raw_control_differential.py"),
                     *sys.argv[1:]], check=True)
+    subprocess.run([sys.executable, "-B", Path(__file__).with_name("mcp_differential.py"),
+                    *sys.argv[1:]], check=True)

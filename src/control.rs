@@ -2,6 +2,8 @@ pub mod ai_cli;
 mod config;
 pub mod ext_cli;
 mod offline;
+mod protocol;
+pub use protocol::rpc;
 mod results;
 use crate::Launcher;
 use serde_json::{Value, json};
@@ -273,7 +275,7 @@ fn accepts(spec: &Value, value: &Value) -> bool {
         _ => false,
     }
 }
-pub fn rpc(
+fn dispatch_rpc(
     execute: &mut impl FnMut(&[String]) -> Result<Value, String>,
     msg: Value,
 ) -> Option<Value> {
@@ -286,7 +288,7 @@ pub fn rpc(
     }
     let result = match msg["method"].as_str()? {
         "initialize" => {
-            json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"silex","version":env!("CARGO_PKG_VERSION")}})
+            json!({"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"silex","version":env!("CARGO_PKG_VERSION")}})
         }
         "ping" => json!({}),
         "tools/list" => tool_specs().clone(),
@@ -487,9 +489,9 @@ pub fn mcp(app: &mut Launcher, session: &mut crate::automation::Session) -> std:
 pub fn stdio(mut execute: impl FnMut(&[String]) -> Result<Value, String>) -> std::io::Result<()> {
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stdout().lock();
-    while let Some(line) = read_line(&mut input)? {
+    while let Some(frame) = protocol::read_frame(&mut input, 16 * 1024 * 1024)? {
         let mut quit = false;
-        let reply = match serde_json::from_str(&line) {
+        let reply = match frame {
             Ok(msg) => rpc(
                 &mut |args| {
                     let result = execute(args);
@@ -498,9 +500,7 @@ pub fn stdio(mut execute: impl FnMut(&[String]) -> Result<Value, String>) -> std
                 },
                 msg,
             ),
-            Err(_) => Some(
-                json!({"id":null,"jsonrpc":"2.0","error":{"code":-32700,"message":"Parse error"}}),
-            ),
+            Err(error) => Some(error),
         };
         if let Some(reply) = reply {
             writeln!(output, "{reply}")?;

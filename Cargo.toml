@@ -6,7 +6,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
-serde_json = {version="1",features=["preserve_order","float_roundtrip"]}
+serde_json = {version="1",features=["preserve_order","float_roundtrip","raw_value"]}
 base64 = "0.22.1"
 quircs = { version="0.10.3", optional=true }
 rxing = { version = "0.9.4", default-features = false, features = ["decoders","oned","datamatrix","aztec","pdf417","encoding_rs"], optional = true }

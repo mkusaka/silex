@@ -150,7 +150,7 @@ pub(super) fn decode(line: &str) -> Result<Vec<String>, String> {
     };
     let mut decoded = None;
     // Use the same schema and argument mapping as stdio. The adapter has no side effects.
-    super::super::rpc(
+    super::super::dispatch_rpc(
         &mut |args| {
             decoded = Some(args.to_vec());
             Ok(Value::Null)

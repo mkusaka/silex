@@ -107,7 +107,7 @@ def exchange(binary, stage, demo, calls, desktop=False):
         replies[label] = reply["result"]
     require(replies.keys() == expected, "Missing JSON-RPC replies")
     init = replies["init"]
-    require(init["serverInfo"]["name"] == "silex" and init["protocolVersion"] == "2025-06-18",
+    require(init["serverInfo"]["name"] == "silex" and init["protocolVersion"] == "2024-11-05",
             "Unexpected initialize response")
     require("tools" in init["capabilities"] and replies["ping"] == {}, "Missing tools or ping")
     tools = replies["list"]["tools"]

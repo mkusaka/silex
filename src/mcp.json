@@ -1,6 +1,89 @@
 {
   "tools": [
     {
+      "name": "switchblade_status",
+      "description": "Read the launcher version, active view and visibility. Socket sessions include catalog counts and the endpoint.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "switchblade_inspect",
+      "description": "Inspect the current results or request a specific mode. Private views require permission.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "switchblade_screenshot",
+      "description": "Render the launcher to a new absolute PNG path when capture is available.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "switchblade_logs_tail",
+      "description": "Read recent operation names and outcomes from this session. Set clear to discard them after reading.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "clear": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "switchblade_quit",
+      "description": "Stop this launcher session",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "switchblade_show",
+      "description": "Reveal the launcher",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "switchblade_hide",
+      "description": "Hide the launcher",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "switchblade_switch_mode",
       "description": "Change the search view",
       "inputSchema": {
@@ -20,64 +103,8 @@
       }
     },
     {
-      "name": "switchblade_config_get",
-      "description": "Read a setting",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "key": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "key"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "switchblade_config_list",
-      "description": "List settings",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "switchblade_quicklinks_list",
-      "description": "List quicklinks",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "switchblade_snippets_list",
-      "description": "List snippets",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "switchblade_inspect",
-      "description": "Inspect current results",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "mode": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      }
-    },
-    {
       "name": "switchblade_search",
-      "description": "Search the launcher",
+      "description": "Search applications, commands, files, snippets and quicklinks.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -97,47 +124,64 @@
       }
     },
     {
-      "name": "switchblade_snippets_add",
-      "description": "Save a snippet with an optional keyword",
+      "name": "switchblade_run",
+      "description": "Open a launcher view or launch an application or Quicklink",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "name": {
+          "command": {
             "type": "string"
           },
-          "content": {
-            "type": "string"
-          },
-          "keyword": {
-            "type": "string"
+          "reveal": {
+            "type": "boolean"
           }
         },
         "required": [
-          "name",
-          "content"
+          "command"
         ],
         "additionalProperties": false
       }
     },
     {
-      "name": "switchblade_snippets_remove",
-      "description": "Remove a local snippet by keyword",
+      "name": "switchblade_toast",
+      "description": "Display a short message",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "keyword": {
+          "message": {
             "type": "string"
+          },
+          "reveal": {
+            "type": "boolean"
           }
         },
         "required": [
-          "keyword"
+          "message"
         ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "switchblade_active_tab",
+      "description": "Read the active browser tab",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "switchblade_quicklinks_list",
+      "description": "List quicklinks",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
         "additionalProperties": false
       }
     },
     {
       "name": "switchblade_quicklinks_add",
-      "description": "Add a local quicklink by keyword",
+      "description": "Add a quicklink or update one by orig_keyword. Put {query} in the URL for searches.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -184,8 +228,72 @@
       }
     },
     {
+      "name": "switchblade_quicklinks_save_active_tab",
+      "description": "Save the active tab as a Quicklink",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "keyword": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "switchblade_snippets_list",
+      "description": "List snippets",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "switchblade_snippets_add",
+      "description": "Save a snippet with an optional keyword",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "keyword": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "content"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "switchblade_snippets_remove",
+      "description": "Remove a local snippet by keyword",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "keyword": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "keyword"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "switchblade_import",
-      "description": "Preview or apply a local collection import",
+      "description": "Import snippets and quicklinks from an absolute local export path. Set dry_run to true to preview without saving.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -216,8 +324,33 @@
       }
     },
     {
+      "name": "switchblade_config_list",
+      "description": "List typed settings with current values, defaults and allowed options.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "switchblade_config_get",
+      "description": "Read one typed setting by key.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "switchblade_config_set",
-      "description": "Set the global hotkey for next launch",
+      "description": "Set a writable setting by key and report its previous and current values.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -253,7 +386,7 @@
     },
     {
       "name": "switchblade_config_reset",
-      "description": "Restore the default hotkey",
+      "description": "Restore a setting by key or pass all=true to restore all writable defaults.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -264,139 +397,6 @@
             "type": "boolean"
           }
         },
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "switchblade_active_tab",
-      "description": "Read the active browser tab",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "switchblade_quicklinks_save_active_tab",
-      "description": "Save the active tab as a Quicklink",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "keyword": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "switchblade_screenshot",
-      "description": "Render a launcher PNG at a new path",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "path": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "path"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "switchblade_show",
-      "description": "Reveal the launcher",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "switchblade_hide",
-      "description": "Hide the launcher",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "switchblade_quit",
-      "description": "Stop this launcher session",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "switchblade_logs_tail",
-      "description": "Read operation names and outcomes from this session",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "limit": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 4294967295
-          },
-          "clear": {
-            "type": "boolean"
-          }
-        },
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "switchblade_toast",
-      "description": "Display a short message",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "message": {
-            "type": "string"
-          },
-          "reveal": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "message"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "switchblade_run",
-      "description": "Open a launcher view or launch an application or Quicklink",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "command": {
-            "type": "string"
-          },
-          "reveal": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "command"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "switchblade_status",
-      "description": "Read status",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
         "additionalProperties": false
       }
     }

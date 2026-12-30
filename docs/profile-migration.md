@@ -271,3 +271,12 @@ backup to 64 MiB. Use UTF-8 regular files and real configuration directories.
 Tests use disposable profiles in both layouts, verify translated values,
 simulate post-import edits and check dry runs, conflict refusal, idempotent
 application, rollback, finalization, invalid records and symlink rejection.
+
+### Checkout line endings
+
+The saved glass preset parser treats a trailing carriage return as part of
+the numeric field. A Windows checkout with automatic CRLF conversion
+changed the LF fixture for preset 10 from mist to custom. Git now preserves
+LF in the tracked TSV files. A separate test supplies literal CRLF bytes
+and still expects custom. This keeps actual imported profiles independent
+of repository checkout settings.

@@ -1,0 +1,3 @@
+# Byte-sensitive embedded reference data must survive Windows checkout.
+*.tsv text eol=lf
+src/extensions/icons.txt text eol=lf

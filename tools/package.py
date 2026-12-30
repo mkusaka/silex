@@ -202,19 +202,93 @@ def write_archive(base, root, executable, system):
     return archive
 
 
+DESKTOP = """[Desktop Entry]
+Type=Application
+Name=Silex
+Comment=Search applications, files and commands
+TryExec=/usr/bin/silex
+Exec=/usr/bin/silex
+Icon=system-search
+Terminal=false
+Categories=Utility;
+"""
+
+
+def deb_dependencies(executable, work):
+    """Resolve ELF link requirements without executing the package."""
+    if Path("/var/lib/dpkg/status").is_file():
+        # Supply source metadata in a disposable tree for dpkg-shlibdeps.
+        with tempfile.TemporaryDirectory(dir=work) as tmp:
+            debian = Path(tmp) / "debian"
+            debian.mkdir()
+            (debian / "control").write_text(
+                "Source: silex\nSection: utils\nPriority: optional\n"
+                "Maintainer: Silex contributors\n\nPackage: silex\n"
+                "Architecture: any\nDescription: Native launcher preview\n",
+                encoding="ascii",
+            )
+            try:
+                info = subprocess.check_output(
+                    ["dpkg-shlibdeps", "-O", "-e" + str(executable.resolve())],
+                    cwd=tmp, text=True, stdin=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE, timeout=90,
+                )
+            except (OSError, subprocess.SubprocessError):
+                raise SystemExit("Cannot resolve Debian dependencies with dpkg-shlibdeps") from None
+        for line in info.splitlines():
+            if line.startswith("shlibs:Depends=") and line != "shlibs:Depends=":
+                return line.split("=", 1)[1]
+        raise SystemExit("No runtime dependencies found for the Debian binary")
+
+    # A stripped development environment may lack a dpkg database. Accept
+    # only standard glibc and libgcc ELF dependencies there and use the
+    # symbol versions as conservative minimums. Unknown libraries fail.
+    elf = run_private(["readelf", "--wide", "-d", "-V", executable],
+                      env=dict(os.environ, LC_ALL="C")).decode("utf-8")
+    needed = set(re.findall(r"\(NEEDED\).*?\[([^\]]+)\]", elf))
+    known = {"libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2",
+             "librt.so.1", "libgcc_s.so.1", "ld-linux-x86-64.so.2", "ld-linux-aarch64.so.1"}
+    if not needed <= known or "libc.so.6" not in needed:
+        raise SystemExit("Use a Debian build host with package metadata for this executable")
+
+    def minimum(tag):
+        refs = re.findall(r"Name: " + tag + r"_([0-9]+(?:\.[0-9]+)+)\b", elf)
+        if not refs:
+            raise SystemExit("Cannot identify ELF symbol version requirements")
+        return max(refs, key=lambda v: tuple(map(int, v.split("."))))
+
+    deps = [f"libc6 (>= {minimum('GLIBC')})"]
+    if "libgcc_s.so.1" in needed:
+        deps.append(f"libgcc-s1 (>= {minimum('GCC')})")
+    return ", ".join(deps)
+
+
 def build_deb(base, pkg, executable, version):
-    for folder in ("DEBIAN", "usr/bin", "usr/share/doc/silex"):
+    for folder in ("DEBIAN", "usr/bin", "usr/share/doc/silex", "usr/share/applications"):
         (pkg / folder).mkdir(parents=True)
-    shutil.copy(executable, pkg / "usr/bin/silex")
+    binary = pkg / "usr/bin/silex"
+    shutil.copyfile(executable, binary)
+    binary.chmod(0o755)
     shutil.copyfile("LICENSE", pkg / "usr/share/doc/silex/copyright")
     shutil.copyfile(Path(__file__).resolve().parents[1] / "docs/INSTALL.md",
                     pkg / "usr/share/doc/silex/INSTALL.md")
-    arch = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip()
+    (pkg / "usr/share/applications/io.github.mkusaka.silex.desktop").write_text(
+        DESKTOP, encoding="utf-8")
+    deps = deb_dependencies(binary, pkg.parent)
+    arch = run_private(["dpkg", "--print-architecture"]).decode("ascii").strip()
     (pkg / "DEBIAN/control").write_text(
         f"Package: silex\nVersion: {version}\nArchitecture: {arch}\n"
+        "Section: utils\nPriority: optional\n"
+        "Homepage: https://github.com/mkusaka/silex\n"
+        f"Depends: {deps}\n"
+        "Recommends: libvulkan1, libxkbcommon-x11-0, libx11-xcb1, libxcursor1, "
+        "libxi6, libxrandr2, libxcb-xfixes0, libwayland-client0, fonts-noto-color-emoji\n"
         "Maintainer: Silex contributors\nDescription: Native launcher preview\n",
         encoding="utf-8",
     )
+    pkg.chmod(0o755)
+    for item in pkg.rglob("*"):
+        item.chmod(0o755 if item.is_dir() or item == binary else 0o644)
     artifact = Path(f"{base}.deb")
     run_private(["dpkg-deb", "--root-owner-group", "--build", pkg, artifact], timeout=540)
     return artifact

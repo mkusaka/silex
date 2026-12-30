@@ -175,10 +175,11 @@ def smoke(stage, source):
     subprocess.run(["dpkg-deb", "--extract", deb, prefix], check=True)
     files = sorted(p.relative_to(prefix).as_posix() for p in prefix.rglob("*")
                    if p.is_symlink() or not p.is_dir())
-    require(files == ["usr/bin/silex", "usr/share/doc/silex/INSTALL.md",
+    require(files == ["usr/bin/silex", "usr/share/applications/io.github.mkusaka.silex.desktop",
+                      "usr/share/doc/silex/INSTALL.md",
                       "usr/share/doc/silex/copyright"], "Unexpected Debian payload")
-    require(digest(prefix / files[1]) == digest(ROOT / "docs/INSTALL.md"), "Wrong Debian guide")
-    require(digest(prefix / files[2]) == digest(stage / "LICENSE"), "Wrong Debian license")
+    require(digest(prefix / "usr/share/doc/silex/INSTALL.md") == digest(ROOT / "docs/INSTALL.md"), "Wrong Debian guide")
+    require(digest(prefix / "usr/share/doc/silex/copyright") == digest(stage / "LICENSE"), "Wrong Debian license")
     check_cli(prefix / "usr/bin/silex", expected_hash, version, env)
     print(f"Passed {stem} tar.gz and deb checksums, payloads and CLI smoke checks")
 

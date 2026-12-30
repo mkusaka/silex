@@ -260,3 +260,18 @@ into a release pass for the current branch.
 The Rust CLI library, executable and binary test source at `ffa2509d`
 passed an Ohm metadata check with warnings denied. This check does not
 link the executable or exercise the desktop, guest network or native APIs.
+
+### Follow-up platform and guest checks
+
+| Revision | Evidence | Scope |
+|---|---|---|
+| `5852db6b` | [macOS](https://github.com/mkusaka/silex/actions/runs/52733564654/job/163208900057) passed 407 library and 368 binary tests in the default configuration, plus integrations, the CLI build and the separate socket check. | No physical device input. |
+| `c35e3e10` | [Windows](https://github.com/mkusaka/silex/actions/runs/52747669635/job/163256406464) passed 419 library and 430 binary tests, the 14 CLI control cases, the other integration suites and the CLI-only build. | Includes the missing Quicklink app argument regression. |
+| `3fae9a34` | [Reference plugins](https://github.com/mkusaka/silex/actions/runs/52754661732/job/163280052117) passed the host integration test with four unchanged upstream guests. | Separate from the Rust SDK examples and their desktop input checks. |
+
+These jobs cover different revisions. None establishes a three-platform
+result for a later commit. An isolated Ohm search build passed all 25
+tests, including the opt-in reference run. The separate explanation
+comparison checked 126 application receipts across 25 queries. The
+standalone navigation tests covered primary action selection and bounded
+movement without opening a desktop.

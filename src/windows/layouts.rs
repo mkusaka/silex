@@ -3,6 +3,8 @@
 //! unique PID/window pair and the original reviewed position.
 #[cfg(target_os = "macos")]
 mod mac;
+mod pair;
+pub use pair::PairRequest;
 mod store;
 #[cfg(test)]
 mod tests;

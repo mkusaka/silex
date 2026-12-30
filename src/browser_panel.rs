@@ -10,6 +10,18 @@ use std::{
     time::Duration,
 };
 
+fn layout_chord(ui: &egui::Ui, key: Key) -> bool {
+    ui.input(|i| {
+        i.events.iter().any(|event| {
+            matches!(event,egui::Event::Key {
+            key: pressed_key, pressed: true, repeat: false, modifiers, ..
+        } if *pressed_key == key
+            && modifiers.matches_exact(egui::Modifiers::COMMAND)
+            && !(modifiers.ctrl && modifiers.mac_cmd))
+        })
+    })
+}
+
 fn tab_badge(app: &str) -> &str {
     match app {
         "Brave Browser" => "Brave",
@@ -54,9 +66,16 @@ pub struct BrowserPanel {
     actions: bool,
     action_index: usize,
     layouts: layouts::Panel,
+    window_origin: Option<layouts::Origin>,
+    loaded_origin: Option<layouts::Origin>,
 }
 
 impl BrowserPanel {
+    #[cfg(all(target_os = "macos", feature = "hotkeys"))]
+    pub(crate) fn set_window_origin(&mut self, origin: Option<(u64, u32, String)>) {
+        self.window_origin = origin;
+    }
+
     fn launch(
         &mut self,
         ctx: &egui::Context,
@@ -81,6 +100,7 @@ impl BrowserPanel {
         self.edit = None;
         self.selected = 0;
         let mode = self.mode.clone();
+        self.loaded_origin = self.window_origin.clone();
         if self.demo {
             self.items = browser::snapshot(&mode, true).unwrap_or_default();
             self.loaded = true;
@@ -173,6 +193,13 @@ impl BrowserPanel {
         if self.mode != app.mode || self.demo != app.demo {
             *self = Self {
                 mode: app.mode.clone(),
+                window_origin: if app.mode != "windows" {
+                    None
+                } else if app.demo {
+                    Some((1, 2001, "com.apple.Terminal".into()))
+                } else {
+                    self.window_origin.take()
+                },
                 demo: app.demo,
                 focus: true,
                 ..Default::default()
@@ -187,15 +214,12 @@ impl BrowserPanel {
                 && self.job.is_none()
                 && self.confirm.is_none()
                 && !self.actions
-                && ui.input(|i|i.events.iter().any(|event|matches!(event,
-                    egui::Event::Key{key:Key::S,pressed:true,repeat:false,modifiers,..}
-                    if modifiers.matches_exact(egui::Modifiers::COMMAND) && !(modifiers.ctrl && modifiers.mac_cmd)
-                )))
+                && layout_chord(ui, Key::S)
             {
                 self.layouts.open_save(ui, app);
             }
             if self.layouts.visible {
-                self.layouts.show(ui, app);
+                self.layouts.show(ui, app, self.window_origin.as_ref());
                 self.focus = !self.layouts.visible;
                 return;
             }
@@ -528,6 +552,12 @@ impl BrowserPanel {
                     if has_url && save {
                         op = Some("save");
                     }
+                } else if !self.actions
+                    && (self.demo || cfg!(target_os = "macos"))
+                    && selected.is_some_and(Item::enabled)
+                    && layout_chord(ui, Key::J)
+                {
+                    op = Some("pair");
                 } else if action(ui, 483., 132., "Minimize", &[chord, "M"]) || mini {
                     op = Some("minimize");
                 }
@@ -825,6 +855,9 @@ impl BrowserPanel {
                 choices.push(("minimize", "Minimize"));
             }
             if !tabs && !menus && (self.demo || cfg!(target_os = "macos")) {
+                if selected.is_some_and(Item::enabled) {
+                    choices.push(("pair", "Pair with Current"));
+                }
                 choices.push(("save-layout", "Save Window Layout…"));
                 choices.push(("layouts", "Window Layouts…"));
             }
@@ -892,7 +925,18 @@ impl BrowserPanel {
         if let Some(op) = op {
             self.actions = false;
             self.focus = true;
-            if op == "save-layout" && self.job.is_none() {
+            if op == "pair" && self.job.is_none() {
+                let request = self
+                    .window_origin
+                    .as_ref()
+                    .filter(|origin| Some(*origin) == self.loaded_origin.as_ref())
+                    .and_then(|origin| {
+                        let pair =
+                            browser::window_pair(&self.items, selected?, origin.1, &origin.2)?;
+                        Some((origin.clone(), pair))
+                    });
+                self.layouts.open_pair(ui, app, request);
+            } else if op == "save-layout" && self.job.is_none() {
                 self.layouts.open_save(ui, app);
             } else if op == "layouts" && self.job.is_none() {
                 self.layouts.open(ui, app);

@@ -25,6 +25,32 @@ pub struct Item {
     identity: Value,
 }
 
+/// A launch-time PID and bundle must agree with a unique retained window
+/// identity. Never match on an app label, a document title or a list index.
+pub fn window_pair(
+    items: &[Item],
+    selected: &Item,
+    pid: u32,
+    bundle: &str,
+) -> Option<crate::windows::layouts::PairRequest> {
+    if selected.mode != "windows"
+        || selected.minimized()
+        || !selected.enabled()
+        || !items.iter().any(|row| std::ptr::eq(row, selected))
+    {
+        return None;
+    }
+    crate::windows::layouts::PairRequest::resolve(
+        items
+            .iter()
+            .filter(|row| row.mode == "windows")
+            .map(|row| &row.identity),
+        &selected.identity,
+        pid,
+        bundle,
+    )
+}
+
 impl Item {
     /// Windows exposes focus and close through different accessibility
     /// controls. An unavailable URL says nothing about either capability.
@@ -111,7 +137,16 @@ fn demo(mode: &str) -> Value {
         {"app":"Safari","title":"Rust Ownership Explained — A Deep Dive","url":"https://www.youtube.com/watch?v=ownership-talk"}
         ]),
         "windows" => {
-            json!([{"app":"Terminal","title":"Switchblade — zsh","active":true},{"app":"Safari","title":"Design Tokens — Documentation"},{"app":"Notes","title":"Release Checklist"},{"app":"Terminal","title":"Logs — tail -f"},{"app":"Music","title":"Focus Playlist","minimized":true}])
+            json!([
+                {"app":"Terminal","title":"Switchblade — zsh","active":true,"pid":2001,
+                    "pair":{"wid":101,"bundle":"com.apple.Terminal","frame":[0,25,720,805],"only":true}},
+                {"app":"Safari","title":"Design Tokens — Documentation","pid":2002,
+                    "pair":{"wid":102,"bundle":"com.apple.Safari","frame":[720,25,720,402],"only":true}},
+                {"app":"Notes","title":"Release Checklist","pid":2003,
+                    "pair":{"wid":103,"bundle":"com.apple.Notes","frame":[720,427,720,403],"only":true}},
+                {"app":"Terminal","title":"Logs — tail -f"},
+                {"app":"Music","title":"Focus Playlist","minimized":true}
+            ])
         }
         "menus" => {
             json!(
@@ -440,11 +475,13 @@ ObjC.import('CoreGraphics')
 function run() {
   const q=JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding($.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile,$.NSUTF8StringEncoding)));
   const se=Application('System Events'), rows=[];
-  const order=[];
+  const order=[], visible=[];
   try {
     const list=ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(17,0));
     for (const info of list) {
-      if (info.kCGWindowLayer===0 && order.indexOf(info.kCGWindowOwnerPID)<0) order.push(info.kCGWindowOwnerPID);
+      if (info.kCGWindowLayer!==0) continue;
+      visible.push(info);
+      if (order.indexOf(info.kCGWindowOwnerPID)<0) order.push(info.kCGWindowOwnerPID);
     }
   } catch (_) {}
   const apps=$.NSWorkspace.sharedWorkspace.runningApplications;
@@ -468,6 +505,32 @@ function run() {
   }
   function attr(item,name,fallback) {
     try {const value=item.attributes.byName(name).value(); return value==null?fallback:value;}catch(_){return fallback;}
+  }
+  function pairIdentity(w,wins,info,index) {
+    try {
+      if (!info.bundle || w.subrole()!=='AXStandardWindow' ||
+          attr(w,'AXMinimized',true)!==false || attr(w,'AXFullScreen',true)!==false) return;
+      if(!info.frames) {
+        info.frames=[];
+        for(const candidate of wins){
+          try { info.frames.push(candidate.position().concat(candidate.size()).map(Math.round)); }
+          catch (_) { info.frames.push(null); }
+        }
+      }
+      if(info.frames.some(rect=>!rect))return;
+      const target=info.frames[index];
+      const same = rect => rect.length===4 && rect.every((n,i)=>Math.abs(n-target[i])<=1);
+      const all = visible.filter(r=>r.kCGWindowOwnerPID===info.pid);
+      const rows = all.filter(r=>{
+        const b=r.kCGWindowBounds;
+        return same([b.X,b.Y,b.Width,b.Height].map(Math.round));
+      });
+      if(rows.length!==1 || info.frames.filter(same).length!==1) return;
+      const wid=rows[0].kCGWindowNumber;
+      const number=attr(w,'AXWindowNumber',null);
+      if(number!==null && Number(number)!==wid) return;
+      return {wid:wid,bundle:info.bundle,frame:target,only:wins.length===1 && all.length===1};
+    } catch (_) { return; }
   }
   function shortcut(item){
     const key=attr(item,'AXMenuItemCmdChar','');
@@ -529,7 +592,9 @@ function run() {
           const wins=p.windows();
           for(let i=0;i<wins.length&&!done&&rows.length<512;i++){
             const w=wins[i];
-            offer({app:app,pid:pid,w:i,title:w.name()||app,minimized:!!attr(w,'AXMinimized',false)},()=>{
+            const entry={app:app,pid:pid,w:i,title:w.name()||app,minimized:!!attr(w,'AXMinimized',false)};
+            if(!q.row && !entry.minimized) entry.pair=pairIdentity(w,wins,info,i);
+            offer(entry,()=>{
               if(q.op==='close'){w.buttons.whose({subrole:'AXCloseButton'})[0].click();return;}
               w.attributes.byName('AXMinimized').value=q.op==='minimize';
               if(q.op==='focus'){ p.frontmost=true; w.actions.byName('AXRaise').perform(); }

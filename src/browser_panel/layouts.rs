@@ -1,7 +1,16 @@
 //! Window placement is always reviewed in a separate panel. Selecting a
 //! Switch Window result continues to mean focus, never placement.
 use super::*;
-use silex::windows::layouts::{Layouts, Preview};
+use silex::windows::layouts::{Layouts, PairRequest, Preview};
+
+/// Summon generation, process ID and bundle from the retained application.
+pub(super) type Origin = (u64, u32, String);
+const MANUAL: &str = "Could not verify the original pair. Choose two windows manually.";
+
+enum PairIntent {
+    Manual,
+    FromOrigin(Origin, PairRequest),
+}
 
 enum Task {
     Load,
@@ -11,7 +20,7 @@ enum Task {
 }
 enum Review {
     Delete(usize, String),
-    Move(Preview),
+    Move(Preview, Option<Origin>),
 }
 
 type Reply = (Option<Layouts>, Result<&'static str, String>);
@@ -26,6 +35,7 @@ pub(super) struct Panel {
     select_suggestion: bool,
     refocus: bool,
     review: Option<Review>,
+    pair: Option<PairIntent>,
     notice: String,
     name: String,
     left: usize,
@@ -55,12 +65,47 @@ fn perform(state: &mut Layouts, task: Task) -> Result<&'static str, String> {
 impl Panel {
     pub(super) fn open(&mut self, ui: &egui::Ui, app: &Launcher) {
         self.visible = true;
+        self.pair = None;
         self.save_only = false;
         self.select_suggestion = false;
         self.refocus = false;
         self.review = None;
         self.task(ui.ctx(), app, Task::Load);
     }
+    pub(super) fn open_pair(
+        &mut self,
+        ui: &egui::Ui,
+        app: &Launcher,
+        request: Option<(Origin, PairRequest)>,
+    ) {
+        self.open(ui, app);
+        self.pair = Some(match request {
+            Some((origin, request)) => PairIntent::FromOrigin(origin, request),
+            None => PairIntent::Manual,
+        });
+        ui.ctx().request_repaint();
+    }
+
+    fn prepare_pair(&mut self, current: Option<&Origin>, gap: i64) {
+        if matches!(&self.review,Some(Review::Move(_,Some(origin))) if Some(origin)!=current) {
+            self.review = None;
+            self.notice = MANUAL.into();
+        }
+        let Some(intent) = self.pair.take() else {
+            return;
+        };
+        let Some(state) = &self.state else { return };
+        if let PairIntent::FromOrigin(owner, request) = intent
+            && Some(&owner) == current
+            && let Ok(plan) = state.pair_with_current(&request, gap)
+        {
+            self.review = Some(Review::Move(plan, Some(owner)));
+            self.notice.clear();
+        } else {
+            self.notice = MANUAL.into();
+        }
+    }
+
     pub(super) fn open_save(&mut self, ui: &egui::Ui, app: &Launcher) {
         self.open(ui, app);
         self.save_only = true;
@@ -110,6 +155,7 @@ impl Panel {
         match std::thread::Builder::new()
             .name("silex-layouts".into())
             .spawn(move || {
+                let loading = matches!(&task, Task::Load);
                 let result = if let Some(model) = &mut state {
                     perform(model, task)
                 } else if matches!(task, Task::Load) {
@@ -120,6 +166,10 @@ impl Panel {
                 } else {
                     Err("Refresh first.".into())
                 };
+                if result.is_err() && loading {
+                    // A failed refresh cannot authorize a new pair from an old snapshot.
+                    state = None;
+                }
                 let _ = tx.send((state, result));
                 ctx.request_repaint();
             }) {
@@ -128,7 +178,7 @@ impl Panel {
         }
     }
 
-    pub(super) fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
+    pub(super) fn show(&mut self, ui: &mut egui::Ui, app: &Launcher, current: Option<&Origin>) {
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Ok((state, note)) => {
@@ -153,6 +203,12 @@ impl Panel {
             ui.ctx().request_repaint();
             return;
         }
+        let gap = app
+            .options
+            .get("window_gaps")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or_default();
+        self.prepare_pair(current, gap);
         let mut task = None;
         ui.horizontal(|ui| {
             if ui.button("‹ Back").clicked() {
@@ -190,7 +246,7 @@ impl Panel {
                                 task = Some(Task::Delete(*i));
                             }
                         }
-                        Review::Move(plan) => {
+                        Review::Move(plan,_) => {
                             let lines = plan.lines();
                             ui.heading("Review placements");
                             for line in &lines { ui.label(line); }
@@ -243,8 +299,6 @@ impl Panel {
                 ui.separator();
                 ui.heading("Pair windows");
                 ui.weak("Select a left window, then choose a second window for the right half.");
-                let gap = app.options.get("window_gaps")
-                    .and_then(serde_json::Value::as_i64).unwrap_or_default();
                 for (idx, label) in choices {
                     ui.horizontal(|ui| {
                         ui.radio_value(&mut self.left, idx, label);
@@ -255,7 +309,7 @@ impl Panel {
                 }
                 if let Some(result) = plan {
                     match result {
-                        Ok(p) => review = Some(Review::Move(p)),
+                        Ok(p) => review = Some(Review::Move(p,None)),
                         Err(e) => self.notice = e
                     }
                 }
@@ -319,12 +373,12 @@ fn demo_review_cancels_or_applies_without_workers() {
     let _ = ctx.run(Default::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
             panel.open(ui, &app);
-            panel.show(ui, &app);
+            panel.show(ui, &app, None);
         });
     });
     panel.task(&ctx, &app, Task::Save("Work".into()));
     let pair = panel.state.as_ref().unwrap().pair(0, 1, 10).unwrap();
-    panel.review = Some(Review::Move(pair.clone()));
+    panel.review = Some(Review::Move(pair.clone(), None));
     panel.back();
     assert!(panel.visible && panel.review.is_none());
     panel.task(&ctx, &app, Task::Apply(pair));
@@ -399,4 +453,63 @@ fn switch_window_save_shortcut_selects_the_suggestion_and_retains_rejected_draft
     assert!(browser.back());
     assert_eq!(browser.layouts.state.as_ref().unwrap().names(), ["Coding"]);
     assert!(!browser.layouts.visible);
+}
+
+#[test]
+fn pair_with_current_never_applies_on_return_or_reuses_a_later_summon() {
+    let ctx = egui::Context::default();
+    let mut app = Launcher::new(Default::default(), true);
+    app.set_mode("windows").unwrap();
+    let mut panel = BrowserPanel::default();
+    let mut frame = |panel: &mut BrowserPanel, key: Option<Key>, modifiers| {
+        let events = key
+            .map(|key| {
+                [true, false]
+                    .map(|pressed| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers,
+                    })
+                    .to_vec()
+            })
+            .unwrap_or_default();
+        let output = ctx.run(
+            egui::RawInput {
+                events,
+                modifiers,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
+            },
+        );
+        assert!(panel.layouts.pending.is_none() && panel.job.is_none());
+        assert!(output.platform_output.commands.is_empty());
+    };
+    let none = egui::Modifiers::NONE;
+    frame(&mut panel, None, none);
+    panel.selected = 1;
+    frame(&mut panel, Some(Key::J), egui::Modifiers::COMMAND);
+    frame(&mut panel, None, none);
+    assert!(matches!(
+        &panel.layouts.review,
+        Some(Review::Move(_, Some(_)))
+    ));
+    frame(&mut panel, Some(Key::Enter), none);
+    assert!(panel.layouts.review.is_some());
+    assert!(!panel.layouts.state.as_ref().unwrap().can_restore());
+    panel.window_origin.as_mut().unwrap().0 += 1;
+    frame(&mut panel, None, none);
+    assert!(panel.layouts.review.is_none());
+    assert_eq!(panel.layouts.notice, MANUAL);
+    assert!(panel.back());
+    assert!(!panel.layouts.visible);
+    panel.window_origin = None;
+    frame(&mut panel, Some(Key::J), egui::Modifiers::COMMAND);
+    frame(&mut panel, None, none);
+    assert!(panel.layouts.visible && panel.layouts.review.is_none());
+    assert_eq!(panel.layouts.notice, MANUAL);
+    assert!(!panel.layouts.state.as_ref().unwrap().can_restore());
 }

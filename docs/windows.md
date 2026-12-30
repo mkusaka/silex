@@ -164,6 +164,11 @@ memory.
 - **Review** shows proposed positions, missing windows and fixed windows.
   Choosing **Apply positions** sends only the reviewed moves.
   Existing applications stay open. Missing applications are never launched.
+- **Pair with Current** (Command+J on macOS, Ctrl+J in the other demos)
+  previews the application from which the launcher was summoned on the
+  left and the selected Switch Window item on the right. Pressing Enter
+  does not apply the pair. Review both placements and click **Apply positions**.
+  The demo uses Terminal as the original window.
 - **Pair windows** lets you choose the left window explicitly and preview
   the right one on the same display. The split honors the configured
   window gap and refuses spans smaller than 120 points.
@@ -174,6 +179,17 @@ memory.
   Removing a saved layout requires a separate confirmation.
 
 ### Identity, persistence and recovery
+
+Pair with Current uses the running application retained by the macOS hotkey
+handler before the launcher took focus. macOS supplies the original process
+and bundle, not the original window ID. Automatic pairing therefore requires
+the original process to have exactly one window in both the switcher and
+the fresh layout scan. The two records must match on process, bundle,
+window number and frame. Multiple windows, missing metadata, a changed
+summon or a stale position leave the user in the manual picker. A title
+or application name never selects a target. A fresh switcher load is
+necessary if the launcher was summoned again. Builds without a macOS
+summon target support manual selection.
 
 The macOS worker matches the public Core Graphics on-screen list to
 standard Accessibility windows using a unique owner and rectangle. An

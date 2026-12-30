@@ -81,6 +81,38 @@ assert.equal(clicked, 1);
 const [win] = run("windows");
 assert.equal(win.minimized, true);
 assert.equal(run("windows", { ...win, minimized: false }, "focus").ok, false);
+// Pairing may not identify windows by title, application label or row order.
+const standard = {
+  name: () => "Synthetic Window",
+  position: () => [-1200, 25],
+  size: () => [750, 550],
+  subrole: () => "AXStandardWindow",
+  attributes: attributes({ AXMinimized: false, AXFullScreen: false }),
+};
+const entry = {
+  kCGWindowOwnerPID: 100, kCGWindowLayer: 0, kCGWindowNumber: 72,
+  kCGWindowBounds: { X: -1200, Y: 25, Width: 750, Height: 550 },
+};
+front.windows = () => [standard];
+$.CGWindowListCopyWindowInfo = () => [entry];
+assert.deepEqual(run("windows")[0].pair, {
+  wid: 72, bundle: app.bundleIdentifier, frame: [-1200, 25, 750, 550], only: true,
+});
+front.windows = () => [standard, standard];
+assert.equal(run("windows")[0].pair, undefined);
+front.windows = () => [standard];
+$.CGWindowListCopyWindowInfo = () => [entry, { ...entry, kCGWindowNumber: 73 }];
+assert.equal(run("windows")[0].pair, undefined);
+$.CGWindowListCopyWindowInfo = () => [entry, {
+  ...entry, kCGWindowNumber: 73, kCGWindowBounds: { ...entry.kCGWindowBounds, X: 800 },
+}];
+assert.equal(run("windows")[0].pair.only, false);
+$.CGWindowListCopyWindowInfo = () => [entry];
+front.windows = () => [{
+  ...standard,
+  attributes: attributes({ AXMinimized: false, AXFullScreen: false, AXWindowNumber: 99 }),
+}];
+assert.equal(run("windows")[0].pair, undefined);
 const [tab] = run("tabs");
 assert.equal(tab.active, true);
 assert.equal(run("save-tab")[0].url, page.url());

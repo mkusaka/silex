@@ -967,6 +967,16 @@ impl Panel {
                                 std::mem::take(&mut self.query).into(),
                             );
                         }
+                        #[cfg(all(target_os = "macos", feature = "hotkeys"))]
+                        if self.app.mode == "windows" && !self.app.demo {
+                            let origin = self
+                                .shortcut
+                                .as_ref()
+                                .and_then(|shortcut| shortcut.dialog_origin());
+                            self.browser.set_window_origin(
+                                origin.map(|owner| (owner.generation, owner.pid, owner.bundle)),
+                            );
+                        }
                         self.browser.show(ui, &mut self.app);
                     } else if matches!(
                         self.app.mode.as_str(),

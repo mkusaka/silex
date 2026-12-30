@@ -759,7 +759,7 @@ mod tests {
         fs::write(source.join("config/overrides.tsv"),concat!(
             "# switchblade-overrides v2\nP\tcmd:menu_items\nA\tcb\tcmd:clipboard\nX\tcmd:calc_history\nC\t1\n",
             "K\tcustom\t6\t40\nH\tcmd:clipboard\t6\t9\tmisleading-label\nH\tapp:private-fixture\t4\t122\tprivate\n",
-            "H\tcmd:quit\t4\t4\tignored\nH\tcmd:tabs\t4\t123\tunsupported\n"
+            "H\tcmd:quit\t4\t4\tignored\nH\tcmd:tabs\t4\t76\tunsupported\n"
         )).unwrap();
         fs::write(source.join("share/usage.tsv"), "U\tcmd:clipboard\t100\nA\tcmd:chat\tcmd:calc_history\t110\nS\tcmd:unsupported\t10\t180\n").unwrap();
         let mut args = vec![source.to_string_lossy().into_owned(), "--apply".into()];

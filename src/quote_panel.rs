@@ -14,6 +14,7 @@ pub struct Quotes {
     symbol: String,
     follow: bool,
     range: usize,
+    previous_ranges: [Value; LABELS.len()],
     demo: bool,
     card: String,
     data: Value,
@@ -23,6 +24,71 @@ pub struct Quotes {
 impl Quotes {
     pub(crate) fn take_follow(&mut self) -> bool {
         std::mem::take(&mut self.follow)
+    }
+
+    fn select_range(&mut self, app: &Launcher, index: usize) {
+        if self.range == index || self.pending.is_some() {
+            return;
+        }
+        self.previous_ranges[self.range] = self.data.take();
+        self.range = index;
+        self.data = self.previous_ranges[index].take();
+        if self.data.is_null() {
+            self.data = quotes::view(app, &self.symbol, index);
+        }
+        self.error.clear();
+    }
+
+    pub(crate) fn range_key(
+        &mut self,
+        ctx: &egui::Context,
+        app: &Launcher,
+        query: &str,
+        blocked: bool,
+    ) -> bool {
+        if blocked
+            || self.demo != app.demo
+            || self.symbol.is_empty()
+            || quotes::crypto(&self.symbol)
+            || quotes::symbol(query).as_ref() != Some(&self.symbol)
+        {
+            return false;
+        }
+        let step = ctx.input_mut(|i| {
+            if i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab) {
+                Some(LABELS.len() - 1)
+            } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
+                Some(1)
+            } else {
+                None
+            }
+        });
+        if let Some(step) = step {
+            // Tab is commonly used for traversing controls. Only explicit
+            // provider actions and range clicks can send a ticker.
+            self.select_range(app, (self.range + step) % LABELS.len());
+        }
+        true
+    }
+
+    fn range_controls(&self, ui: &mut Ui) -> Option<usize> {
+        let mut next = None;
+        for (i, label) in LABELS.iter().enumerate() {
+            if ui
+                .add_enabled(
+                    self.pending.is_none(),
+                    egui::Button::new(*label)
+                        .min_size(vec2(38., 23.))
+                        .frame(i == self.range)
+                        .selected(i == self.range)
+                        .corner_radius(10.),
+                )
+                .clicked()
+            {
+                next = Some(i);
+            }
+        }
+        next
     }
 
     fn request(&mut self, ctx: &egui::Context, app: &Launcher) {
@@ -202,6 +268,13 @@ impl Quotes {
     fn equity(&mut self, ui: &mut Ui, app: &Launcher) {
         if self.data.is_null() {
             ui.heading(&self.symbol);
+            let range = ui.horizontal(|ui| self.range_controls(ui)).inner;
+            if let Some(index) = range {
+                self.select_range(app, index);
+                if !app.demo {
+                    self.request(ui.ctx(), app);
+                }
+            }
             ui.weak(if self.demo {
                 "Ticker not found in demo fixtures"
             } else {
@@ -245,12 +318,7 @@ impl Quotes {
             WHITE,
         );
         if prev > 0. {
-            let delta_text = format!(
-                "{} {:+.2} ({:+.2}%)",
-                if delta >= 0. { "▲" } else { "▼" },
-                delta,
-                delta / prev * 100.
-            );
+            let delta_text = quotes::format_delta(value, prev, currency);
             let badge = egui::Rect::from_min_size(tl + vec2(0., 27.), vec2(159., 22.));
             p.rect_filled(badge, 11., ink.gamma_multiply(0.27));
             p.text(
@@ -275,23 +343,9 @@ impl Quotes {
                 MUTED,
             );
         }
-        let mut next = self.range;
+        let mut next = None;
         ui.horizontal(|ui| {
-            for (i, label) in LABELS.iter().enumerate() {
-                if ui
-                    .add_enabled(
-                        self.pending.is_none(),
-                        egui::Button::new(*label)
-                            .min_size(vec2(38., 23.))
-                            .frame(i == self.range)
-                            .selected(i == self.range)
-                            .corner_radius(10.),
-                    )
-                    .clicked()
-                {
-                    next = i;
-                }
-            }
+            next = self.range_controls(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.weak(format!("Prev {}", price("previous")));
                 if !self.demo
@@ -308,16 +362,7 @@ impl Quotes {
         });
         chart(ui, d, prev, ink, self.range);
         ui.separator();
-        let volume = d["volume"].as_f64().map_or_else(
-            || "—".into(),
-            |v| {
-                if v >= 1e9 {
-                    format!("{:.2}B", v / 1e9)
-                } else {
-                    format!("{:.1}M", v / 1e6)
-                }
-            },
-        );
+        let volume = volume_label(d["volume"].as_u64().unwrap_or_default());
         ui.columns(4, |columns| {
             for (ui, (k, v)) in columns.iter_mut().zip([
                 ("DAY RANGE", format!("{} – {}", price("low"), price("high"))),
@@ -332,15 +377,26 @@ impl Quotes {
                 ui.label(v);
             }
         });
-        if next != self.range {
-            self.range = next;
-            self.data = quotes::view(app, &self.symbol, next);
+        if let Some(index) = next
+            && index != self.range
+        {
+            self.select_range(app, index);
             if !app.demo {
                 self.request(ui.ctx(), app);
             }
         }
     }
 }
+fn volume_label(value: u64) -> String {
+    match value {
+        0 => "—".into(),
+        1..1_000 => value.to_string(),
+        1_000..1_000_000 => format!("{}.{}K", value / 1_000, value / 100 % 10),
+        1_000_000..1_000_000_000 => format!("{}.{}M", value / 1_000_000, value / 100_000 % 10),
+        _ => format!("{}.{:02}B", value / 1_000_000_000, value / 10_000_000 % 100),
+    }
+}
+
 fn chart(ui: &mut Ui, data: &Value, prev: f64, ink: Color32, range: usize) {
     let values = data["points"]
         .as_array()
@@ -412,11 +468,23 @@ fn chart(ui: &mut Ui, data: &Value, prev: f64, ink: Color32, range: usize) {
         if let Some(pt) = pts.get(i) {
             p.vline(pt.x, area.y_range(), Stroke::new(1_f32, MUTED));
             p.circle_filled(*pt, 4., WHITE);
-            response.on_hover_text(format!("{:.2}", values[i]));
+            response.on_hover_text(quotes::format_price(
+                &Value::from(values[i]),
+                data["currency"].as_str().unwrap_or("USD"),
+            ));
         }
     }
-    if range == 0 && data.get("ranges").is_some() {
-        for (i, t) in ["9:30a", "11:30a", "1:30p", "4:00p"].iter().enumerate() {
+    // Fixed intraday times are only meaningful for the synthetic session.
+    if range > 0 || data.get("ranges").is_some() {
+        let labels = [
+            ["9:30a", "11:30a", "1:30p", "4:00p"],
+            ["5d ago", "3d ago", "Yesterday", "Now"],
+            ["4w ago", "3w ago", "1w ago", "Now"],
+            ["3m ago", "2m ago", "1m ago", "Now"],
+            ["1y ago", "8m ago", "4m ago", "Now"],
+            ["5y ago", "3y ago", "1y ago", "Now"],
+        ];
+        for (i, t) in labels[range].iter().enumerate() {
             p.text(
                 pos2(
                     area.left() + area.width() * i as f32 / 3.,
@@ -438,6 +506,57 @@ fn chart(ui: &mut Ui, data: &Value, prev: f64, ink: Color32, range: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn volumes_use_compact_units_without_rounding_up_to_the_next_group() {
+        for (v, label) in [
+            (0, "—"),
+            (999, "999"),
+            (84_500, "84.5K"),
+            (999_999, "999.9K"),
+            (42_840_000, "42.8M"),
+            (1_250_000_000, "1.25B"),
+        ] {
+            assert_eq!(volume_label(v), label);
+        }
+    }
+
+    #[test]
+    fn chart_tab_wraps_in_both_directions_without_fetching_or_stealing_other_tabs() {
+        let app = Launcher::new(Default::default(), true);
+        let mut panel = Quotes::default();
+        let ctx = egui::Context::default();
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default()
+                .show(ctx, |ui| assert!(panel.show(ui, &app, "$NVDA", false)));
+        });
+        let day = panel.data.clone();
+        for (shift, expected) in [(true, 5), (false, 0), (false, 1), (true, 0)] {
+            let modifiers = if shift {
+                egui::Modifiers::SHIFT
+            } else {
+                egui::Modifiers::NONE
+            };
+            let input = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Tab,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                modifiers,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                assert!(!panel.range_key(ctx, &app, "$NVDA", true));
+                assert!(!panel.range_key(ctx, &app, "$BTC", false));
+                assert!(panel.range_key(ctx, &app, "$NVDA", false));
+            });
+            assert_eq!(panel.range, expected);
+            assert!(panel.pending.is_none());
+            assert_eq!(panel.data == day, expected == 0);
+        }
+    }
     #[test]
     fn root_demos_never_request_prices() {
         let mut app = Launcher::new(Default::default(), true);

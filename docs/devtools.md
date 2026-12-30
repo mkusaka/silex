@@ -42,3 +42,12 @@ including /31 and /32. Explicit `unb64` input shows byte length, up to 64
 hex bytes and the text if valid UTF-8. Up and Down select a field. Home,
 End and the page keys move farther. Enter copies the selected value. The
 root result selection is unchanged. Escape or Tab closes the inspector.
+
+The offline JWT preview shows the claimed expiry in UTC. It makes no
+authenticity checks. The result label omits identity and raw claims.
+Tab expands up to 12 header fields, then claims up to a combined 32
+fields, followed by the signature when present. Enter on the result
+copies the JSON payload. Web fallback actions are suppressed even for
+incomplete inputs starting with `eyJ` and containing a dot. Use synthetic
+examples only in automation, since query strings and copy values can
+appear in command arguments, control output and clipboard history.

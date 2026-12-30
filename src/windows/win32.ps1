@@ -10,6 +10,9 @@ public static class ActiveWindow {
     public int minX,minY,maxX,maxY;
     public Rect normal;
  }
+ public static Placement NewPlacement() {
+    return new Placement {length=(uint)Marshal.SizeOf(typeof(Placement))};
+ }
  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
  [DllImport("user32.dll")] public static extern IntPtr MonitorFromRect(ref Rect rect,uint flags);
  [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr monitor,int kind,out uint dx,out uint dy);
@@ -88,15 +91,18 @@ function Request-SilexPlacement {
     if (![ActiveWindow]::GetWindowRect($h,[ref]$outer)) { throw 'no frame' }
     $r = $outer
     if ($iconic) {
-        $placement = New-Object ActiveWindow+Placement
-        $placement.length = [Runtime.InteropServices.Marshal]::SizeOf($placement)
+        $placement = [ActiveWindow]::NewPlacement()
         if (![ActiveWindow]::GetWindowPlacement($h,[ref]$placement)) { throw 'no restored frame' }
-        $a = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+        # WINDOWPLACEMENT uses workspace coordinates for ordinary top-level
+        # windows. Offset by this display's panel insets, not its origin.
+        $display = [System.Windows.Forms.Screen]::FromHandle($h)
+        $left = $display.WorkingArea.X - $display.Bounds.X
+        $top = $display.WorkingArea.Y - $display.Bounds.Y
         $r = $placement.normal
-        $r.x += $a.X
-        $r.right += $a.X
-        $r.y += $a.Y
-        $r.bottom += $a.Y
+        $r.x += $left
+        $r.right += $left
+        $r.y += $top
+        $r.bottom += $top
         $outer = $r
     } elseif (!$zoomed) {
         $visible = New-Object ActiveWindow+Rect

@@ -64,8 +64,9 @@ Windows plans against the visible DWM frame where available. To call
 SetWindowPos, it expands the requested rectangle by the invisible resize
 borders. Each inset is capped at 64 pixels before and after scaling it
 to the destination DPI. Fixed-size windows keep their original size.
-For a minimized target, the restored rectangle includes the primary
-work area's top and left offsets. A minimized or maximized window is
+For a minimized target, the restored rectangle includes only the top
+and left work-area insets on the target's monitor. Using the primary
+display's insets incorrectly shifted windows on secondary displays. A minimized or maximized window is
 restored before positioning and the adapter rechecks its actual
 borders. A change of foreground handle, thread, process or display
 configuration during restoration aborts placement. A restore can still
@@ -117,7 +118,9 @@ eviction and failure handling, cycling on each axis, X11 monitor geometry
 and incomplete adapter responses. Rust tests inject Windows monitor facts
 and state changes. On Windows, the PowerShell test replaces both window
 and screen providers with synthetic classes and invokes the production
-routing functions. No test sends a desktop command.
+routing functions. Its fixture shares the actual placement structure,
+checks its initialized byte length and covers both monitor origins and
+a cloaked target. No test sends a desktop command.
 
 ## Desktop activation
 

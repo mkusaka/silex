@@ -105,7 +105,12 @@ run the following with disposable homes created by the script.
 python3 tools/profile_differential.py "$REFERENCE" "$SILEX"
 ```
 
-Before the settings matrix, the script imports a synthetic mixed export
+Before the settings matrix, the script compares 24 offline shortcut edits
+including aliases, function keys and punctuation. It migrates the 23
+non-automatic preferences from the reference, checks the saved value and
+rolls back after each one. No global shortcut is registered.
+
+The script also imports a synthetic mixed export
 with the reference launcher. It migrates both collections, compares their
 bytes, verifies both lists and four searches, then rolls back and checks
 that the original profile is unchanged.
@@ -143,9 +148,11 @@ silex migrate-profile "$SOURCE" --hotkeys --apply
   plus recognized audio and Bluetooth device keys on macOS.
 - K rows supply the summon shortcut. Both the portable names and numeric
   codes use macOS modifier semantics. On Windows, Command maps to Ctrl and
-  Control maps to Super. Letters, digits, F1–F20, Return and Space with a
-  primary modifier are portable. Bare function keys, arrow keys and
-  unsupported target types remain inert.
+  Control maps to Super. Letters, digits, US punctuation, Space, Return,
+  arrows, Home, End, Page Up, Page Down, Backspace and Delete require a
+  primary modifier. F1 through F20 also accept no modifiers or Shift
+  alone. Hyper combines Control, Option and Command. Shift is independent.
+  The dedicated keypad Enter alias and unsupported targets remain inert.
 - The preview counts items, indicates whether a summon shortcut was found
   and reports unsupported rows. It omits labels, chords and item IDs.
   Duplicate owners, conflicting chords, reserved shortcuts, a different

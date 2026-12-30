@@ -149,20 +149,7 @@ fn normalize(key: &str, value: Value) -> Result<Value, String> {
                 }
                 Ok(json!(text))
             }
-            "summon_hotkey" if lower != "auto" => {
-                let value = registry::validate(key, json!(lower))?;
-                let chord = value.as_str().ok_or("invalid shortcut")?;
-                let (mods, key) = chord.rsplit_once('+').ok_or("missing modifier")?;
-                let mut parts = vec![];
-                for name in ["ctrl", "opt", "cmd", "shift"] {
-                    if mods.split('+').any(|m| m == name) {
-                        parts.push(name);
-                    }
-                }
-                parts.push(key);
-                Ok(json!(parts.join("+")))
-            }
-            "summon_hotkey" => Ok(json!("auto")),
+            "summon_hotkey" => Ok(json!(crate::settings::chord::slug(text, cfg!(windows))?)),
             _ => Ok(json!(text)),
         },
         _ => Ok(value),

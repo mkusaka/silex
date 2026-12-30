@@ -624,6 +624,9 @@ impl Launcher {
 
     pub(crate) fn fallback_rows(&self, q: &str, limit: usize) -> Vec<Row> {
         let mut hits = Vec::new();
+        if devtools::token_like(q) {
+            return hits;
+        }
         if limit > 0 && !q.trim().is_empty() && !q.trim().contains(['\r', '\n']) && q.len() <= 4096
         {
             let word = q.trim();

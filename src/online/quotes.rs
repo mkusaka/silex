@@ -302,15 +302,49 @@ pub fn format_price(v: &Value, currency: &str) -> String {
     let Some(p) = price(v) else {
         return "—".into();
     };
+    format_amount(p, currency)
+}
+
+// Delta magnitudes can be zero even when both prices are positive.
+fn format_amount(p: f64, currency: &str) -> String {
     let digits = crate::answers::money(p, "USD");
     let prefix = match currency {
-        "CAD" | "AUD" | "USD" | "HKD" => "$",
+        "" | "CAD" | "AUD" | "USD" | "HKD" => "$",
         "EUR" => "€",
         "GBP" | "GBp" => "£",
         "CNY" | "JPY" => "¥",
-        _ => currency,
+        _ => return format!("{currency} {}", &digits[1..]),
     };
     format!("{prefix}{}", &digits[1..])
+}
+
+/// Change between two positive market prices, using the displayed cent values.
+pub fn format_delta(current: f64, previous: f64, currency: &str) -> String {
+    let base = (previous * 100.).round();
+    let delta = (current * 100.).round() - base;
+    let (arrow, sign) = if delta > 0. {
+        ("▲ ", "+")
+    } else if delta < 0. {
+        ("▼ ", "-")
+    } else {
+        ("", "")
+    };
+    let percent = if base > 0. {
+        (delta.abs() / base * 10000.).round() / 100.
+    } else {
+        0.
+    };
+    let amount = format_amount(delta.abs() / 100., currency);
+    format!("{arrow}{sign}{amount} ({sign}{percent:.2}%)")
+}
+
+#[test]
+fn change_labels_include_currency_and_show_no_arrow_for_a_flat_day() {
+    assert_eq!(format_delta(262.47, 258.35, "USD"), "▲ +$4.12 (+1.59%)");
+    assert_eq!(format_delta(141.82, 144.10, "USD"), "▼ -$2.28 (-1.58%)");
+    assert_eq!(format_delta(100., 100., "USD"), "$0.00 (0.00%)");
+    assert_eq!(format_delta(100.001, 100., "EUR"), "€0.00 (0.00%)");
+    assert_eq!(format_delta(100.01, 100., "CHF"), "▲ +CHF 0.01 (+0.01%)");
 }
 fn conversion_row(app: &Launcher, q: &str) -> Option<Row> {
     if q.len() > 128 {

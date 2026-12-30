@@ -59,6 +59,9 @@ pub fn canonical(raw: &str) -> Result<String, String> {
         return Err("Enter a shortcut".into());
     }
     let spec = shortcut(raw)?;
+    if super::chord::function(&spec).is_some() {
+        return Ok(spec);
+    }
     let (mods, key) = spec.rsplit_once('+').ok_or("Missing modifier")?;
     let mut sorted = Vec::new();
     for name in ["Ctrl", "Alt", "Shift", "Super"] {

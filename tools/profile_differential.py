@@ -84,7 +84,44 @@ def collection_round_trip(reference, candidate):
         print("Both imported collections matched byte-for-byte and across six control requests")
 
 
+def shortcut_round_trip(reference, candidate, *, migrate=True):
+    # Only exercise offline configuration and migration. Never start a desktop.
+    chords = [
+        "Ctrl+Alt+K", "alt+ctrl+k", "Ctrl+Alt+enter", "ctrl+opt+return",
+        "Alt+left", "Opt+right", "Ctrl+up", "meta+down", "opt+home", "ctrl+end",
+        "cmd+pgup", "Ctrl+PgDn", "ctrl+shift+del", "cmd+backspace",
+        "f13", "F01", "shift+f20", "hyper+e", "hyper+shift+k",
+        "ctrl+;", "ctrl+\\", "ctrl+,", "opt+shift+/", "auto",
+    ]
+    with tempfile.TemporaryDirectory() as temp:
+        source, direct, target = (Path(temp) / key for key in ("source", "direct", "target"))
+        for home in (source, direct, target):
+            home.mkdir()
+        migrated = 0
+        for i, spec in enumerate(chords):
+            args = ("ctl", "config", "set", "summon_hotkey", spec)
+            expected = invoke(reference, source, *args)
+            if invoke(candidate, direct, *args) != expected:
+                raise SystemExit(f"Shortcut assignment {i} differs")
+            if migrate and spec != "auto":
+                previous = (source / "config/overrides.tsv").read_bytes()
+                report = invoke(candidate, target, "migrate-profile", source, "--hotkeys", "--apply")
+                if not report["hotkeys"]["summon"] or report["hotkeys"]["conflicts"]:
+                    raise SystemExit(f"Missing migrated shortcut at step {i}")
+                get = ("ctl", "config", "get", "summon_hotkey")
+                if invoke(candidate, target, *get) != invoke(reference, source, *get):
+                    raise SystemExit(f"Shortcut migration {i} differs")
+                invoke(candidate, target, "migrate-profile", "--rollback")
+                if (source / "config/overrides.tsv").read_bytes() != previous:
+                    raise SystemExit("A source shortcut changed during migration")
+                if (target / "config/control-settings.json").exists():
+                    raise SystemExit("Rollback retained the imported shortcut")
+                migrated += 1
+        print(f"All {len(chords)} shortcut assignments and {migrated} migration rollbacks matched")
+
+
 def main(reference, candidate):
+    shortcut_round_trip(reference, candidate)
     collection_round_trip(reference, candidate)
     count = 0
     expected = json.loads((FIXTURE / "expected.json").read_text(encoding="utf-8"))

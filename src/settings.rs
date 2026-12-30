@@ -1,5 +1,6 @@
 //! Local CLI operations for the launcher profile.
 pub mod bindings;
+pub(crate) mod chord;
 pub mod glass;
 pub mod hyperkey;
 pub mod registry;
@@ -112,13 +113,24 @@ fn shortcut(spec: &str) -> Result<String, String> {
         }
         mods.push(m);
     }
-    if mods.is_empty() {
+    if mods.is_empty() && chord::function(&key).is_none() {
         return Err("A global shortcut requires a modifier".into());
     }
     let main = match key.as_str() {
         "SPACE" => "Space",
         "TAB" => "Tab",
-        "ENTER" => "Enter",
+        "RETURN" | "ENTER" => "Enter",
+        "LEFT" => "Left",
+        "RIGHT" => "Right",
+        "UP" => "Up",
+        "DOWN" => "Down",
+        "BACKSPACE" => "Backspace",
+        "DELETE" | "DEL" => "Delete",
+        "HOME" => "Home",
+        "END" => "End",
+        "PAGEUP" | "PGUP" => "PageUp",
+        "PAGEDOWN" | "PGDN" => "PageDown",
+        k if chord::punctuation(k) => k,
         "ESC" | "ESCAPE" => "Escape",
         k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => k,
         k if k.strip_prefix('F').is_some_and(|n| {
@@ -164,7 +176,8 @@ pub fn cli(args: &[String], home: &Path) -> Result<String, String> {
         ["hotkey",spec]=>{
             let value=shortcut(spec)?;
             if registry::hotkey(&config).is_some() {
-                let result = registry::command(&config, false, "set", &["summon_hotkey".into(), value])?;
+                let slug=chord::slug(&value,cfg!(windows)).unwrap_or(value);
+                let result = registry::command(&config, false, "set", &["summon_hotkey".into(), slug])?;
                 return Ok(json!({"ok":true,"changed":result["changed"]}).to_string());
             }
             edit(&hotkey,|_|Ok(format!("{value}\n")))

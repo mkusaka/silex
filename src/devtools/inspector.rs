@@ -3,7 +3,7 @@ use super::{Engine, Ipv4Addr, STANDARD, STANDARD_NO_PAD, selection};
 use serde_json::Value;
 
 type Fields = Vec<(String, String)>;
-fn scalar(value: &Value) -> String {
+pub(super) fn scalar(value: &Value) -> String {
     value
         .as_str()
         .map_or_else(|| value.to_string(), str::to_owned)
@@ -14,6 +14,9 @@ pub fn fields(query: &str) -> Fields {
     let mut out = Vec::new();
     if q.is_empty() || q.len() > 4096 {
         return out;
+    }
+    if let Some(items) = super::claims::fields(q) {
+        return items;
     }
     if q.starts_with(['{', '[']) {
         match serde_json::from_str::<Value>(q) {

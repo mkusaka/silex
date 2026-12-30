@@ -31,6 +31,11 @@ fn pct(text: &str) -> String {
     }
     out
 }
+mod claims;
+pub(crate) fn token_like(q: &str) -> bool {
+    let q = q.trim();
+    q.starts_with("eyJ") && q.contains('.')
+}
 mod inspector;
 pub use inspector::fields;
 mod selection;
@@ -253,6 +258,9 @@ pub fn row(q: &str) -> Option<Row> {
     let q = q.trim();
     if q.is_empty() || q.len() > 4096 {
         return None;
+    }
+    if let Some(row) = claims::preview(q) {
+        return Some(row);
     }
     if ["uuid", "uuid4", "guid", "uuid v4"]
         .iter()

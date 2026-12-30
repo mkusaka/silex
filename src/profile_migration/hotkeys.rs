@@ -3,7 +3,7 @@
 use super::{Files, Result, TYPED, Value, convert::unescape, json, read};
 use crate::settings::{
     bindings::{self, Bindings},
-    registry,
+    chord, registry,
 };
 use std::{collections::BTreeSet, path::Path};
 
@@ -39,6 +39,27 @@ fn key(code: u8) -> Option<String> {
         return Some(format!("F{}", i + 1));
     }
     match code {
+        24 => Some("=".into()),
+        27 => Some("-".into()),
+        30 => Some("]".into()),
+        33 => Some("[".into()),
+        39 => Some("'".into()),
+        41 => Some(";".into()),
+        42 => Some("\\".into()),
+        43 => Some(",".into()),
+        44 => Some("/".into()),
+        47 => Some(".".into()),
+        50 => Some("`".into()),
+        51 => Some("Backspace".into()),
+        117 => Some("Delete".into()),
+        115 => Some("Home".into()),
+        119 => Some("End".into()),
+        116 => Some("PageUp".into()),
+        121 => Some("PageDown".into()),
+        123 => Some("Left".into()),
+        124 => Some("Right".into()),
+        125 => Some("Down".into()),
+        126 => Some("Up".into()),
         36 => Some("Enter".into()),
         49 => Some("Space".into()),
         _ => None,
@@ -51,7 +72,7 @@ fn hardware(mods: &str, code: &str, windows: bool) -> Result<Option<String>> {
     let Some(key) = key(code) else {
         return Ok(None);
     };
-    if mods & (1 | 4 | 8) == 0 {
+    if mods & (1 | 4 | 8) == 0 && chord::function(&key).is_none() {
         return Ok(None);
     }
     let mut chord = String::new();
@@ -71,55 +92,21 @@ fn hardware(mods: &str, code: &str, windows: bool) -> Result<Option<String>> {
 
 // K slugs always use macOS modifier names, even in a Windows export.
 fn portable(raw: &str, windows: bool) -> Option<String> {
-    let raw = raw.trim().to_ascii_lowercase();
-    let (mods, key) = raw.rsplit_once('+').unwrap_or(("", raw.as_str()));
-    if matches!(
-        key,
-        "auto"
-            | "left"
-            | "right"
-            | "up"
-            | "down"
-            | "backspace"
-            | "delete"
-            | "home"
-            | "end"
-            | "pageup"
-            | "pagedown"
-    ) || key.len() == 1 && key.as_bytes()[0].is_ascii_punctuation()
-        || key
-            .strip_prefix('f')
-            .is_some_and(|n| n.parse::<u8>().is_ok_and(|n| (1..=20).contains(&n)))
-            && matches!(mods, "" | "shift")
-    {
-        return None;
-    }
-    let mut parts = mods
-        .split('+')
-        .map(|m| match m.trim() {
-            "ctrl" | "control" if windows => "Super",
-            "cmd" | "command" | "super" | "meta" if windows => "Ctrl",
-            "meta" => "Super",
-            "hyper" => "Ctrl+Alt+Shift+Super",
-            other => other,
-        })
-        .collect::<Vec<_>>();
-    parts.push(if key == "return" { "Enter" } else { key });
-    Some(parts.join("+"))
+    chord::native(raw, windows)
 }
 
 fn canonical(raw: &str) -> Result<String> {
     let chord =
         bindings::canonical(&raw.to_ascii_lowercase().replace("opt+", "alt+")).map_err(|_| BAD)?;
-    if chord.starts_with("Shift+") && !chord[6..].contains('+') {
+    if chord.starts_with("Shift+")
+        && !chord[6..].contains('+')
+        && chord::function(&chord[6..]).is_none()
+    {
         return Err(BAD.into());
     }
     // The source recorder excludes single-primary application commands.
     let primary = if cfg!(windows) { "Ctrl+" } else { "Super+" };
-    if chord
-        .strip_prefix(primary)
-        .is_some_and(|k| k.len() == 1 && "QWHMCVXZAKPYTFRDNESOUJG123456789".contains(k))
-    {
+    if chord.strip_prefix(primary).is_some_and(chord::reserved) {
         return Err(BAD.into());
     }
     Ok(chord)
@@ -134,7 +121,14 @@ impl Import {
             }
             ("K", ["custom", mods, code]) => (None, hardware(mods, code, cfg!(windows))?),
 
-            ("K", [spec]) if !spec.is_empty() => (None, portable(spec, cfg!(windows))),
+            ("K", [spec]) if !spec.is_empty() => {
+                let value = portable(spec, cfg!(windows));
+                if value.is_none() && !spec.trim().eq_ignore_ascii_case("auto") {
+                    self.conflicts.insert("reserved_or_invalid");
+                    return Ok(());
+                }
+                (None, value)
+            }
             _ => return Err(BAD.into()),
         };
         let Some(spec) = chord else {
@@ -214,7 +208,10 @@ impl Import {
         } else {
             None
         };
-        let prior = saved
+        let native = saved.and_then(|s| portable(s, cfg!(windows)));
+        let prior = native
+            .as_deref()
+            .or(saved)
             .or(legacy.as_deref())
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -225,7 +222,8 @@ impl Import {
             if prior.as_ref().is_some_and(|old| old != chord) {
                 self.conflicts.insert("different_summon");
             }
-            let value = registry::validate("summon_hotkey", json!(chord)).map_err(|_| BAD)?;
+            let slug = chord::slug(chord, cfg!(windows)).map_err(|_| BAD)?;
+            let value = registry::validate("summon_hotkey", json!(slug)).map_err(|_| BAD)?;
             settings.insert("summon_hotkey".into(), value);
         }
         let summon = self.summon.as_ref().or(prior.as_ref());
@@ -280,11 +278,27 @@ mod tests {
                 canonical(&portable("ctrl+k", windows).unwrap())
             );
         }
-        for unsupported in ["auto", "f13", "opt+left", "shift+f1", "ctrl+;"] {
+        for (spec, code, mods) in [
+            ("f13", 105, 0),
+            ("opt+left", 123, 4),
+            ("shift+f1", 122, 2),
+            ("ctrl+;", 41, 8),
+            ("opt+pgdn", 121, 4),
+            ("hyper+k", 40, 13),
+        ] {
+            for windows in [false, true] {
+                let named = portable(spec, windows).unwrap();
+                let numeric = hardware(&mods.to_string(), &code.to_string(), windows)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(canonical(&named).unwrap(), canonical(&numeric).unwrap());
+            }
+        }
+        for unsupported in ["auto", "f21", "opt+tab", "shift+left", "ctrl+escape"] {
             assert!(portable(unsupported, false).is_none());
         }
         let all: BTreeSet<_> = (0..128).filter_map(key).collect();
-        assert_eq!(all.len(), 58);
+        assert_eq!(all.len(), 79);
         for invalid in [("16", "9"), ("3", "128"), ("3", "x")] {
             assert!(hardware(invalid.0, invalid.1, false).is_err())
         }

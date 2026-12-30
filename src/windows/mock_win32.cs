@@ -10,13 +10,16 @@ public sealed class MockScreens {
         WorkingArea = new Area {X=x, Y=y, Width=1280, Height=800};
         Bounds = new Area {X=x, Y=0, Width=1280, Height=820};
     }
+    public static bool Secondary;
+    public static MockScreens FromHandle(System.IntPtr window) {
+        return Secondary ? AllScreens[1] : PrimaryScreen;
+    }
     public static MockScreens PrimaryScreen = new MockScreens(0,20);
     public static MockScreens[] AllScreens = new [] {PrimaryScreen, new MockScreens(-1280,0)};
 }
 public static class MockActiveWindow {
-    public struct Rect { public int x,y,right,bottom; }
-    public struct Placement { public int length; public Rect normal; }
-    public static bool Zoomed, Iconic, FixedSize;
+    // SHARED_PLACEMENT
+    public static bool Zoomed, Iconic, FixedSize, Cloaked;
     public static int LastShow, Moves;
     public static uint Flags;
     public static System.IntPtr SetThreadDpiAwarenessContext(System.IntPtr c) {return c;}
@@ -32,9 +35,11 @@ public static class MockActiveWindow {
     public static int DwmGetWindowAttribute(System.IntPtr window, uint attr, out Rect r,uint length) {
         r=new Rect{x=30,y=50,right=564,bottom=501};return attr==9?0:-1;
     }
-    public static int ReadCloak(System.IntPtr window, uint attr,out uint result,uint length){result=0;return 0;}
+    public static int ReadCloak(System.IntPtr window, uint attr,out uint result,uint length){result=Cloaked?1u:0u;return 0;}
     public static bool GetWindowPlacement(System.IntPtr window,ref Placement p) {
-        p.normal=new Rect{x=100,y=100,right=700,bottom=500};return true;
+        if (p.length != 44) return false;
+        int left = MockScreens.Secondary ? -1100 : 100;
+        p.normal=new Rect{x=left,y=100,right=left+600,bottom=500};return true;
     }
     public static bool IsIconic(System.IntPtr window){return Iconic;}
     public static bool IsZoomed(System.IntPtr window){return Zoomed;}

@@ -115,7 +115,11 @@ fn normalized_control_edits_reject_invalid_values_without_changing_saved_setting
     assert_eq!(set("glass.preset", " MIST ")["data"]["value"], "mist");
     assert_eq!(
         set("summon_hotkey", "Shift+Ctrl+K")["data"]["value"],
-        "ctrl+shift+k"
+        if cfg!(windows) {
+            "cmd+shift+k"
+        } else {
+            "ctrl+shift+k"
+        }
     );
     assert_eq!(
         h.call(&["config.set-json", "clipboard.max_items", "500"])["data"]["value"],
@@ -126,6 +130,11 @@ fn normalized_control_edits_reject_invalid_values_without_changing_saved_setting
     for (key, value) in [
         ("search.fallbacks", "bad key"),
         ("window_gaps", "65"),
+        ("summon_hotkey", "ctrl+tab"),
+        ("summon_hotkey", "ctrl+escape"),
+        ("summon_hotkey", "alt+f21"),
+        ("summon_hotkey", "cmd+,"),
+        ("summon_hotkey", "shift+left"),
         ("search.files", "on"),
         ("opencode.ai_model", "bad"),
         ("clipboard.ignored_patterns", "(?i)^$"),

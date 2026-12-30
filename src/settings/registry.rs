@@ -59,7 +59,7 @@ pub(crate) fn save_opencode(config: &Path, url: &str, model: &str) -> Result<(),
 pub fn hotkey(config: &Path) -> Option<String> {
     let map = overrides(config).ok()?;
     let key = map.get("summon_hotkey")?.as_str()?;
-    shortcut(&key.replace("opt+", "Alt+")).ok()
+    super::chord::native(key, cfg!(windows)).or_else(|| shortcut(&key.replace("opt+", "Alt+")).ok())
 }
 pub fn validate(key: &str, v: Value) -> Result<Value, String> {
     let s = spec(key)?;
@@ -116,12 +116,18 @@ pub fn validate(key: &str, v: Value) -> Result<Value, String> {
                 Ok(json!(string.to_ascii_uppercase()))
             }
             "default_currency" => Err(bad()),
-            "summon_hotkey" if string != "auto" => Ok(json!(
-                shortcut(&string.replace("opt+", "Alt+"))?
-                    .to_ascii_lowercase()
-                    .replace("alt+", "opt+")
-                    .replace("super+", "cmd+")
-            )),
+            "summon_hotkey" if string != "auto" => {
+                if let Ok(slug) = super::chord::slug(string, false) {
+                    return Ok(json!(slug));
+                }
+                // Earlier Silex profiles also support standalone-only chords.
+                Ok(json!(
+                    shortcut(&string.replace("opt+", "Alt+"))?
+                        .to_ascii_lowercase()
+                        .replace("alt+", "opt+")
+                        .replace("super+", "cmd+")
+                ))
+            }
             "opencode.url" if !string.is_empty() => {
                 let u = url::Url::parse(string).map_err(|_| bad())?;
                 if !matches!(u.scheme(), "https" | "http")

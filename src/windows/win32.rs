@@ -278,10 +278,17 @@ fn mock_script() -> String {
         .unwrap()
         .replace("ActiveWindow", "MockActiveWindow")
         .replace("System.Windows.Forms.Screen", "MockScreens");
-    let classes = include_str!("mock_win32.cs");
+    let layout = SCRIPT
+        .split_once("public static class ActiveWindow {")
+        .unwrap()
+        .1
+        .split_once("[DllImport(")
+        .unwrap()
+        .0;
+    let classes = include_str!("mock_win32.cs").replace("// SHARED_PLACEMENT", layout);
     let cases = include_str!("mock_win32.ps1");
     format!(
-        "$ErrorActionPreference='Stop'\nAdd-Type -TypeDefinition @'\n{classes}\n'@\n{methods}\n{cases}"
+        "$ErrorActionPreference='Stop'\nAdd-Type -TypeDefinition @'\nusing System.Runtime.InteropServices;\n{classes}\n'@\n{methods}\n{cases}"
     )
 }
 
@@ -298,6 +305,9 @@ fn bridge_fixtures_never_load_win32() {
     }
     assert!(mock.contains("[MockActiveWindow]::SetWindowPos"));
     assert!(mock.contains("[MockScreens]::AllScreens"));
+    assert!(mock.contains("[MockScreens]::FromHandle($h)"));
+    assert!(mock.contains("Marshal.SizeOf(typeof(Placement))"));
+    assert!(!mock.contains("::SizeOf($placement)"));
     #[cfg(windows)]
     {
         let mut command = Command::new("powershell.exe");

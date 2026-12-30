@@ -30,7 +30,7 @@ The cache is fresh for 24 hours. A failed refresh leaves the previous file intac
 
 ## Crypto and equity prices
 
-Use a cashtag like `$BTC` or `$AMZN` in Root. Typing and opening a result do not submit a draft. **Refresh** or an explicit CLI price request contacts the providers below. The stock panel also requests data when a different chart range is chosen. The numeric result can be copied with Enter.
+Use a cashtag like `$BTC` or `$AMZN` in Root. Typing and opening a result do not submit a draft. **Refresh** or an explicit CLI price request contacts the providers below. Clicking another chart range requests stock data. Tab and Shift+Tab cycle through the six ranges in either direction without sending a ticker. These keys use demo data or previously loaded prices. Choose **Refresh** for a missing range. The numeric result can be copied with Enter.
 
 - **Crypto** fetches the USD table from Coinbase and falls back to CoinGecko. The two response formats use opposite rate directions. The cache stores USD per coin with independent timestamps for 14 tickers. Missing entries retain their original timestamps. Prices older than five minutes remain visible as stale. Currency conversions use fresh entries only. USD pairs work without a fiat snapshot.
 - **Equities** submit the validated ticker and selected time range to Yahoo Finance, with a second Yahoo host as fallback. The parser checks the returned ticker, filters invalid points and keeps up to 48 samples including both endpoints. The last successful day quote is cached separately from longer ranges and marked stale after one minute. A separate button opens the corresponding page in the browser.

@@ -650,6 +650,12 @@ impl Panel {
             return;
         }
         if self.app.mode == "root"
+            && !self.quotes.range_key(
+                ctx,
+                &self.app,
+                &self.query,
+                self.actions || self.inspection.is_some(),
+            )
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab))
         {
             if self.root_plugins.focused() {

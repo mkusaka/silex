@@ -542,7 +542,15 @@ mod tests {
         .unwrap();
         assert_eq!(
             configured(&config).unwrap(),
-            Some("Ctrl+Shift+K".parse::<HotKey>().unwrap())
+            Some(
+                (if cfg!(windows) {
+                    "Super+Shift+K"
+                } else {
+                    "Ctrl+Shift+K"
+                })
+                .parse::<HotKey>()
+                .unwrap()
+            )
         );
         std::fs::remove_dir_all(&home).unwrap();
     }

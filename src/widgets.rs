@@ -25,27 +25,14 @@ fn canonical(input: &str) -> Option<&'static str> {
 }
 pub fn symbol(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    let s = trimmed
-        .strip_prefix('$')
-        .unwrap_or(trimmed)
-        .to_ascii_uppercase();
-    if s.len() > 12
-        || !s.ends_with(|c: char| c.is_ascii_alphanumeric())
-        || !s.bytes().any(|c| c.is_ascii_alphabetic())
-    {
+    if trimmed.len() > 13 {
         return None;
     }
-    let mut previous = false;
-    for (i, c) in s.bytes().enumerate() {
-        if !(c.is_ascii_alphanumeric()
-            || (i == 0 && c == b'^')
-            || (previous && b".-=".contains(&c)))
-        {
-            return None;
-        }
-        previous = c.is_ascii_alphanumeric();
+    if trimmed.starts_with('$') {
+        crate::online::quotes::symbol(trimmed)
+    } else {
+        crate::online::quotes::symbol(&format!("${trimmed}"))
     }
-    Some(s)
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
@@ -160,6 +147,10 @@ fn invalid_quotes_never_become_profile_fields() {
         "",
         "$",
         "$12",
+        "$50k",
+        "EURUSD=X",
+        "1.5m",
+        "$$BTC",
         "AA PL",
         "A..B",
         "A/",
@@ -171,6 +162,7 @@ fn invalid_quotes_never_become_profile_fields() {
     }
     assert_eq!(symbol("  brk-b ").as_deref(), Some("BRK-B"));
     assert_eq!(symbol("$btc").as_deref(), Some("BTC"));
+    assert_eq!(symbol("^gspc").as_deref(), Some("^GSPC"));
     assert!(Config::decode("SWITCHBLADE_WIDGETS_V1\nPRICE\tbad\trow").is_none());
 }
 

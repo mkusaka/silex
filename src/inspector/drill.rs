@@ -1,6 +1,6 @@
 //! Read-only live scans keep bounded parent snapshots. Child selection is always
 //! resolved from the displayed report, never from the editable path field.
-use super::{Inspector, Job, Value, egui};
+use super::{Inspector, Job, Value, chart::Target, egui};
 use std::path::{Component, Path};
 
 const LEVEL_LIMIT: usize = 12;
@@ -23,6 +23,17 @@ pub(super) fn child_path(parent: &str, name: &str) -> Option<String> {
     }
 }
 
+impl Target {
+    pub(super) fn path(self, root: &str, rows: &[Value]) -> Option<String> {
+        let parent = rows.get(self.row)?;
+        let path = child_path(root, parent["name"].as_str()?)?;
+        if self.child.is_some() {
+            return child_path(&path, self.item(rows)?["name"].as_str()?);
+        }
+        Some(path)
+    }
+}
+
 pub(super) struct Parent {
     path: String,
     filter: String,
@@ -31,7 +42,7 @@ pub(super) struct Parent {
 }
 
 impl Inspector {
-    pub(super) fn enter_directory(&mut self, ctx: &egui::Context, index: usize) {
+    pub(super) fn enter_directory(&mut self, ctx: &egui::Context, target: Target) {
         if self.demo || self.storage.pending.is_some() {
             return;
         }
@@ -42,13 +53,13 @@ impl Inspector {
         let Some(report) = self.storage.data.as_ref() else {
             return;
         };
-        let Some(item) = report["rows"].get(index).filter(|v| v["folder"] == true) else {
+        let Some(rows) = report["rows"].as_array() else {
             return;
         };
-        let Some(path) = item["name"]
-            .as_str()
-            .and_then(|name| child_path(&self.scanned, name))
-        else {
+        if !target.item(rows).is_some_and(|v| v["folder"] == true) {
+            return;
+        }
+        let Some(path) = target.path(&self.scanned, rows) else {
             self.storage.error = Some("Directory name cannot be represented.".into());
             return;
         };
@@ -129,7 +140,7 @@ mod tests {
             storage_filter: "b".into(),
             ..Default::default()
         };
-        panel.enter_directory(&egui::Context::default(), 0);
+        panel.enter_directory(&egui::Context::default(), Target::top(0));
         let since = Instant::now();
         while !panel.storage.poll() {
             assert!(panel.storage.error.is_none() && since.elapsed() < Duration::from_secs(10));

@@ -104,6 +104,7 @@ pub(super) struct View {
 enum Command {
     Back,
     Explore(usize),
+    Child(super::chart::Target),
     Mark(usize),
     Review,
     Root(&'static str),
@@ -208,6 +209,19 @@ impl View {
         }
         self.actions = Default::default();
         match command {
+            Command::Child(target) => {
+                if let Some(item) = target.item(self.page.rows())
+                    && let Some(name) = item["name"].as_str()
+                {
+                    let path = format!("{}/{}", self.page.name(target.row), name);
+                    if item["folder"] == true {
+                        self.parents
+                            .push(std::mem::replace(&mut self.page, Page::new(path)));
+                    } else {
+                        self.message = format!("Demo · {path}");
+                    }
+                }
+            }
             Command::Explore(i) if self.page.rows()[i]["folder"] == true => {
                 let path = self.page.name(i);
                 let mut next = Page::new(path.clone());
@@ -538,7 +552,7 @@ impl View {
             let center = at(w * 0.75, h * 0.504);
             let bounds = Rect::from_center_size(center + vec2(0., side * 0.057), vec2(side, side));
             ui.scope_builder(egui::UiBuilder::new().max_rect(bounds), |ui| {
-                if let Some(i) = storage_chart(
+                if let Some(target) = storage_chart(
                     ui,
                     page.rows(),
                     page.report["bytes"].as_u64().unwrap_or(0),
@@ -546,7 +560,14 @@ impl View {
                     current,
                     1.,
                 ) {
-                    command = Some(Command::Explore(i));
+                    if let Some(pos) = visible.iter().position(|&i| i == target.row) {
+                        cursor = pos;
+                    }
+                    command = Some(if target.child.is_some() {
+                        Command::Child(target)
+                    } else {
+                        Command::Explore(target.row)
+                    });
                 }
             });
             if click(
@@ -796,6 +817,27 @@ mod tests {
         draw(&mut pane);
         assert_eq!(pane.preview.page.visible(), vec![1]);
         assert!(!pane.preview.actions.open && pane.storage.pending.is_none());
+    }
+
+    #[test]
+    fn outer_ring_opens_the_child_and_returns_directly_to_the_prior_report() {
+        use super::super::chart::Target;
+        let mut view = View::default();
+        view.apply(Command::Child(Target {
+            row: 0,
+            child: Some(1),
+        }));
+        assert_eq!(view.page.path, "Home/Library/Developer");
+        assert_eq!(view.page.report["visited"], 121837);
+        assert!(view.back());
+        assert_eq!(view.page.path, "Home");
+        view.apply(Command::Child(Target {
+            row: 1,
+            child: Some(1),
+        }));
+        assert_eq!(view.message, "Demo · Home/Movies/Studio.mov");
+        assert_eq!(view.page.path, "Home");
+        assert!(view.parents.is_empty());
     }
 
     #[test]

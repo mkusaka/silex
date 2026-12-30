@@ -193,6 +193,50 @@ impl Browser {
 }
 
 impl Inspector {
+    pub(super) fn open_target(
+        &mut self,
+        ctx: &egui::Context,
+        target: super::chart::Target,
+        reveal: bool,
+    ) {
+        if self.demo
+            || self.storage.pending.is_some()
+            || self.cleanup.review
+            || self.browser.actions.open
+        {
+            return;
+        }
+        let Some(rows) = self
+            .storage
+            .data
+            .as_ref()
+            .and_then(|r| r["rows"].as_array())
+        else {
+            return;
+        };
+        let Some(item) = target.item(rows) else {
+            return;
+        };
+        if !reveal && item["folder"] == true {
+            self.enter_directory(ctx, target);
+            return;
+        }
+        let Some(path) = target.path(&self.scanned, rows) else {
+            self.browser.message = "Item name cannot be represented".into();
+            return;
+        };
+        let command = std::path::absolute(path)
+            .ok()
+            .and_then(|p| reveal_command(std::env::consts::OS, &p));
+        if let Some(mut child) = command.and_then(|mut c| c.spawn().ok()) {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        } else {
+            self.browser.message = "File manager unavailable".into();
+        }
+    }
+
     pub(super) fn storage_action(&mut self, ctx: &egui::Context, action: Action) {
         if self.demo || self.storage.pending.is_some() || self.cleanup.review {
             return;
@@ -225,7 +269,12 @@ impl Inspector {
                     self.storage.launch(ctx, vec!["storage".into(), path]);
                 }
             }
-            Action::Explore(i) | Action::Reveal(i) | Action::Copy(i) | Action::Mark(i) => {
+            Action::Explore(i) | Action::Reveal(i) => self.open_target(
+                ctx,
+                super::chart::Target::top(i),
+                matches!(action, Action::Reveal(_)),
+            ),
+            Action::Copy(i) | Action::Mark(i) => {
                 let Some(report) = self.storage.data.as_ref() else {
                     return;
                 };
@@ -239,34 +288,16 @@ impl Inspector {
                     self.browser.message = "Item name cannot be represented".into();
                     return;
                 };
-                match action {
-                    Action::Explore(_) if item["folder"] == true => self.enter_directory(ctx, i),
-                    Action::Copy(_) => {
-                        ctx.copy_text(path);
-                        self.browser.message = "Path copied".into();
-                    }
-                    Action::Mark(_) => {
-                        if let Some(home) =
-                            std::env::home_dir().and_then(|p| p.into_os_string().into_string().ok())
-                        {
-                            self.browser.message = self
-                                .cleanup
-                                .toggle(path, item, &home, report["partial"] == false)
-                                .into();
-                        }
-                    }
-                    _ => {
-                        let command = std::path::absolute(path)
-                            .ok()
-                            .and_then(|p| reveal_command(std::env::consts::OS, &p));
-                        if let Some(mut child) = command.and_then(|mut c| c.spawn().ok()) {
-                            std::thread::spawn(move || {
-                                let _ = child.wait();
-                            });
-                        } else {
-                            self.browser.message = "File manager unavailable".into();
-                        }
-                    }
+                if matches!(action, Action::Copy(_)) {
+                    ctx.copy_text(path);
+                    self.browser.message = "Path copied".into();
+                } else if let Some(home) =
+                    std::env::home_dir().and_then(|p| p.into_os_string().into_string().ok())
+                {
+                    self.browser.message = self
+                        .cleanup
+                        .toggle(path, item, &home, report["partial"] == false)
+                        .into();
                 }
             }
         }

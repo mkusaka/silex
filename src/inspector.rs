@@ -1,5 +1,7 @@
 //! Non-blocking local tools. Each view owns at most one in-flight request.
 mod browser;
+mod chart;
+use chart::storage_chart;
 mod cleanup;
 mod dashboard;
 mod drill;
@@ -140,135 +142,6 @@ fn palette(index: usize) -> Color32 {
         [152, 180, 218],
     ][index % 9];
     Color32::from_rgb(r, g, b)
-}
-
-struct Ring<'a> {
-    painter: &'a egui::Painter,
-    center: egui::Pos2,
-    radius: f32,
-}
-impl Ring<'_> {
-    fn segment(&self, start: f32, end: f32, inner: f32, outer: f32, color: Color32) {
-        let gap = 1.7 / (self.radius * outer);
-        if end - start <= gap {
-            return;
-        }
-        let steps = ((end - start) * self.radius / 5.).ceil() as u32;
-        let mut mesh = egui::Mesh::default();
-        for i in 0..=steps {
-            let angle = start + gap * 0.5 + (end - start - gap) * i as f32 / steps as f32;
-            let dir = egui::Vec2::angled(angle) * self.radius;
-            mesh.colored_vertex(self.center + dir * inner, color);
-            mesh.colored_vertex(self.center + dir * outer, color);
-            if i > 0 {
-                let n = i * 2;
-                mesh.add_triangle(n - 2, n - 1, n);
-                mesh.add_triangle(n, n - 1, n + 1)
-            }
-        }
-        self.painter.add(mesh);
-    }
-}
-
-fn storage_chart(
-    ui: &mut egui::Ui,
-    rows: &[Value],
-    total: u64,
-    title: &str,
-    highlight: Option<usize>,
-    progress: f32,
-) -> Option<usize> {
-    use std::f32::consts::{FRAC_PI_2, TAU};
-    let side = ui.available_width().min(ui.available_height()).max(1.);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
-    if side < 64. || total == 0 {
-        return None;
-    }
-    let painter = ui.painter_at(rect);
-    let radius = side * 0.435;
-    let center = rect.center() - egui::vec2(0., side * 0.057);
-    let ring = Ring {
-        painter: &painter,
-        center,
-        radius,
-    };
-    let hover = response
-        .hover_pos()
-        .map(|p| p - center)
-        .filter(|v| v.length() >= radius * 0.435 && v.length() <= radius);
-    let mut current = -FRAC_PI_2;
-    let mut clicked = None;
-    for (i, row) in rows.iter().enumerate() {
-        let span = |value: &Value| {
-            TAU * (value["bytes"].as_u64().unwrap_or_default() as f64 / total as f64).min(1.) as f32
-        };
-        let width = row["sector"]
-            .as_f64()
-            .map_or_else(|| span(row) * progress, |share| TAU * share as f32);
-        let end = current + width;
-        let hovered = hover.is_some_and(|v| {
-            let angle = (v.angle() + FRAC_PI_2).rem_euclid(TAU) - FRAC_PI_2;
-            (current..end).contains(&angle)
-        });
-        let color = palette(i);
-        if (hovered || highlight == Some(i)) && width * radius > 5. {
-            let steps = (width * radius / 4.).ceil() as usize;
-            let points = (0..=steps)
-                .map(|j| {
-                    let angle = current + 0.03 + (width - 0.06).max(0.) * j as f32 / steps as f32;
-                    center + egui::Vec2::angled(angle) * (radius * 0.435 - 4.)
-                })
-                .collect();
-            painter.line(points, egui::Stroke::new(2.5_f32, color));
-        }
-        let children = row["children"].as_array().filter(|v| !v.is_empty());
-        ring.segment(
-            current,
-            end,
-            0.435,
-            if children.is_some() { 0.74 } else { 1. },
-            color,
-        );
-        let mut angle = current;
-        for (n, child) in children.into_iter().flatten().enumerate() {
-            let next = (angle + span(child) * progress).min(end);
-            ring.segment(
-                angle,
-                next,
-                0.752,
-                1.,
-                color.lerp_to_gamma(Color32::BLACK, 0.1 + (n % 2) as f32 * 0.11),
-            );
-            angle = next
-        }
-        if hovered {
-            response.clone().on_hover_text(format!(
-                "{}   {}",
-                row["name"].as_str().unwrap_or_default(),
-                storage_size(row["bytes"].as_u64().unwrap_or_default())
-            ));
-            if response.clicked() {
-                clicked = Some(i)
-            }
-        }
-        current = end;
-    }
-    let label = title.chars().take(14).collect::<String>();
-    painter.text(
-        center - egui::vec2(0., 7.),
-        egui::Align2::CENTER_CENTER,
-        storage_size(total),
-        egui::FontId::proportional((radius * 0.136).min(20.)),
-        Color32::WHITE,
-    );
-    painter.text(
-        center + egui::vec2(0., 17.),
-        egui::Align2::CENTER_CENTER,
-        label,
-        egui::FontId::proportional((radius * 0.087).min(13.)),
-        Color32::LIGHT_GRAY,
-    );
-    clicked
 }
 
 #[derive(Default)]
@@ -772,7 +645,7 @@ impl Inspector {
                             {
                                 action = Some(Action::Mark(i));
                             } else {
-                                click = Some(i);
+                                click = Some(chart::Target::top(i));
                             }
                         }
                         let marked = self.cleanup.count() > 0
@@ -863,15 +736,11 @@ impl Inspector {
                 ui.colored_label(MINT, "Scan complete");
             }
         });
-        if let Some(i) = click.filter(|_| !self.browser.actions.open && action.is_none()) {
-            if let Some(row) = visible.iter().position(|&idx| idx == i) {
+        if let Some(target) = click.filter(|_| !self.browser.actions.open && action.is_none()) {
+            if let Some(row) = visible.iter().position(|&idx| idx == target.row) {
                 self.browser.cursor = row;
             }
-            action = Some(if ui.input(|i| i.modifiers.command) {
-                Action::Reveal(i)
-            } else {
-                Action::Explore(i)
-            });
+            self.open_target(ui.ctx(), target, ui.input(|i| i.modifiers.command));
         }
         if let Some(choice) = action {
             self.storage_action(ui.ctx(), choice);

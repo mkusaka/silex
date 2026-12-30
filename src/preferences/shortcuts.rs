@@ -43,7 +43,7 @@ fn matches_filter(label: &str, alias: &str, key: &str, terms: &[&str]) -> bool {
 
 fn chord(key: egui::Key, m: egui::Modifiers) -> String {
     let mut parts = Vec::new();
-    if m.ctrl {
+    if m.ctrl || m.command && !m.mac_cmd && !cfg!(target_os = "macos") {
         parts.push("Ctrl");
     }
     if m.alt {
@@ -52,7 +52,7 @@ fn chord(key: egui::Key, m: egui::Modifiers) -> String {
     if m.shift {
         parts.push("Shift");
     }
-    if m.mac_cmd {
+    if m.mac_cmd || m.command && !m.ctrl && cfg!(target_os = "macos") {
         parts.push("Super");
     }
     use egui::Key;
@@ -75,31 +75,92 @@ fn chord(key: egui::Key, m: egui::Modifiers) -> String {
     parts.join("+")
 }
 
-pub(super) fn capture(ui: &egui::Ui) -> Option<Result<String, String>> {
-    ui.input(|input| {
-        input.events.iter().find_map(|event| match event {
-            egui::Event::Key {
-                key,
-                physical_key,
-                pressed: true,
-                repeat: false,
-                modifiers,
-                ..
-            } => {
-                // Option composition can mask the underlying key on macOS.
-                let key = if cfg!(target_os = "macos")
-                    && modifiers.alt
-                    && !modifiers.ctrl
-                    && !modifiers.mac_cmd
-                {
-                    physical_key.unwrap_or(*key)
-                } else {
-                    *key
-                };
-                Some(bindings::recorded(&chord(key, *modifiers)))
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Capture {
+    Finish,
+    Clear,
+    Chord(Result<String, String>),
+}
+
+fn record_key(
+    key: egui::Key,
+    physical: Option<egui::Key>,
+    m: egui::Modifiers,
+    mac: bool,
+    hyper: bool,
+) -> Option<Capture> {
+    use egui::Key;
+    if mac && hyper && (key == Key::F18 || physical == Some(Key::F18)) {
+        return None;
+    }
+    if m.is_none() {
+        match key {
+            Key::Enter | Key::Escape => return Some(Capture::Finish),
+            Key::Backspace => return Some(Capture::Clear),
+            _ => (),
+        }
+    }
+    // Option composition can mask the underlying key on macOS.
+    let key = if mac && m.alt && !m.ctrl && !m.mac_cmd {
+        physical.unwrap_or(key)
+    } else {
+        key
+    };
+    Some(Capture::Chord(bindings::recorded(&chord(key, m))))
+}
+
+pub(super) fn capture(ui: &egui::Ui, app: &Launcher) -> Option<Capture> {
+    use egui::{Event, Key};
+    let hyper = app
+        .options
+        .get("hyperkey.enabled")
+        .is_some_and(|v| v == true);
+    let mac = cfg!(target_os = "macos");
+    let composing = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(egui::Id::new("silex-ime-preedit")))
+        .unwrap_or(false);
+    ui.input_mut(|input| {
+        let mut result = None;
+        let current = input.modifiers;
+        // Capture before rendering any text field. Winit translates primary
+        // C, V and X into editing events. Never treat their data as input.
+        input.events.retain(|event| {
+            let sample = match event {
+                Event::Key {
+                    key,
+                    physical_key,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } => Some((*key, *physical_key, *modifiers)),
+                Event::Key {
+                    key: Key::V,
+                    pressed: false,
+                    modifiers,
+                    ..
+                } if modifiers.command => Some((Key::V, None, *modifiers)),
+                Event::Copy if current.command => Some((Key::C, None, current)),
+                Event::Cut if current.command => Some((Key::X, None, current)),
+                Event::Paste(_) if current.command => Some((Key::V, None, current)),
+                Event::Key { .. }
+                | Event::Text(_)
+                | Event::Copy
+                | Event::Paste(_)
+                | Event::Cut
+                | Event::Ime(_) => None,
+                _ => return true,
+            };
+            if !composing
+                && result.is_none()
+                && let Some((key, physical, m)) = sample
+            {
+                result = record_key(key, physical, m, mac, hyper);
             }
-            _ => None,
-        })
+            false
+        });
+        result
     })
 }
 
@@ -109,7 +170,7 @@ impl ItemShortcuts {
     }
 
     pub(super) fn cancel_recording(&mut self) -> bool {
-        let active = std::mem::take(&mut self.recording);
+        let active = std::mem::take(&mut self.recording) || self.transfer.take().is_some();
         if active {
             self.message.clear();
         }
@@ -244,7 +305,55 @@ impl ItemShortcuts {
         rows.sort_by_cached_key(|(_, label, _)| label.to_lowercase());
         rows
     }
+    fn save_binding(&mut self, app: &Launcher, remove: bool) {
+        self.message = match self.change(app, remove) {
+            Ok(()) => if app.demo {
+                "Preview updated"
+            } else {
+                "Saved · restart to apply"
+            }
+            .into(),
+            Err(error) => error,
+        };
+    }
+
+    fn recorder_input(&mut self, ui: &mut egui::Ui, app: &Launcher) {
+        if !self.recording {
+            if self.transfer.is_some()
+                && ui.input_mut(|input| {
+                    let confirm = input.events.iter().any(|event| {
+                        matches!(event,egui::Event::Key {
+                        key:egui::Key::Enter,pressed:true,repeat:false,modifiers,..
+                    } if modifiers.is_none())
+                    });
+                    confirm && input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                })
+            {
+                self.save_binding(app, false);
+            }
+            return;
+        }
+        match capture(ui, app) {
+            Some(Capture::Finish) => {
+                self.cancel_recording();
+            }
+            Some(Capture::Clear) if self.saved.contains_key(&self.selected) => {
+                self.save_binding(app, true)
+            }
+            Some(Capture::Clear) => self.message = "No shortcut to remove".into(),
+            Some(Capture::Chord(Ok(value))) => {
+                self.draft = value;
+                self.recording = false;
+                self.transfer = None;
+                self.message.clear();
+            }
+            Some(Capture::Chord(Err(error))) => self.message = error,
+            None => (),
+        }
+    }
+
     pub(super) fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
+        self.recorder_input(ui, app);
         ui.heading("Item shortcuts");
         ui.weak(if app.demo {
             "Demo · assignments stay in memory"
@@ -314,18 +423,9 @@ impl ItemShortcuts {
                 ui.weak("No custom shortcuts");
             }
             if self.recording {
-                ui.label("Press a shortcut");
-                if let Some(next) = capture(ui) {
-                    match next {
-                        Ok(value) => {
-                            self.draft = value;
-                            self.recording = false;
-                            self.transfer = None;
-                            self.message.clear();
-                        }
-                        Err(error) => self.message = error,
-                    }
-                }
+                ui.label(
+                    "Press a shortcut. Enter stops recording. Backspace removes the saved binding.",
+                );
             }
             let input = ui.add_enabled(
                 !self.recording && row.is_some(),
@@ -363,15 +463,7 @@ impl ItemShortcuts {
                 let remove = self.saved.contains_key(&self.selected)
                     && ui.button("Remove shortcut").clicked();
                 if remove || assign {
-                    self.message = match self.change(app, remove) {
-                        Ok(()) => if app.demo {
-                            "Preview updated"
-                        } else {
-                            "Saved · restart to apply"
-                        }
-                        .into(),
-                        Err(e) => e,
-                    };
+                    self.save_binding(app, remove);
                 }
                 if self.transfer.is_some() && ui.button("Cancel").clicked() {
                     self.transfer = None;
@@ -410,5 +502,114 @@ mod tests {
             "command:clipboard",
             &["paste", "alt", "ctrl"]
         ));
+    }
+    fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+    fn record(recorder: &mut ItemShortcuts, modifiers: egui::Modifiers, events: Vec<egui::Event>) {
+        let app = Launcher::new(Default::default(), true);
+        let ctx = egui::Context::default();
+        let output = ctx.run(
+            egui::RawInput {
+                modifiers,
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    recorder.recorder_input(ui, &app);
+                    assert!(ui.input(|input| !input.events.iter().any(|event| matches!(
+                        event,
+                        egui::Event::Copy
+                            | egui::Event::Cut
+                            | egui::Event::Paste(_)
+                            | egui::Event::Text(_)
+                    ))));
+                });
+            },
+        );
+        assert!(output.platform_output.commands.is_empty());
+    }
+
+    #[test]
+    fn translated_shortcuts_do_not_insert_clipboard_contents_or_change_the_filter() {
+        use egui::{Event, Key, Modifiers};
+        let m = Modifiers {
+            ctrl: true,
+            command: true,
+            shift: true,
+            ..Default::default()
+        };
+        for (event, expected) in [
+            (Event::Copy, "Ctrl+Shift+C"),
+            (Event::Cut, "Ctrl+Shift+X"),
+            (Event::Paste("synthetic clipboard".into()), "Ctrl+Shift+V"),
+            (
+                Event::Key {
+                    key: Key::V,
+                    physical_key: Some(Key::V),
+                    pressed: false,
+                    repeat: false,
+                    modifiers: m,
+                },
+                "Ctrl+Shift+V",
+            ),
+        ] {
+            let mut recorder = ItemShortcuts::default();
+            recorder.example("hotkeys-change");
+            recorder.filter = "clipboard".into();
+            let before = recorder.saved.clone();
+            record(&mut recorder, m, vec![event, Event::Text("ignored".into())]);
+            assert_eq!(recorder.draft, expected);
+            assert!(!recorder.recording);
+            assert_eq!(recorder.filter, "clipboard");
+            assert_eq!(recorder.saved, before);
+        }
+    }
+
+    #[test]
+    fn recorder_routes_finish_backspace_reserved_keys_and_transfer_confirmation() {
+        use egui::{Key, Modifiers};
+        let mut recorder = ItemShortcuts::default();
+        recorder.example("hotkeys-change");
+        let before = recorder.saved.clone();
+        let plain = Modifiers::NONE;
+        record(&mut recorder, plain, vec![key(Key::Enter, plain)]);
+        assert!(!recorder.recording);
+        assert_eq!(recorder.saved, before);
+        recorder.recording = true;
+        record(&mut recorder, plain, vec![key(Key::Backspace, plain)]);
+        assert!(!recorder.recording);
+        assert!(!recorder.saved.contains_key("command:clipboard"));
+        recorder.recording = true;
+        record(&mut recorder, plain, vec![key(Key::Backspace, plain)]);
+        assert!(recorder.recording);
+        assert_eq!(recorder.message, "No shortcut to remove");
+        assert_eq!(record_key(Key::F18, None, plain, true, true), None);
+        assert_eq!(
+            record_key(Key::B, Some(Key::K), Modifiers::ALT, true, false),
+            Some(Capture::Chord(Ok("Alt+K".into())))
+        );
+
+        recorder.example("hotkeys");
+        recorder.draft = recorder.saved["command:emoji"].clone();
+        let app = Launcher::new(Default::default(), true);
+        assert!(recorder.change(&app, false).is_err());
+        assert_eq!(recorder.transfer.as_deref(), Some("command:emoji"));
+        record(
+            &mut recorder,
+            Modifiers::SHIFT,
+            vec![key(Key::Enter, Modifiers::SHIFT)],
+        );
+        assert_eq!(recorder.saved, before);
+        record(&mut recorder, plain, vec![key(Key::Enter, plain)]);
+        assert_eq!(recorder.saved["command:clipboard"], "Ctrl+Shift+E");
+        assert!(!recorder.saved.contains_key("command:emoji"));
     }
 }

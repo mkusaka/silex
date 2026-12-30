@@ -125,7 +125,12 @@ shortcut editor instead. Demo mode never registers or saves a shortcut.
 
 Use **Hotkeys → Shortcut → Record** to capture a summon key, or
 **Hotkeys → Item shortcuts → Record** for an item. Press Escape to
-cancel recording without leaving the page. The summon editor includes
+cancel recording without leaving the page. Enter stops recording,
+or confirms a pending transfer when Replace is displayed. Bare Backspace
+removes a saved item binding. In the summon recorder it stages the default
+and leaves the saved shortcut unchanged until Save. The recorder handles
+translated copy, cut and paste shortcuts before drawing the filter and
+never uses the pasted text as a binding or filter value. The summon editor includes
 Alt+Space and Ctrl+Space presets, plus Super+Space outside Windows.
 Recording and choosing presets change a draft. Silex leaves Spotlight
 preferences untouched.

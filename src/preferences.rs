@@ -460,21 +460,31 @@ impl Preferences {
             return;
         };
         if self.recording {
-            ui.label("Press a shortcut. Escape cancels recording.");
-            if ui.button("Stop recording").clicked() {
+            use shortcuts::Capture;
+            let key = shortcuts::capture(ui, app);
+            ui.label("Press a shortcut. Enter or Escape stops recording. Backspace stages the default shortcut.");
+            if ui.button("Stop recording").clicked() || key == Some(Capture::Finish) {
                 self.recording = false;
                 self.message.clear();
-            } else if let Some(next) = shortcuts::capture(ui) {
-                match next {
-                    Ok(value) => {
+            } else {
+                match key {
+                    Some(Capture::Clear) => {
+                        *spec = "default".into();
+                        self.recording = false;
+                        self.failed = false;
+                        self.message = "Restore default · Save shortcut to apply".into();
+                    }
+                    Some(Capture::Chord(Ok(value))) => {
                         *spec = value;
                         self.recording = false;
+                        self.failed = false;
                         self.message.clear();
                     }
-                    Err(error) => {
+                    Some(Capture::Chord(Err(error))) => {
                         self.message = error;
                         self.failed = true;
                     }
+                    _ => (),
                 }
             }
             return;
@@ -782,6 +792,28 @@ mod tests {
         assert!(!path.exists());
         f.click("Save shortcut");
         assert_eq!(fs::read_to_string(path).unwrap().trim(), "Ctrl+Space");
+    }
+
+    #[test]
+    fn recorder_backspace_stages_the_default_without_writing_it() {
+        let mut f = Fixture::new(false);
+        let config = f.path.join("config");
+        fs::create_dir_all(&config).unwrap();
+        let path = config.join("hotkey.txt");
+        fs::write(&path, "Alt+K\n").unwrap();
+        f.click("Hotkeys");
+        f.click("Shortcut");
+        f.click("Record");
+        f.frame(vec![Event::Key {
+            key: egui::Key::Backspace,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }]);
+        assert!(!f.panel.recording);
+        assert_eq!(f.panel.shortcut.as_deref(), Some("default"));
+        assert_eq!(fs::read_to_string(path).unwrap(), "Alt+K\n");
     }
 
     #[test]

@@ -4,34 +4,75 @@ use super::{Panel, egui};
 
 pub(super) struct Sequence {
     pub frames: usize,
+    query: Vec<char>,
     downs: usize,
     pin: bool,
     menu: bool,
     filter: Vec<char>,
 }
 
+fn can_pin(panel: &Panel) -> bool {
+    matches!(panel.app.mode.as_str(), "clipboard" | "emoji") || panel.favorite_action()
+}
+
 impl Sequence {
-    pub fn prepare(panel: &mut Panel, downs: usize, pin: bool, ticks: Option<usize>) -> Self {
+    pub fn prepare(
+        panel: &mut Panel,
+        downs: usize,
+        pin: bool,
+        ticks: Option<usize>,
+        type_root_query: bool,
+    ) -> Self {
         panel.motion.headless = true;
         // Restored scenes and proof cards already have their own selection and overlays.
         let replay = panel.app.demo
             && !panel.app.options.contains_key("_card")
             && !panel.app.options.contains_key("_dev_view")
             && panel.inspection.is_none();
+        // These modes own an editor separate from the launcher's search bar.
+        // Give it one layout pass to acquire focus before posting text.
+        let own_editor = matches!(
+            panel.app.mode.as_str(),
+            "clipboard"
+                | "dictionary"
+                | "emoji"
+                | "history"
+                | "timers"
+                | "translate"
+                | "contacts"
+                | "schedule"
+                | "ai"
+        ) || panel
+            .app
+            .options
+            .get("_overlay")
+            .is_some_and(|key| key == "audio" || key == "bluetooth");
+        let type_query = own_editor
+            || (type_root_query
+                && panel.app.mode == "root"
+                && !panel.app.options.contains_key("_overlay"));
+        let query: Vec<char> = if replay && type_query && !panel.query.is_empty() {
+            let query = crate::startup::capture_text(std::mem::take(&mut panel.query));
+            let actions = panel.actions;
+            panel.refresh();
+            panel.actions = actions;
+            query.chars().collect()
+        } else {
+            Vec::new()
+        };
         let downs = if replay { downs.min(720) } else { 0 };
         // A Down may move from an answer to a pinnable result. Recheck at dispatch.
-        let pin = replay && pin && (downs > 0 || panel.favorite_action());
+        let pin = replay && pin && (!query.is_empty() || downs > 0 || can_pin(panel));
         let menu = replay && panel.actions;
         let filter: Vec<char> = if menu {
             panel.actions = false;
-            std::mem::take(&mut panel.actions_query)
+            crate::startup::capture_text(std::mem::take(&mut panel.actions_query))
                 .chars()
-                .take(720)
                 .collect()
         } else {
             Vec::new()
         };
-        let steps = downs + usize::from(pin) + usize::from(menu) + filter.len();
+        let steps = query.len() + downs + usize::from(pin) + usize::from(menu) + filter.len();
         let frames = if steps > 0 {
             1 + steps + ticks.unwrap_or(16).min(720)
         } else {
@@ -39,6 +80,7 @@ impl Sequence {
         };
         Self {
             frames,
+            query,
             downs,
             pin,
             menu,
@@ -61,11 +103,19 @@ impl Sequence {
             .unwrap()
             .native_pixels_per_point = Some(2.);
         input.modifiers.command = command;
-        let after_downs = self.downs + 1;
+        if frame > 0 && frame <= self.query.len() {
+            input.modifiers = egui::Modifiers::NONE;
+            input
+                .events
+                .push(egui::Event::Text(self.query[frame - 1].to_string()));
+            return input;
+        }
+        let after_query = self.query.len() + 1;
+        let after_downs = after_query + self.downs;
         let after_pin = after_downs + usize::from(self.pin);
-        let key = if (1..=self.downs).contains(&frame) {
+        let key = if (after_query..after_downs).contains(&frame) {
             Some((egui::Key::ArrowDown, egui::Modifiers::NONE))
-        } else if self.pin && frame == after_downs && panel.favorite_action() {
+        } else if self.pin && frame == after_downs && can_pin(panel) {
             Some((egui::Key::P, egui::Modifiers::COMMAND))
         } else if self.menu && frame == after_pin {
             Some((egui::Key::K, egui::Modifiers::COMMAND))
@@ -112,7 +162,7 @@ mod tests {
                 }
                 let key = panel.rows[selection].key.clone();
                 let before = panel.app.profile.pins().to_vec();
-                let sequence = Sequence::prepare(&mut panel, selection, true, Some(0));
+                let sequence = Sequence::prepare(&mut panel, selection, true, Some(0), false);
                 assert_eq!(sequence.frames, if menu { 11 } else { 2 });
                 let ctx = egui::Context::default();
                 for frame in 0..sequence.frames {
@@ -146,11 +196,58 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_and_emoji_route_their_own_pin_shortcut() {
+        for mode in ["clipboard", "emoji"] {
+            let mut app = Launcher::demo_catalog(Default::default(), true);
+            app.set_mode(mode).unwrap();
+            let mut panel = Panel::new(app);
+            let sequence = Sequence::prepare(&mut panel, 0, true, Some(0), false);
+            assert_eq!(sequence.frames, 2);
+            let input = sequence.input(1, &panel, false);
+            assert_eq!(input.modifiers, egui::Modifiers::COMMAND);
+            assert!(matches!(
+                input.events.first(),
+                Some(egui::Event::Key {
+                    key: egui::Key::P,
+                    pressed: true,
+                    ..
+                })
+            ));
+        }
+    }
+
+    #[test]
+    fn primary_text_reaches_the_focused_editor_before_navigation() {
+        for mode in ["root", "clipboard"] {
+            let mut app = Launcher::demo_catalog(Default::default(), true);
+            app.set_mode(mode).unwrap();
+            let mut panel = Panel::new(app);
+            panel.query = "aé".into();
+            panel.refresh();
+            let sequence = Sequence::prepare(&mut panel, 1, false, Some(0), true);
+            assert_eq!(sequence.frames, 4);
+            let ctx = egui::Context::default();
+            for (frame, expected) in ["", "a", "aé", "aé"].into_iter().enumerate() {
+                let input = sequence.input(frame, &panel, true);
+                let _ = ctx.run(input, |ctx| panel.draw(ctx));
+                if mode == "clipboard" {
+                    let mut snapshot = silex::dev_session::Snapshot::default();
+                    panel.deck.snapshot(&mut snapshot);
+                    assert_eq!(snapshot.query, expected);
+                    assert!(panel.query.is_empty());
+                } else {
+                    assert_eq!(panel.query, expected);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn filter_replays_unicode_scalars_without_command_modifiers() {
         let mut panel = Panel::new(Launcher::demo_catalog(Default::default(), true));
         panel.actions = true;
         panel.actions_query = "é🦀".into();
-        let sequence = Sequence::prepare(&mut panel, 0, false, None);
+        let sequence = Sequence::prepare(&mut panel, 0, false, None, false);
         assert_eq!(sequence.frames, 20);
         let ctx = egui::Context::default();
         for (frame, filter) in ["", "", "é", "é🦀"].into_iter().enumerate() {
@@ -169,8 +266,13 @@ mod tests {
             if reduced {
                 super::super::super::reduce_motion(&ctx);
             }
-            let sequence =
-                Sequence::prepare(&mut panel, 12, false, if reduced { Some(2) } else { None });
+            let sequence = Sequence::prepare(
+                &mut panel,
+                12,
+                false,
+                if reduced { Some(2) } else { None },
+                false,
+            );
             let title = panel.rows[12].title.clone();
             for frame in 0..sequence.frames {
                 let input = sequence.input(frame, &panel, true);
@@ -194,13 +296,22 @@ mod tests {
     #[test]
     fn static_scenes_stay_fast_and_calculated_answers_are_not_pinned() {
         let mut panel = Panel::new(Launcher::demo_catalog(Default::default(), true));
-        assert_eq!(Sequence::prepare(&mut panel, 0, false, None).frames, 2);
-        assert_eq!(Sequence::prepare(&mut panel, 0, true, Some(0)).frames, 2);
-        assert_eq!(Sequence::prepare(&mut panel, 0, true, Some(7)).frames, 9);
+        assert_eq!(
+            Sequence::prepare(&mut panel, 0, false, None, false).frames,
+            2
+        );
+        assert_eq!(
+            Sequence::prepare(&mut panel, 0, true, Some(0), false).frames,
+            2
+        );
+        assert_eq!(
+            Sequence::prepare(&mut panel, 0, true, Some(7), false).frames,
+            9
+        );
         panel.query = "6*7".into();
         panel.refresh();
         assert_eq!(panel.rows[0].kind, "calculator");
-        let sequence = Sequence::prepare(&mut panel, 0, true, None);
+        let sequence = Sequence::prepare(&mut panel, 0, true, None, false);
         assert!(!sequence.pin);
         assert_eq!(sequence.frames, 2);
     }

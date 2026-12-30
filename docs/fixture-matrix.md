@@ -91,14 +91,24 @@ Desktop startup accepts the aliases in the upstream
 for `--mode`, `--headless-mode` and the `screenshot` command's trailing
 `--mode`. Names are trimmed and case-insensitive. For example, `sysmon`
 opens Monitor, `volume` opens Audio over Root and `etym` selects Etymology
-in Dictionary. Blank and unknown view names fail. Remote control access
-checks remain separate. The card runner compares the decoded output for
+in Dictionary. For demo captures, an unknown nonblank `--headless-mode`
+falls back to Root as in the reference. Blank view names and unknown
+`--mode` values fail. Remote control access checks remain separate. The card runner compares the decoded output for
 `screenshot … --mode QL` with the Quicklinks baseline.
 
 The Silex renderer
 cannot hot-reload Switchblade's Metal include files via `--shader-dir`.
 Daemon owners may enable saved clipboard inspection with `--allow-private`.
 Screen captures remain restricted to synthetic scenes.
+
+## Linux input limits
+
+The pinned `libs/gui2/linux/shell_linux_internal.h` reserves 256 bytes
+including the terminator for each query. See [capture timing](motion.md)
+for Unicode handling and key order. As in `src/cli_args.blood`,
+`--headless-confetti` caps the frozen time at 60,000 milliseconds. An
+invalid number selects time zero and an invalid `--confetti-seed` uses
+the demo seed. A missing argument is still a usage error.
 
 ## Developer shader preview
 

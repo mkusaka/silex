@@ -90,7 +90,13 @@ pub fn render_with(
         panel.actions = panel.app.options["_card"] == "alias-deleted";
     }
     let mut jobs = Vec::new();
-    let sequence = sequence::Sequence::prepare(&mut panel, start.downs, start.pin, start.ticks);
+    let sequence = sequence::Sequence::prepare(
+        &mut panel,
+        start.downs,
+        start.pin,
+        start.ticks,
+        !start.query.is_empty(),
+    );
     let ticks = sequence.frames;
     let setup_us = begin.elapsed().as_micros();
     let mut cpu = Vec::new();

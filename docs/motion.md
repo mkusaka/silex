@@ -34,16 +34,21 @@ checks. Compare movement and timing separately from GPU frame pacing.
 ## Pinned rows in screenshots
 
 The Linux event loop in `libs/gui2/linux/shell_linux.c` sends one event
-per step at 120 Hz. Silex prepares the initial query and lays out the
-list at 2× scale, then sends each Down through the desktop navigation
-handler. This also reveals the selection when it moves below the fold.
+per step at 120 Hz. Silex first lays out the panel at 2× scale so the
+editor can take focus. It replays `--headless-query` in Root and in modes
+with their own focused editor, including Clipboard and Dictionary. The
+`screenshot` command can still prefill Root immediately. Each Down then
+passes through the desktop navigation handler. This also reveals the selection when it moves below the fold.
 Reduced motion disables both row glides and scroll interpolation.
 
 The optional primary-P shortcut follows the Down events. It acts on the
-selected row at that moment and preserves selection by key. The demo
+selected row at that moment and preserves Root selection by key.
+Clipboard and Emoji route the same shortcut to their own pin handlers. The demo
 never saves favorites to disk. Primary-K then opens Actions and each
 Unicode scalar in its filter takes one additional frame. The CLI accepts
-up to 720 Down steps, 720 filter characters and 720 post-input ticks.
+up to 720 Down steps and 720 post-input ticks. As in the reference Linux
+shell, `--headless-query` and `--headless-actions-query` each have 255
+bytes available for text. Silex drops any incomplete trailing character.
 Restored scenes and proof cards retain their own overlays and selection.
 
 Navigation, pin and menu sequences default to 16 post-input ticks.

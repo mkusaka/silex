@@ -53,6 +53,7 @@ pub struct Start {
     pub query: String,
     pub render: Option<String>,
     mode: String,
+    headless_mode: bool,
     pub downs: usize,
     pub pin: bool,
     pub actions: bool,
@@ -74,6 +75,13 @@ pub struct Start {
     settings_tab: Option<String>,
     settings_page: Option<String>,
 }
+// Linux stores each string in a 256-byte C buffer, including the terminator.
+// Keep only complete code points if a multibyte character straddles the limit.
+pub(crate) fn capture_text(mut text: String) -> String {
+    text.truncate(text.floor_char_boundary(255));
+    text
+}
+
 fn tour_index(number: &str) -> Result<usize, String> {
     number
         .parse::<usize>()
@@ -180,6 +188,7 @@ impl Start {
                 self.roots.push(root);
             }
             "--mode" | "--headless-mode" => {
+                self.headless_mode = flag == "--headless-mode";
                 self.mode = value()?.trim().to_ascii_lowercase();
                 if self.mode.is_empty() {
                     return Err("expected a view".into());
@@ -242,7 +251,7 @@ impl Start {
                 self.mode = "tour".into();
             }
             "--headless-render" => self.render = Some(value()?),
-            "--headless-query" => self.query = value()?,
+            "--headless-query" => self.query = capture_text(value()?),
             "--headless-downs" => {
                 self.downs = value()?
                     .parse::<usize>()
@@ -260,9 +269,9 @@ impl Start {
                 )
             }
             "--headless-actions-query" => {
-                let query = value()?;
-                if query.chars().count() > 720 || query.chars().any(char::is_control) {
-                    return Err("expected up to 720 action filter characters".into());
+                let query = capture_text(value()?);
+                if query.chars().any(char::is_control) {
+                    return Err("invalid action filter character".into());
                 }
                 self.actions_query = query;
                 self.actions = true;
@@ -279,11 +288,9 @@ impl Start {
             }
             "--headless-cmd-held" => self.command = true,
             "--headless-confetti" => {
-                self.confetti = Some(value()?.parse().map_err(|_| "invalid milliseconds")?)
+                self.confetti = Some(value()?.parse::<u64>().unwrap_or(0).min(60_000) as u32)
             }
-            "--confetti-seed" => {
-                self.seed = Some(value()?.parse().map_err(|_| "invalid confetti seed")?)
-            }
+            "--confetti-seed" => self.seed = value()?.parse().ok(),
             "--reduced-motion" => self.reduced = true,
             "--headless-monitor"
             | "--headless-timers"
@@ -421,7 +428,12 @@ impl Start {
             } else {
                 mode
             };
-            app.set_mode(mode)?;
+            if let Err(error) = app.set_mode(mode) {
+                if !self.headless_mode || !app.demo {
+                    return Err(error);
+                }
+                app.set_mode("root")?;
+            }
         }
         for (key, value) in &self.overrides {
             if app.demo || key == "_shader_dir" {
@@ -481,12 +493,42 @@ fn launch_flags_preserve_quoted_terms_and_reject_bad_ranges() {
         ("--root", "relative"),
         ("--headless-ticks", "999999"),
         ("--headless-downs", "721"),
-        ("--headless-actions-query", &"é".repeat(721)),
         ("--headless-actions-query", "a\nb"),
         ("--onboarding-step", "0"),
     ] {
         assert!(s.parse(&mut vec![flag.into(), value.into()]).is_err());
     }
+}
+
+#[test]
+fn capture_arguments_match_the_linux_text_buffers_and_flood_bounds() {
+    let prefix = "é".repeat(127);
+    let mut args = vec![
+        "--headless-mode".into(),
+        "nonsense".into(),
+        "--headless-query".into(),
+        format!("{prefix}🦀"),
+        "--headless-actions-query".into(),
+        "a".repeat(300),
+        "--headless-confetti".into(),
+        u64::MAX.to_string(),
+        "--confetti-seed".into(),
+        "invalid".into(),
+    ];
+    let mut start = Start::default();
+    while start.parse(&mut args).unwrap() {}
+    assert!(args.is_empty());
+    assert_eq!(start.query, prefix);
+    assert_eq!(start.actions_query, "a".repeat(255));
+    assert_eq!(start.confetti, Some(60_000));
+    assert_eq!(start.seed, None);
+    let mut app = Launcher::demo_catalog(Default::default(), true);
+    start.apply(&mut app).unwrap();
+    assert_eq!(app.mode, "root");
+    start
+        .parse(&mut vec!["--headless-confetti".into(), "oops".into()])
+        .unwrap();
+    assert_eq!(start.confetti, Some(0));
 }
 
 #[test]

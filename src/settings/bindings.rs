@@ -54,6 +54,14 @@ fn check_key(key: &str) -> Result<(), String> {
     }
     Ok(())
 }
+/// Apply the v0.1.3 recorder rules before showing a pending shortcut.
+pub fn recorded(raw: &str) -> Result<String, String> {
+    super::chord::slug(raw, cfg!(windows)).map_err(|_| {
+        "Use a primary modifier, or F1–F20. Choose an unreserved shortcut.".to_owned()
+    })?;
+    canonical(raw)
+}
+
 pub fn canonical(raw: &str) -> Result<String, String> {
     if raw == "default" {
         return Err("Enter a shortcut".into());

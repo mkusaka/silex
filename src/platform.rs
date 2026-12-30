@@ -1,4 +1,6 @@
 //! Native app discovery and shell-free activation.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) mod macos;
 #[cfg(any(windows, test))]
 mod packages;
 use crate::search::FileIndex;
@@ -193,6 +195,22 @@ fn paths(entries: Vec<(String, String, bool)>) -> Vec<(String, String)> {
 
 fn system_entries(files: &str, refresh: bool) -> Vec<(String, String, bool)> {
     let entries = apps(application_roots());
+    #[cfg(target_os = "macos")]
+    let entries = {
+        // Finder lives beside CoreServices/Applications, outside the normal roots.
+        let finder = (
+            "Finder".into(),
+            "/System/Library/CoreServices/Finder.app".into(),
+            false,
+        );
+        let mut seen = HashSet::new();
+        std::iter::once(finder)
+            .chain(entries)
+            .filter(|(_, path, _)| {
+                macos::bundle(Path::new(path)).is_some_and(|canonical| seen.insert(canonical))
+            })
+            .collect()
+    };
     #[cfg(windows)]
     let entries = entries
         .into_iter()

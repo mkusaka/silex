@@ -113,6 +113,12 @@ fn supported(index: usize) -> bool {
 
 impl Preferences {
     pub fn back(&mut self) -> bool {
+        if (self.page == Page::Shortcut && std::mem::take(&mut self.recording))
+            || (self.page == Page::Bindings && self.bindings.cancel_recording())
+        {
+            self.message.clear();
+            return true;
+        }
         if self.page == Page::Overview {
             return false;
         }

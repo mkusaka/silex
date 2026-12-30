@@ -234,6 +234,10 @@ impl Launcher {
                 item.icon = icon;
             }
         }
+        #[cfg(target_os = "macos")]
+        if !demo {
+            platform::macos::enrich(&mut s.index.0);
+        }
         if demo {
             s.profile.pin("app:Notes.app", 0);
             s.profile.pin("app:Terminal.app", 1);

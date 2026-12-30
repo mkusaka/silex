@@ -31,6 +31,7 @@ pub struct Preferences {
     selected: String,
     alias: String,
     shortcut: Option<String>,
+    recording: bool,
     confirm: bool,
     message: String,
     failed: bool,
@@ -88,6 +89,7 @@ impl Preferences {
             Page::Shortcut
         };
         self.confirm = ranking;
+        self.recording = false;
         self.message.clear();
     }
     fn report(&mut self, result: Result<(), String>, success: &str) {
@@ -143,6 +145,7 @@ impl Preferences {
             ] {
                 if ui.selectable_value(&mut self.page, page, label).changed() {
                     self.confirm = false;
+                    self.recording = false;
                     self.message.clear();
                     self.filter.clear();
                     self.selected.clear();
@@ -425,7 +428,7 @@ impl Preferences {
 
     fn shortcut(&mut self, ui: &mut egui::Ui, app: &Launcher) {
         ui.heading("Global shortcut");
-        ui.label("Combine Ctrl, Alt, Shift or Super with one key. Restart Silex to register the shortcut.");
+        ui.label("Use Ctrl, Alt or Super with one key, or press F1–F20. Restart Silex to register the shortcut.");
         if app.demo {
             ui.weak("Shortcut changes are disabled in demo mode.");
             return;
@@ -446,7 +449,32 @@ impl Preferences {
         let Some(spec) = &mut self.shortcut else {
             return;
         };
-        ui.text_edit_singleline(spec);
+        if self.recording {
+            ui.label("Press a shortcut. Escape cancels recording.");
+            if ui.button("Stop recording").clicked() {
+                self.recording = false;
+            } else if let Some(next) = shortcuts::capture(ui) {
+                match next {
+                    Ok(value) => {
+                        *spec = value;
+                        self.recording = false;
+                        self.message.clear();
+                    }
+                    Err(error) => {
+                        self.message = error;
+                        self.failed = true;
+                    }
+                }
+            }
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.text_edit_singleline(&mut *spec);
+            if ui.button("Record").clicked() {
+                self.recording = true;
+                self.message.clear();
+            }
+        });
         let mut save = ui.button("Save shortcut").clicked();
         if ui.button("Restore default").clicked() {
             *spec = "default".into();
@@ -594,6 +622,49 @@ mod tests {
         assert_eq!(f.path.read_dir().unwrap().count(), 0);
     }
 
+    #[test]
+    fn recording_is_cancelable_and_only_saving_changes_the_shortcut() {
+        let mut f = Fixture::new(false);
+        f.click("Hotkeys");
+        f.click("Shortcut");
+        f.click("Record");
+        assert!(f.panel.recording);
+        let key = |key, modifiers| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        f.frame(vec![key(egui::Key::Tab, egui::Modifiers::NONE)]);
+        assert!(f.panel.recording);
+        assert!(f.panel.back());
+        assert!(f.panel.page == Page::Shortcut && !f.panel.recording);
+        f.click("Record");
+        f.frame(vec![key(egui::Key::F13, egui::Modifiers::NONE)]);
+        assert_eq!(f.panel.shortcut.as_deref(), Some("F13"));
+        f.click("Record");
+        f.frame(vec![key(
+            egui::Key::Questionmark,
+            egui::Modifiers {
+                ctrl: true,
+                shift: true,
+                ..Default::default()
+            },
+        )]);
+        assert_eq!(f.panel.shortcut.as_deref(), Some("Ctrl+Shift+/"));
+        let path = f.path.join("config/hotkey.txt");
+        assert!(!path.exists());
+        f.click("Save shortcut");
+        assert_eq!(fs::read_to_string(path).unwrap().trim(), "Ctrl+Shift+/");
+        assert!(f.panel.back());
+        f.click("Item shortcuts");
+        f.click("Record");
+        assert!(f.panel.back());
+        assert!(f.panel.page == Page::Bindings);
+        assert!(f.panel.back());
+        assert!(f.panel.page == Page::Overview);
+    }
     #[test]
     fn item_shortcut_round_trip_and_explicit_transfer() {
         let mut f = Fixture::new(false);

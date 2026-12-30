@@ -27,11 +27,58 @@ fn chord(key: egui::Key, m: egui::Modifiers) -> String {
     if m.mac_cmd {
         parts.push("Super");
     }
-    parts.push(key.name());
+    use egui::Key;
+    let label = match key {
+        Key::Minus => "-",
+        Key::Equals | Key::Plus => "=",
+        Key::Comma => ",",
+        Key::Period => ".",
+        Key::Quote => "'",
+        Key::Semicolon | Key::Colon => ";",
+        Key::Slash | Key::Questionmark => "/",
+        Key::Backslash | Key::Pipe => "\\",
+        Key::Backtick => "`",
+        Key::OpenBracket | Key::OpenCurlyBracket => "[",
+        Key::CloseBracket | Key::CloseCurlyBracket => "]",
+        Key::Exclamationmark => "1",
+        _ => key.name(),
+    };
+    parts.push(label);
     parts.join("+")
 }
 
+pub(super) fn capture(ui: &egui::Ui) -> Option<Result<String, String>> {
+    ui.input(|input| {
+        input.events.iter().find_map(|event| match event {
+            egui::Event::Key {
+                key,
+                physical_key,
+                pressed: true,
+                repeat: false,
+                modifiers,
+                ..
+            } => {
+                // Option composition can mask the underlying key on macOS.
+                let key = if cfg!(target_os = "macos")
+                    && modifiers.alt
+                    && !modifiers.ctrl
+                    && !modifiers.mac_cmd
+                {
+                    physical_key.unwrap_or(*key)
+                } else {
+                    *key
+                };
+                Some(bindings::recorded(&chord(key, *modifiers)))
+            }
+            _ => None,
+        })
+    })
+}
+
 impl ItemShortcuts {
+    pub(super) fn cancel_recording(&mut self) -> bool {
+        std::mem::take(&mut self.recording)
+    }
     pub(super) fn open(&mut self, app: &Launcher, selection: &str) {
         self.filter.clear();
         self.message.clear();
@@ -201,23 +248,16 @@ impl ItemShortcuts {
             }
             if self.recording {
                 ui.label("Press a shortcut");
-                let next = ui.input(|input| {
-                    input.events.iter().find_map(|event| match event {
-                        egui::Event::Key {
-                            key,
-                            pressed: true,
-                            repeat: false,
-                            modifiers,
-                            ..
-                        } => Some(chord(*key, *modifiers)),
-                        _ => None,
-                    })
-                });
-                if let Some(value) = next {
-                    self.draft = value;
-                    self.recording = false;
-                    self.transfer = None;
-                    self.message.clear();
+                if let Some(next) = capture(ui) {
+                    match next {
+                        Ok(value) => {
+                            self.draft = value;
+                            self.recording = false;
+                            self.transfer = None;
+                            self.message.clear();
+                        }
+                        Err(error) => self.message = error,
+                    }
                 }
             }
             let input = ui.add_enabled(

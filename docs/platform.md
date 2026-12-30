@@ -8,7 +8,24 @@ The live catalog reads application folders when the launcher starts. Demo data i
 | macOS | User, local and system application directories | System open utility |
 | Windows | User and common Start Menu shortcuts, plus packaged Start applications | Explorer |
 
-Linux desktop entries use their unlocalized Name. The first desktop ID wins across XDG roots, including when a user entry hides a system entry. Entries with Hidden or NoDisplay set are omitted. Exec values are never interpolated into a shell command. macOS currently derives display names from bundle paths.
+Linux desktop entries use their unlocalized Name. The first desktop ID wins across XDG roots, including when a user entry hides a system entry. Entries with Hidden or NoDisplay set are omitted. Exec values are never interpolated into a shell command. macOS retains bundle filenames as display titles.
+
+The macOS live catalog also includes Finder from CoreServices. A canonical
+bundle may contribute only once, and Trash entries are excluded. A single
+Foundation and AppKit query enriches app rows with display and alternate
+names, MDItemKeywords, icon availability and a snapshot of running apps.
+Running status matches canonical paths or bundle identifiers, except that
+a `fix-` bundle name requires a path match. Icons are checked in the bundle
+resources directory. Metadata affects search ranking without changing row
+IDs or activation paths. Reload Applications refreshes this snapshot.
+
+Metadata parsing skips symlinked or oversized Info.plist files (over one
+MiB), limits the request to 4,096 bundles, and falls back to title-only
+matching when the helper fails. No bundle code runs during lookup. Only
+the current launcher keeps the enriched fields. Run
+`node src/platform/mock_macos.cjs` to exercise the helper with synthetic
+Foundation objects. Rust fixtures verify ranking, malformed results and
+bundle exclusions.
 
 Windows uses a bounded Get-StartApps query during a live launcher catalog
 build. A package family, publisher and application component must be

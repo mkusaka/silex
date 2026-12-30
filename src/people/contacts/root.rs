@@ -15,6 +15,8 @@ pub(crate) struct RootContacts {
 struct Entry {
     card: Value,
     name: String,
+    given: String,
+    family: String,
     nick: String,
     org: String,
     job: String,
@@ -41,7 +43,7 @@ fn word_start(text: &str, term: &str) -> bool {
 }
 
 impl Entry {
-    fn new(card: Value) -> Self {
+    fn new(card: Value, given: &str, family: &str) -> Self {
         let values = |key: &str| {
             card[key]
                 .as_array()
@@ -52,6 +54,8 @@ impl Entry {
         };
         Self {
             name: field(&card, "name").to_lowercase(),
+            given: given.to_lowercase(),
+            family: family.to_lowercase(),
             nick: field(&card, "nickname").to_lowercase(),
             org: field(&card, "organization").to_lowercase(),
             job: field(&card, "title").to_lowercase(),
@@ -67,10 +71,7 @@ impl Entry {
     }
 
     fn score(&self, term: &str, number: &str) -> Option<usize> {
-        // The native projection retains display names but not distinct name
-        // components. Only use the two outer words as given/family matches.
-        let mut words = self.name.split_whitespace();
-        if self.name == term || words.next() == Some(term) || words.next_back() == Some(term) {
+        if self.name == term || self.given == term || self.family == term {
             Some(4000)
         } else if self.name.starts_with(term) {
             Some(3000)
@@ -123,13 +124,10 @@ impl RootContacts {
         let Some(source) = source else {
             return;
         };
-        let Ok(mut data) = source.search(&["contacts".into()]) else {
-            return;
-        };
-        let Value::Array(rows) = data["contacts"].take() else {
-            return;
-        };
-        self.entries = rows.into_iter().map(Entry::new).collect();
+        self.entries = source
+            .native_contact_cards()
+            .map(|(card, given, family)| Entry::new(card, given, family))
+            .collect();
         self.source = Some(Arc::clone(source));
     }
 
@@ -219,9 +217,11 @@ mod tests {
         let mut cache = RootContacts::default();
         cache
             .entries
-            .extend((0..1002).map(|n| Entry::new(json!({"name":format!("Prada {n}")}))));
+            .extend((0..1002).map(|n| Entry::new(json!({"name":format!("Prada {n}")}), "", "")));
         cache.entries.push(Entry::new(
             json!({"name":"Ada","identity":"hidden","organization":"Atlas"}),
+            "",
+            "",
         ));
         assert!(cache.hits(" a ").is_empty());
         let hits = cache.hits(" ADA ");
@@ -237,10 +237,31 @@ mod tests {
     }
 
     #[test]
+    fn structured_components_outrank_display_prefixes_without_guessing_from_word_order() {
+        let cache = RootContacts {
+            entries: vec![
+                Entry::new(json!({"name":"Ada Studio"}), "", ""),
+                Entry::new(json!({"name":"Lovelace, A."}), "Ada", "Lovelace"),
+                Entry::new(json!({"name":"Dr. Example Ada"}), "", "Example"),
+            ],
+            ..Default::default()
+        };
+        let hits = cache.hits("ada");
+        assert_eq!(
+            hits.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(),
+            ["Lovelace, A.", "Ada Studio", "Dr. Example Ada"]
+        );
+        assert_eq!(cache.hits("example")[0].title, "Dr. Example Ada");
+        assert!(!hits[0].wire().to_string().contains("Ada"));
+    }
+
+    #[test]
     fn every_term_must_match_and_only_supported_contact_fields_participate() {
         let cache = RootContacts {
             entries: vec![Entry::new(
                 json!({"name":"Person","nickname":"Poppy","phones":["+1 (555) 555-0100"],"emails":["a@example.test"],"title":"Designer","addresses":["Private"]}),
+                "",
+                "",
             )],
             ..Default::default()
         };

@@ -1,4 +1,4 @@
-//! A single explicit read. Only the open desktop view owns the returned data.
+//! A single explicit read. System contacts may be shared with the desktop session in memory.
 use super::{Card, Local, Value, cards, render_cards};
 use std::{fs::File, io::Read, path::Path, process::Command};
 
@@ -101,7 +101,8 @@ impl Kind {
             let mut row = Card::default();
             let fields: &[&str] = match self {
                 Self::Contacts => &[
-                    "FN", "N", "NICKNAME", "ORG", "TITLE", "TEL", "EMAIL", "ADR", "BDAY",
+                    "FN", "N", "NICKNAME", "ORG", "TITLE", "TEL", "EMAIL", "ADR", "BDAY", "GIVEN",
+                    "FAMILY",
                 ],
                 Self::Schedule => &[
                     "SUMMARY",
@@ -142,6 +143,11 @@ impl Kind {
                     let Some(s) = value.as_str().filter(|s| !s.is_empty()) else {
                         continue;
                     };
+                    if matches!(name, "GIVEN" | "FAMILY")
+                        && (s.contains('@') || s.chars().any(char::is_control))
+                    {
+                        continue;
+                    }
                     // Preserve individual values. A name containing a newline
                     // must never be interpreted as more vCard or iCal data.
                     let s = if name == "DESCRIPTION" {
@@ -211,6 +217,30 @@ pub struct Snapshot {
     rows: Vec<Card>,
 }
 impl Snapshot {
+    /// System snapshots only. Name parts are lookup keys and never become
+    /// fields in the contact JSON returned by search or used by Open.
+    pub fn native_contact_cards(&self) -> impl Iterator<Item = (Value, &str, &str)> {
+        self.rows.iter().filter_map(|card| {
+            if !self.native || self.kind != Kind::Contacts {
+                return None;
+            }
+            let mut parts = card.get("N").split(';');
+            let family = parts.next().unwrap_or_default();
+            let given = parts.next().unwrap_or_default();
+            let given = if given.is_empty() {
+                card.get("GIVEN")
+            } else {
+                given
+            };
+            let family = if family.is_empty() {
+                card.get("FAMILY")
+            } else {
+                family
+            };
+            Some((super::contact(card, &[])?, given.trim(), family.trim()))
+        })
+    }
+
     pub fn can_open_contact(&self) -> bool {
         self.native && self.kind == Kind::Contacts && cfg!(any(target_os = "macos", windows))
     }
@@ -341,6 +371,24 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn system_name_components_stay_out_of_card_output_and_export_indexes() {
+        let snapshot=Kind::Contacts.decode(r#"[{"FN":"Example","GIVEN":"Synthetic","FAMILY":"Person"},{"vcard":"BEGIN:VCARD\nFN:Example Studio\nN:Family;First;;;\nEND:VCARD\n"},{"FN":"Other","GIVEN":"not@example.test","FAMILY":"bad\nfield"}]"#).unwrap();
+        let records = snapshot.native_contact_cards().collect::<Vec<_>>();
+        assert_eq!((records[0].1, records[0].2), ("Synthetic", "Person"));
+        assert_eq!((records[1].1, records[1].2), ("First", "Family"));
+        assert_eq!((records[2].1, records[2].2), ("", ""));
+        let data = snapshot
+            .search(&["contacts".into(), "Synthetic".into()])
+            .unwrap();
+        assert_eq!(data["contacts"][0]["name"], "Example");
+        assert!(!data.to_string().contains("Synthetic"));
+        let export = Kind::Contacts
+            .snapshot(super::super::cards("BEGIN:VCARD\nFN:A\nEND:VCARD", "VCARD").unwrap())
+            .unwrap();
+        assert_eq!(export.native_contact_cards().count(), 0);
     }
 
     #[test]

@@ -65,6 +65,9 @@ function collectContacts(visit) {
         if (!FN && !NICKNAME && !ORG && !EMAIL.length && !TEL.length) continue;
         result.push({
             FN, NICKNAME, ORG, EMAIL, TEL, ADR,
+            // Keep the original order of FN. Only already-sanitized components
+            // participate in exact given/family searches.
+            GIVEN: human(parts[0]), FAMILY: human(parts[2]),
             TITLE: clean(optional(() => person.jobTitle())),
             BDAY: optional(() => {
                 const b = person.birthDate();

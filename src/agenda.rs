@@ -177,6 +177,8 @@ fn contact(c: &Card, q: &[String]) -> Option<Value> {
         &phones.join(" "),
         &addresses.join(" "),
         c.get("N"),
+        c.get("GIVEN"),
+        c.get("FAMILY"),
     ]
     .join("\n")
     .to_lowercase();

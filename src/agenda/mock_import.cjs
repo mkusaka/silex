@@ -50,11 +50,22 @@ const cards = [
 const contacts = read("Contacts", {people: () => cards});
 assert.equal(contacts.length, 4);
 assert.equal(contacts[0].FN, "山田 花子");
+assert.equal(contacts[0].GIVEN, "花子");
+assert.equal(contacts[0].FAMILY, "山田");
 assert.equal(contacts[0].BDAY, "2/29");
 assert.deepEqual(contacts[0].EMAIL, [{value: "Name+tag@example.test", label: "Work"}]);
 assert.deepEqual(contacts[0].TEL, [{value: "+1 555-0123", label: ""}]);
 assert.deepEqual(contacts[0].ADR, [{value: "Example Ave", label: "Office"}]);
 assert.equal(contacts[1].FN, "Ada");
+assert.equal(contacts[1].GIVEN, "Ada");
+assert.equal(contacts[1].FAMILY, "");
+const masked = read("Contacts", {people: () => [person({
+    id: () => "private-id", firstName: () => "private-id",
+    lastName: () => identifier, organization: () => "Synthetic"
+})]});
+assert.equal(masked[0].GIVEN, "");
+assert.equal(masked[0].FAMILY, "");
+assert(!JSON.stringify(masked).includes("private-id"));
 assert.equal(contacts[1].NICKNAME, "@ada");
 assert.equal(contacts[1].EMAIL[0].value, "ada@example.test");
 assert.equal(contacts[2].ORG, "Example Studio");

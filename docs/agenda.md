@@ -97,8 +97,9 @@ control.
 The worker limits provider output to 8 MiB and waits up to 60 seconds.
 Snapshots accept at most 4,096 records. The app does not save a native
 snapshot, copy it to the clipboard, or write back to an account. Filters
-operate on in-memory records. Changing views clears the selection. An
-already requested read can finish after leaving a view. Windows XML reads
+operate on in-memory records. Changing views clears the selection.
+The desktop can retain a native Contacts snapshot for Root search as
+described below. A requested read can finish after leaving a view. Windows XML reads
 reject DTDs, disable external resolution and skip file reparse points.
 Demo sessions disable personal source reads.
 
@@ -111,6 +112,33 @@ The desktop groups results by local date. Use the Upcoming menu for day and vide
 Search matches all terms across the title, location, category and recognized provider. The reader recognizes HTTPS meeting links for Google Meet, Teams, Zoom and FaceTime. Only an explicit Join or Return action can open a link in a live profile. Demo buttons never launch a browser. URLs and locations can contain private meeting details. Avoid sharing command output.
 
 ## Contacts
+
+### Root search and privacy
+
+After an explicit **Read Contacts app** or **Read Windows Contacts**, the
+desktop keeps that snapshot in memory for Root search. A typed query of
+at least two UTF-8 bytes after trimming can display up to three contacts.
+Names and subtitles can expose private information on screen, including
+an email address or phone number when no organization or title is available.
+Profile files and manually chosen exports do not populate Root. Searching
+Root never asks the operating system for contacts.
+
+Select a match to inspect its card in Contacts. Opening the system app
+requires another action. Each row refers to one snapshot generation and
+position. Replacing a snapshot invalidates its previous rows. Choose
+**Use profile** in Contacts to clear the snapshot. Starting a new read,
+switching to an export, returning to the profile view or ending the
+desktop session also clears the Root index. A failed read can leave the
+old card visible in Contacts while removing its Root matches.
+
+Exact display, given and family names rank ahead of prefixes and
+substrings. The desktop uses separate sanitized name components from
+macOS, Windows XML or a native vCard's structured name. It preserves the
+formatted display name and keeps the components out of the card JSON.
+Synthetic tests cover localized name order, omitted identifiers, stale
+selection and matches beyond the first thousand records.
+
+### Contacts panel
 
 Search includes formatted and structured names, nicknames, organization, title, email and telephone. Phone searches also match normalized digits. The reader unfolds continuation lines, handles grouped vCard fields and standard text escapes, and skips images and encoded fields. Postal addresses and birthdays appear in the contact's Copy menu when available. Select one item to copy only that value. For profile exports, select Refresh after changing the file.
 

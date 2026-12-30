@@ -36,6 +36,8 @@ $rows = @(
         @{
             leaf = $file.Name
             FN = $name
+            GIVEN = Values $doc "//*[local-name()='Name']/*[local-name()='GivenName']"
+            FAMILY = Values $doc "//*[local-name()='Name']/*[local-name()='FamilyName']"
             ORG = Values $doc "//*[local-name()='Organization']/*[local-name()='Name']"
             TITLE = Values $doc "//*[local-name()='Organization']/*[local-name()='Title']"
             NICKNAME = Values $doc "//*[local-name()='Nickname']"

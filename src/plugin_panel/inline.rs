@@ -73,7 +73,7 @@ impl Provider {
                 .request_repaint_after(self.refresh.saturating_duration_since(now));
         } else if panel.query != query {
             panel.query = query.to_owned();
-            panel.submit(ui, Message::Query(query.to_owned()));
+            panel.submit(ui.ctx(), Message::Query(query.to_owned()));
         }
     }
 }
@@ -238,7 +238,7 @@ impl RootPlugins {
                     if let Some((id, confirm)) = action {
                         let msg = Message::Action(id, selected);
                         if confirm.is_empty() {
-                            panel.submit(ui, msg);
+                            panel.submit(ui.ctx(), msg);
                         } else {
                             panel.confirmation = Some((confirm, msg));
                         }

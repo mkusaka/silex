@@ -1,12 +1,13 @@
 name: CI
 on: [push, pull_request, workflow_dispatch]
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
   test:
+    # A queued runner for one platform must not block the next revision on others.
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-${{ matrix.os }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:

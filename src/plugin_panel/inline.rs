@@ -50,6 +50,40 @@ struct Provider {
     panel: PluginPanel,
 }
 
+/// Poll everyone before partitioning. A newly returned view may change whether
+/// the provider is fallback-only, and registration order breaks ties.
+fn render_order(providers: &[Provider], query: &str, regular: usize) -> Vec<usize> {
+    let widgets = query.trim().is_empty();
+    let mut normal = Vec::new();
+    let mut fallback = Vec::new();
+    for (i, provider) in providers.iter().enumerate() {
+        let panel = &provider.panel;
+        if provider.widget != widgets || panel.busy || !panel.error.is_empty() {
+            continue;
+        }
+        if widgets {
+            if panel.view["view"] == "widget" {
+                normal.push(i);
+            }
+        } else if panel.query == query && panel.view["view"] == "inline" {
+            if panel.view["metadata"]["fallback"] == true {
+                if regular == 0 {
+                    fallback.push(i);
+                }
+            } else {
+                normal.push(i);
+            }
+        }
+    }
+    normal.extend(fallback);
+    normal
+}
+
+fn primary(row: &Value) -> Option<(String, Message)> {
+    // Inline rows cannot invoke a view-level action or open an empty session.
+    navigation::primary(&Value::Null, Some(row))
+}
+
 fn widget_label(meta: &Value) -> String {
     let title = field(meta, "title");
     let error = field(meta, "error");
@@ -138,6 +172,21 @@ impl RootPlugins {
             });
         }
     }
+    fn changed_query(&mut self, query: &str, now: Instant) {
+        if self.last == query {
+            return;
+        }
+        self.reset_selection();
+        self.last = query.to_owned();
+        self.changed = Some(now);
+        // Leave the guest alive, but invalidate its last request. This also
+        // forces a fresh query after clearing and retyping identical text.
+        for provider in self.providers.iter_mut().filter(|p| !p.widget) {
+            provider.panel.query.clear();
+            provider.panel.view = Value::Null;
+        }
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -157,11 +206,7 @@ impl RootPlugins {
             return false;
         }
         let now = Instant::now();
-        if self.last != *query {
-            self.reset_selection();
-            self.last = query.clone();
-            self.changed = Some(now);
-        }
+        self.changed_query(query, now);
         let empty = query.trim().is_empty();
         if !empty {
             if query.len() > 4096 {
@@ -184,12 +229,12 @@ impl RootPlugins {
         keys.index = None;
         for provider in self.providers.iter_mut().filter(|p| p.widget == empty) {
             provider.tick(ui, app, query, now);
+        }
+        for index in render_order(&self.providers, query, regular) {
+            let provider = &mut self.providers[index];
             let guest = &mut provider.panel;
-            if guest.busy || !guest.error.is_empty() {
-                continue;
-            }
             let meta = &guest.view["metadata"];
-            if empty && guest.view["view"] == "widget" {
+            if empty {
                 let cmd = field(meta, "command");
                 let clicked = ui
                     .horizontal(|ui| {
@@ -210,10 +255,6 @@ impl RootPlugins {
                     let _ = app.set_mode("plugin");
                     return true;
                 }
-                continue;
-            }
-            if empty || guest.view["view"] != "inline" || (regular > 0 && meta["fallback"] == true)
-            {
                 continue;
             }
             for row in guest.view["items"]
@@ -251,21 +292,14 @@ impl RootPlugins {
                     *query = completion.to_owned();
                     return true;
                 }
-                if open {
+                if open && let Some((confirm, msg)) = primary(row) {
                     let selected = id.to_owned();
-                    let action = row["actions"]
-                        .as_array()
-                        .and_then(|a| a.iter().find(|a| a["destructive"] != true))
-                        .map(|a| (field(a, "id").to_string(), field(a, "confirm").to_string()));
                     *panel = std::mem::take(guest);
-                    panel.selected = selected.clone();
-                    if let Some((id, confirm)) = action {
-                        let msg = Message::Action(id, selected);
-                        if confirm.is_empty() {
-                            panel.submit(ui.ctx(), msg);
-                        } else {
-                            panel.confirmation = Some((confirm, msg));
-                        }
+                    panel.selected = selected;
+                    if confirm.is_empty() {
+                        panel.submit(ui.ctx(), msg);
+                    } else {
+                        panel.confirmation = Some((confirm, msg));
                     }
                     let _ = app.set_mode("plugin");
                     return true;
@@ -309,5 +343,67 @@ mod tests {
         assert_eq!(p.keyboard.index, Some(0));
         p.reset_selection();
         assert!(!p.navigate(false, false, true, true, true));
+    }
+
+    fn provider(query: &str, fallback: bool) -> Provider {
+        Provider {
+            key: "ext:fixture/query".into(),
+            widget: false,
+            refresh: Instant::now(),
+            panel: PluginPanel {
+                query: query.into(),
+                view: serde_json::json!({"view":"inline","metadata":{"fallback":fallback},"items":[{"id":"a"}]}),
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn inline_normal_results_get_the_shared_budget_before_fallbacks() {
+        let mut providers = vec![
+            provider("q", true),
+            provider("q", false),
+            provider("older", false),
+            provider("q", false),
+            provider("q", true),
+        ];
+        assert_eq!(render_order(&providers, "q", 0), [1, 3, 0, 4]);
+        assert_eq!(render_order(&providers, "q", 1), [1, 3]);
+        providers[1].panel.busy = true;
+        providers[3].panel.error = "Stopped".into();
+        assert_eq!(render_order(&providers, "q", 0), [0, 4]);
+        assert!(render_order(&providers, "q", 1).is_empty());
+    }
+
+    #[test]
+    fn clearing_and_retyping_never_reuses_a_prior_inline_view_or_action() {
+        let mut root = RootPlugins {
+            last: "q".into(),
+            providers: vec![provider("q", false)],
+            ..Default::default()
+        };
+        root.keyboard
+            .visible
+            .push(("ext:fixture/query".into(), "a".into()));
+        root.keyboard.index = Some(0);
+        root.keyboard.activate = true;
+        root.changed_query("   ", Instant::now());
+        assert!(root.providers[0].panel.query.is_empty());
+        assert!(root.providers[0].panel.view.is_null());
+        assert!(!root.has_rows() && !root.focused() && !root.keyboard.activate);
+        root.changed_query("q", Instant::now());
+        assert!(render_order(&root.providers, "q", 0).is_empty());
+    }
+
+    #[test]
+    fn inline_activation_requires_a_safe_action_for_the_selected_item() {
+        let mut item =
+            serde_json::json!({"id":"a","actions":[{"id":"erase","destructive":true},{"id":""}]});
+        assert!(primary(&item).is_none());
+        item["actions"][1] = serde_json::json!({"id":"open","confirm":"Open?"});
+        assert!(
+            matches!(primary(&item),Some((prompt,Message::Action(action,target)))
+            if prompt=="Open?" && action=="open" && target=="a")
+        );
     }
 }

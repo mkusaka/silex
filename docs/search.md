@@ -9,6 +9,21 @@ Profile receives a clock in Unix seconds and contains no I/O. It imports legacy 
 
 Tests use synthetic versions of upstream matcher, path, abbreviation and typo cases. These are source-derived regression tests. The opt-in Linux test below also verified all five application rankings against the v0.1.3 release executable. It seeds seven synthetic desktop entries, calls the upstream explanation command and compares the relative order of the fixture rows. It covers a prefix, a multi-term query, a compound name, an adjacent transposition and a fuzzy abbreviation. Output excludes unrelated catalog rows and paths. Remaining comparisons include row ordering across mixed providers, typo gating, per-platform metadata and Unicode case folding. Serialization preserves recognized values but can reorder rows. The scan omits non-UTF-8 paths.
 
+## Root aliases
+
+Open Actions with Ctrl+K (Command+K on macOS) and choose Set Alias on
+an app, command, snippet, script, extension or quicklink. Enter saves.
+Escape and Ctrl+K cancel. Edit Alias selects the current text. An empty edit,
+Ctrl+Backspace or Delete Alias removes the binding. The editor preserves
+the existing suffix on a long paste and limits aliases to 16 UTF-8 bytes.
+A conflict leaves the draft open. A concurrent alias change is checked
+under the settings lock before writing. Demo changes stay in memory.
+
+The list reserves a complete 18-point alias pill and 80 points for the
+title, otherwise it omits the pill. An identical quicklink keyword appears
+once. Held modifier numbers and item shortcuts use separate keycaps.
+Pinned items outside their group show a pin beside the row type.
+
 ## Title highlights
 
 The desktop keeps each match mask with its ranked result through the bounded

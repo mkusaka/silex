@@ -3,6 +3,8 @@
 mod dialog;
 #[cfg(all(target_os = "macos", feature = "hotkeys"))]
 pub(super) use dialog::Dialog;
+mod alias;
+pub(super) use alias::{AliasEditor, row_alias};
 mod collection;
 mod picker;
 use super::{Action, Color32, Panel, egui, navigation};
@@ -15,6 +17,8 @@ enum Choice {
     FollowPrice,
     EditPrice,
     EditItem,
+    Alias,
+    DeleteAlias,
     RefreshPrice,
     #[cfg(all(target_os = "macos", feature = "hotkeys"))]
     OpenDialog,
@@ -244,6 +248,17 @@ impl Panel {
         } else if pinned && let Some((index, count)) = self.pin_position() {
             pin_moves(&mut rows, index, count, &self.actions_query);
         }
+        if self.app.mode == "root" && !self.query.starts_with("uninstall ") {
+            let named = row_alias(&self.app, row).is_some();
+            if named
+                || (matches!(
+                    row.kind,
+                    "app" | "command" | "snippet" | "quicklink" | "script" | "plugin" | "extension"
+                ) && self.app.can_favorite(row))
+            {
+                alias::add_lines(&mut rows, named, &self.actions_query);
+            }
+        }
         let price = self.price_focused();
         if price {
             rows = vec![
@@ -437,6 +452,16 @@ impl Panel {
             Some(Choice::FollowPrice) => self.follow_root_price(),
             Some(Choice::EditPrice) => self.price_action(false),
             Some(Choice::EditItem) => self.edit_item(ctx),
+            Some(Choice::Alias | Choice::DeleteAlias) => {
+                if let Some(editor) = AliasEditor::new(&self.app, row) {
+                    if selected == Some(Choice::DeleteAlias) {
+                        self.finish_alias(editor, true);
+                    } else {
+                        self.alias_editor = Some(editor);
+                    }
+                    ctx.request_repaint();
+                }
+            }
             Some(Choice::RefreshPrice) => self.price_action(true),
             Some(Choice::MovePin(up)) => self.step_pin(up),
             Some(Choice::Pin) => return (false, Some(true)),

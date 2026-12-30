@@ -88,6 +88,41 @@ pub fn complete_tour(app: &mut crate::Launcher) -> Result<(), String> {
     Ok(())
 }
 
+/// Save a reviewed alias only if the item still owns the binding that the
+/// user opened. Recheck ownership and conflicts inside the settings lock.
+pub fn set_item_alias(
+    app: &mut crate::Launcher,
+    key: &str,
+    expected: &str,
+    value: &str,
+) -> Result<(), String> {
+    if value.chars().any(char::is_control) {
+        return Err("Use a single line for the alias.".into());
+    }
+    if value.trim().is_empty() {
+        validate_saved_key(key)?;
+    } else {
+        validate_key(key)?;
+    }
+    let apply = |profile: &mut Profile| {
+        if profile.aliases().get(key).map_or("", String::as_str) != expected {
+            return Err(String::from("Alias changed. Reopen the editor."));
+        }
+        profile.set_alias(key, value).map_err(String::from)
+    };
+    let mut next = app.profile.clone();
+    apply(&mut next)?;
+    if !app.demo {
+        edit(&app.home.join("config/overrides.tsv"), |raw| {
+            let mut stored = Profile::from_tsv("", raw);
+            apply(&mut stored)?;
+            Ok(stored.overrides_tsv())
+        })?;
+    }
+    app.profile = next;
+    Ok(())
+}
+
 fn validate_key(id: &str) -> Result<&str, String> {
     if id.chars().any(char::is_control)
         || !id
@@ -316,6 +351,23 @@ mod tests {
         app.pin("app:Notes", true).unwrap();
         assert!(fs::read_to_string(&overrides).unwrap().contains("W\t1\n"));
         assert!(!fresh_install(&app));
+    }
+
+    #[test]
+    fn edited_alias_checks_the_saved_owner_before_replacing_or_removing() {
+        let home = Temp::new("alias_editor");
+        let mut app = crate::Launcher::new(home.0.clone(), true);
+        let key = "command:example";
+        set_item_alias(&mut app, key, "", " Ex ").unwrap();
+        assert_eq!(app.profile.aliases()[key], "ex");
+        assert_eq!(home.0.read_dir().unwrap().count(), 0);
+        app.demo = false;
+        app.profile = Profile::default();
+        set_item_alias(&mut app, key, "", "ex").unwrap();
+        home.run(&["alias", key, "next"]).unwrap();
+        assert!(set_item_alias(&mut app, key, "ex", "").is_err());
+        assert_eq!(app.profile.aliases()[key], "ex");
+        assert_eq!(home.run(&[]).unwrap()["aliases"][key], "next");
     }
 
     #[test]

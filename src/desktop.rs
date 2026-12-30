@@ -179,6 +179,7 @@ struct Panel {
     #[cfg(all(target_os = "macos", feature = "hotkeys"))]
     dialog: actions::Dialog,
     open_with: Option<actions::Picker>,
+    alias_editor: Option<actions::AliasEditor>,
     shader: shader::Watch,
     inspector: crate::inspector::Inspector,
     people: crate::people::People,
@@ -271,6 +272,7 @@ impl Panel {
             #[cfg(all(target_os = "macos", feature = "hotkeys"))]
             dialog: Default::default(),
             open_with: None,
+            alias_editor: None,
             shader: Default::default(),
             inspector: Default::default(),
             people: Default::default(),
@@ -298,6 +300,7 @@ impl Panel {
             self.dialog = Default::default();
         }
         self.open_with = None;
+        self.alias_editor = None;
         self.inspection = None;
         self.selected = 0;
         self.actions = false;
@@ -657,6 +660,7 @@ impl Panel {
             && self.layout.is_none()
             && self.layout_job.is_none()
             && self.open_with.is_none()
+            && self.alias_editor.is_none()
             && self.script.is_none()
             && self.bridge.is_none()
             && !self.native.busy()
@@ -666,7 +670,7 @@ impl Panel {
         }
         crate::hotkeys::guard_ime(ctx);
         self.poll_rescan();
-        if self.mode_keys(ctx) {
+        if self.alias_tick(ctx) || self.mode_keys(ctx) {
             return;
         }
         self.monitor.tick(ctx, &self.app);
@@ -1483,7 +1487,10 @@ impl Panel {
                                     highlight: self.title_masks.get(i).copied().unwrap_or(0),
                                     types,
                                     chord,
-                                    slot: held && i < 9,
+                                    slot: (held && i < 9).then_some(i + 1),
+                                    alias: actions::row_alias(&self.app, row),
+                                    pinned: pinned == 0
+                                        && self.app.profile.pins().contains(&row.key),
                                 },
                                 self.app.demo,
                                 &self.query,
@@ -1511,15 +1518,6 @@ impl Panel {
                                 if target != i {
                                     reorder = Some((i, target));
                                 }
-                            }
-                            if held && i < 9 {
-                                row_view.painter.text(
-                                    row_view.painted.right_center() - egui::vec2(14., 0.),
-                                    egui::Align2::RIGHT_CENTER,
-                                    format!("Ctrl {}", i + 1),
-                                    egui::FontId::proportional(13.),
-                                    ui.visuals().text_color(),
-                                );
                             }
                             if selected && !self.actions && (pin_step || step.is_some()) {
                                 response.scroll_to_me(None);

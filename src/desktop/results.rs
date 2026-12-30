@@ -203,7 +203,30 @@ pub(super) struct Labels<'a> {
     pub highlight: u64,
     pub types: bool,
     pub chord: Option<&'a str>,
-    pub slot: bool,
+    pub slot: Option<usize>,
+    pub alias: Option<&'a str>,
+    pub pinned: bool,
+}
+
+// v0.1.3 view_emit_alias_title reserves the complete badge, protects
+// at least 80 points of the title and leaves 8 points before accessories.
+fn alias_space(width: f32, measured: f32) -> (f32, Option<f32>) {
+    let room = (width - 8.).max(0.);
+    let badge = measured + 14.;
+    if measured > 0. && room >= badge + 8. + 80. {
+        ((room - badge - 8.).min(340.), Some(badge))
+    } else {
+        (room.min(340.), None)
+    }
+}
+
+#[test]
+fn badge_is_all_or_nothing_and_keeps_accessory_clearance() {
+    assert_eq!(alias_space(149., 40.), (141., None));
+    assert_eq!(alias_space(150., 40.), (80., Some(54.)));
+    assert_eq!(alias_space(700., 40.), (340., Some(54.)));
+    assert_eq!(alias_space(100., 0.), (92., None));
+    assert_eq!(alias_space(4., 40.), (0., None));
 }
 
 fn subtitle<'a>(kind: &str, title: &str, detail: &'a str, types: bool) -> Option<&'a str> {
@@ -331,17 +354,45 @@ pub(super) fn row(
         _ => "Copy result",
     };
     let mut clip = rect.shrink(4.);
-    let types = labels.types && !labels.slot;
-    let reserved = if labels.slot {
-        64.
-    } else if types || answer {
-        105.
+    let types = labels.types && labels.slot.is_none();
+    let mut right = rect.right() - 14.;
+    if let Some(n) = labels.slot {
+        let modifier = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
+        right = binding(ui, &view, &format!("{modifier}+{n}"), right) - 6.;
     } else {
-        10.
-    };
-    let right = rect.right() - reserved;
+        if types || answer {
+            right -= p
+                .layout_no_wrap(label.into(), FontId::proportional(13.), detail_ink)
+                .size()
+                .x
+                + 4.;
+        }
+        if labels.pinned && !answer {
+            let c = egui::pos2(right - 6., rect.center().y);
+            let edge = Stroke::new(1.3_f32, detail_ink);
+            for (a, b) in [
+                ((-2., -4.), (4., 2.)),
+                ((-4., -1.), (1., 4.)),
+                ((-1., -3.), (-3., 0.)),
+                ((3., 1.), (0., 3.)),
+                ((-1., 1.), (-5., 5.)),
+            ] {
+                p.line_segment([c + vec2(a.0, a.1), c + vec2(b.0, b.1)], edge);
+            }
+            right -= 15.;
+        }
+        if labels.pinned || types || answer {
+            right -= 6.;
+        }
+    }
     clip.max.x = if let Some(chord) = labels.chord {
         binding(ui, &view, chord, right)
+    } else if labels.pinned || types || answer || labels.slot.is_some() {
+        right.min(rect.right() - 118.)
     } else {
         right
     };
@@ -403,32 +454,51 @@ pub(super) fn row(
         }
         let origin = left + vec2(42., 0.);
         let painter = p.with_clip_rect(clip);
-        let title_right = if labels.highlight == 0 {
-            painter
-                .text(
-                    origin,
-                    Align2::LEFT_CENTER,
-                    &title,
-                    FontId::proportional(14.),
-                    contrast.unwrap_or(if light { Color32::from_gray(31) } else { TEXT }),
-                )
-                .right()
+        let alias = labels
+            .alias
+            .filter(|s| !s.is_empty() && !s.chars().any(char::is_control));
+        let tag =
+            alias.map(|a| painter.layout_no_wrap(a.into(), FontId::proportional(11.5), detail_ink));
+        let (limit, badge) = alias_space(
+            clip.right() - origin.x,
+            tag.as_ref().map_or(0., |g| g.size().x),
+        );
+        let mut job = if labels.highlight == 0 {
+            egui::text::LayoutJob::simple_singleline(
+                title.clone(),
+                FontId::proportional(14.),
+                contrast.unwrap_or(if light { Color32::from_gray(31) } else { TEXT }),
+            )
         } else {
-            let job = highlight::title(
-                &title,
-                labels.highlight,
-                clip.right() - origin.x,
-                light,
-                selected,
-                contrast,
+            highlight::title(&title, labels.highlight, limit, light, selected, contrast)
+        };
+        job.wrap.max_width = limit;
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        let galley = painter.layout_job(job);
+        let size = galley.size();
+        let mut area = clip;
+        area.max.x = origin.x + limit;
+        painter.with_clip_rect(area.intersect(clip)).galley(
+            origin - vec2(0., size.y / 2.),
+            galley,
+            TEXT,
+        );
+        let title_right = origin.x + size.x.min(limit);
+        let end = if let (Some(width), Some(galley)) = (badge, tag) {
+            let pill = egui::Rect::from_min_size(
+                egui::pos2(title_right + 8., center.y - 9.),
+                vec2(width, 18.),
             );
-            let galley = painter.layout_job(job);
-            let size = galley.size();
-            painter.galley(origin - vec2(0., size.y / 2.), galley, TEXT);
-            origin.x + size.x
+            painter.rect_filled(pill, 9., detail_ink.gamma_multiply(0.16));
+            painter.galley(pill.center() - galley.size() / 2., galley, detail_ink);
+            pill.right() + 2.
+        } else {
+            title_right + 4.
         };
         if let Some(text) = subtitle(row.kind, &title, &row.detail, labels.types)
-            && let Some((start, end)) = subtitle_bounds(title_right, clip.right())
+            && !(badge.is_some() && alias.is_some_and(|a| a == text.trim().to_lowercase()))
+            && let Some((start, end)) = subtitle_bounds(end, clip.right())
         {
             let mut area = clip;
             area.min.x = start;
@@ -442,7 +512,7 @@ pub(super) fn row(
             );
         }
     }
-    if !types && !answer {
+    if labels.slot.is_some() || (!types && !answer) {
         return view;
     }
     p.text(

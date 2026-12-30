@@ -134,8 +134,11 @@ The guest enforces the host's 1,024-byte mutation key limit and 4 MiB
 transfer limit before submitting a batch.
 
 The [store example](../sdk/examples/store.rs) reads one synthetic
-marker. An empty store is initialized only at revision zero. Later
-launches read the value without rewriting it. A denied guest reports
+marker. An empty store can be initialized again after reset. The guest
+commits an empty batch to obtain a revision, checks that the store is
+still empty and conditions its write on that revision. A concurrent
+update prevents the write. Later launches read the marker without
+rewriting it. A denied guest reports
 that storage is unavailable. The [manifest](../sdk/store/switchblade.toml)
 requests storage and notifications.
 

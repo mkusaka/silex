@@ -6,11 +6,20 @@ fn remember() -> Result<&'static str> {
         Some(b"ready") => Ok("Storage restored"),
         Some(_) => Ok("Existing value preserved"),
         None => {
+            if store::usage()?.0 != 0 {
+                return Ok("Existing store preserved");
+            }
+            // A reset clears keys but leaves the revision counter intact.
+            // An empty batch returns a fresh revision without touching keys.
+            let revision = store::commit(&[], None)?;
+            if store::usage()?.0 != 0 {
+                return Ok("Existing store preserved");
+            }
             let create = store::Mutation {
                 key: "marker",
                 value: Some(b"ready"),
             };
-            store::commit(&[create], Some(0))?;
+            store::commit(&[create], Some(revision))?;
             Ok("Storage saved")
         }
     }

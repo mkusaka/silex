@@ -29,7 +29,23 @@ class Interrupted(Exception):
     """Simulate a process exiting without running upgrade error handling."""
 
 
-def check(system, root):
+def without_receiver(target, signed):
+    """Remove only the URL receiver and return the earlier file manifest."""
+    data = json.loads((target / install.RECEIPT).read_bytes())
+    for name in (install.LINK_HELPER, install.LINK_PLIST):
+        del data["files"][name]
+        (target / name).unlink()
+    if signed:
+        del data["files"][install.LINK_RESOURCES]
+        (target / install.LINK_RESOURCES).unlink()
+        (target / install.LINK_RESOURCES).parent.rmdir()
+    for name in ("Contents/MacOS", "Contents", "."):
+        (target / install.LINK_BUNDLE / name).rmdir()
+    (target / install.LINK_BUNDLE).parent.rmdir()
+    return data
+
+
+def check(system, root, *, signed=False):
     home = root / "test account"
     source = root / "extracted archive"
     home.mkdir()
@@ -41,8 +57,10 @@ def check(system, root):
     binary = install.LAYOUT[system][1]
     targets = [binary, "LICENSE", "README.md", "install.py", "INSTALL.md"]
     if system == "Darwin":
-        targets.extend([install.PLIST, install.RESOURCES, install.APP_ICON, install.LOGIN_HELPER,
-                        install.LINK_HELPER, install.LINK_PLIST, install.LINK_RESOURCES])
+        targets.extend([install.PLIST, install.APP_ICON, install.LOGIN_HELPER,
+                        install.LINK_HELPER, install.LINK_PLIST])
+        if signed:
+            targets.extend([install.RESOURCES, install.LINK_RESOURCES])
     for name in targets:
         path = source / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -171,16 +189,26 @@ def check(system, root):
         expected = b"sample" if phase == "Silex" else b"next version"
         require((target / binary).read_bytes() == expected and not work.exists(),
                 "Unexpected state after recovery")
-    # Earlier managed packages had a smaller receipt and no guide.
     receipt = target / install.RECEIPT
     data = json.loads(receipt.read_bytes())
     if system == "Darwin":
-        for name in (install.LINK_HELPER, install.LINK_PLIST, install.LINK_RESOURCES):
-            del data["files"][name]
-            (target / name).unlink()
-        for name in ("Contents/MacOS", "Contents/_CodeSignature", "Contents", "."):
-            (target / install.LINK_BUNDLE / name).rmdir()
-        (target / install.LINK_BUNDLE).parent.rmdir()
+        # Losing the entire subtree from a new installation is different
+        # from upgrading a receipt created before the URL receiver existed.
+        data = without_receiver(target, signed)
+        refuses(lambda: run("status"))
+        refuses(lambda: run("upgrade"))
+        receipt.write_bytes((json.dumps(data, sort_keys=True) + "\n").encode("ascii"))
+        require(run("status") == "Verified installation.", "Rejected pre-receiver receipt")
+        run("upgrade", False)
+        require(not (target / install.LINK_BUNDLE).exists(), "Preview installed a receiver")
+        run("upgrade")
+        require((target / install.LINK_HELPER).read_bytes() == b"sample"
+                and (target / install.LINK_RESOURCES).is_file() == signed
+                and (target / install.RESOURCES).is_file() == signed,
+                "Upgrade changed the macOS signature layout")
+        require(run("status") == "Verified installation.", "Bad receiver upgrade receipt")
+        # Exercise the older receipt from before the guide, icon and login helper.
+        data = without_receiver(target, signed)
         del data["files"][install.LOGIN_HELPER]
         (target / install.LOGIN_HELPER).unlink()
         del data["files"][install.APP_ICON]
@@ -215,6 +243,8 @@ def main():
     for system in install.LAYOUT:
         with tempfile.TemporaryDirectory(prefix="silex installer ") as tmp:
             check(system, Path(tmp))
+    with tempfile.TemporaryDirectory(prefix="silex signed layout ") as tmp:
+        check("Darwin", Path(tmp), signed=True)
     print("Passed per-user install, upgrade, recovery and removal checks for three layouts")
 
 

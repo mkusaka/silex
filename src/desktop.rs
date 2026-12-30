@@ -142,6 +142,7 @@ struct Panel {
     app: Launcher,
     query: String,
     rows: Vec<Row>,
+    title_masks: Vec<u64>,
     selected: usize,
     actions: bool,
     actions_query: String,
@@ -233,6 +234,7 @@ impl Panel {
             screen_share: Default::default(),
             query: String::new(),
             rows,
+            title_masks: Vec::new(),
             selected: 0,
             actions: false,
             actions_query: String::new(),
@@ -298,13 +300,14 @@ impl Panel {
             && let Some(term) = self.query.strip_prefix("uninstall ")
         {
             let _ = self.app.set_mode("app");
+            self.title_masks.clear();
             self.rows = self.app.search(term.trim(), 50);
             let _ = self.app.set_mode("root");
             for r in &mut self.rows {
                 r.title = format!("Review uninstall · {}", r.title);
             }
         } else {
-            self.rows = self.app.search(&self.query, 50);
+            (self.rows, self.title_masks) = self.app.search_with_highlights(&self.query, 50);
         }
     }
     fn dismiss(&self, ctx: &egui::Context) {
@@ -1472,6 +1475,7 @@ impl Panel {
                                 row,
                                 selected,
                                 results::Labels {
+                                    highlight: self.title_masks.get(i).copied().unwrap_or(0),
                                     types,
                                     chord,
                                     slot: held && i < 9,

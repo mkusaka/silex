@@ -9,6 +9,21 @@ Profile receives a clock in Unix seconds and contains no I/O. It imports legacy 
 
 Tests use synthetic versions of upstream matcher, path, abbreviation and typo cases. These are source-derived regression tests. The opt-in Linux test below also verified all five application rankings against the v0.1.3 release executable. It seeds seven synthetic desktop entries, calls the upstream explanation command and compares the relative order of the fixture rows. It covers a prefix, a multi-term query, a compound name, an adjacent transposition and a fuzzy abbreviation. Output excludes unrelated catalog rows and paths. Remaining comparisons include row ordering across mixed providers, typo gating, per-platform metadata and Unicode case folding. Serialization preserves recognized values but can reorder rows. The scan omits non-UTF-8 paths.
 
+## Title highlights
+
+The desktop keeps each match mask with its ranked result through the bounded
+heap. The original source position still breaks ties. The mask never enters
+the CLI or control response. Catalog and file-name matches contribute bits.
+Keywords, alternate names and directory-only matches contribute none. A row
+can combine both kinds of evidence across terms. Synthetic answer cards and
+fallback actions get zero masks, as do rewritten uninstall titles.
+
+Following v0.1.3 `hl_next_span`, a glyph's Unicode scalar takes its color
+from its leading UTF-8 byte. A four-byte character starting at byte 63 can
+still be highlighted in full. Continuation bytes never split a character.
+The desktop lays out the spans together, leaves one accessible title, and
+underlines matched spans under a high-contrast override.
+
 ## Reproduction
 
 Set SILEX_REFERENCE to the Linux reference executable, then run:

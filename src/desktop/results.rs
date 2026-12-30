@@ -1,3 +1,4 @@
+mod highlight;
 mod status;
 mod tiles;
 use super::Row;
@@ -199,6 +200,7 @@ fn display_title(row: &Row) -> String {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Labels<'a> {
+    pub highlight: u64,
     pub types: bool,
     pub chord: Option<&'a str>,
     pub slot: bool,
@@ -399,15 +401,34 @@ pub(super) fn row(
         } else {
             badge(p, left + vec2(20., 0.), row);
         }
-        let bounds = p.with_clip_rect(clip).text(
-            left + vec2(42., 0.),
-            Align2::LEFT_CENTER,
-            &title,
-            FontId::proportional(14.),
-            contrast.unwrap_or(if light { Color32::from_gray(31) } else { TEXT }),
-        );
+        let origin = left + vec2(42., 0.);
+        let painter = p.with_clip_rect(clip);
+        let title_right = if labels.highlight == 0 {
+            painter
+                .text(
+                    origin,
+                    Align2::LEFT_CENTER,
+                    &title,
+                    FontId::proportional(14.),
+                    contrast.unwrap_or(if light { Color32::from_gray(31) } else { TEXT }),
+                )
+                .right()
+        } else {
+            let job = highlight::title(
+                &title,
+                labels.highlight,
+                clip.right() - origin.x,
+                light,
+                selected,
+                contrast,
+            );
+            let galley = painter.layout_job(job);
+            let size = galley.size();
+            painter.galley(origin - vec2(0., size.y / 2.), galley, TEXT);
+            origin.x + size.x
+        };
         if let Some(text) = subtitle(row.kind, &title, &row.detail, labels.types)
-            && let Some((start, end)) = subtitle_bounds(bounds.right(), clip.right())
+            && let Some((start, end)) = subtitle_bounds(title_right, clip.right())
         {
             let mut area = clip;
             area.min.x = start;

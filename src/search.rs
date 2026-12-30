@@ -8,7 +8,8 @@ pub use matcher::{Class, Field, Match, rank_key};
 pub use profile::Profile;
 use std::{cmp::Reverse, collections::BinaryHeap};
 
-type Hit = (Reverse<u64>, usize);
+// The mask follows the unique source position so it cannot break rank ties.
+type Hit = (Reverse<u64>, usize, u64);
 
 /// Keep at most one page of candidates. A larger tuple has either a worse
 /// packed rank or a later source position for a tie. Count every qualifying
@@ -189,8 +190,19 @@ impl Index {
         profile: &Profile,
         now: i64,
         limit: usize,
-        (kind, filters): (Option<&str>, &[(u64, u64)]),
+        scope: (Option<&str>, &[(u64, u64)]),
         map: impl Fn(usize, u64) -> T,
+    ) -> Vec<T> {
+        self.ranked_masks(query, profile, now, limit, scope, |i, key, _| map(i, key))
+    }
+    fn ranked_masks<T>(
+        &self,
+        query: &str,
+        profile: &Profile,
+        now: i64,
+        limit: usize,
+        (kind, filters): (Option<&str>, &[(u64, u64)]),
+        map: impl Fn(usize, u64, u64) -> T,
     ) -> Vec<T> {
         if limit == 0 {
             return vec![];
@@ -228,6 +240,7 @@ impl Index {
                             0,
                             u16::MAX.saturating_sub(u16::try_from(i).unwrap_or(u16::MAX)),
                         ),
+                        0,
                     )
                 })
                 .take(limit)
@@ -267,7 +280,7 @@ impl Index {
                         tie,
                     )
                 };
-                hits.push((Reverse(key), i));
+                hits.push((Reverse(key), i, 0));
                 continue;
             }
             let alias = profile.aliases.get(id).filter(|a| a.starts_with(&q));
@@ -298,7 +311,11 @@ impl Index {
             };
             let health = item.health();
             let post = item.prior() + health + frequency + affinity + lex - item.length_penalty();
-            hits.push((Reverse(rank_key(tier, post, lex, health, tie)), i))
+            hits.push((
+                Reverse(rank_key(tier, post, lex, health, tie)),
+                i,
+                matched.map_or(0, |m| m.highlight),
+            ))
         }
         if hits.total == 0 && terms.len() == 1 && q.len() >= 4 && !explicit_file {
             for (i, item) in self.0.iter().enumerate() {
@@ -321,6 +338,7 @@ impl Index {
                             0,
                         )),
                         i,
+                        m.highlight,
                     ));
                 }
             }
@@ -338,7 +356,7 @@ impl Index {
                 limit,
                 profile,
             );
-            for (Reverse(score), i) in files {
+            for (Reverse(score), i, highlight) in files {
                 let (frequency, affinity, latched) = profile.boosts(&self.0[i].id, &q, now);
                 hits.push((
                     Reverse(rank_key(
@@ -349,12 +367,13 @@ impl Index {
                         0,
                     )),
                     i,
+                    highlight,
                 ));
             }
         }
         hits.sorted()
             .into_iter()
-            .map(|(Reverse(key), i)| map(i, key))
+            .map(|(Reverse(key), i, highlight)| map(i, key, highlight))
             .collect()
     }
 }

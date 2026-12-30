@@ -811,7 +811,7 @@ fn bounded_pages_keep_the_exact_sort_prefix_and_full_count() {
         let mut all: Vec<_> = (0..size)
             .map(|index| {
                 state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-                (Reverse(state >> 58), index)
+                (Reverse(state >> 58), index, state)
             })
             .collect();
         for limit in [0, 1, 2, 3, 10, 127, usize::MAX] {
@@ -874,4 +874,62 @@ fn subthreshold_substring_can_still_match_a_loose_initial() {
         (m.class, m.score, m.highlight),
         (Class::LooseFuzzy, 445, 257)
     );
+}
+
+#[test]
+fn ranked_masks_keep_winning_title_bytes_across_scoring_paths() {
+    let mut keyword = Item::new("command:history", "Clipboard");
+    keyword.keywords.push(Field::new("paste"));
+    let mut other = Item::new("app:alt", "Orbit");
+    other.alternatives.push(Field::new("Bright"));
+    let mut profile = Profile::default();
+    profile.set_alias("app:alt", "zzx").unwrap();
+    for (item, query, expected) in [
+        (keyword.clone(), "clip", 15),
+        (keyword.clone(), "paste", 0),
+        (keyword, "clip paste", 15),
+        (other.clone(), "bright", 0),
+        (other, "zzx", 0),
+        (Item::new("app:ff", "Firefox"), "ff", 17),
+        (Item::new("app:ff", "Firefox"), "firefpx", 127),
+        (
+            Item::new("app:code", "Visual Studio Code"),
+            "vsc",
+            1 | 1 << 7 | 1 << 14,
+        ),
+        (Item::new("file:archive/notes.md", "notes.md"), "archive", 0),
+        (
+            Item::new("file:archive/notes.md", "notes.md"),
+            "archive note",
+            15,
+        ),
+        (
+            Item::new("file:archive/shell_mac.m", "shell_mac.m"),
+            "smac",
+            1 | 7 << 6,
+        ),
+    ] {
+        let index = Index(vec![item]);
+        assert_eq!(
+            index.ranked_masks(query, &profile, 0, 10, (None, &[]), |i, _, mask| (i, mask)),
+            [(0, expected)],
+            "{query}"
+        );
+    }
+}
+
+#[test]
+fn launcher_masks_follow_displayed_rows_without_changing_wire_results() {
+    let app = crate::Launcher::new(Default::default(), true);
+    for query in ["", "term", "clip", "2+2", "zzzzzzzzzzzz"] {
+        let (rows, masks) = app.search_with_highlights(query, 5);
+        assert_eq!(rows.len(), masks.len());
+        let keys = |items: &[crate::Row]| items.iter().map(crate::Row::wire).collect::<Vec<_>>();
+        assert_eq!(keys(&rows), keys(&app.search(query, 5)));
+        if query.is_empty() {
+            assert!(masks.iter().all(|&mask| mask == 0));
+        } else if query == "2+2" {
+            assert_eq!(masks[0], 0);
+        }
+    }
 }

@@ -473,6 +473,22 @@ impl Launcher {
             .or_else(|| answers::row(q))
     }
     pub fn search(&self, q: &str, limit: usize) -> Vec<Row> {
+        self.search_rows(q, limit, |_, _| {})
+    }
+
+    /// Return a UTF-8 byte mask for each visible title in the same pass as
+    /// ranking. Synthesized answers and fallback actions have no title match.
+    pub fn search_with_highlights(&self, q: &str, limit: usize) -> (Vec<Row>, Vec<u64>) {
+        let mut masks = Vec::new();
+        let rows = self.search_rows(q, limit, |position, mask| {
+            masks.resize(position, 0);
+            masks.push(mask);
+        });
+        masks.resize(rows.len(), 0);
+        (rows, masks)
+    }
+
+    fn search_rows(&self, q: &str, limit: usize, mut record: impl FnMut(usize, u64)) -> Vec<Row> {
         let mut hits = vec![];
         let limit = if limit == 0 { 10 } else { limit.min(50) };
         if self.mode == "root"
@@ -551,9 +567,11 @@ impl Launcher {
             .unwrap_or((q, ""));
         let root = self.mode == "root";
         let kind = (!root).then(|| self.mode.trim_end_matches('s'));
-        for i in self
-            .index
-            .search_scoped(query, &self.profile, now(), limit, kind)
+        for (i, mask) in
+            self.index
+                .search_map(query, &self.profile, now(), limit, kind, |i, mask| {
+                    (i, mask)
+                })
         {
             if hits.len() == limit {
                 break;
@@ -571,6 +589,7 @@ impl Launcher {
                 };
                 *url = expanded;
             }
+            record(hits.len(), mask);
             hits.push(row);
         }
         if root && hits.is_empty() {

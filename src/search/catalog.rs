@@ -50,30 +50,47 @@ impl Catalog {
         limit: usize,
         kind: Option<&str>,
     ) -> Vec<usize> {
-        if limit == 0 || self.index.0.len() < 2048 || query.trim().is_empty() {
-            return self.index.search_scoped(query, profile, now, limit, kind);
-        }
-        let filters = self.filters.get_or_init(|| {
-            self.index
-                .0
-                .iter()
-                .map(|item| {
-                    if item.file.is_some() {
-                        // Paths are searched independently of the display title.
-                        return (u64::MAX, u64::MAX);
-                    }
-                    // Every required bit supplied by any field survives OR.
-                    // Bits from unrelated fields may admit extra candidates,
-                    // but scoring still checks each term in a single field.
-                    item.keywords.iter().chain(&item.alternatives).fold(
-                        (item.title.mask, item.title.pairs),
-                        |(mask, pairs), field| (mask | field.mask, pairs | field.pairs),
-                    )
+        self.search_map(query, profile, now, limit, kind, |i, _| i)
+    }
+
+    /// Apply the same cached rejection filters to both desktop and CLI queries.
+    pub(crate) fn search_map<T>(
+        &self,
+        query: &str,
+        profile: &Profile,
+        now: i64,
+        limit: usize,
+        kind: Option<&str>,
+        map: impl Fn(usize, u64) -> T,
+    ) -> Vec<T> {
+        let filters: &[(u64, u64)] =
+            if limit == 0 || self.index.0.len() < 2048 || query.trim().is_empty() {
+                &[]
+            } else {
+                self.filters.get_or_init(|| {
+                    self.index
+                        .0
+                        .iter()
+                        .map(|item| {
+                            if item.file.is_some() {
+                                // Paths are searched independently of the display title.
+                                return (u64::MAX, u64::MAX);
+                            }
+                            // Every required bit supplied by any field survives OR.
+                            // Bits from unrelated fields may admit extra candidates,
+                            // but scoring still checks each term in a single field.
+                            item.keywords.iter().chain(&item.alternatives).fold(
+                                (item.title.mask, item.title.pairs),
+                                |(mask, pairs), field| (mask | field.mask, pairs | field.pairs),
+                            )
+                        })
+                        .collect()
                 })
-                .collect()
-        });
+            };
         self.index
-            .ranked(query, profile, now, limit, (kind, filters), |i, _| i)
+            .ranked_masks(query, profile, now, limit, (kind, filters), |i, _, mask| {
+                map(i, mask)
+            })
     }
 }
 
@@ -121,6 +138,8 @@ mod tests {
             let expected = catalog.index.search(query, &profile, 0, 12);
             assert_eq!(catalog.search(query, &profile, 0, 12), expected, "{query}");
         }
+        let masks = catalog.search_map("daily 東京", &profile, 0, 12, None, |_, mask| mask);
+        assert_eq!(masks, [31; 12]);
         let z = super::super::files::mask("z");
         assert!(
             catalog

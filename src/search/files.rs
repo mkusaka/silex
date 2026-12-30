@@ -227,11 +227,13 @@ impl FileIndex {
         );
         let paths = hits
             .into_iter()
-            .map(|(_, i)| &self.entries[i].id[5..])
+            .map(|(_, i, _)| &self.entries[i].id[5..])
             .collect();
         FileResults { paths, fuzzy_rows }
     }
 }
+
+type FileHit = (Reverse<i64>, usize, u64);
 
 pub(super) fn file_hits<'a>(
     filters: impl Iterator<Item = (usize, Filter)>,
@@ -241,7 +243,7 @@ pub(super) fn file_hits<'a>(
     catalog_hits: usize,
     limit: usize,
     p: &Profile,
-) -> (Vec<(Reverse<i64>, usize)>, usize) {
+) -> (Vec<FileHit>, usize) {
     let q = query.to_lowercase();
     let terms: Vec<_> = q.split_whitespace().map(|s| (s, mask(s))).collect();
     if terms.is_empty() || limit == 0 {
@@ -281,8 +283,8 @@ pub(super) fn file_hits<'a>(
         if p.hidden.contains(&e.id) {
             continue;
         }
-        if contiguous && let Some(score) = e.score(&terms, false, allow_path, floor) {
-            bounded(&mut hits, (Reverse(score), i), limit);
+        if contiguous && let Some((score, highlight)) = e.score(&terms, false, allow_path, floor) {
+            bounded(&mut hits, (Reverse(score), i, highlight), limit);
         }
         if hits.len() < threshold
             && terms.iter().any(|&(t, m)| {
@@ -295,12 +297,14 @@ pub(super) fn file_hits<'a>(
     let mut fuzzy_rows = 0;
     if hits.len() < threshold {
         for (_, _, i) in candidates.into_sorted_vec() {
-            if hits.iter().any(|&(_, j)| j == i) {
+            if hits.iter().any(|&(_, j, _)| j == i) {
                 continue;
             }
             fuzzy_rows += 1;
-            if let Some(score) = get(i).and_then(|e| e.score(&terms, true, !single, floor)) {
-                bounded(&mut hits, (Reverse(score), i), limit)
+            if let Some((score, highlight)) =
+                get(i).and_then(|e| e.score(&terms, true, !single, floor))
+            {
+                bounded(&mut hits, (Reverse(score), i, highlight), limit)
             }
         }
     }
@@ -336,8 +340,9 @@ impl Entry {
         fuzzy: bool,
         allow_path: bool,
         floor: i64,
-    ) -> Option<i64> {
+    ) -> Option<(i64, u64)> {
         let mut total = 0;
+        let mut highlight = 0;
         let mut name_hit = false;
         for &(t, m) in terms {
             let hit = if self.name.mask & m != m {
@@ -350,6 +355,7 @@ impl Entry {
             };
             if let Some(receipt) = hit.filter(|h| terms.len() > 1 || h.score >= floor) {
                 total += receipt.score;
+                highlight |= receipt.highlight;
                 name_hit = true;
             } else if allow_path && self.path.contains(t) {
                 total += 210 * t.len() as i64;
@@ -363,7 +369,10 @@ impl Entry {
             -25 * i64::from((self.depth - 2).min(6))
         };
         let penalty = if name_hit || fuzzy { 0 } else { 600 };
-        (total >= floor).then_some(total + prior - penalty - self.name.lower.len().min(40) as i64)
+        (total >= floor).then_some((
+            total + prior - penalty - self.name.lower.len().min(40) as i64,
+            highlight,
+        ))
     }
 }
 

@@ -1085,12 +1085,12 @@ mod navigation_tests {
         };
         paint(vec![Event::Text("clipboard.".into())]);
         paint(vec![]);
-        let (last, _) = paint(press(Key::ArrowDown, Modifiers::COMMAND));
-        assert!(last >= 3);
-        assert_eq!(paint(press(Key::ArrowUp, Modifiers::COMMAND)).0, 0);
+        // Check a full page before the end jumps animate the viewport.
         let (page, _) = paint(press(Key::PageDown, Modifiers::NONE));
-        assert!(page > 1 && page < last);
         assert_eq!(paint(press(Key::ArrowUp, Modifiers::ALT)).0, 0);
+        let (last, _) = paint(press(Key::ArrowDown, Modifiers::COMMAND));
+        assert!(page > 1 && page < last);
+        assert_eq!(paint(press(Key::ArrowUp, Modifiers::COMMAND)).0, 0);
         assert_eq!(paint(press(Key::End, Modifiers::COMMAND)).0, last);
         assert_eq!(paint(press(Key::Home, Modifiers::COMMAND)).0, 0);
         let (_, needle) = paint(vec![Event::Text("retention".into())]);

@@ -21,8 +21,11 @@ cargo clippy --locked --all-targets -- -D warnings
 
 Type to search, navigate with the arrow keys and press Enter to activate.
 Ctrl+K or Command+K shows actions. Escape clears a query, returns to the
-root or closes the panel. Demo mode uses a synthetic catalog and suppresses
-external launches and profile writes. Copy actions still copy to the system clipboard.
+root or closes the panel. For a platform-specific demo, use `--demo`.
+For the same eight apps on every platform, use `--demo --synthetic-catalog`.
+Both [demo catalogs](docs/demo-catalog.md) use generated data and suppress
+external launches and profile writes. Explicit copy actions can still change
+the system clipboard.
 
 ## Profile and automation
 

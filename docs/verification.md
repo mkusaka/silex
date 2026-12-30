@@ -243,3 +243,20 @@ passed the native shortcut conflict regression but failed on the checkout
 line endings of the glass preset fixture. The LF attribute at `2cb00e8a`
 preserves the source bytes under Git's automatic CRLF conversion. Further
 desktop, CLI and accessibility changes need a new integrated run.
+
+### Extended comparisons
+
+These measurements come from different builds. They cannot be combined
+into a release pass for the current branch.
+
+| Scope | Observation | Remaining check |
+|---|---|---|
+| CLI without desktop at `7d7cf74` | 895 ordered result lists and 2,513 rows matched the pinned host. All 223 configuration steps and 24 MCP input schemas matched. | Repeat with the new arithmetic and calendar queries and raw control and MCP drivers. |
+| Seven CLI integration binaries | After correcting the missing `--app` value assertion, 49 tests passed. Both executables returned status 2, an empty stdout and a diagnostic on stderr. | The ignored daemon lifecycle requires a host with local sockets. |
+| Answer module | 231 arithmetic and 180 calendar cases matched. The separate 24 calendar cases passed too. | Verify list order and fallback behavior through the full CLI. |
+| Reference rendering | 33 distinct frames passed the updated capture conditions. | Compare the current Silex renderer with the same event timings. |
+| Guest transport | The isolated codec preserved a 4 MiB response and rejected one additional byte. | Exercise the complete guest and host paths together. |
+
+The Rust CLI library, executable and binary test source at `ffa2509d`
+passed an Ohm metadata check with warnings denied. This check does not
+link the executable or exercise the desktop, guest network or native APIs.

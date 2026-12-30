@@ -6,6 +6,36 @@ The original `instant!(run)` form ignores updates. Use
 `instant!(run, on_http = receive)` for a guest with a callback of type
 `fn(http::Event<'_>) -> silex_sdk::Result`.
 
+## Interactive views
+
+The [choices example](../sdk/examples/choices.rs) exports a list and a
+detail view through `interactive!(init, update, render)`. Its
+[manifest](../sdk/choices/switchblade.toml) declares a view command
+with no host permissions.
+
+| Callback | Contract |
+| --- | --- |
+| `init(&Context) -> Result` | Initialize guest state. Use `context.trigger()?` to distinguish a command, widget or inline invocation |
+| `update(view::Event<'_>) -> Result<view::Change>` | Apply a query, selection, action, back, refresh, end-of-list or HTTP event. Return `Redraw` when the view changes |
+| `render() -> Result<view::View>` | Return a list, detail, inline result or empty view. Host service calls are disabled during rendering |
+
+A list contains sections of rows with stable IDs. Host filtering matches
+words against the row title, subtitle, accessory, section and keywords.
+With guest filtering, a query event includes the text and its composition
+flag. Avoid treating an unfinished composition as a submitted command.
+
+The host routes an action by ID and item ID. A view-level action can
+have an empty item ID. Silex displays the `shortcut` string as a hint.
+Enter activates the first non-destructive action for the selected row.
+An explicit `confirm` prompt or a destructive action requires confirmation
+before delivery. A shortcut label does not register a global shortcut.
+
+The SDK rejects missing, ambiguous or control-character IDs. A list or
+inline view may contain up to 128 rows and each action collection may
+contain up to 64 entries. A detail view supports Markdown, label/value
+metadata, bottom pinning, Back and view-level actions. The encoder
+bounds output at 4 MiB and preserves UTF-8 byte lengths.
+
 ## Request and approval
 
 The [stream example](../sdk/examples/stream.rs) queues one HTTPS GET
@@ -106,7 +136,7 @@ cargo test --locked --manifest-path sdk/Cargo.toml --lib
 cargo build --locked --manifest-path sdk/Cargo.toml --target wasm32-unknown-unknown --release --examples
 ```
 
-The three examples build as separate modules. Each exports its own ABI
+The four examples build as separate modules. Each exports its own ABI
 functions. Building them makes no HTTP requests.
 
 After building the examples in the default SDK target directory, run

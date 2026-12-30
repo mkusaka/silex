@@ -1,0 +1,11 @@
+schema = 2
+abi = 1
+slug = "rust-choices"
+title = "Rust Choices"
+version = "0.1.0"
+wasm = "plugin.wasm"
+
+[[commands]]
+name = "planets"
+title = "Browse Sample Planets"
+mode = "view"

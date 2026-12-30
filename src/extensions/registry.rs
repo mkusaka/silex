@@ -336,6 +336,7 @@ instant!(run);
             ("src/lib.rs", guest),
             ("sdk/Cargo.toml", sdk),
             ("sdk/src/lib.rs", include_str!("../../sdk/src/lib.rs")),
+            ("sdk/src/view.rs", include_str!("../../sdk/src/view.rs")),
             ("sdk/LICENSE", include_str!("../../LICENSE")),
             (".gitignore", "/target\n/plugin.wasm\n"),
         ] {
@@ -363,7 +364,14 @@ mod tests {
         assert!(scaffold(&root, "hello").is_ok());
         assert!(scaffold(&root, "hello").is_err());
         let dir = root.join("hello");
-        assert!(dir.join("sdk/src/lib.rs").is_file());
+        assert_eq!(
+            fs::read_to_string(dir.join("sdk/src/lib.rs")).unwrap(),
+            include_str!("../../sdk/src/lib.rs")
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("sdk/src/view.rs")).unwrap(),
+            include_str!("../../sdk/src/view.rs")
+        );
         assert!(!dir.join("plugin.wasm").exists());
         let read = |path: &str| {
             toml::from_str::<Value>(&fs::read_to_string(dir.join(path)).unwrap()).unwrap()

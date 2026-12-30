@@ -1,6 +1,6 @@
 # Silex guest SDK
 
-A dependency-free Rust guest for schema 2, ABI 1 instant commands. The guest shares its manifest and binary format with Switchblade. Native Rust tests cover the wire format. Actual host imports require the WebAssembly target.
+A dependency-free Rust guest SDK for schema 2, ABI 1 instant and interactive commands. The guest shares its manifest and binary format with Switchblade. Native Rust tests cover the wire format. Actual host imports require the WebAssembly target.
 
 ```rust
 use silex_sdk::{Context, Result, copy, instant, toast};
@@ -13,7 +13,15 @@ fn run(_: &Context) -> Result {
 instant!(run);
 ```
 
-The macro exports the ABI version, init, update and view functions once per module. A command receives its initialization context as raw CBOR. The SDK supports plain text clipboard writes, toast notifications and info-level diagnostics. The copy and toast requests need the corresponding manifest permissions. It emits an unchanged status on update and an empty view. Command errors return a zero initialization handle.
+The `instant!` macro exports the ABI version, init, update and view functions once per module. A command receives its initialization context as raw CBOR. The SDK supports plain text clipboard writes, toast notifications and info-level diagnostics. The copy and toast requests need the corresponding manifest permissions. It emits an unchanged status on update and an empty view. Command errors return a zero initialization handle.
+
+## Interactive views
+
+The [choices example](examples/choices.rs) renders a sectioned list,
+handles selection and Enter, opens a detail view and restores the
+selected row on Back. It uses `interactive!(init, update, render)`
+and requests no capabilities. See the [view API](../docs/plugin-sdk.md#interactive-views)
+for the callback types and action handling.
 
 ## HTTP callbacks
 
@@ -47,7 +55,7 @@ The host should report a `none` view and two previews containing `Silex` and `He
 
 ## Safety boundary
 
-Only the guest ABI module calls imports via unsafe blocks. Each transfer borrows an initialized buffer for the duration of a synchronous call and verifies the returned length. The guest assumes the ABI host follows that contract. Use a single invocation of `instant!` to keep exported symbol names unique.
+Only the guest ABI module calls imports via unsafe blocks. Each transfer borrows an initialized buffer for the duration of a synchronous call and verifies the returned length. The guest assumes the ABI host follows that contract. Invoke either `instant!` or `interactive!` once per module to keep exported symbol names unique.
 
 The smoke guest calls `log_info` after both requests. A one-shot Silex preview keeps diagnostics in memory. A manually launched installed guest can persist a [redacted snapshot](../docs/plugin.md#permission-boundaries). Keep private data out of messages.
 

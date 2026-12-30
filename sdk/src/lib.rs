@@ -1,5 +1,7 @@
-//! Minimal guest SDK for Switchblade schema 2 instant commands.
+//! Rust guest SDK for Switchblade schema 2 commands.
 #![deny(unsafe_op_in_unsafe_fn)]
+
+pub mod view;
 
 const MAX: usize = 4 * 1024 * 1024;
 const OK: &[u8] = b"\xa1\x61t\x62ok";
@@ -56,9 +58,9 @@ mod abi {
             Err(Error::Transfer)
         }
     }
-    pub(super) fn view() {
-        // SAFETY: the static CBOR view is valid for its entire declared length.
-        unsafe { plugin_output_write(NONE.as_ptr(), NONE.len() as u32) }
+    pub(super) fn view(bytes: &[u8]) {
+        // SAFETY: the checked view stays borrowed until the host copies it.
+        unsafe { plugin_output_write(bytes.as_ptr(), bytes.len() as u32) }
     }
 }
 
@@ -71,9 +73,7 @@ mod abi {
     pub(super) fn request(_: u32, _: &[u8]) -> Result<Vec<u8>> {
         Err(Error::Transfer)
     }
-    pub(super) fn view() {
-        let _ = NONE;
-    }
+    pub(super) fn view(_: &[u8]) {}
 }
 
 fn header(out: &mut Vec<u8>, kind: u8, n: u32) {
@@ -148,7 +148,7 @@ pub fn init(len: u32, run: fn(&Context) -> Result) -> u64 {
 }
 #[doc(hidden)]
 pub fn empty_view() {
-    abi::view()
+    abi::view(NONE)
 }
 
 /// Export the four ABI v1 functions for one immediate command per guest.
@@ -161,6 +161,9 @@ macro_rules! instant {
         $crate::instant!(@export $run, |len| $crate::http::update(len, $handler));
     };
     (@export $run:path, $update:expr) => {
+        $crate::instant!(@export $run, $update, || { $crate::empty_view(); 0 });
+    };
+    (@export $run:path, $update:expr, $render:expr) => {
         #[unsafe(no_mangle)]
         pub extern "C" fn plugin_abi_version() -> u32 {
             1
@@ -176,8 +179,8 @@ macro_rules! instant {
         }
         #[unsafe(no_mangle)]
         pub extern "C" fn plugin_view(_: u64, _: u32) -> u32 {
-            $crate::empty_view();
-            0
+            let render: fn() -> u32 = $render;
+            render()
         }
     };
 }

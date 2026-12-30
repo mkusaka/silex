@@ -28,3 +28,7 @@ crate-type = ["cdylib"]
 [[example]]
 name = "store"
 crate-type = ["cdylib"]
+
+[[example]]
+name = "choices"
+crate-type = ["cdylib"]

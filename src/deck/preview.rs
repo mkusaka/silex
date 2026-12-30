@@ -52,7 +52,7 @@ pub(super) fn show(
     links: &mut Cards,
     app: &Launcher,
     texture: Option<&egui::TextureHandle>,
-) {
+) -> bool {
     let image = clip.kind == Kind::Image;
     let rich = !clip.html.is_empty() || !clip.rtf.is_empty();
     let kind = match clip.kind {
@@ -75,7 +75,7 @@ pub(super) fn show(
     };
     let h = (height - 116.).max(50.);
     let width = ui.available_width();
-    egui::Frame::new()
+    let card = egui::Frame::new()
         .fill(Color32::from_gray(35))
         .corner_radius(8)
         .inner_margin(12)
@@ -159,6 +159,20 @@ pub(super) fn show(
                     }
                 });
         });
+    let inspect = image && {
+        let button = ui.interact(
+            card.response.rect,
+            egui::Id::new("clipboard-image-card"),
+            egui::Sense::click(),
+        );
+        button.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Preview image")
+        });
+        button
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Preview image and recognized text")
+            .clicked()
+    };
     ui.add_space(10.);
     let details = if image {
         format!("{} × {} px", clip.width, clip.height)
@@ -208,6 +222,7 @@ pub(super) fn show(
             });
         });
     }
+    inspect
 }
 
 #[test]

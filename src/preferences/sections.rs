@@ -269,6 +269,8 @@ impl Preferences {
     }
 
     pub(crate) fn leave_settings(&mut self) {
+        #[cfg(windows)]
+        self.cancel_startup();
         if self.nav.presets.take().is_some() {
             self.nav.focus = true;
         }
@@ -278,6 +280,10 @@ impl Preferences {
     }
 
     pub fn back(&mut self) -> bool {
+        #[cfg(windows)]
+        if self.page == Page::Login && self.cancel_startup() {
+            return true;
+        }
         if self.nav.presets.take().is_some() {
             self.nav.focus = true;
             return true;
@@ -588,6 +594,7 @@ impl Preferences {
                 || (!term.is_empty()
                     && (label.to_ascii_lowercase().contains(&term)
                         || key.to_ascii_lowercase().contains(&term)
+                        || (key == "Login" && "launch at login start with windows startup boot open automatically launch_at_login".contains(&term))
                         || (key == "Shortcut"
                             && ("summon_hotkey".contains(&term)
                                 || "summon hotkey".contains(&term)))))

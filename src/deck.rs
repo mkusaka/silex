@@ -827,8 +827,8 @@ impl Deck {
             });
             ui.vertical(|ui| {
                 ui.set_width((ui.available_width() - 11.).max(60.));
-                if let Some(i) = self.selected {
-                    preview::show(
+                if let Some(i) = self.selected
+                    && preview::show(
                         ui,
                         &self.history.items[i],
                         height,
@@ -836,6 +836,9 @@ impl Deck {
                         app,
                         focused_image.as_ref(),
                     )
+                    && !self.actions
+                {
+                    action = Some(actions::Action::Inspect);
                 }
             });
         });

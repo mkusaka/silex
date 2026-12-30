@@ -151,6 +151,7 @@ pub(super) struct Media {
     path: String,
     pub index: Option<usize>,
     image: Option<Image>,
+    actual_size: bool,
     pub notice: String,
     lang: String,
     result: Option<String>,
@@ -258,6 +259,72 @@ impl Media {
         ui.weak(&self.notice);
         false
     }
+    fn close_image(ui: &egui::Ui) -> bool {
+        if ui.memory(|m| m.has_focus(egui::Id::new("clipboard-ocr-language")))
+            || ui
+                .ctx()
+                .data(|d| d.get_temp::<bool>(egui::Id::new("silex-ime-preedit")))
+                .unwrap_or(false)
+        {
+            return false;
+        }
+        let allow_space = ui.memory(|m| m.focused().is_none());
+        ui.input_mut(|i| {
+            if !i.focused || i.events.iter().any(|e| matches!(e, egui::Event::Ime(_))) {
+                return false;
+            }
+            let mut close = false;
+            i.events.retain(|event| {
+                if let egui::Event::Key {
+                    key,
+                    modifiers,
+                    pressed: true,
+                    repeat: false,
+                    ..
+                } = event
+                    && ((*key == egui::Key::Y && modifiers.matches_exact(egui::Modifiers::COMMAND))
+                        || (allow_space
+                            && *key == egui::Key::Space
+                            && modifiers.matches_exact(egui::Modifiers::NONE)))
+                {
+                    close = true;
+                    return false;
+                }
+                true
+            });
+            close
+        })
+    }
+
+    fn picture(&mut self, ui: &mut egui::Ui, height: f32) {
+        let Some(image) = &self.image else { return };
+        let size = image.texture.size_vec2();
+        ui.horizontal_wrapped(|ui| {
+            ui.weak(format!(
+                "{} × {} px",
+                image.pixels.size[0], image.pixels.size[1]
+            ));
+            ui.selectable_value(&mut self.actual_size, false, "Fit");
+            ui.selectable_value(&mut self.actual_size, true, "100%");
+        });
+        let fit = (ui.available_width() / size.x).min(height / size.y).min(1.);
+        let scale = if self.actual_size { 1. } else { fit };
+        egui::ScrollArea::both()
+            .id_salt("clipboard-image-view")
+            .max_height(height)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                let response = ui.add(
+                    egui::Image::new((image.texture.id(), size * scale))
+                        .fit_to_exact_size(size * scale)
+                        .sense(egui::Sense::click()),
+                );
+                if response.clicked() {
+                    self.actual_size = !self.actual_size;
+                }
+            });
+    }
+
     pub fn inspect(
         &mut self,
         ui: &mut egui::Ui,
@@ -265,7 +332,9 @@ impl Media {
         index: usize,
         clip: &Clip,
     ) -> bool {
-        if ui.button("Close preview").clicked() {
+        if (clip.kind == Kind::Image && Self::close_image(ui))
+            || ui.button("Close preview").clicked()
+        {
             *self = Self::default();
             return false;
         }
@@ -317,18 +386,17 @@ impl Media {
         }
         let root = app.home.join("share");
         let mut reload = false;
+        let height = (ui.available_height() - 128.).max(80.);
         egui::ScrollArea::vertical().show(ui,|ui|{
+            self.picture(ui,height);
             if let Some(image)=&self.image{
-                let size=image.texture.size_vec2();
-                let scale=(ui.available_width()/size.x).min(150./size.y).min(1.);
-                ui.image((image.texture.id(),size*scale));
                 if !app.demo && ui.button("Copy image").clicked(){
                     ui.ctx().copy_image(image.pixels.clone());
                 }
                 if self.pending.is_some(){ui.label("Reading text locally…");}
                 else if !app.demo{
                     ui.horizontal(|ui|{
-                        ui.add(egui::TextEdit::singleline(&mut self.lang).desired_width(85.).char_limit(64));
+                        ui.add(egui::TextEdit::singleline(&mut self.lang).id(egui::Id::new("clipboard-ocr-language")).desired_width(85.).char_limit(64));
                         if ui.button("Read text locally").clicked(){
                             let bytes=image.png.clone();
                             let lang=self.lang.clone();
@@ -480,6 +548,109 @@ mod tests {
         };
         assert!(Image::load(&egui::Context::default(), &legacy).is_err());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn clicking_the_image_card_and_pressing_the_preview_chord_toggles_in_place() {
+        let app = Launcher::new(Default::default(), true);
+        let ctx = egui::Context::default();
+        let mut deck = crate::deck::Deck::default();
+        deck.load(&app);
+        deck.history.items[0] = image_clip(&encode([1, 1], &[255, 0, 0, 255]).unwrap()).unwrap();
+        let draw = |deck: &mut crate::deck::Deck, events| {
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800., 500.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| deck.show(ui, &app));
+                },
+            );
+            assert!(output.platform_output.commands.is_empty());
+        };
+        draw(&mut deck, vec![]);
+        let pos = ctx
+            .read_response(egui::Id::new("clipboard-image-card"))
+            .unwrap()
+            .rect
+            .center();
+        for pressed in [true, false] {
+            draw(
+                &mut deck,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
+        }
+        assert_eq!(deck.media.index, Some(0));
+        assert!(deck.media.image.is_some());
+        draw(&mut deck, vec![]);
+        let preview = || {
+            [true, false]
+                .map(|pressed| egui::Event::Key {
+                    key: egui::Key::Y,
+                    modifiers: egui::Modifiers::COMMAND,
+                    pressed,
+                    repeat: false,
+                    physical_key: None,
+                })
+                .to_vec()
+        };
+        draw(&mut deck, preview());
+        assert!(deck.media.index.is_none());
+        draw(&mut deck, preview());
+        assert_eq!(deck.media.index, Some(0));
+        assert!(deck.back());
+        assert!(deck.media.image.is_none() && deck.queue.is_empty());
+        assert_eq!(deck.selected, Some(0));
+    }
+
+    #[test]
+    fn preview_close_ignores_ocr_typing_and_ime_confirmation() {
+        let ctx = egui::Context::default();
+        for (editing, ime, expected) in [
+            (false, false, true),
+            (true, false, false),
+            (false, true, false),
+        ] {
+            let input = egui::RawInput {
+                events: [true, false]
+                    .map(|pressed| egui::Event::Key {
+                        key: egui::Key::Space,
+                        physical_key: None,
+                        modifiers: Default::default(),
+                        pressed,
+                        repeat: false,
+                    })
+                    .to_vec(),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new("silex-ime-preedit"), ime));
+                let id = egui::Id::new("clipboard-ocr-language");
+                ctx.memory_mut(|m| {
+                    if editing {
+                        m.request_focus(id)
+                    } else {
+                        m.surrender_focus(id)
+                    }
+                });
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    assert_eq!(Media::close_image(ui), expected);
+                });
+            });
+        }
     }
 
     #[test]

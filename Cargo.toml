@@ -37,13 +37,13 @@ rustix = { version = "1.1.7", features = ["process"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 uds_windows = "1.2.1"
-winsafe = { version="0.0.29", features=["user"], optional=true }
+winsafe = { version="0.0.29", features=["user","advapi"], optional=true }
 
 [features]
 default = ["desktop","hotkeys","capture"]
 capture = ["desktop","dep:png","dep:pollster"]
-desktop = ["dep:pollster","dep:rustix","dep:ttf-parser","dep:quircs","dep:rxing","dep:eframe", "dep:wgpu","dep:objc2","dep:objc2-app-kit","dep:objc2-foundation","dep:dispatch2","dep:png"]
-hotkeys = ["desktop","dep:global-hotkey","dep:winsafe","dep:x11rb"]
+desktop = ["dep:winsafe","dep:pollster","dep:rustix","dep:ttf-parser","dep:quircs","dep:rxing","dep:eframe", "dep:wgpu","dep:objc2","dep:objc2-app-kit","dep:objc2-foundation","dep:dispatch2","dep:png"]
+hotkeys = ["desktop","dep:global-hotkey","dep:x11rb"]
 
 [profile.release]
 lto = "thin"

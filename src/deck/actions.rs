@@ -97,7 +97,14 @@ impl Deck {
             ]);
         }
         if item.kind == Kind::Image {
-            items.push((Inspect, "Image / OCR…"));
+            items.push((
+                Inspect,
+                if cfg!(target_os = "macos") {
+                    "Quick Look Image"
+                } else {
+                    "Preview Image"
+                },
+            ));
         } else if item.kind == Kind::Link {
             items.extend([(Open, "Open in Browser"), (Markdown, "Copy Markdown Link")]);
         }
@@ -444,6 +451,7 @@ impl Deck {
             Delete if self.confirm == Some(i) => self.edit(app, i, true),
             Delete => self.confirm = Some(i),
             Inspect if !text || !clip.html.is_empty() || !clip.rtf.is_empty() => {
+                self.menu.restore_focus = true;
                 self.media.open(ctx, i, clip)
             }
             Snippet if text => self.draft = Some(Draft::Snippet(clip.text.clone())),

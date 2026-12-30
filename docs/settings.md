@@ -65,20 +65,29 @@ For an existing installation see [profile migration](profile-migration.md).
 
 ## Login
 
-On macOS and Windows, select **Preferences → General → Login** to record a startup
-preference in the profile or open the relevant system panel. These are
-separate actions. The `launch_at_login` value records a preference only.
-The operating system determines whether Silex runs at login.
+Open **Preferences → General → Login** on Windows or macOS. Searching
+for “startup” or “launch at login” also finds this row.
 
-- On macOS, **Open Login Items** opens System Settings. Use the installed
-  Silex.app when adding or removing a login item.
-- On Windows, **Open Startup Apps** opens the Windows settings page.
-  The portable ZIP does not register an entry, so Silex may be absent.
-- Linux delegates startup to the desktop environment. The Login tab gives
-  guidance only.
+- **Windows** shows the current user's startup registration. Select
+  **Start Silex at sign-in** and confirm to start the current executable
+  in the background at sign-in. **Remove startup entry** requires a
+  separate confirmation and only removes a matching registration.
+  If Windows disabled that entry, use **Open Startup Apps** to allow it.
+  **Refresh startup status** checks for changes and cancels pending review.
+  Keep a portable copy in a stable local folder. Remove its entry before
+  moving the executable. See [setup ownership](windows-setup.md#registry-ownership).
+- **macOS** uses **Open Login Items** to open System Settings. In the installed
+  app, select **Reveal Silex.app in Finder**, then drag Silex.app into
+  **Open at Login**. Remove it from that list to stop it. The profile
+  checkbox only remembers the choice. Direct registration needs an
+  in-process ServiceManagement binding for the running bundle. An external
+  script would represent a different application.
+- **Linux** delegates startup to the desktop environment.
 
-Demo mode disables both actions. The launcher never installs a script or
-changes startup registration on its own.
+Demo toggles stay in memory. The profile value `launch_at_login` records
+intent. Importing or editing it does not register an app. Windows stores
+the choice after a verified change and reports a separate profile write
+failure if the operating system already accepted the change.
 
 ## Moving favorites
 

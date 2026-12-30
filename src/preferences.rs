@@ -3,6 +3,7 @@ mod aliases;
 #[cfg(feature = "capture")]
 mod cards;
 pub(crate) mod contrast;
+mod login;
 mod sections;
 mod shortcuts;
 mod stepper;
@@ -29,6 +30,8 @@ enum Page {
 pub struct Preferences {
     page: Page,
     nav: sections::Nav,
+    #[cfg(windows)]
+    startup: login::Startup,
     bindings: shortcuts::ItemShortcuts,
     filter: String,
     selected: String,
@@ -138,6 +141,10 @@ impl Preferences {
         apply: impl FnOnce(&mut Launcher, &str) -> Result<String, String>,
     ) {
         self.init_settings(app);
+        #[cfg(windows)]
+        if self.page != Page::Login {
+            self.cancel_startup();
+        }
         if self.page == Page::Overview {
             self.overview(ui, app, apply);
             return;
@@ -398,57 +405,6 @@ impl Preferences {
                     }
                 });
         });
-    }
-
-    fn login(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
-        let os = std::env::consts::OS;
-        let Some((title, _, _)) = login_panel(os) else {
-            ui.heading("Launch at Login");
-            ui.label("Login items are managed by your desktop environment. Silex supports this preference on macOS and Windows.");
-            return;
-        };
-        ui.heading(title);
-        ui.label("System Settings controls startup. Saving a preference here only records your choice in this profile.");
-        if os == "macos" {
-            ui.label("In Login Items, add or remove the installed Silex.app under Open at Login.");
-        } else {
-            ui.label("In Startup Apps, change Silex if it appears. The portable ZIP does not register a startup entry.");
-        }
-        if app.demo {
-            ui.weak("Login preferences and system settings are disabled in demo mode.");
-            return;
-        }
-        let mut desired = app
-            .options
-            .get("launch_at_login")
-            .and_then(|v| v.as_bool())
-            .unwrap_or_default();
-        if ui
-            .checkbox(&mut desired, "Remember that I want Silex to start at login")
-            .changed()
-        {
-            let result = settings::registry::command(
-                &app.home.join("config"),
-                false,
-                "set",
-                &["launch_at_login".into(), desired.to_string()],
-            )
-            .map(|_| {
-                app.options.insert("launch_at_login".into(), desired.into());
-            });
-            self.report(
-                result,
-                "Preference saved. Check the actual setting in the OS.",
-            );
-        }
-        let label = if os == "macos" {
-            "Open Login Items"
-        } else {
-            "Open Startup Apps"
-        };
-        if ui.button(label).clicked() {
-            self.report(open_login_panel(os, app.demo), "Requested system settings.");
-        }
     }
 
     fn shortcut(

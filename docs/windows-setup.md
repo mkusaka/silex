@@ -21,6 +21,17 @@ the installation's ownership marker and the current value before
 deleting a registration. Empty protocol keys are removed individually.
 A protocol command replaced by another application is preserved.
 
+The desktop Login panel shares the setup ownership marker and the same
+quoted executable path with `--background`. It checks both current-user
+values again on confirmation. It refuses partial ownership, a different
+executable or changed arguments. Only the running local `silex.exe` can be
+registered. Windows approval is read separately and never modified.
+A failed command write attempts to release only the just-created matching
+marker. These registry updates are separate operations. If cleanup fails,
+the panel reports an error and leaves an incomplete pair for review.
+Synthetic tests exercise collisions, approval changes, failed writes and
+removal without touching the registry.
+
 The PATH task accepts string and expandable-string values. It keeps
 the original registry type, spelling and unexpanded references. It
 ignores case, outer quotes and a trailing backslash when checking for

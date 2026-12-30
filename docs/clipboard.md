@@ -269,7 +269,13 @@ deletion and retention cleanup remove previously referenced, matching
 assets. An interruption between file operations or a failed unlink can
 leave an unreferenced image. Silex never sweeps unrelated files.
 
-Select **Image / OCR…** to preview a saved image and copy its pixels.
+Click the image preview card or press Command-Y (Ctrl-Y on Windows and
+Linux) to open the in-app image viewer. Choose **Fit** or **100%** and
+scroll to inspect the details. Click the picture to switch scales. Press
+the shortcut again or use Escape to return to the same clip. Space also
+closes the preview when no other control owns focus. The viewer uses
+verified pixels in memory and never sends a clipboard file to an external
+preview application.
 For local OCR, install Tesseract and the required language data. Set the
 language, for example `eng` or `jpn+eng`, and choose **Read text locally**.
 Copy the result or choose **Save OCR to history** to make it searchable.

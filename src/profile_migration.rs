@@ -3,6 +3,8 @@ pub mod calculation;
 mod commands;
 mod convert;
 mod hotkeys;
+mod legacy_extensions;
+mod preferences;
 mod rates;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

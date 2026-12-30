@@ -90,6 +90,16 @@ CRLF and honors v1 and v2 markers between sections. A declared unknown
 version or unrecognized headerless file stops the import. The differential
 suite includes three legacy profiles with rollback checks.
 
+The [saved preference decoder](../src/profile_migration/preferences.rs)
+uses the same defaults as v0.1.3 for unknown numeric selections.
+Accent falls back to Sapphire, appearance to System and scale to Default.
+Clipboard limits fall back to three months, 2,000 items and 512 MiB.
+Enter defaults to paste. Invalid window gaps become zero. Unsupported
+currency strings and the reserved codes XXX and XTS resolve to USD.
+These conversions apply to imports only. The differential suite compares
+eight additional profiles, including numeric overflow, extra columns,
+case normalization and legacy icon suffixes, then checks rollback.
+
 Migration validates each active boolean flag before it can change a
 destination setting. Only `0` and `1` are accepted, even when a later row
 would override the malformed value. Switchblade v0.1.3 treats most other
@@ -173,8 +183,15 @@ becomes `command:history`, which opens a launcher view. Only those 31
 views can receive imported command shortcuts. Migration never runs
 a command.
 
-Quicklink and keyword-based snippet IDs map to
-their catalog rows. Usage and fallback records keep the `ql:` prefix.
+Eleven scoped legacy IDs from the bundled Hex and CleanShot manifests
+map to their canonical extension commands in pins, aliases, hidden
+entries and usage records. When both IDs have aliases, the canonical
+alias wins. The importer uses an [explicit table](../src/profile_migration/legacy_extensions.rs).
+It never reads installed manifests, migrates arbitrary script IDs or
+assigns extension shortcuts. Unrecognized IDs and disabled-extension
+settings remain unchanged.
+
+Quicklink and keyword-based snippet IDs map to their catalog rows. Usage and fallback records keep the `ql:` prefix.
 Query text, unknown IDs and keywordless snippet fingerprints remain
 unchanged. Keywordless snippets lack a matching catalog key.
 

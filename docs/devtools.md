@@ -27,7 +27,7 @@ prefixes style ASCII while retaining other Unicode scalars. Pretty JSON
 uses a single-line label and copies the indented value. URL decoding keeps
 malformed escapes literal. IPv4 ranges separate thousands in host counts.
 
-The Linux differential suite compares ordered result arrays for 628
+The Linux differential suite compares ordered result arrays for 750
 isolated queries against v0.1.3. Fixtures include invalid arithmetic,
 malformed escapes, styles, dictionary fallback, Unicode and command keywords.
 Generated answers are checked for the expected shape and matching copy

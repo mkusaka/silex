@@ -1,5 +1,5 @@
 //! Switchblade v0.1.3 search/overrides_io and GlassConfig numeric presets.
-use super::{Result, Value, json};
+use super::{Result, Value, json, legacy_extensions, preferences};
 use serde_json::Map;
 
 #[derive(Default)]
@@ -65,10 +65,10 @@ pub(super) fn usage(raw: &str) -> String {
             _ => "",
         };
         if let Some((id, suffix)) = start.split_once('\t')
-            && (id.starts_with("cmd:") || id.starts_with("snip:"))
+            && (id.starts_with("cmd:") || id.starts_with("snip:") || id.starts_with("ext:"))
         {
             out.push_str(&line[..line.len() - start.len()]);
-            out.push_str(&target(id));
+            out.push_str(&target(legacy_extensions::key(id)));
             out.push('\t');
             out.push_str(suffix);
         } else {
@@ -84,14 +84,6 @@ impl Settings {
             .map_err(|_| "Invalid typed setting in profile")?;
         self.values.insert(key.into(), valid);
         Ok(())
-    }
-    fn indexed(&mut self, key: &str, raw: &str, choices: &[&str]) -> Result<()> {
-        let choice = raw
-            .parse::<usize>()
-            .ok()
-            .and_then(|i| choices.get(i))
-            .ok_or("Invalid setting index")?;
-        self.set(key, json!(choice))
     }
     fn list(&mut self, tag: &str, value: &str) -> Result<()> {
         let (key, item, limit, bytes) = match tag {
@@ -260,7 +252,10 @@ impl Settings {
                     .next()
                     .filter(|s| !s.is_empty())
                     .ok_or("Invalid pin")?;
-                out.push_str(&format!("P\t{}\t{pins}\n", target(key)));
+                out.push_str(&format!(
+                    "P\t{}\t{pins}\n",
+                    target(legacy_extensions::key(key))
+                ));
                 pins += 1;
                 continue;
             }
@@ -274,7 +269,7 @@ impl Settings {
             } else if tag == "X" {
                 // Reject keys that could be hidden but never passed back to
                 // settings unhide. Keep valid escapes intact for the TSV writer.
-                let id = target(raw);
+                let id = target(legacy_extensions::key(raw));
                 if raw.chars().any(char::is_control) {
                     return Err("Invalid hidden row".into());
                 }
@@ -286,41 +281,22 @@ impl Settings {
             // Keep portable ranking and legacy rows for round trips. No
             // plugin, login, hotkey or external process runs during import.
             out.push_str(&format!("{tag}\t{raw}\n"));
-            let field = unescape(raw);
+            if let Some((key, choice)) = preferences::indexed(tag, raw) {
+                self.set(key, json!(choice))?;
+                continue;
+            }
+            let field = unescape(if matches!(tag, "Z" | "DC") {
+                preferences::field(raw)
+            } else {
+                raw
+            });
             let value = field.as_str();
             match tag {
-                "C" => self.indexed(
-                    "accent",
-                    value,
-                    &["sapphire", "monochrome", "copper", "teal"],
-                )?,
-                "AP" => self.indexed("appearance", value, &["system", "dark", "light"])?,
-                "R" => self.indexed(
-                    "clipboard.retention",
-                    value,
-                    &["7d", "30d", "3m", "1y", "forever"],
-                )?,
-                "M" => self.indexed(
-                    "clipboard.max_items",
-                    value,
-                    &["500", "2000", "5000", "unlimited"],
-                )?,
-                "MB" => self.indexed(
-                    "clipboard.max_bytes",
-                    value,
-                    &["512mb", "2gb", "5gb", "unlimited"],
-                )?,
-                "E" => self.indexed("clipboard.enter_action", value, &["paste", "copy"])?,
                 "N" => {
-                    let name = value.trim().to_lowercase();
-                    if name == "blood" || name.ends_with("-blood") {
+                    let (style, threaded) = preferences::icon(raw);
+                    if threaded {
                         self.set("app_icon_thread", json!(true))?;
                     }
-                    let style = if name.trim_end_matches("-blood") == "velvet" {
-                        "velvet"
-                    } else {
-                        "vamp"
-                    };
                     self.set("app_icon", json!(style))?;
                 }
                 "I" | "J" | "XE" | "FB" => self.list(tag, value)?,
@@ -331,17 +307,9 @@ impl Settings {
                         self.inert += 1;
                     }
                 }
-                "WG" => self.set(
-                    "window_gaps",
-                    json!(
-                        value
-                            .parse::<u64>()
-                            .map_err(|_| "Invalid window gaps")?
-                            .min(64)
-                    ),
-                )?,
-                "Z" => self.set("ui_scale", json!(value.trim().to_ascii_lowercase()))?,
-                "DC" => self.set("default_currency", json!(value))?,
+                "WG" => self.set("window_gaps", json!(preferences::gaps(raw)))?,
+                "Z" => self.set("ui_scale", json!(preferences::scale(value)))?,
+                "DC" => self.set("default_currency", json!(preferences::currency(value)))?,
                 "AM" => {
                     let model = value.trim();
                     crate::services::Provider::opencode(String::new(), model.to_owned())
@@ -416,7 +384,7 @@ impl Settings {
         if !recognized {
             return Err("Unrecognized overrides file".into());
         }
-        Ok(out)
+        legacy_extensions::aliases(out)
     }
 }
 

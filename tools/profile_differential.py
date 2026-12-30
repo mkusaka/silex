@@ -171,7 +171,44 @@ def legacy_round_trip(reference, candidate):
     print(f"All {len(inputs)} legacy profiles matched with rollback")
 
 
+def scalar_cases():
+    for number, scale, code, icon in [
+        ("99", "tiny", "XTS", "velvet-blood-blood"),
+        ("unknown", "default", "xxx", "velvet"),
+        ("+2", " XLARGE ", " jpy ", "velvet-blood"),
+        ("-1", "", "us", "blood"),
+        ("18446744073709551616", "small", "ZZZ", "vamp"),
+        (" 2 ", "large", "123", "metal"),
+        ("2\t9", "small\t9", "jpy\t9", "velvet\t9"),
+        ("", "small\\tmore", "gbp\\tmore", "VELVET"),
+    ]:
+        rows = [f"{tag}\t{number}\n" for tag in ("C", "AP", "R", "M", "MB", "E", "WG")]
+        yield "# switchblade-overrides v2\n" + "".join(rows) + f"Z\t{scale}\nDC\t{code}\nN\t{icon}\n"
+
+
+def scalar_round_trip(reference, candidate):
+    for index, raw in enumerate(scalar_cases(), 1):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "source"
+            target = Path(temp) / "target"
+            target.mkdir()
+            original = source / "config/overrides.tsv"
+            original.parent.mkdir(parents=True)
+            original.write_bytes(raw.encode())
+            expected = values(reference, source)
+            invoke(candidate, target, "migrate-profile", source, "--apply")
+            actual = values(candidate, target)
+            changed = sorted(key for key in expected if actual.get(key) != expected[key])
+            if changed:
+                raise SystemExit(f"Scalar profile {index} differs in {', '.join(changed)}")
+            invoke(candidate, target, "migrate-profile", "--rollback")
+            if original.read_bytes() != raw.encode() or (target / "config/control-settings.json").exists():
+                raise SystemExit(f"Scalar rollback mismatch at step {index}")
+    print(f"All {index} scalar profiles matched with rollback")
+
+
 def main(reference, candidate):
+    scalar_round_trip(reference, candidate)
     legacy_round_trip(reference, candidate)
     shortcut_round_trip(reference, candidate)
     collection_round_trip(reference, candidate)

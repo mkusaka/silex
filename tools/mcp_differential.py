@@ -13,6 +13,7 @@ def requests():
     for index, method in enumerate(["initialize", "tools/list", "ping", "missing/method"]):
         yield json.dumps({"jsonrpc": "2.0", "id": index, "method": method})
     yield '{"id":false,"method":"ping"}'
+    yield '{"id":"legacy","jsonrpc":"1.0","method":"ping"}'
     yield '{"id":"empty"}'
     yield '{"id":"params","method":"tools/call"}'
 
@@ -29,7 +30,7 @@ def requests():
         ("quicklinks_list", {"extra": False}),
     ]:
         yield call(name, args)
-    for number in ["1.0", "1e2", "0.0", "-0.0", "1.00000000000000001", "-1", "4294967296"]:
+    for number in ["1.0", "1e2", "0.0", "-0.0", "1.00000000000000001", "-1", "4294967296", "1e309"]:
         yield call("config_set", {"key": "fixture.invalid", "value": "token"}).replace('"token"', number)
     yield '{"jsonrpc":"2.0","id":"end","method":"ping"}'
 

@@ -29,7 +29,7 @@ The socket decoder retains its separate argument validation and frame
 limit.
 
 Run `python3 -B tools/mcp_differential.py REFERENCE SILEX` to compare
-30 replies for discovery, handshake, framing, error envelopes and
+32 replies for discovery, handshake, framing, error envelopes and
 synthetic configuration requests. The comparison checks the server
 name, version and tool descriptions for presence, then compares the
 remaining metadata and decoded control responses in order.

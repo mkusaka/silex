@@ -33,7 +33,7 @@ pub fn rpc(
         _ => Value::Null,
     };
     msg["id"] = id.clone();
-    if msg.get("jsonrpc").is_none() {
+    if msg.get("jsonrpc").is_none() || msg["method"] == "ping" {
         msg["jsonrpc"] = json!("2.0");
     }
     let method = msg["method"].as_str().unwrap_or_default();
@@ -132,8 +132,8 @@ fn exact_u32(token: &str) -> Option<u32> {
         .checked_mul(10u32.pow(shift as u32))
 }
 
-fn number_token<'a>(mut raw: &'a [u8], field: &str) -> Option<&'a str> {
-    for key in ["params", "arguments", field] {
+fn raw_field<'a>(mut raw: &'a [u8], path: &[&str]) -> Option<&'a str> {
+    for &key in path {
         let object: HashMap<String, &'a RawValue> = serde_json::from_slice(raw).ok()?;
         let &token = object.get(key)?;
         raw = token.get().as_bytes();
@@ -141,14 +141,47 @@ fn number_token<'a>(mut raw: &'a [u8], field: &str) -> Option<&'a str> {
     std::str::from_utf8(raw).ok()
 }
 
+fn numeric_field(name: &str) -> Option<&'static str> {
+    match name {
+        "switchblade_search" | "switchblade_logs_tail" => Some("limit"),
+        "switchblade_config_set" => Some("value"),
+        _ => None,
+    }
+}
+
+// serde_json cannot store e.g. 1e309 in Value. RawValue still distinguishes
+// this valid JSON number from a syntax error, without executing anything.
+fn overflow_reply(frame: &[u8]) -> Option<Result<Value, Value>> {
+    let method: String = serde_json::from_str(raw_field(frame, &["method"])?).ok()?;
+    if method != "tools/call" {
+        return None;
+    }
+    let name: String = serde_json::from_str(raw_field(frame, &["params", "name"])?).ok()?;
+    let field = numeric_field(&name)?;
+    let token = raw_field(frame, &["params", "arguments", field])?;
+    if !token.parse::<f64>().ok()?.is_infinite() {
+        return None;
+    }
+    let Some(id) = raw_field(frame, &["id"]) else {
+        return Some(Ok(Value::Null));
+    };
+    let id = match serde_json::from_str(id).ok()? {
+        id @ (Value::String(_) | Value::Number(_)) => id,
+        _ => Value::Null,
+    };
+    Some(Err(error(
+        &id,
+        -32602,
+        &format!("Invalid arguments for {name}"),
+    )))
+}
+
 fn normalize_numbers(raw: &[u8], msg: &mut Value) {
-    let field = match msg["params"]["name"].as_str() {
-        Some("switchblade_search" | "switchblade_logs_tail") => "limit",
-        Some("switchblade_config_set") => "value",
-        _ => return,
+    let Some(field) = msg["params"]["name"].as_str().and_then(numeric_field) else {
+        return;
     };
     if msg["params"]["arguments"][field].is_f64()
-        && let Some(n) = number_token(raw, field).and_then(exact_u32)
+        && let Some(n) = raw_field(raw, &["params", "arguments", field]).and_then(exact_u32)
     {
         msg["params"]["arguments"][field] = json!(n);
     }
@@ -188,7 +221,9 @@ pub(super) fn read_frame(
             continue;
         }
         let Ok(mut msg) = serde_json::from_slice(&frame) else {
-            return Ok(Some(Err(error(&Value::Null, -32700, "Parse error"))));
+            return Ok(Some(overflow_reply(&frame).unwrap_or_else(|| {
+                Err(error(&Value::Null, -32700, "Parse error"))
+            })));
         };
         normalize_numbers(&frame, &mut msg);
         return Ok(Some(Ok(msg)));
@@ -209,6 +244,14 @@ mod tests {
         assert_eq!(next().unwrap().unwrap(), Value::Null);
         assert_eq!(next().unwrap().unwrap(), 0);
         assert!(next().is_none());
+    }
+
+    #[test]
+    fn oversized_numeric_arguments_are_valid_json_but_invalid_tool_calls() {
+        let mut frame = &br#"{"id":"limit","method":"tools/call","params":{"name":"switchblade_search","arguments":{"query":"sample","limit":1e309}}}"#[..];
+        let reply = read_frame(&mut frame, 1024).unwrap().unwrap().unwrap_err();
+        assert_eq!(reply["id"], "limit");
+        assert_eq!(reply["error"]["code"], -32602);
     }
 
     #[test]

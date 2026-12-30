@@ -18,7 +18,10 @@ phone when that line duplicates the display name. The detail pane preserves
 multiple values and their labels. A birthday without a year stays yearless.
 Only visible rows are painted.
 
-Outside demo mode, **Copy** lists individual values. **Actions** offers
+Outside demo mode, **Copy** lists individual values. Command-C (Ctrl-C
+on Windows and Linux) copies the first email or, if absent, the first
+phone. When both are present, add Shift for the phone. Selected search
+text takes precedence. **Actions** offers
 Compose Email (Command-E on macOS, Ctrl-E elsewhere) for the first email
 address. On macOS it also offers Messages (Command-M) and FaceTime calls,
 preferring the first phone number. These commands pass the selected

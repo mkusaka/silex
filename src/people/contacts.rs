@@ -94,6 +94,18 @@ impl People {
         app: &silex::Launcher,
         changed: bool,
     ) {
+        let search_id = ui.make_persistent_id("contacts-search");
+        let selecting = ui.memory(|m| m.has_focus(search_id))
+            && egui::TextEdit::load_state(ui.ctx(), search_id)
+                .and_then(|state| state.cursor.char_range())
+                .is_some_and(|r| !r.is_empty());
+        if !app.demo
+            && !changed
+            && !selecting
+            && let Some(row) = self.rows.get(self.selected)
+        {
+            actions::copy(ui, row, &mut self.notice);
+        }
         let before = self.selected;
         ui.input_mut(|i| {
             if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
@@ -108,6 +120,7 @@ impl People {
             let width = (ui.available_width() - 85.).max(60.);
             let search = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
+                    .id(search_id)
                     .desired_width(width)
                     .hint_text("Search Contacts"),
             );

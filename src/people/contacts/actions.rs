@@ -58,6 +58,47 @@ fn links(row: &Value, mac: bool) -> Vec<(&'static str, String)> {
     out
 }
 
+fn copy_value(row: &Value, shift: bool) -> Option<&str> {
+    let first = |key: &str| row[key][0].as_str().filter(|s| !s.is_empty());
+    let mail = first("emails");
+    let phone = first("phones");
+    if shift {
+        mail.and(phone)
+    } else {
+        mail.or(phone)
+    }
+}
+
+// Backends can send either a high-level Copy or a key event. Handle each
+// gesture only once and leave a selection in the search box to TextEdit.
+pub(super) fn copy(ui: &egui::Ui, row: &Value, notice: &mut String) {
+    let mut copied = None;
+    ui.input_mut(|i| {
+        let modifiers = i.modifiers;
+        i.events.retain(|event| {
+            let shift = match event {
+                egui::Event::Copy => modifiers.shift,
+                egui::Event::Key {
+                    key: Key::C,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.command && !modifiers.alt => modifiers.shift,
+                _ => return true,
+            };
+            if let Some(value) = copy_value(row, shift) {
+                copied = Some(value);
+                return false;
+            }
+            true
+        });
+    });
+    if let Some(value) = copied {
+        ui.ctx().copy_text(value.to_owned());
+        *notice = "Copied contact field".into();
+    }
+}
+
 fn launch(link: &str) -> bool {
     let program = if cfg!(target_os = "macos") {
         "/usr/bin/open"
@@ -116,6 +157,20 @@ pub(super) fn show(ui: &mut egui::Ui, row: &Value, notice: &mut String) {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn copy_prefers_email_and_shift_requires_both_fields() {
+        for (mail, phone, normal, shift) in [
+            (None, None, None, None),
+            (Some("e"), None, Some("e"), None),
+            (None, Some("p"), Some("p"), None),
+            (Some("e"), Some("p"), Some("e"), Some("p")),
+        ] {
+            let row = json!({"emails":[mail],"phones":[phone]});
+            assert_eq!(copy_value(&row, false), normal);
+            assert_eq!(copy_value(&row, true), shift);
+        }
+    }
+
     #[test]
     fn handles_are_data_and_phone_has_priority_for_messages() {
         let card = json!({"emails":["a+q?x@example.org"],"phones":["+1 (555) 010-0100"]});

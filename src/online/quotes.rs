@@ -50,8 +50,12 @@ pub(super) fn ticker(word: &str) -> Option<&'static str> {
         .find(|c| word.eq_ignore_ascii_case(c.0) || word.eq_ignore_ascii_case(c.1))
         .map(|c| c.0)
 }
+/// Local label for a normalized quote symbol. No cache or network lookup.
+pub fn crypto_name(s: &str) -> Option<&'static str> {
+    COINS.iter().find(|coin| coin.0 == s).map(|coin| coin.1)
+}
 pub fn crypto(s: &str) -> bool {
-    COINS.iter().any(|c| c.0 == s)
+    crypto_name(s).is_some()
 }
 fn price(v: &Value) -> Option<f64> {
     v.as_f64()

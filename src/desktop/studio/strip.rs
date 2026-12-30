@@ -51,6 +51,36 @@ pub(super) struct Strip {
     weather: Option<(String, String)>,
 }
 
+/// One to three cards sharing the same bounds for paint and hit testing.
+/// A Schedule card with an action takes 446 of the 718 usable points
+/// when paired at the reference panel width.
+fn card_rect(strip: Rect, n: usize, i: usize, wide_first: bool) -> Rect {
+    let gap = 8.;
+    let usable = (strip.width() - gap * (n - 1) as f32).max(0.);
+    let (left, right) = if n == 2 && wide_first {
+        let split = strip.left() + usable * (446. / 718.);
+        if i == 0 {
+            (strip.left(), split)
+        } else {
+            (split + gap, strip.right())
+        }
+    } else {
+        let width = usable / n as f32;
+        let start = strip.left() + (width + gap) * i as f32;
+        let snap = |x: f32| (x * 2.).round() * 0.5;
+        (snap(start), snap(start + width))
+    };
+    Rect::from_min_max(
+        egui::pos2(left, strip.top()),
+        egui::pos2(right, strip.bottom()),
+    )
+}
+
+fn reserved_action_width(width: f32) -> f32 {
+    let preferred: f32 = if width < 280. { 88. } else { 104. };
+    (preferred + 6.).min(width * 0.5)
+}
+
 impl Strip {
     pub(super) fn load(app: &Launcher) -> Self {
         let mut strip = Self::default();
@@ -393,28 +423,22 @@ impl Strip {
             return None;
         }
         let (strip, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
-        let mut x = strip.left();
+        let wide_first = self.current[0].kind == "schedule" && !self.current[0].button.is_empty();
         let mut activate = None;
         let strong = ui.visuals().strong_text_color();
         let quiet = ui.visuals().text_color();
         for (i, card) in self.current.iter().enumerate() {
-            let w = if n == 2 && i == 0 && card.kind == "schedule" {
-                strip.width() * 0.62
-            } else {
-                (strip.right() - x + 8.) / (n - i) as f32 - 8.
-            };
-            let rect = Rect::from_min_size(egui::pos2(x, strip.top()), vec2(w, 36.));
-            x += w + 8.;
+            let rect = card_rect(strip, n, i, wide_first);
             let button = if card.button.is_empty() {
                 0.
             } else {
-                (w * 0.38).clamp(68., 104.)
+                reserved_action_width(rect.width())
             };
             let body = rect.with_max_x(rect.right() - button);
             let id = ui.make_persistent_id(("widget", card.kind));
-            let r = ui.interact(body, id, Sense::click());
+            let r = (!preview).then(|| ui.interact(body, id, Sense::click()));
             let selected = !preview && self.selected == Some(i);
-            if selected || r.hovered() {
+            if selected || r.as_ref().is_some_and(egui::Response::hovered) {
                 ui.painter().rect_filled(
                     rect,
                     10.,
@@ -509,22 +533,28 @@ impl Strip {
                     Stroke::new(0.5_f32, quiet.gamma_multiply(0.3)),
                 );
             }
-            r.clone().on_hover_text(
-                format!("{}  {}  {}", card.title, card.detail, card.time).trim_end(),
-            );
-            if r.clicked() {
-                activate = Some((card.clone(), false));
+            if let Some(r) = r {
+                if r.clicked() {
+                    activate = Some((card.clone(), false));
+                }
+                r.on_hover_text(
+                    format!("{}  {}  {}", card.title, card.detail, card.time).trim_end(),
+                );
             }
-            if button > 0. {
+            if button > 6. {
                 let pill = Rect::from_min_size(
                     egui::pos2(body.right(), rect.top() + 6.),
                     vec2(button - 6., 24.),
                 );
-                let hit = ui.interact(pill, id.with("button"), Sense::click());
+                let hit = (!preview).then(|| ui.interact(pill, id.with("button"), Sense::click()));
                 ui.painter().rect_filled(
                     pill,
                     6.,
-                    strong.gamma_multiply(if hit.hovered() { 0.20 } else { 0.09 }),
+                    strong.gamma_multiply(if hit.as_ref().is_some_and(egui::Response::hovered) {
+                        0.20
+                    } else {
+                        0.09
+                    }),
                 );
                 ui.painter().text(
                     pill.center(),
@@ -533,16 +563,18 @@ impl Strip {
                     FontId::proportional(12.),
                     strong,
                 );
-                if hit.clicked() {
+                if hit.as_ref().is_some_and(egui::Response::clicked) {
                     activate = Some((card.clone(), true));
                 }
             }
         }
-        ui.painter().hline(
-            strip.x_range(),
-            strip.bottom() + 2.,
-            Stroke::new(0.5_f32, quiet.gamma_multiply(0.3)),
-        );
+        if !preview {
+            ui.painter().hline(
+                strip.x_range(),
+                strip.bottom() + 2.,
+                Stroke::new(0.5_f32, quiet.gamma_multiply(0.3)),
+            );
+        }
         ui.add_space(5.);
         activate
     }
@@ -859,6 +891,25 @@ mod tests {
         app.options.insert("_strip".into(), true.into());
         Panel::new(app)
     }
+    #[test]
+    fn preview_and_root_card_bounds_match_the_reference_strip() {
+        let strip = Rect::from_min_size(egui::pos2(12., 76.), vec2(726., 36.));
+        assert_eq!(card_rect(strip, 1, 0, false), strip);
+        assert_eq!(card_rect(strip, 2, 0, true).width(), 446.);
+        assert_eq!(card_rect(strip, 2, 1, true).width(), 272.);
+        assert_eq!(card_rect(strip, 2, 0, false).width(), 359.);
+        for (i, (left, right)) in [(12., 248.5), (256.5, 493.5), (501.5, 738.)]
+            .into_iter()
+            .enumerate()
+        {
+            let card = card_rect(strip, 3, i, false);
+            assert_eq!((card.left(), card.right()), (left, right));
+        }
+        assert_eq!(reserved_action_width(280.), 104. + 6.);
+        assert_eq!(reserved_action_width(272.), 88. + 6.);
+        assert_eq!(reserved_action_width(112.), 56.);
+    }
+
     #[test]
     fn focused_price_edit_prefills_the_symbol_and_demo_refresh_keeps_selection() {
         let mut panel = demo();

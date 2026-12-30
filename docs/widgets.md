@@ -1,12 +1,16 @@
 # Root widgets
 
 Open **Widgets** to enable and reorder seven slots. Click a row or select it
-with Up and Down and press Enter to toggle it. Alt+Up and Alt+Down move the
+with Up and Down and press Enter or Space to toggle it. Alt+Up and Alt+Down move the
 selected slot. The Actions menu offers the same operations and a price
 symbol editor. Press Ctrl+K on Linux or Windows, or Command+K on macOS.
 Use the arrow keys and Enter inside Actions. Set Price Symbol selects
 the existing ticker for replacement. Back dismisses the menu, clears a
-ticker draft, then returns to search.
+ticker draft, then returns to search. Space toggles a slot only in an
+empty editor. Pasted text stays in the editor. A valid draft replaces
+the seven rows with a single Follow action and identifies the coin or
+stock quote provider from local metadata. Invalid drafts have no
+actions. Opening Actions suspends editing until the menu closes.
 
 The preview and empty Root search show up to three available cards in
 slot order. Inactive timers and players leave space for later cards. The default demo preview starts with one synthetic meeting.
@@ -141,6 +145,7 @@ timeout clears the parked conversation.
 ```sh
 silex --demo --headless-render strip.png --widgets weather,price:BTC,timer --headless-strip
 silex --demo --headless-render preview.png --headless-mode widgets --widgets schedule,weather
+silex --demo --headless-render follow.png --headless-mode widgets --headless-query BTC
 ```
 
 `--widgets` overrides the order for a demo and `--headless-strip` selects
@@ -158,3 +163,18 @@ The prior frame differed in 297,506 pixels (21.56%). Mean absolute RGB
 error fell from 12.1083 to 6.3459 and tile mean absolute error fell
 from 10.6018 to 2.1711. This measures the customizer in its default state.
 The keyboard tests separately check toggle, reorder and follow behavior.
+
+### Layout and selection review
+
+The pinned `widgets/widgets.blood` splits the 726-point strip into up to
+three cards with eight-point gaps. When Schedule has an action and leads
+a pair, it receives 446 points. Three-card edges align to half points.
+Action pills measure 104 points, or 88 on cards narrower than 280 points.
+At smaller window widths Silex caps the reserved area at half a card.
+The customizer preview does not accept pointer input. The switch tracks
+the row slot and snaps when reordering changes its occupant, as in
+`views/view_widget_strip.blood`. The customizer keeps its 42-point rows.
+
+The Space behavior follows `input/input_keys.blood` and the ticker draft
+follows `widgets/price_widget.blood`. Geometry and synthetic input tests
+cover these changes. The earlier dashboard measurements predate them.

@@ -16,11 +16,51 @@ enum Edit {
 #[derive(Default, Clone)]
 pub(super) struct Picker {
     focus: usize,
+    switch_kinds: [Option<&'static str>; silex::widgets::KINDS.len()],
     select_symbol: bool,
     menu: bool,
     menu_index: usize,
     message: String,
     pending: Option<(String, Arc<OnceLock<bool>>)>,
+}
+
+/// Only an isolated plain space is a shortcut. Keep paste, composed text
+/// and multi-character input together in the ticker editor.
+fn toggle_space(ui: &egui::Ui) -> bool {
+    ui.input_mut(|input| {
+        if input.events.iter().any(|event| match event {
+            egui::Event::Text(text) => text != " ",
+            egui::Event::Paste(_) | egui::Event::Ime(_) => true,
+            _ => false,
+        }) {
+            return false;
+        }
+        let mut toggle = false;
+        input.events.retain(|event| match event {
+            egui::Event::Text(text) if text == " " => {
+                toggle = true;
+                false
+            }
+            egui::Event::Key {
+                key: Key::Space,
+                modifiers,
+                pressed: true,
+                ..
+            } if modifiers.is_none() => {
+                toggle = true;
+                false
+            }
+            _ => true,
+        });
+        toggle
+    })
+}
+
+fn price_description(ticker: &str) -> String {
+    quotes::crypto_name(ticker).map_or_else(
+        || "Market quote · Yahoo Finance".to_owned(),
+        |name| format!("{name} · Crypto · USD"),
+    )
 }
 
 pub(super) fn glyph(p: &egui::Painter, kind: &str, c: Pos2, s: f32, ink: Color32) {
@@ -237,6 +277,9 @@ impl Strip {
                 return;
             }
             Edit::Follow => {
+                if symbol(&self.ticker).is_none() {
+                    return;
+                }
                 next.picker.focus = next
                     .config
                     .slots
@@ -340,10 +383,14 @@ impl Strip {
             ("Move down", Edit::Down),
             (refresh.unwrap_or_default(), Edit::Refresh),
         ];
+        let follow = symbol(&self.ticker).map(|ticker| format!("Follow {ticker} on Root"));
+        let draft_action = [(follow.as_deref().unwrap_or_default(), Edit::Follow)];
         let menu_actions: &[(&str, Edit)] = if self.ticker.is_empty() {
             &standard[..REFRESH_INDEX + usize::from(refresh.is_some())]
+        } else if follow.is_some() {
+            &draft_action
         } else {
-            &[("Follow price", Edit::Follow)]
+            &[]
         };
         if refresh.is_some() && key(Modifiers::COMMAND, Key::R) {
             self.focus_refresh(app);
@@ -365,13 +412,16 @@ impl Strip {
             }
         } else {
             if key(Modifiers::NONE, Key::Enter) {
-                action = Some(if self.ticker.is_empty() {
-                    Edit::Toggle
+                action = if self.ticker.is_empty() {
+                    Some(Edit::Toggle)
                 } else {
-                    Edit::Follow
-                });
+                    follow.as_ref().map(|_| Edit::Follow)
+                };
             }
             if self.ticker.is_empty() {
+                if toggle_space(ui) {
+                    action = Some(Edit::Toggle);
+                }
                 let last = self.config.slots.len() - 1;
                 if key(Modifiers::ALT, Key::ArrowUp) {
                     action = Some(Edit::Up);
@@ -402,6 +452,7 @@ impl Strip {
         let input = ui.put(
             rect(47., 14.5, 550., 34.),
             egui::TextEdit::singleline(&mut self.ticker)
+                .interactive(!self.picker.menu)
                 .char_limit(13)
                 .font(FontId::proportional(20. * scale))
                 .frame(false)
@@ -413,6 +464,7 @@ impl Strip {
             input.request_focus();
         }
         if input.changed() {
+            action = None;
             self.picker.message.clear();
         }
         text(
@@ -426,6 +478,14 @@ impl Strip {
         text(19., 64., Align2::LEFT_CENTER, 11., "Preview", dim);
         self.sync(app, ui.ctx(), None);
         if self.current.is_empty() {
+            let card = rect(12., 76., 726., 36.);
+            p.rect_filled(card, 10., tile.gamma_multiply(0.55));
+            p.rect_stroke(
+                card,
+                10.,
+                Stroke::new(0.5 * scale, dim.gamma_multiply(0.3)),
+                egui::StrokeKind::Inside,
+            );
             text(
                 375.,
                 94.,
@@ -482,6 +542,7 @@ impl Strip {
                 dim,
             );
         }
+        let description = ticker.as_deref().map(price_description);
         for (i, &(kind, on)) in self.config.slots.iter().enumerate() {
             let (kind, on, title, detail) = if draft {
                 let Some(ticker) = &ticker else {
@@ -494,7 +555,7 @@ impl Strip {
                     "price",
                     true,
                     format!("Follow {ticker} on Root"),
-                    "Market quote · USD",
+                    description.as_deref().unwrap_or_default(),
                 )
             } else {
                 let title = if kind == "price" {
@@ -507,10 +568,12 @@ impl Strip {
             let cy = 141. + 42. * i as f32;
             let r = rect(12., cy - 21., 726., 42.);
             let response = ui.interact(r, ui.id().with(("widget-config", i)), Sense::click());
-            if draft || i == self.picker.focus || response.hovered() {
+            if draft || i == self.picker.focus {
                 p.rect_filled(r, 9., selected);
+            } else if !self.picker.menu && response.hovered() {
+                p.rect_filled(r, 9., selected.gamma_multiply(0.55));
             }
-            if response.clicked() {
+            if !self.picker.menu && response.clicked() {
                 if !draft {
                     self.picker.focus = i;
                 }
@@ -547,7 +610,7 @@ impl Strip {
             );
             text(
                 51.,
-                cy + 9.5,
+                cy + 9.,
                 Align2::LEFT_CENTER,
                 12.2,
                 detail,
@@ -571,11 +634,15 @@ impl Strip {
                         egui::StrokeKind::Inside,
                     );
                 }
-                let progress = ui
-                    .ctx()
-                    .animate_bool(ui.id().with(("widget-switch", kind)), on);
+                let moved = self.picker.switch_kinds[i].replace(kind) != Some(kind);
+                let duration = if moved { 0. } else { ui.style().animation_time };
+                let progress = ui.ctx().animate_bool_with_time(
+                    ui.id().with(("widget-switch", i)),
+                    on,
+                    duration,
+                );
                 p.circle_filled(
-                    pos(706. + 14. * progress, cy),
+                    pos(706. + (28. * progress).round() * 0.5, cy),
                     9. * scale,
                     if on {
                         Color32::WHITE
@@ -837,6 +904,60 @@ mod tests {
         strip.finish_price();
         assert_eq!(strip.picker.message, "Saved");
         assert_eq!(strip.refresh_label(&app), Some("Refresh via Yahoo Finance"));
+    }
+
+    #[test]
+    fn a_space_toggles_once_and_an_invalid_draft_has_no_actions() {
+        let mut app = Launcher::new(Default::default(), true);
+        let mut strip = Strip::load(&app);
+        let ctx = egui::Context::default();
+        let key = |key, modifiers| egui::Event::Key {
+            key,
+            modifiers,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+        };
+        let mut draw = |strip: &mut Strip, events| {
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(750., 460.))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| strip.customize(ui, &mut app));
+                },
+            );
+            assert!(output.platform_output.commands.is_empty());
+        };
+        draw(&mut strip, vec![]);
+        draw(
+            &mut strip,
+            vec![
+                key(Key::Space, Modifiers::NONE),
+                egui::Event::Text(" ".into()),
+            ],
+        );
+        assert_eq!(strip.config.slots[0], ("schedule", false));
+        assert!(strip.ticker.is_empty());
+        let before = strip.config.clone();
+        draw(&mut strip, vec![egui::Event::Text("bad/symbol".into())]);
+        draw(&mut strip, vec![key(Key::K, Modifiers::COMMAND)]);
+        assert!(!strip.picker.menu);
+        draw(&mut strip, vec![key(Key::Enter, Modifiers::NONE)]);
+        assert_eq!(strip.ticker, "bad/symbol");
+        assert_eq!(strip.config, before);
+        assert!(strip.back());
+        draw(&mut strip, vec![egui::Event::Paste(" ".into())]);
+        assert_eq!(strip.config, before);
+    }
+
+    #[test]
+    fn follow_labels_use_local_provider_and_coin_metadata() {
+        assert_eq!(price_description("BTC"), "Bitcoin · Crypto · USD");
+        assert_eq!(price_description("BCH"), "Bitcoin Cash · Crypto · USD");
+        assert_eq!(price_description("BRK-B"), "Market quote · Yahoo Finance");
     }
 
     #[test]

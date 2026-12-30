@@ -56,6 +56,7 @@ impl Sequence {
                 | "schedule"
                 | "ai"
                 | "weather"
+                | "widgets"
                 | "storage"
                 | "plugin"
         ) || (panel.app.mode == "settings"

@@ -65,16 +65,33 @@ pub fn navigation(input: &str) -> Result<Navigation, String> {
             .strip_prefix("mode/")
             .ok_or("only navigation links are supported")?,
     };
+    // Keep this list narrower than the CLI startup modes. A link can
+    // originate outside the application and may only select a view.
     let mode = match slug {
-        "chat" => "ai",
-        "menu_items" => "menus",
-        "calc-history" => "history",
-        "studio3d" => "shell",
-        "onboarding" => "tour",
-        "root" | "schedule" | "weather" | "translate" | "timers" | "contacts" | "settings"
-        | "emoji" | "clipboard" | "quicklinks" | "snippets" | "calculator" | "file" | "app"
-        | "processes" | "dictionary" | "tabs" | "windows" | "storage" | "widgets" | "monitor"
-        | "gif" => slug,
+        "root" | "main" | "home" => "root",
+        "clipboard" | "clip" => "clipboard",
+        "gif" | "gifs" => "gif",
+        "processes" | "proc" | "procs" | "kill" => "processes",
+        "dictionary" | "dict" | "define" | "thesaurus" | "etymology" | "etym" => "dictionary",
+        "timers" | "timer" | "countdown" => "timers",
+        "tabs" | "tab" => "tabs",
+        "windows" | "window" | "win" | "switcher" => "windows",
+        "menu_items" | "menu-items" | "menuitems" | "menus" | "menu" => "menus",
+        "calc-history" | "calc_history" | "calchistory" => "history",
+        "schedule" | "calendar" | "cal" => "schedule",
+        "contacts" | "contact" | "people" | "addressbook" => "contacts",
+        "monitor" | "system-monitor" | "system_monitor" | "sysmon" => "monitor",
+        "translate" | "translator" | "translation" => "translate",
+        "chat" | "opencode" | "ask" => "ai",
+        "storage" | "disk" => "storage",
+        "widgets" | "widget" => "widgets",
+        "snippets" | "snippet" | "snip" => "snippets",
+        "quicklinks" | "quicklink" | "ql" => "quicklinks",
+        "settings" | "prefs" | "preferences" => "settings",
+        "studio3d" | "3d" | "app-icon" | "app_icon" | "icon" => "shell",
+        "onboarding" | "welcome" | "tour" => "tour",
+        "file" | "files" => "file",
+        "weather" | "emoji" | "calculator" | "app" => slug,
         _ => return Err("unknown mode".into()),
     };
     let mut target = Navigation {
@@ -187,4 +204,89 @@ fn settings_tabs_are_not_search_queries() {
         parse("switchblade://mode/CALC-history?q=2+2").unwrap(),
         ("history".into(), "2+2".into())
     );
+}
+
+#[test]
+fn mode_aliases_inherit_the_destination_parameter_policy() {
+    for (canonical, aliases) in [
+        ("root", "home main"),
+        ("clipboard", "clip"),
+        ("gif", "gifs"),
+        ("processes", "proc procs kill"),
+        ("dictionary", "dict define thesaurus etymology etym"),
+        ("timers", "timer countdown"),
+        ("tabs", "tab"),
+        ("windows", "window win switcher"),
+        ("menu_items", "menu-items menuitems menus menu"),
+        ("calc-history", "calc_history calchistory"),
+        ("schedule", "calendar cal"),
+        ("contacts", "contact people addressbook"),
+        ("monitor", "system-monitor system_monitor sysmon"),
+        ("translate", "translator translation"),
+        ("chat", "opencode ask"),
+        ("storage", "disk"),
+        ("widgets", "widget"),
+        ("snippets", "snippet snip"),
+        ("quicklinks", "quicklink ql"),
+        ("settings", "prefs preferences"),
+        ("studio3d", "3d app-icon app_icon icon"),
+        ("onboarding", "welcome tour"),
+        ("file", "files"),
+    ] {
+        let canonical_link = format!("switchblade://mode/{canonical}");
+        let destination = navigation(&canonical_link).unwrap();
+        for alias in aliases.split_ascii_whitespace() {
+            let url = format!("SILEX://MODE/{}/", alias.to_ascii_uppercase());
+            assert_eq!(navigation(&url).unwrap(), destination, "{alias}");
+            for params in ["?q=c++", "?tab=APPEARANCE", "?q=a&tab=general"] {
+                assert_eq!(
+                    navigation(&format!("{url}{params}")),
+                    navigation(&format!("{canonical_link}{params}")),
+                    "{alias}{params}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        parse("silex://mode/kill?q=editor").unwrap(),
+        ("processes".into(), "editor".into())
+    );
+}
+
+#[test]
+fn device_action_and_plugin_aliases_are_never_navigation_targets() {
+    for name in [
+        "audio",
+        "sound",
+        "volume",
+        "camera",
+        "cam",
+        "mirror",
+        "bluetooth",
+        "bt",
+        "speedtest",
+        "plugin",
+        "plugins",
+        "uninstall",
+        "restart",
+        "open",
+        "run",
+    ] {
+        assert!(
+            navigation(&format!("silex://mode/{name}")).is_err(),
+            "{name}"
+        );
+    }
+    for route in [
+        "command/kill",
+        "command/emoji",
+        "mode/kill/42",
+        "mode/home//",
+        "mode/%63lip",
+    ] {
+        assert!(
+            navigation(&format!("switchblade://{route}")).is_err(),
+            "{route}"
+        );
+    }
 }

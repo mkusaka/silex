@@ -1,0 +1,87 @@
+# Navigation links
+
+A single link passed directly to a desktop build opens a launcher panel.
+Use the control interface for a session that is already listening on a
+local socket. Quote the URL to keep shell metacharacters in the argument.
+
+```sh
+silex 'silex://search?q=2+2'
+silex 'silex://mode/dict?q=quartz'
+silex 'silex://mode/prefs?tab=appearance'
+silex ctl --socket "$SOCKET" open 'silex://mode/emoji?q=smile'
+```
+
+The last example assumes an existing desktop socket. A successful
+control request returns an `opened` receipt with the mode and session
+visibility. The receipt omits the query and search results. A standalone
+control call uses a new session, and a headless daemon tracks logical
+visibility without showing a window. See [automation](automation.md).
+
+## Routing
+
+Silex accepts `silex://` and the reference `switchblade://` scheme in
+explicit input. Scheme, route and mode names are case insensitive.
+`search` selects the root. `mode/NAME` selects one of the views below.
+A single trailing slash is optional. Each alias inherits the same query
+rules as its destination. This follows the v0.1.3 mode parser in
+`src/control/control.blood` and the route checks in
+`src/control/deep_link.blood` for supported navigation views.
+
+| Name | Other names | Optional parameter |
+| --- | --- | --- |
+| root | main, home | q |
+| clipboard | clip | q, direct desktop only |
+| gif | gifs | q |
+| emoji, weather | | q |
+| processes | proc, procs, kill | q |
+| dictionary | dict, define, thesaurus, etymology, etym | q |
+| timers | timer, countdown | |
+| tabs | tab | q |
+| windows | window, win, switcher | q |
+| menu_items | menu-items, menuitems, menus, menu | q |
+| calc-history | calc_history, calchistory | q |
+| schedule | calendar, cal | q |
+| contacts | contact, people, addressbook | q |
+| monitor | system-monitor, system_monitor, sysmon | |
+| translate | translator, translation | q |
+| chat | opencode, ask | q |
+| storage | disk | q |
+| widgets | widget | |
+| snippets | snippet, snip | q |
+| quicklinks | quicklink, ql | q |
+| settings | prefs, preferences | tab |
+| studio3d | 3d, app-icon, app_icon, icon | |
+| onboarding | welcome, tour | |
+| file | files | q |
+| app, calculator | | q |
+
+The final two rows are Silex extensions. A parameter is optional and
+can only appear once. Use `%20` for spaces. A literal `+` stays a plus,
+including in `c++`. Values are percent-decoded once and must be valid
+UTF-8. Raw links are limited to 4,096 bytes and decoded values to 1,024
+bytes. Raw ASCII whitespace, control characters, fragments, malformed
+escapes, duplicate fields and extra path segments are rejected.
+
+Settings accepts `general`, `search`, `appearance`, `hotkeys`, `clipboard`,
+`extensions`, `opencode`, `updates` and `labs`. The `permissions` tab is
+available on macOS and Windows. Selecting a tab in a live desktop
+cancels pending login review and shortcut capture.
+
+## Limits and platform integration
+
+- A query prefills a view without submitting it. For example, `kill`
+  selects the process list and cannot signal a process. Dictionary
+  aliases select the dictionary view. The URL does not force a subtab.
+  View availability and filter behavior depend on the local adapter.
+- Command URLs, plugin entry points, camera, audio, Bluetooth, speed
+  tests and uninstall routes are blocked. Clipboard links are also
+  blocked through control requests. The reference discovery catalog
+  describes upstream policy and grants no Silex execution permissions.
+- Debian and RPM install a desktop entry for `silex://`. The AppImage
+  includes a relocatable entry. The desktop environment decides whether
+  to offer an installed handler. Windows Setup has an optional protocol
+  task. Neither platform takes over the reference scheme.
+- The managed archive installer registers no shell handler. A bare URL
+  starts a desktop process without forwarding it to a running instance.
+  The macOS bundle has no native Apple Event URL receiver. Use explicit
+  CLI navigation or a desktop control socket there.

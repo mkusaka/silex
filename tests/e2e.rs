@@ -169,6 +169,37 @@ fn daemon_lifecycle() {
             previous = frame;
         }
     }
+    // Exercise both URL transports in the same session. A link must reveal
+    // the panel, return a receipt only, and leave prior state intact on error.
+    h.run(&["ctl", "--socket", p, "hide"], "");
+    for (url, expected) in [
+        ("switchblade://search?q=2+2", "root"),
+        ("SILEX://mode/emoji/?q=private%20draft", "emoji"),
+        ("silex://mode/settings?tab=hotkeys", "settings"),
+    ] {
+        let raw = serde_json::json!({"op":"open_url","url":url}).to_string();
+        for args in [&["open_url", url][..], &[raw.as_str()][..]] {
+            let mut call = vec!["ctl", "--socket", p];
+            call.extend_from_slice(args);
+            let response = h.run(&call, "");
+            let data: Value = serde_json::from_str(&response).unwrap();
+            assert_eq!(
+                data["data"],
+                serde_json::json!({
+                    "outcome":"opened", "mode":expected, "visible":true
+                })
+            );
+            assert!(!response.contains("private"));
+        }
+    }
+    let rejected = h
+        .cmd(&["ctl", "--socket", p, "open_url", "silex://search?q=%FF"])
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success());
+    let state: Value = serde_json::from_str(&h.run(&["ctl", "--socket", p, "status"], "")).unwrap();
+    assert_eq!(state["data"]["mode"], "settings");
+    assert_eq!(state["data"]["visible"], true);
     let quit: Value =
         serde_json::from_str(&h.run(&["ctl", "--socket", p, r#"{"op":"quit"}"#], "")).unwrap();
     assert_eq!(quit["data"]["quitting"], true);

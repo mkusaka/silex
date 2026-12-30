@@ -35,7 +35,7 @@ def main(binary):
         def capture(label, ms=None, seed=42, reduced=False):
             target = root / f"{label}.png"
             # A fixed arithmetic query keeps clock and profile rows out of the panel.
-            args = [binary, "--demo", "--headless-render", target, "--headless-query", "42*2"]
+            args = [binary, "--demo", "--synthetic-catalog", "--headless-render", target, "--headless-query", "42*2"]
             if ms is not None:
                 args.extend(["--headless-confetti", str(ms), "--confetti-seed", str(seed)])
             if reduced:

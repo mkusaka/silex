@@ -23,7 +23,7 @@ def main(binary):
 
         def capture(name, *args):
             target = root / (name + ".png")
-            proc = subprocess.run([binary, "--demo", *args, "screenshot", target],
+            proc = subprocess.run([binary, "--demo", "--synthetic-catalog", *args, "screenshot", target],
                                   cwd=root, env=env, capture_output=True, timeout=120)
             if name == "invalid":
                 require(proc.returncode != 0 and not target.exists(), "Invalid WGSL accepted")

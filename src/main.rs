@@ -5,6 +5,8 @@ mod bench_root;
 mod browser_panel;
 #[cfg(feature = "desktop")]
 mod calc_history;
+mod cli_alias;
+mod cli_help;
 #[cfg(feature = "desktop")]
 mod clipboard_os;
 mod config_cli;
@@ -62,7 +64,11 @@ fn run() -> Result<(), String> {
         }
         let flag = args[0].as_str();
         match flag {
-            "--dev" | "--demo" | "--synthetic-catalog" => demo = true,
+            "--dev" | "--demo" => demo = true,
+            "--synthetic-catalog" => {
+                demo = true;
+                start.synthetic_catalog = true;
+            }
             "--allow-private" if !ctl => allow_private = true,
             "--socket" if args.len() >= 2 => socket = Some(PathBuf::from(args.remove(1))),
             "ctl" => {
@@ -96,9 +102,10 @@ fn run() -> Result<(), String> {
                 println!("silex {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
+            "--help" | "-h" if ctl => break,
             "--help" | "-h" => {
                 println!(
-                    "silex [--demo] [COMMAND]\n\nSearch: ctl search QUERY [--limit N], ctl commands, ctl status, ctl inspect\nProfile: migrate-profile SOURCE [--history] [--hotkeys] [--replace] [--apply], settings, clipboard, quicklinks, snippets, import, timers\nSystem: windows, monitor, storage, schedule, contacts\nOnline: weather, rates, translate\nExtensions: ext, plugin\nOffline update rehearsal: update init | init-signed PUBLIC_KEY | stage | stage-signed PROFILE FILE SHA256 SIGNATURE | stage-release PROFILE CHANNEL TARGET MANIFEST MANIFEST_SIG FILE FILE_SIG | status | status-json | prepare | recover PROFILE | rollback\nAutomation: mcp, --headless-daemon --socket PATH [--allow-private], ctl --socket PATH COMMAND\nDev: --demo --dev-session NAME [inspect | clear | set MODE QUERY [BYTE_CURSOR [SELECTED]] ]\nDesktop: --mode MODE, --onboarding-step N, --root DIR, --glass PRESET, --shader-dir DIR, --lab-gif, --perf, --hotkey CHORD, --background, --resident, --pin-dev, --show, --toggle\nBenchmark: --motion-trace [NAME|all], --bench, --bench-json, --bench-summon, --bench-screens, --bench-screens-json\nCapture: --demo screenshot OUTPUT.png [QUERY | --mode MODE], --demo --headless-render PNG [--headless-query TEXT] [--headless-downs N] [--headless-pin] [--headless-actions] [--headless-ticks N]\n\nRun without a command to open the launcher. Set SILEX_HOME for an isolated profile."
+                    "silex [--demo] [--synthetic-catalog] [COMMAND]\n\nSearch: ctl search QUERY [--limit N], ctl commands, ctl status, ctl inspect\nProfile: migrate-profile SOURCE [--history] [--hotkeys] [--replace] [--apply], settings, clipboard, quicklinks, snippets, import, timers\nSystem: windows, monitor, storage, schedule, contacts\nOnline: weather, rates, translate\nExtensions: ext, plugin\nOffline update rehearsal: update init | init-signed PUBLIC_KEY | stage | stage-signed PROFILE FILE SHA256 SIGNATURE | stage-release PROFILE CHANNEL TARGET MANIFEST MANIFEST_SIG FILE FILE_SIG | status | status-json | prepare | recover PROFILE | rollback\nAutomation: mcp, --headless-daemon --socket PATH [--allow-private], ctl --socket PATH COMMAND\nDev: --demo --dev-session NAME [inspect | clear | set MODE QUERY [BYTE_CURSOR [SELECTED]] ]\nDesktop: --mode MODE, --onboarding-step N, --root DIR, --glass PRESET, --shader-dir DIR, --lab-gif, --perf, --hotkey CHORD, --background, --resident, --pin-dev, --show, --toggle\nBenchmark: --motion-trace [NAME|all], --bench, --bench-json, --bench-summon, --bench-screens, --bench-screens-json\nCapture: --demo screenshot OUTPUT.png [QUERY | --mode MODE], --demo --headless-render PNG [--headless-query TEXT] [--headless-downs N] [--headless-pin] [--headless-actions] [--headless-ticks N]\n\nRun without a command to open the launcher. Set SILEX_HOME for an isolated profile."
                 );
                 return Ok(());
             }
@@ -106,6 +113,11 @@ fn run() -> Result<(), String> {
         }
         args.remove(0);
     }
+    if let Some(text) = cli_help::topic(ctl, &args)? {
+        println!("{text}");
+        return Ok(());
+    }
+    cli_alias::normalize(&mut args)?;
     if let [command, flag, rest @ ..] = args.as_slice()
         && command == "mcp"
         && flag == "--socket"
@@ -190,6 +202,10 @@ fn run() -> Result<(), String> {
                 "--socket" if args.len() > 1 => socket = Some(PathBuf::from(args.remove(1))),
                 "--allow-private" => allow_private = true,
                 "--demo" => demo = true,
+                "--synthetic-catalog" => {
+                    demo = true;
+                    start.synthetic_catalog = true;
+                }
                 _ => return Err("unexpected daemon argument".into()),
             }
             args.remove(0);
@@ -197,7 +213,7 @@ fn run() -> Result<(), String> {
         #[cfg(any(unix, windows))]
         {
             silex::private_dir(&home).map_err(|e| e.to_string())?;
-            let mut app = Launcher::with_roots(home.clone(), demo, &start.roots);
+            let mut app = start.launcher(home.clone(), demo);
             start.apply(&mut app)?;
             return control::socket::serve_session(
                 &mut app,
@@ -222,7 +238,7 @@ fn run() -> Result<(), String> {
         && let Some(path) = socket.as_deref()
     {
         silex::private_dir(&home).map_err(|e| e.to_string())?;
-        let mut app = Launcher::with_roots(home, demo, &start.roots);
+        let mut app = start.launcher(home, demo);
         start.apply(&mut app)?;
         return desktop::serve(app, start.query, path);
     }
@@ -260,10 +276,6 @@ fn run() -> Result<(), String> {
         }
     }
     if !demo && args.first().is_some_and(|s| s == "config") {
-        if matches!(&args[1..], [help] if matches!(help.as_str(), "help"|"-h"|"--help")) {
-            println!("{}", config_cli::USAGE.replace("switchblade", "silex"));
-            return Ok(());
-        }
         config_cli::parse(&mut args[1..])?;
         if let Some(result) = control::offline(&home, &args) {
             return reply(result);
@@ -293,7 +305,7 @@ fn run() -> Result<(), String> {
         if !demo {
             return Err("session requires --demo".into());
         }
-        let mut app = Launcher::new(home, true);
+        let mut app = start.launcher(home, true);
         let session = silex::dev_session::Session::open(&app, name)?;
         #[cfg(feature = "desktop")]
         if commands.is_empty() {
@@ -383,7 +395,7 @@ fn run() -> Result<(), String> {
         if !demo {
             return Err("capture requires --demo".into());
         }
-        let mut panel = Launcher::new(home, true);
+        let mut panel = start.launcher(home, true);
         let query = match rest {
             [] => start.query.clone(),
             [flag, _] if flag == "--mode" => {
@@ -400,7 +412,7 @@ fn run() -> Result<(), String> {
     if bare_launch {
         return desktop::show(Launcher::interactive(home), String::new());
     }
-    let mut app = Launcher::with_roots(home, demo, &start.roots);
+    let mut app = start.launcher(home, demo);
     start.apply(&mut app)?;
     #[cfg(feature = "desktop")]
     if let [link] = args.as_slice()
@@ -456,7 +468,12 @@ fn reply(result: Result<serde_json::Value, String>) -> Result<(), String> {
 fn main() -> std::process::ExitCode {
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(e) if e == config_cli::USAGE || control::ai_cli::is_usage_error(&e) => {
+        Err(e)
+            if e == config_cli::USAGE
+                || cli_help::is_usage_error(&e)
+                || cli_alias::is_usage_error(&e)
+                || control::ai_cli::is_usage_error(&e) =>
+        {
             eprintln!("{e}");
             std::process::ExitCode::from(2)
         }
@@ -474,7 +491,10 @@ fn control_session() -> silex::automation::Session {
             if !app.demo {
                 return Err("capture requires --demo".into());
             }
-            let mut scene = Launcher::new(app.home.clone(), true);
+            let mut scene = Launcher::demo_catalog(
+                app.home.clone(),
+                app.options.contains_key("_synthetic_catalog"),
+            );
             scene.set_mode(&app.mode)?;
             for key in ["_dev_view", "_dev_actions", "_dev_inspect"] {
                 if let Some(v) = app.options.get(key) {

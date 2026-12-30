@@ -35,6 +35,27 @@ directory. A process with access to it can modify collections.
 
 ## Offline control commands
 
+Run `silex ctl`, `silex ctl help` or `silex ctl --help` for command help.
+The `config`, `import`, `opencode-url` and `ai-model` topics accept `help`,
+`-h` and `--help`. Help is local even when a socket is specified. The short
+usage messages for `snippets` and `quicklinks` go to standard error with
+exit status 2, matching the reference.
+
+Session commands accept `inspect --mode MODE`, `mode MODE --reveal`,
+`run COMMAND --reveal`, `toast MESSAGE --reveal` and
+`logs [--limit N] [--clear]`. Use `open silex://mode/emoji` to resolve a
+navigation link. A standalone invocation creates a fresh session. Use
+`ctl --socket PATH` to read prior log entries or reveal an existing panel.
+A missing mode, invalid log count or repeated save option fails before
+dispatch. Search text and snippet content keep literal `--reveal` words.
+
+The `active-tab` command can return a private URL and page title.
+`quicklinks save-tab [--keyword K] [--name N]` writes to the profile.
+In demo mode the browser data is synthetic and the save command fails.
+Silex does not implement the reference's native library reload command,
+per-extension `ext logs`, or setting OpenCode passwords via command-line
+arguments. Shader reload uses the launcher’s configured shader directory.
+
 Plain `ctl status`, typed config and collection commands read the target
 profile without building an application or file catalog. Offline status
 reports the local build version, `running: false` and counts for

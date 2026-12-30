@@ -1,0 +1,91 @@
+//! Resolve help before opening a launcher, profile or control transport.
+use crate::config_cli;
+
+const CONTROL: &str = "usage: silex [ctl] [--socket PATH] <command> [args...]
+
+commands:
+  status                        session state or offline profile counts
+  inspect [--mode MODE]                view the current mode and rows
+  mode <name> [--reveal]        switch the session to another view
+  search <query> [--limit N]    ranked launcher results
+  commands                      view, command and settings tab identifiers
+  run <command|app> [--reveal]  invoke a supported action
+  toast <message> [--reveal]    set the status message
+  logs [--limit N] [--clear]    read recent messages and optionally clear them
+  show | hide | quit            control the connected session
+  pin [toggle|on|off]           change panel pinning over a socket
+  reload-shaders [--dir DIR]    reload desktop shaders over a socket
+  config list|get|set|reset     see config --help
+  ai-model [get|set ID|reset]   see ai-model --help
+  opencode-url [get|set URL|reset]
+  snippets list|add|remove
+  quicklinks list|add|remove|save-tab
+  active-tab                    read the active browser tab
+  open <silex://...>            resolve a launcher link
+  import <path> [--format FMT] [--dry-run]
+  ext new|install|remove|validate|inspect
+  ext list [--demo] [--json] | ext icons [--json]
+  mcp [--socket PATH]           serve JSON-RPC over standard input and output
+
+Use --socket PATH to control a running session. Add --demo before ctl for synthetic data.";
+
+const IMPORT: &str = "usage: silex [ctl] import <path> [--format auto|raycast|alfred|espanso|csv|macos-plist|textexpander|json] [--dry-run]";
+const SNIPPETS: &str =
+    "usage: silex snippets list | add <keyword> <name> <content> | remove <keyword>";
+const QUICKLINKS: &str = "usage: silex quicklinks list | add <keyword> <url> [--name N] [--symbol S] [--app A] | remove <keyword> | save-tab [--keyword K] [--name N]";
+
+pub fn is_usage_error(message: &str) -> bool {
+    matches!(message, IMPORT | SNIPPETS | QUICKLINKS)
+}
+
+fn help(arg: &str) -> bool {
+    matches!(arg, "help" | "--help" | "-h")
+}
+
+pub fn topic(ctl: bool, args: &[String]) -> Result<Option<String>, String> {
+    if ctl && args.first().is_none_or(|first| help(first)) {
+        return Ok(Some(CONTROL.into()));
+    }
+    if args == ["import"] {
+        return Err(IMPORT.into());
+    }
+    let [verb, flag] = args else { return Ok(None) };
+    if !help(flag) {
+        return Ok(None);
+    }
+    match verb.as_str() {
+        "config" => Ok(Some(format!("{}
+
+Commands:
+  list [--json]         inspect types, defaults and allowed values
+  get <key> [--json]    read one setting
+  set <key> <value>     validate a value before saving it
+  reset <key>           remove a setting override
+  reset --all           restore setting defaults and keep item customizations
+
+List values accept comma-separated entries or a JSON array.
+The opencode.password_set flag is read-only. Passwords are never displayed.",
+            config_cli::USAGE.replace("switchblade", "silex")))),
+        "import" => Ok(Some(format!("{IMPORT}
+
+Formats:
+  auto           detect the format from the file and its contents
+  raycast        snippet and quicklink JSON exports
+  alfred         snippet archives or JSON
+  espanso        YAML matches with static text
+  csv            CSV or TSV rows
+  macos-plist    text replacement XML or JSON
+  textexpander   plain text snippets from XML exports
+  json           snippet and quicklink arrays or collections
+
+Options:
+  --format FMT   select a format explicitly
+  --dry-run      preview counts and warnings without saving
+
+With ctl, import saves by default. Standalone import previews by default and accepts --apply to save."))),
+        "opencode-url" => Ok(Some("usage: silex ctl opencode-url [get | set <url> | <url> | reset]".into())),
+        "snippets" => Err(SNIPPETS.into()),
+        "quicklinks" => Err(QUICKLINKS.into()),
+        _ => Ok(None),
+    }
+}

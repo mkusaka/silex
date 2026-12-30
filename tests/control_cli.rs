@@ -10,7 +10,7 @@ impl Home {
         fs::create_dir(&root).unwrap();
         Self(root)
     }
-    fn call(&self, args: &[&str]) -> Value {
+    fn output(&self, args: &[&str]) -> std::process::Output {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_silex"));
         for var in [
             "SILEX_HOME",
@@ -21,12 +21,14 @@ impl Home {
         ] {
             cmd.env(var, &self.0);
         }
-        let out = cmd
-            .current_dir(&self.0)
+        cmd.current_dir(&self.0)
             .arg("ctl")
             .args(args)
             .output()
-            .unwrap();
+            .unwrap()
+    }
+    fn call(&self, args: &[&str]) -> Value {
+        let out = self.output(args);
         let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(reply["ok"], out.status.success());
         reply
@@ -505,4 +507,105 @@ fn plain_config_rejects_bad_arity_before_mutation_and_accepts_both_json_position
         }
     }
     assert_eq!(before, home.call(&["config", "get", "accent"]));
+}
+
+#[test]
+fn control_help_and_usage_are_local_even_with_a_socket() {
+    let h = Home::new();
+    let usage = h.output(&[]);
+    assert!(usage.status.success() && usage.stderr.is_empty());
+    assert!(
+        usage
+            .stdout
+            .starts_with(b"usage: silex [ctl] [--socket PATH]")
+    );
+    for args in [
+        &["help"][..],
+        &["-h"],
+        &["--help"],
+        &["--socket", "absent", "help"],
+    ] {
+        let out = h.output(args);
+        assert!(out.status.success());
+        assert_eq!(out.stdout, usage.stdout);
+    }
+    for op in ["config", "import", "opencode-url"] {
+        for flag in ["help", "-h", "--help"] {
+            let out = h.output(&[op, flag]);
+            assert!(out.status.success() && out.stderr.is_empty());
+            assert!(out.stdout.starts_with(b"usage: silex "));
+            assert!(String::from_utf8(out.stdout).unwrap().contains(op));
+        }
+    }
+    for args in [
+        &["snippets", "--help"][..],
+        &["quicklinks", "help"],
+        &["import"],
+        &["--demo", "inspect", "--mode"],
+        &["--demo", "mode", "--reveal"],
+        &["--demo", "quicklinks", "save-tab", "--keyword"],
+        &[
+            "--demo",
+            "quicklinks",
+            "save-tab",
+            "--name",
+            "x",
+            "--name",
+            "y",
+        ],
+        &["--demo", "logs", "--limit", "-1"],
+        &["--demo", "logs", "--clear", "--clear"],
+        &["--demo", "active-tab", "unexpected"],
+        &["--demo", "open"],
+    ] {
+        let out = h.output(args);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(out.stdout.is_empty() && !out.stderr.is_empty());
+    }
+    assert_eq!(fs::read_dir(&h.0).unwrap().count(), 0);
+}
+
+#[test]
+fn command_aliases_reuse_demo_and_keep_profile_read_only() {
+    let h = Home::new();
+    let active = h.call(&["--demo", "active-tab"]);
+    assert_eq!(active["data"]["found"], true);
+    assert_eq!(active["data"]["browser"], "Brave Browser");
+    assert_eq!(
+        h.call(&[
+            "--demo",
+            "quicklinks",
+            "save-tab",
+            "--keyword",
+            "k",
+            "--name",
+            "Synthetic"
+        ])["error"],
+        "profile writes disabled in demo"
+    );
+    assert_eq!(
+        h.call(&["--demo", "logs", "--clear", "--limit", "2"])["data"]["lines"],
+        json!([])
+    );
+    assert_eq!(
+        h.call(&["--demo", "inspect", "--mode", "emoji"])["data"]["mode"],
+        "emoji"
+    );
+    assert_eq!(
+        h.call(&["--demo", "mode", "emoji", "--reveal"])["data"]["mode"],
+        "emoji"
+    );
+    assert_eq!(
+        h.call(&["--demo", "toast", "one", "two", "--reveal"])["data"]["shown"],
+        true
+    );
+    assert_eq!(
+        h.call(&["--demo", "run", "Calculator", "--reveal"])["data"]["mode"],
+        "calculator"
+    );
+    assert_eq!(
+        h.call(&["--demo", "open", "silex://mode/emoji"])["ok"],
+        true
+    );
+    assert_eq!(fs::read_dir(&h.0).unwrap().count(), 0);
 }

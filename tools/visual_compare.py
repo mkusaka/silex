@@ -74,7 +74,7 @@ def compare(args, stage):
         output = stage / f"{mode}.png"
         try:
             result = subprocess.run(
-                [args.binary.resolve(), "--demo", "screenshot", output, "--mode", mode],
+                [args.binary.resolve(), "--demo", "--synthetic-catalog", "screenshot", output, "--mode", mode],
                 cwd=stage, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=180,
             )
         except (OSError, subprocess.TimeoutExpired):

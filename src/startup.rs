@@ -47,6 +47,7 @@ pub const SETTINGS_PAGES: &[&str] = &[
 #[derive(Default, Debug)]
 pub struct Start {
     pub roots: Vec<String>,
+    pub synthetic_catalog: bool,
     pub perf: bool,
     lab_gif: bool,
     pub query: String,
@@ -144,6 +145,14 @@ fn proof_fallbacks(raw: &str) -> Result<Vec<String>, String> {
 }
 
 impl Start {
+    pub fn launcher(&self, home: std::path::PathBuf, demo: bool) -> Launcher {
+        if demo {
+            Launcher::demo_catalog(home, self.synthetic_catalog)
+        } else {
+            Launcher::with_roots(home, false, &self.roots)
+        }
+    }
+
     pub fn parse(&mut self, args: &mut Vec<String>) -> Result<bool, String> {
         let Some(flag) = args.first().cloned() else {
             return Ok(false);

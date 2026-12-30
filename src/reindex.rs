@@ -1,4 +1,5 @@
 //! Keep a background file scan independent of the live profile and command catalog.
+mod demo;
 use super::{Action, Item, Launcher, Path, Row, extensions, platform, plugin, scripts};
 use std::sync::Arc;
 

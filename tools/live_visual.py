@@ -48,16 +48,14 @@ def frame(binary, reference, scene, stage):
                LP_NUM_THREADS="2", TZ="UTC", LANG="C.UTF-8")
     output = stage / "frame.png"
     if scene in OVERLAYS:
-        argv = [binary, "--demo"]
-        if reference:
-            argv.append("--synthetic-catalog")
+        argv = [binary, "--demo", "--synthetic-catalog"]
         argv += ["--headless-render", output, *OVERLAYS[scene]]
     elif reference:
         argv = [binary, "--demo", "--synthetic-catalog", "--headless-render", output]
         argv += (["--headless-query", QUERIES[scene]] if scene in QUERIES
                  else ["--headless-mode", MODES[scene]])
     else:
-        argv = [binary, "--demo", "screenshot", output]
+        argv = [binary, "--demo", "--synthetic-catalog", "screenshot", output]
         argv += [QUERIES[scene]] if scene in QUERIES else ["--mode", scene]
     try:
         result = subprocess.run(argv, cwd=stage, env=env, timeout=180,

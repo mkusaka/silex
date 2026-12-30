@@ -1394,7 +1394,7 @@ impl Panel {
                                 .get("search.hide_row_types")
                                 .is_some_and(|v| v == false);
                             let chord = if self.app.demo {
-                                (row.key == "app:Terminal.app").then_some("Alt+T")
+                                (row.key == self.app.demo_terminal_key()).then_some("Alt+T")
                             } else {
                                 #[cfg(feature = "hotkeys")]
                                 {

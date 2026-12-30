@@ -47,3 +47,37 @@ fn named_session_cli() {
     assert_eq!(fs::read_dir(home.join("dev-sessions")).unwrap().count(), 0);
     fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn demo_and_synthetic_profiles_have_distinct_starting_pins() {
+    let home = std::env::temp_dir().join(format!("silex-demo-pins-{}", std::process::id()));
+    fs::create_dir(&home).unwrap();
+    let pins = |flags: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_silex"))
+            .env("SILEX_HOME", &home)
+            .args(flags)
+            .args(["ctl", "inspect"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let rows = reply["data"]["rows"].as_array().unwrap();
+        [0, 1].map(|index| rows[index]["title"].as_str().unwrap().to_owned())
+    };
+    let platform = if cfg!(windows) {
+        ["Microsoft Edge", "Windows Terminal"]
+    } else {
+        ["Safari", "Ghostty"]
+    };
+    assert_eq!(pins(&["--demo"]), platform);
+    assert_eq!(
+        pins(&["--demo", "--synthetic-catalog"]),
+        ["Notes", "Terminal"]
+    );
+    assert_eq!(
+        pins(&["--synthetic-catalog", "--demo"]),
+        ["Notes", "Terminal"]
+    );
+    assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
+    fs::remove_dir(&home).unwrap();
+}

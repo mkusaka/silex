@@ -93,7 +93,7 @@ def smoke(binary, stage, fixtures_only=False):
     seen = {}
     for label, args in shots.items():
         output = stage / f"{label}.png"
-        run(label, "--demo", "screenshot", output, *args)
+        run(label, "--demo", "--synthetic-catalog", "screenshot", output, *args)
         digest = image_digest(output)
         previous = seen.get(digest)
         require(previous is None,
@@ -123,7 +123,7 @@ def smoke(binary, stage, fixtures_only=False):
     }
     for label, args in fixtures.items():
         output = stage / f"{label}.png"
-        run(label, "--demo", "--headless-render", output, *args)
+        run(label, "--demo", "--synthetic-catalog", "--headless-render", output, *args)
         digest = image_digest(output)
         require(digest not in seen, f"{label}: same image as {seen.get(digest)}")
         seen[digest] = label

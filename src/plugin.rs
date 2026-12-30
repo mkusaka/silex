@@ -600,6 +600,12 @@ impl Storage {
             Ok(())
         }
     }
+    /// Clear the granted installation using the same revision and write lock
+    /// as a guest clear-prefix request with an empty prefix.
+    pub fn reset(&self) -> Result<(), &'static str> {
+        let mut quota = 32 * 1024 * 1024;
+        self.request(23, &[0xa0], &mut quota).map(|_| ())
+    }
     fn request(&self, op: i32, payload: &[u8], remaining: &mut usize) -> KvResult<Vec<u8>> {
         if !self.allowed() {
             return Err("denied");

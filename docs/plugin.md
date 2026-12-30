@@ -99,3 +99,11 @@ A detail view uses the same view-level rule. A custom prompt still needs
 confirmation. A guest-managed search box sends a query on Return instead.
 The panel ignores primary-action key repeats and leaves text composition
 and unrelated focused controls alone.
+
+Ctrl+K (Cmd+K on macOS) opens the action menu. It lists the selected
+item's actions first, followed by actions for the whole view. Type to
+filter titles. Escape clears the filter, then dismisses the menu.
+Reload Plugin starts a fresh instance. Reset Plugin Data is available
+only for an approved storage grant and requires confirmation. It uses
+the same lock, revision counter and empty-prefix clear as a guest
+request. The storage permission itself remains in effect.

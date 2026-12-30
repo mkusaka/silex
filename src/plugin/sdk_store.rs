@@ -42,6 +42,7 @@ fn sdk_store_round_trip() {
         assert_eq!(previews[0]["text"], expected);
     };
     assert!(!grant.allowed());
+    assert!(grant.reset().is_err());
     launch("Storage unavailable");
     assert!(!path.exists());
 
@@ -58,4 +59,7 @@ fn sdk_store_round_trip() {
     grant.set(true).unwrap();
     launch("Storage restored");
     assert_eq!(fs::read(&path).unwrap(), saved);
+    grant.reset().unwrap();
+    launch("Storage saved");
+    launch("Storage restored");
 }

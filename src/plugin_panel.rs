@@ -5,6 +5,7 @@ mod detail;
 mod inline;
 #[cfg(test)]
 mod keyboard_test;
+mod menu;
 mod navigation;
 mod pack;
 pub use inline::RootPlugins;
@@ -81,6 +82,8 @@ pub struct PluginPanel {
     query: String,
     selected: String,
     view: Value,
+    menu: Option<menu::Menu>,
+    reset_pending: bool,
     confirmation: Option<(String, Message)>,
     catalog: Option<Vec<(String, String, String)>>,
 }
@@ -348,6 +351,15 @@ impl PluginPanel {
         self.busy = false;
     }
     pub(crate) fn back(&mut self, ctx: &egui::Context) -> bool {
+        if std::mem::take(&mut self.reset_pending) {
+            return true;
+        }
+        if let Some(menu) = &mut self.menu {
+            if !menu.clear() {
+                self.menu = None;
+            }
+            return true;
+        }
         if self.confirmation.take().is_some() {
             return true;
         }
@@ -475,6 +487,22 @@ impl PluginPanel {
             }
             ui.disable();
         }
+        if self.reset_pending {
+            ui.label("Clear saved data for this extension? This cannot be undone.");
+            if let Some(confirmed) = confirmation::buttons(ui) {
+                self.reset_pending = false;
+                if confirmed {
+                    if let Some((storage, true)) = &self.permission
+                        && storage.reset().is_ok()
+                    {
+                        self.open_arg(app, &self.key.clone(), self.arg.clone());
+                    } else {
+                        self.error = "Unable to clear extension data.".into();
+                    }
+                }
+            }
+            return;
+        }
         if let Some((text, _)) = &self.confirmation {
             ui.label(text);
             match confirmation::buttons(ui) {
@@ -485,6 +513,34 @@ impl PluginPanel {
                 }
                 Some(false) => self.confirmation = None,
                 None => {}
+            }
+            return;
+        }
+        if !self.busy && (menu::toggle(ui) || ui.button("Actions…").clicked()) {
+            self.menu = if self.menu.is_some() {
+                None
+            } else {
+                Some(menu::Menu::default())
+            };
+        }
+        if let Some(menu) = &mut self.menu {
+            if let Some(choice) = menu.show(
+                ui,
+                &self.view,
+                &self.selected,
+                &self.query,
+                matches!(self.permission, Some((_, true))),
+            ) {
+                self.menu = None;
+                match choice {
+                    menu::Choice::Run(prompt, msg) if prompt.is_empty() => {
+                        self.submit(ui.ctx(), msg)
+                    }
+                    menu::Choice::Run(prompt, msg) => self.confirmation = Some((prompt, msg)),
+                    menu::Choice::Close => {}
+                    menu::Choice::Reload => self.open_arg(app, &self.key.clone(), self.arg.clone()),
+                    menu::Choice::Reset => self.reset_pending = true,
+                }
             }
             return;
         }

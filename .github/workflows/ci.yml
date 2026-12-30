@@ -60,6 +60,7 @@ jobs:
           node src/native/devices/mock_bluetooth.cjs
           node src/agenda/mock_import.cjs
           node src/native/quit_mac_mock.cjs
+          node src/native/front_mac_mock.cjs
           target/debug/silex --motion-trace all
       - if: runner.os == 'Windows'
         shell: pwsh

@@ -121,9 +121,10 @@ mod tests {
         let cases = include_str!("windows_audio_tests.cs");
         let script =
             format!("Add-Type -TypeDefinition @'\n{BRIDGE}\n{cases}\n'@\n[SilexAudioTests]::Run()");
-        assert_eq!(
-            super::super::read(powershell(&script)).unwrap().trim(),
-            "ok"
-        );
+        // The fixture compiles the entire C# bridge plus mocks in a fresh
+        // PowerShell host. Leave the interactive reader's 8 s limit intact.
+        let raw = crate::native::execute_bounded::<65_536>(powershell(&script), None, true, 60)
+            .expect("Windows audio fixture failed");
+        assert_eq!(raw.trim(), "ok");
     }
 }

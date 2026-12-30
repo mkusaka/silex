@@ -39,11 +39,13 @@ function running(app) {
     const stopped = app.isTerminated;
     return stopped === false || stopped === 0;
 }
-function eligible(app) {
+function eligible(app, onlyHidden) {
     if (app.activationPolicy !== 0 || !running(app)) return false;
     const hidden = app.isHidden;
     const ready = app.isFinishedLaunching;
-    if (!(hidden === false || hidden === 0) || !(ready === true || ready === 1)) return false;
+    if (!(ready === true || ready === 1)) return false;
+    if (onlyHidden === true ? !(hidden === true || hidden === 1)
+        : !(hidden === false || hidden === 0)) return false;
     const bundle = clean(app.bundleIdentifier);
     const name = clean(app.localizedName);
     if (!bundle || !name || systemBundles.indexOf(bundle) >= 0 || protectedNames.indexOf(name) >= 0) return false;

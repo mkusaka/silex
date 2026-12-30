@@ -223,3 +223,20 @@ The 100,000-application p99 improved within each comparison. The
 run. Machine contention varied widely and the launcher sample still
 missed both p99 targets. Neither run establishes an idle-host latency
 bound or measures the upstream native executable.
+
+
+## Keyboard navigation
+
+Home and End move to the first and last result. Ctrl+Up and Ctrl+Down
+do the same on Windows and Linux. On macOS use Command. Page Up and
+Page Down move by the number of fully visible rows. Alt+Up and Alt+Down
+are equivalent. The Actions menu uses six rows per page. After scrolling
+the results by hand, Up and Down bring an off-screen selection back into
+the visible range.
+
+On macOS, Control+P or Control+K moves up and Control+N or Control+J
+moves down. These shortcuts leave the query or action filter intact.
+Command+K opens Actions. Windows and Linux use Ctrl+K for Actions.
+The reference XKB backend exposes Super+Ctrl as a separate modifier.
+The current Linux egui backend drops Super, so Silex cannot distinguish
+that chord from plain Ctrl.

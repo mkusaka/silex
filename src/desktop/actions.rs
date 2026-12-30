@@ -4,7 +4,7 @@ mod dialog;
 #[cfg(all(target_os = "macos", feature = "hotkeys"))]
 pub(super) use dialog::Dialog;
 mod picker;
-use super::{Action, Color32, Panel, egui};
+use super::{Action, Color32, Panel, egui, navigation};
 pub(super) use picker::Picker;
 use silex::native::application::Operation;
 
@@ -158,8 +158,7 @@ impl Panel {
     pub(super) fn action_menu(
         &mut self,
         ctx: &egui::Context,
-        up: bool,
-        down: bool,
+        step: Option<navigation::Step>,
         enter: bool,
         was_open: bool,
     ) -> (bool, Option<bool>) {
@@ -213,11 +212,8 @@ impl Panel {
         }
         let last = rows.len().saturating_sub(1);
         self.menu_index = self.menu_index.min(last);
-        if up {
-            self.menu_index = self.menu_index.saturating_sub(1);
-        }
-        if down {
-            self.menu_index = (self.menu_index + 1).min(last);
+        if let Some(step) = step {
+            self.menu_index = step.apply(self.menu_index, rows.len(), 6);
         }
         let mut selected = None;
         let mut modified_enter = false;
@@ -279,7 +275,7 @@ impl Panel {
                                     let painter = ui.painter();
                                     if active {
                                         painter.rect_filled(rect, 6., Color32::from_gray(72));
-                                        if up || down {
+                                        if step.is_some() {
                                             r.scroll_to_me(None);
                                         }
                                     }
@@ -456,14 +452,14 @@ fn focused_price_menu_routes_refresh_without_restarting_a_search_result() {
         ..Default::default()
     };
     let _ = ctx.run(input, |ctx| {
-        panel.action_menu(ctx, false, false, false, true);
+        panel.action_menu(ctx, None, false, true);
     });
     assert!(!panel.actions);
     assert_eq!(panel.notice, "Demo prices are fixed");
     assert!(panel.price_focused());
     panel.actions = true;
     let _ = ctx.run(Default::default(), |ctx| {
-        panel.action_menu(ctx, false, false, true, true);
+        panel.action_menu(ctx, None, true, true);
     });
     assert_eq!(panel.app.mode, "widgets");
 }
@@ -477,7 +473,7 @@ fn follow_from_a_filtered_root_quote_menu_clears_the_cashtag() {
     panel.actions = true;
     panel.actions_query = "follow".into();
     let _ = ctx.run(Default::default(), |ctx| {
-        let (picked, pin) = panel.action_menu(ctx, false, false, true, true);
+        let (picked, pin) = panel.action_menu(ctx, None, true, true);
         assert!(!picked && pin.is_none());
     });
     assert!(!panel.actions);
@@ -512,7 +508,7 @@ fn opening_click_does_not_dismiss_the_overlay() {
         let before = panel.actions;
         panel.actions |= open;
         let _ = ctx.run(input, |ctx| {
-            panel.action_menu(ctx, false, false, false, before);
+            panel.action_menu(ctx, None, false, before);
         });
         panel.actions
     };

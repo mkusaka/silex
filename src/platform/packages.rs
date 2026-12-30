@@ -63,19 +63,19 @@ pub(super) fn known(target: &str) -> bool {
 }
 
 #[cfg(windows)]
-fn query(script: &str) -> Result<String, String> {
+fn query(script: &str, timeout: u64) -> Result<String, String> {
     use std::{os::windows::process::CommandExt, process::Command};
     let mut command = Command::new("powershell.exe");
     command
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .creation_flags(0x08000000);
-    crate::native::execute_bounded::<1_048_576>(command, None, true, 5)
+    crate::native::execute_bounded::<1_048_576>(command, None, true, timeout)
 }
 
 #[cfg(windows)]
 pub(super) fn catalog(refresh: bool) -> Vec<Row> {
     if refresh {
-        let rows = query(include_str!("packages.ps1"))
+        let rows = query(include_str!("packages.ps1"), 5)
             .map(|text| decode(&text))
             .unwrap_or_default();
         if let Ok(mut current) = CURRENT.write() {
@@ -123,7 +123,8 @@ fn packaged_ids_are_typed_and_cached_membership_is_required() {
 fn script_handles_unicode_and_skips_injected_lines_without_reading_start_apps() {
     let script=include_str!("packages.ps1").replace("Get-StartApps",r#"@([pscustomobject]@{Name='Demo 例';AppID='Demo_abc!App'},[pscustomobject]@{Name="Bad`nDemo_bad!App`tBad";AppID='Bad_abc!App'})"#);
     assert!(!script.contains("Get-StartApps"));
-    let raw = query(&script).unwrap();
+    // Parallel CI can spend the live inventory budget just starting PowerShell.
+    let raw = query(&script, 60).unwrap();
     assert_eq!(
         decode(&raw),
         vec![("Demo 例".into(), format!("{PREFIX}Demo_abc!App"), false)]

@@ -95,12 +95,13 @@ impl Panel {
             return;
         }
         let mut exempt = None;
-        let mut restart_target = None;
-        let restart_windows = cfg!(windows) && key == "restart-frontmost";
-        if key == "quit-all-other-apps" || restart_windows {
+        let mut front_target = None;
+        let restart = key == "restart-frontmost";
+        let hide_mac = cfg!(target_os = "macos") && key == "hide-others";
+        if key == "quit-all-other-apps" || restart || hide_mac {
             let reviewed = self.native.exempt.take();
             let Some(origin) = self.exempt_origin() else {
-                self.notice = if restart_windows {
+                self.notice = if restart {
                     "Summon from the app you want to restart."
                 } else {
                     "Summon from the app you want to keep open."
@@ -108,12 +109,14 @@ impl Panel {
                 .into();
                 return;
             };
-            if confirmed {
+            if hide_mac {
+                front_target = Some((origin.1, std::time::SystemTime::now()));
+            } else if confirmed {
                 let Some(ticket) = reviewed.filter(|r| r.matches(key, origin)) else {
                     self.notice = "The foreground application changed. Summon again.".into();
                     return;
                 };
-                restart_target = Some((origin.1, ticket.started));
+                front_target = Some((origin.1, ticket.started));
             } else {
                 self.native.exempt = Some(OriginReview {
                     action: key,
@@ -136,7 +139,7 @@ impl Panel {
             self.native.pending = Some(key);
             return;
         }
-        if key == "hide-others" && !confirmed {
+        if key == "hide-others" && !hide_mac && !confirmed {
             self.layout = Some(super::layout::Pending {
                 command: key.into(),
                 deadline: std::time::Instant::now() + std::time::Duration::from_secs(3),
@@ -170,8 +173,10 @@ impl Panel {
                 choice
                     .ok_or_else(|| String::from("Select a download first"))
                     .and_then(|c| c.open())
-            } else if confirmed && restart_windows {
-                native::restart_windows::confirmed(restart_target)
+            } else if hide_mac || (cfg!(target_os = "macos") && confirmed && restart) {
+                native::front_mac::perform(key, front_target)
+            } else if confirmed && restart {
+                native::restart_windows::confirmed(front_target)
             } else if confirmed && native::quit::bulk(key) {
                 native::quit::confirmed(key, exempt)
             } else if native::requires_confirmation(key) && confirmed {
@@ -307,7 +312,7 @@ impl Panel {
                 }
                 ui.label(match key {
                     "dismiss-notifications" => "Dismiss visible notifications and notification groups in Notification Center.",
-                    "restart-frontmost" if cfg!(windows) => "Restart the app you summoned from. Save your work first. Documents and launch arguments will not be restored.",
+                    "restart-frontmost" => "Restart the app you summoned from. Save your work first. Documents and launch arguments will not be restored.",
                     "quit-all-apps" => "Request that open apps quit. Save all work first. Apps may prompt or refuse.",
                     "quit-all-other-apps" => "Keep the app you summoned from open. Other apps may prompt or refuse. Save all work first.",
                     "empty-trash" => "All items in the trash will be permanently removed.",
@@ -324,15 +329,7 @@ impl Panel {
                     self.native.download = None;
                 } else if ui.button(format!("Confirm {title}")).clicked() {
                     self.native.pending = None;
-                    if key == "restart-frontmost" && !cfg!(windows) {
-                        self.layout = Some(super::layout::Pending {
-                            command: key.into(),
-                            deadline: std::time::Instant::now() + std::time::Duration::from_secs(3),
-                        });
-                        ctx.request_repaint();
-                    } else {
-                        self.start_native(key, ctx, true);
-                    }
+                    self.start_native(key, ctx, true);
                 }
             });
         });

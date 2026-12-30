@@ -77,8 +77,8 @@ The first column contains the exact keys registered in [native](../src/native.rs
 | `dark-mode` | GNOME settings | Appearance preferences | Current user theme settings | Direct |
 | `hidden-files` | GTK file chooser | Finder shortcut | Explorer settings | Direct |
 | `keep-awake` | systemd-inhibit | caffeinate | Execution state request | Direct |
-| `show-desktop` `unhide-all` | X11 wmctrl | F11 or System Events | Shell minimize or undo | Direct |
-| `hide-others` | Unavailable | System Events | Foreground window and minimize | Direct |
+| `show-desktop` `unhide-all` | X11 wmctrl | F11 or AppKit | Shell minimize or undo | Direct |
+| `hide-others` | Unavailable | AppKit with summon origin | Foreground window and minimize | Direct |
 | `open-trash` | xdg-open trash URI | Finder | Recycle Bin | Direct |
 | `latest-copy` | wl-copy or xclip URI list | POSIX file reference | Clipboard file drop list | Direct |
 | `feedback` `check-updates` | xdg-open | open | Explorer | Direct |
@@ -89,7 +89,7 @@ The first column contains the exact keys registered in [native](../src/native.rs
 | `sleep` | systemctl suspend | System Events | Windows Forms | Confirm |
 | `eject-all` | Unavailable | Local external removable or ejectable volumes | Removable logical disks | Confirm |
 | `quit-all-apps` `quit-all-other-apps` | Unavailable | NSRunningApplication termination requests | CloseMainWindow requests | Confirm |
-| `restart-frontmost` | Unavailable | AppKit | Reviewed summon target and normal close | Confirm |
+| `restart-frontmost` | Unavailable | AppKit with reviewed summon origin | Reviewed summon target and normal close | Confirm |
 | `dismiss-notifications` | Unavailable | Notification Center actions and close buttons | Unavailable | Confirm |
 | `play-pause` `next-track` `previous-track` | playerctl MPRIS | Music or Spotify | Shell app command | Direct |
 | `volume-up` `volume-down` `toggle-mute` | wpctl | System output volume | Shell app command | Direct |

@@ -3,6 +3,7 @@
 pub mod application;
 #[path = "native/devices.rs"]
 pub mod devices;
+pub mod front_mac;
 #[path = "native/linux_settings.rs"]
 mod linux_settings;
 mod microphone;
@@ -137,26 +138,6 @@ fn linux(key: &str) -> Result<Command> {
 
 fn macos(key: &str) -> Result<Command> {
     Ok(match key {
-        "restart-frontmost" => cmd(
-            "/usr/bin/osascript",
-            &[
-                "-l",
-                "JavaScript",
-                "-e",
-                r#"
-ObjC.import("AppKit");
-const workspace=$.NSWorkspace.sharedWorkspace;
-const app=workspace.frontmostApplication;
-const url=app.bundleURL;
-const name=ObjC.unwrap(app.localizedName).toLowerCase();
-if (!url || name === "silex" || name === "finder" || app.activationPolicy !== 0) throw Error("Select a regular app");
-if (!app.terminate) throw Error("Quit refused");
-for (let i=0; i<50 && !app.terminated; i++) $.NSThread.sleepForTimeInterval(0.1);
-if (!app.terminated) throw Error("Application is still running");
-if (!workspace.openURL(url)) throw Error("Reopen failed");
-"#,
-            ],
-        ),
         "audio" => open(
             "macos",
             "x-apple.systempreferences:com.apple.Sound-Settings.extension",
@@ -183,16 +164,7 @@ if (!workspace.openURL(url)) throw Error("Reopen failed");
 tell application "System Events" to keystroke "." using {command down, shift down}"#,
         ),
         "show-desktop" => osascript(r#"tell application "System Events" to key code 103"#),
-        "hide-others" => osascript(
-            r#"tell application "System Events"
-set currentApp to first application process whose frontmost is true
-if name of currentApp is "Silex" then error "Select a target application"
-set visible of every application process whose background only is false and frontmost is false to false
-end tell"#,
-        ),
-        "unhide-all" => osascript(
-            r#"tell application "System Events" to set visible of every application process whose background only is false to true"#,
-        ),
+        "unhide-all" => front_mac::plan(key, None)?,
         "open-trash" => osascript(r#"tell application "Finder" to open trash"#),
         "empty-trash" => osascript(r#"tell application "Finder" to empty trash"#),
         "restart" => osascript(r#"tell application "System Events" to restart"#),
@@ -727,6 +699,7 @@ fn dispatch(os: &str, key: &str) -> Result<String> {
         "latest-open" => Err("Confirm a specific download before opening".into()),
         "audio-next-input" | "audio-next-output" => cycle(os, key),
         "keep-awake" => toggle_awake(os),
+        "unhide-all" if os == "macos" => front_mac::perform(key, None),
         "mic-mute" if os == "macos" => microphone::toggle(),
         "copy-now-playing" => playing(crate::media::snapshot()?),
         "eject-all" if os == "macos" => eject_status(&execute(plan(os, key)?, None, true, 30)?),
@@ -773,6 +746,15 @@ mod tests {
             .collect()
     }
     #[test]
+    fn actions_on_a_summoned_app_have_no_ambient_target_fallback() {
+        for os in ["windows", "macos"] {
+            assert!(plan(os, "restart-frontmost").is_err());
+        }
+        assert!(plan("macos", "hide-others").is_err());
+        assert_eq!(args("macos", "unhide-all")[0], "/usr/bin/osascript");
+    }
+
+    #[test]
     fn registration_is_unique_and_maps_every_static_action() {
         let mut ids = BTreeSet::new();
         let mut titles = BTreeSet::new();
@@ -782,7 +764,8 @@ mod tests {
             let mut found = false;
             for os in ["windows", "linux", "macos"] {
                 if quit::bulk(key)
-                    || (os == "windows" && key == "restart-frontmost")
+                    || (matches!(os, "windows" | "macos") && key == "restart-frontmost")
+                    || (os == "macos" && key == "hide-others")
                     || matches!(key, "latest-open" | "latest-copy")
                     || (os != "windows" && matches!(key, "audio-next-input" | "audio-next-output"))
                     || (os == "linux" && matches!(key, "dark-mode" | "hidden-files"))

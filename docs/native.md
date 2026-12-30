@@ -13,15 +13,24 @@ confirmation screen. Cancel or Escape discards the request. Empty Trash
 permanently clears the system trash. Restarting an app can interrupt work.
 Save documents and finish transfers first.
 
-For Hide All Apps Except Frontmost and macOS Restart Frontmost App,
-switch to the target window before the countdown ends. The OS resolves
-the foreground application at execution time. Another application taking
-focus can change the target.
-
-On Windows, summon Silex with the global shortcut from the app to restart.
-The confirmation is bound to that summon, window owner and command.
+On macOS and Windows, use the global shortcut from the application to
+restart. The review is bound to that summon, application and command.
 Leaving Silex before confirmation invalidates the request. Without the
-shortcut or with a missing origin, the command stays unavailable. Windows
+shortcut or with a missing origin, restart stays unavailable.
+
+On macOS, **Hide All Apps Except Frontmost** uses the same summon origin
+on selection and keeps every instance of its bundle visible if already
+visible. **Unhide All Apps** only targets hidden apps. Both use AppKit,
+exclude the launcher, system services and nested helpers, and report
+counts. The restart path checks the captured process and launch time,
+requests a normal quit, waits for termination and checks the resolved
+bundle identifier before requesting a reopen. It does not automatically
+switch to a newly focused app. Run `node src/native/front_mac_mock.cjs`
+to verify these paths with simulated AppKit objects.
+
+On Windows, **Hide All Apps Except Frontmost** still uses a countdown.
+Switch to the target before it ends. Another application taking focus
+can change this target. Windows restart instead
 checks the process start time against the start of review and rejects
 other users, other sessions, protected system processes, helper apps,
 shells, reparse points and missing or changed main windows. A read handle
@@ -52,8 +61,8 @@ records and callbacks.
 | Toggle Dark Mode | GNOME color scheme | Appearance preferences | App and system theme settings |
 | Toggle Hidden Files | GTK file chooser | Finder shortcut | Explorer settings |
 | Keep Awake | systemd-inhibit | caffeinate | Execution state request |
-| Show Desktop, Unhide All Apps | wmctrl on X11 | F11 shortcut, System Events | Shell minimize, undo minimize |
-| Hide All Apps Except Frontmost, Restart Frontmost App | Unavailable | System Events, AppKit | Desktop window APIs |
+| Show Desktop, Unhide All Apps | wmctrl on X11 | F11 shortcut, AppKit | Shell minimize, undo minimize |
+| Hide All Apps Except Frontmost, Restart Frontmost App | Unavailable | AppKit with summon origin | Desktop window APIs |
 | Open Trash, Empty Trash | xdg-open and GIO | Finder | Recycle Bin |
 | Eject All Disks | Unavailable | Local external removable or ejectable volumes | Removable logical disks |
 | Dismiss Notifications | Unavailable | Notification Center actions and close buttons | Unavailable |

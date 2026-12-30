@@ -9,6 +9,7 @@ mod inspect_keys;
 mod layout;
 pub mod motion;
 mod native_ui;
+mod navigation;
 mod pin_keys;
 mod quicklink;
 pub(crate) mod results;
@@ -129,6 +130,7 @@ fn run(
 struct Panel {
     session: Option<silex::dev_session::Session>,
     search_view: session::SearchView,
+    result_page: navigation::Page,
     motion: motion::State,
     app: Launcher,
     query: String,
@@ -191,6 +193,7 @@ impl Panel {
             app,
             session: None,
             search_view: Default::default(),
+            result_page: Default::default(),
             motion: Default::default(),
             query: String::new(),
             rows,
@@ -240,6 +243,7 @@ impl Panel {
         }
     }
     fn refresh(&mut self) {
+        self.result_page = Default::default();
         self.quicklink_stage = None;
         self.arguments = None;
         self.root_plugins.reset_selection();
@@ -1008,7 +1012,27 @@ impl Panel {
             return;
         }
         let pin_step = (up || down) && self.pin_keys(ctx);
-        let (up, down) = if pin_step { (false, false) } else { (up, down) };
+        let menu_step = if self.actions {
+            navigation::read(ctx, true)
+        } else {
+            None
+        };
+        if menu_step.is_some() {
+            navigation::consume(ctx, true);
+        }
+        let step = if self.actions || pin_step {
+            None
+        } else {
+            navigation::read(ctx, false)
+        };
+        let (up, down) = if self.actions {
+            (up, down)
+        } else {
+            (
+                matches!(step, Some(navigation::Step::Up | navigation::Step::First)),
+                matches!(step, Some(navigation::Step::Down | navigation::Step::Last)),
+            )
+        };
         let inline_input = self.app.mode == "root"
             && !self.actions
             && self.inspection.is_none()
@@ -1025,25 +1049,9 @@ impl Panel {
             let page = ctx
                 .input(|i| i.content_rect().height() as usize / 64)
                 .max(1);
-            let last = fields.len().saturating_sub(1);
-            self.field_index = ctx.input(|i| {
-                let current = self.field_index;
-                if up {
-                    current.saturating_sub(1)
-                } else if down {
-                    current.saturating_add(1).min(last)
-                } else if i.key_pressed(Key::PageUp) {
-                    current.saturating_sub(page)
-                } else if i.key_pressed(Key::PageDown) {
-                    current.saturating_add(page).min(last)
-                } else if i.key_pressed(Key::Home) {
-                    0
-                } else if i.key_pressed(Key::End) {
-                    last
-                } else {
-                    current
-                }
-            });
+            if let Some(step) = step {
+                self.field_index = step.apply(previous, fields.len(), page);
+            }
             reveal_field |= previous != self.field_index;
             if enter && let Some((_, value)) = fields.get(self.field_index) {
                 ctx.copy_text(value.clone());
@@ -1054,15 +1062,19 @@ impl Panel {
             || inline_input
             || (!self.actions && self.strip_input(ctx, up, down, enter));
         if menu && !inline_input && self.inspection.is_none() {
+            // egui also binds physical Ctrl+K to deleting the rest of the line.
+            ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::K));
             self.menu_index = 0;
             self.actions_query.clear();
             self.actions = !self.actions
         }
-        if up && !self.actions && !strip_input {
-            self.selected = self.selected.saturating_sub(1)
-        }
-        if down && !self.actions && !strip_input {
-            self.selected = (self.selected + 1).min(self.rows.len().saturating_sub(1))
+        if let Some(step) = step {
+            navigation::consume(ctx, false);
+            if !self.actions && !strip_input {
+                self.selected = self
+                    .result_page
+                    .advance(step, self.selected, self.rows.len());
+            }
         }
         let mut activate = enter && !self.actions && !strip_input;
         let held = ctx.input(|i| i.modifiers.command) && !self.actions && self.inspection.is_none();
@@ -1327,6 +1339,7 @@ impl Panel {
                                 });
                         });
                 }
+                self.result_page.begin(ctx);
                 let results = self
                     .search_view
                     .list()
@@ -1370,6 +1383,7 @@ impl Panel {
                                 &self.query,
                                 (i < pinned).then_some(&mut self.motion),
                             );
+                            self.result_page.row(i, response.rect, ui.clip_rect());
                             if !held && let Some(chord) = chord {
                                 results::binding(ui, response.rect, chord);
                             }
@@ -1394,16 +1408,7 @@ impl Panel {
                                     ui.visuals().text_color(),
                                 );
                             }
-                            if selected
-                                && !self.actions
-                                && (pin_step
-                                    || up
-                                    || down
-                                    || ctx.input(|i| {
-                                        i.key_pressed(egui::Key::Home)
-                                            || i.key_pressed(egui::Key::End)
-                                    }))
-                            {
+                            if selected && !self.actions && (pin_step || step.is_some()) {
                                 response.scroll_to_me(None);
                             }
                             if response.clicked() && !self.actions {
@@ -1420,7 +1425,7 @@ impl Panel {
                 }
                 self.search_view.offset(results.state.offset.y);
             });
-        let (picked, pin) = self.action_menu(ctx, up, down, enter, was_open);
+        let (picked, pin) = self.action_menu(ctx, menu_step, enter, was_open);
         activate = picked || (activate && !was_open);
         if let Some(prompt) = ask_draft {
             self.open_ask_draft(ctx, &prompt);

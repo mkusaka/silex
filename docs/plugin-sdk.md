@@ -244,24 +244,26 @@ cargo test --locked --lib plugin::tests::sdk_stream_round_trip -- --ignored --ex
 
 | Check | Observed result | Scope |
 | --- | --- | --- |
-| SDK unit tests | 22 passed | Synthetic ABI frames, malformed inputs, view encoding and launch dispatch |
+| SDK unit tests | 28 passed | Synthetic ABI frames, malformed inputs, view encoding, launch dispatch, HTTP options, clipboard, link previews and diagnostic levels |
 | SDK Clippy | Passed with warnings denied | All SDK targets |
 | Release build | Five modules built | Smoke, stream, store, choices and timer for `wasm32-unknown-unknown` |
 | Switchblade v0.1.3 validator | Both accepted | Fresh timer and choices modules, covering implicit and explicit initialization |
-| Standalone Silex host tests | 32 passed, none skipped | Plugin module, four compiled SDK guests and four pinned upstream guest fixtures |
+| Standalone Silex tests | 34 passed, none skipped | 33 plugin host tests plus one extracted widget label test |
 
 The standalone run compiled the plugin host and its submodules with
 Ohm and mold. It reused cached Silex library helpers and exercised the
 current installation and removal code in isolated temporary homes.
 It covered selection, Back, cancelling a form edit, switching to a grid,
 timer cancellation and continuation, storage denial, grant, revocation,
-reset and restoration. The stream test replayed synthetic responses.
+reset and restoration. The four compiled SDK guests were choices, timer,
+store and stream. The HTTP test cancelled a superseded request, checked
+the expanded URL and replayed binary responses in both modes.
 The upstream fixture test used coin-flip, UUID, Hacker News and GitHub
 without contacting live services.
 
-That snapshot included the initial Suspend cleanup behavior, the
-environment defaults and reduced motion flag, and one-use trap history.
-Later changes to Resume and paste receipts need separate coverage. The
+That snapshot covered Suspend, Resume, stale paste receipts, environment
+defaults, the reduced motion flag, one-use trap history, widget icon
+fallbacks and loading or error text replacing stale widget data. The
 standalone results do not measure desktop rendering, native clipboard
 delivery or the full application build.
 

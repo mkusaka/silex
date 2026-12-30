@@ -120,11 +120,171 @@ pub fn toast(message: &str) -> Result {
 }
 /// Append a non-sensitive diagnostic message to the plugin's info log.
 pub fn log_info(message: &str) -> Result {
-    effect(70, b"\xa2\x61l\x64info\x61m", message)
+    log::write(log::Level::Info, message)
 }
 /// Request a plain-text copy. Requires clipboard write permission.
 pub fn copy(text: &str) -> Result {
     effect(11, b"\xa1\x61c\xa1\x61t", text)
+}
+
+/// Session-local diagnostic entries. Avoid sensitive data even in debug logs.
+pub mod log {
+    use super::{Result, effect};
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Level {
+        Debug,
+        Info,
+        Warn,
+        Error,
+    }
+    impl Level {
+        fn prefix(self) -> &'static [u8] {
+            match self {
+                Self::Debug => b"\xa2\x61l\x65debug\x61m",
+                Self::Info => b"\xa2\x61l\x64info\x61m",
+                Self::Warn => b"\xa2\x61l\x64warn\x61m",
+                Self::Error => b"\xa2\x61l\x65error\x61m",
+            }
+        }
+    }
+    pub fn write(level: Level, message: &str) -> Result {
+        effect(70, level.prefix(), message)
+    }
+
+    #[test]
+    fn diagnostic_frames_use_the_four_abi_severities() {
+        for (level, name) in [
+            (Level::Debug, "debug"),
+            (Level::Info, "info"),
+            (Level::Warn, "warn"),
+            (Level::Error, "error"),
+        ] {
+            let msg = super::encode(level.prefix(), "ready").unwrap();
+            let fields = super::frame(&msg).unwrap();
+            assert_eq!(fields.required("l").unwrap().text(), Ok(name));
+            assert_eq!(fields.required("m").unwrap().text(), Ok("ready"));
+        }
+    }
+}
+
+/// Plain-text clipboard requests. Silex reads only text shared with this guest.
+pub mod clipboard {
+    pub use super::copy;
+    use super::{Error, Result, abi, encode, header, reply};
+
+    fn limit(max_bytes: u32) -> Vec<u8> {
+        let mut data = b"\xa1\x61n".to_vec();
+        header(&mut data, 0, max_bytes);
+        data
+    }
+    fn text(bytes: &[u8], max_bytes: u32) -> Result<String> {
+        let clip = reply(bytes, "clip")?.required("c")?.fields()?;
+        match clip.get("c").map(|v| v.0) {
+            Some([0xf5]) => return Err(Error::Rejected),
+            Some([0xf4]) | None => {}
+            _ => return Err(Error::Transfer),
+        }
+        let value = clip.get("t").map_or(Ok(""), |mut t| t.text())?;
+        if value.len() > max_bytes as usize {
+            return Err(Error::TooLarge);
+        }
+        Ok(value.to_owned())
+    }
+
+    /// Request up to max_bytes of UTF-8 text. Concealed data is refused.
+    pub fn read_text(max_bytes: u32) -> Result<String> {
+        text(&abi::request(10, &limit(max_bytes))?, max_bytes)
+    }
+
+    fn paste_request(text: &str) -> Result<Vec<u8>> {
+        let mut data = encode(b"\xa2\x61c\xa1\x61t", text)?;
+        if data.len() + 3 > super::MAX {
+            return Err(Error::TooLarge);
+        }
+        data.extend_from_slice(b"\x61h\xf5");
+        Ok(data)
+    }
+    /// Request a paste preview. Only a matching PasteDone event can confirm delivery.
+    pub fn paste(text: &str) -> Result<u64> {
+        let raw = abi::request(12, &paste_request(text)?)?;
+        reply(&raw, "req")?.required("i")?.count(0)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::FailureKind;
+        #[test]
+        fn manual_input_is_byte_bounded_and_never_concealed() {
+            assert_eq!(limit(65536), b"\xa1\x61n\x1a\x00\x01\x00\x00");
+            let input = b"\xa2\x61t\x64clip\x61c\xa1\x61t\x63\xe6\x97\xa5";
+            assert_eq!(text(input, 3).as_deref(), Ok("日"));
+            assert_eq!(text(input, 2), Err(Error::TooLarge));
+            assert_eq!(text(b"\xa2\x61t\x64clip\x61c\xa0", 0).as_deref(), Ok(""));
+            assert_eq!(
+                text(b"\xa2\x61t\x64clip\x61c\xa1\x61c\xf5", 1),
+                Err(Error::Rejected)
+            );
+            assert_eq!(
+                text(b"\xa2\x61t\x63err\x61e\xa1\x61k\x66denied", 1),
+                Err(Error::Host(FailureKind::Denied))
+            );
+        }
+        #[test]
+        fn paste_requests_preserve_plain_text_and_request_a_hidden_panel() {
+            assert_eq!(
+                paste_request("a\nb").unwrap(),
+                b"\xa2\x61c\xa1\x61t\x63a\nb\x61h\xf5"
+            );
+        }
+    }
+}
+
+/// Request host-confirmed panel actions. No native commands are run by the guest.
+pub mod shell {
+    use super::{Error, Result, abi, encode, reply};
+
+    fn request(url: &str) -> Result<Vec<u8>> {
+        if url.len() > 2048 {
+            return Err(Error::TooLarge);
+        }
+        let (scheme, rest) = url.split_once("://").ok_or(Error::Rejected)?;
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        if !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+            || authority.is_empty()
+            || authority.contains('@')
+            || !url.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
+        {
+            return Err(Error::Rejected);
+        }
+        encode(b"\xa1\x61u", url)
+    }
+    /// Ask the host to preview a credential-free HTTP(S) link. The manifest must allow its scheme.
+    pub fn open(url: &str) -> Result {
+        reply(&abi::request(40, &request(url)?)?, "ok")?;
+        Ok(())
+    }
+    pub fn close() -> Result {
+        reply(&abi::request(41, b"\xa0")?, "ok")?;
+        Ok(())
+    }
+    #[test]
+    fn allow_web_previews_only() {
+        assert_eq!(
+            request("https://example.invalid").unwrap(),
+            b"\xa1\x61u\x77https://example.invalid"
+        );
+        for url in [
+            "file:///fixture",
+            "https:///empty",
+            "https://@example.invalid",
+            "http://example.invalid\\",
+            "http://a b",
+        ] {
+            assert_eq!(request(url), Err(Error::Rejected));
+        }
+    }
 }
 
 /// Initial command context as ABI v1 CBOR.

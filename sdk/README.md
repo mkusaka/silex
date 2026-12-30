@@ -90,6 +90,19 @@ a manifest declaration and an explicit grant. See the [guest storage
 notes](../docs/plugin-sdk.md#approved-local-storage) for atomic edits,
 revision conflicts and prefix scans.
 
+## Clipboard, links and logs
+
+Use `clipboard::read_text(max_bytes)` to read UTF-8 text shared with the
+guest. Silex requires the user to provide the input explicitly. The
+helper rejects concealed data. `clipboard::copy(text)` and
+`clipboard::paste(text)` request plain-text previews. Only a matching
+`Event::PasteDone` receipt confirms a paste.
+
+`shell::open(url)` and `shell::close()` request previews for a web link
+and panel closure. The host checks approved schemes. Keep diagnostic
+messages short and free of private information when using
+`log::write(log::Level::Info, message)` or the `log_info` shortcut.
+
 ## Smoke check
 
 From the repository root, use the local Ohm distribution with its WASM standard library installed. CI uses Cargo. With a nondefault target directory, adjust the copy source accordingly.

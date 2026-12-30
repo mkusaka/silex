@@ -306,3 +306,19 @@ for the new implementation. The 100k launcher medians spanned 1.44–1.46 ms
 before and 1.16–1.48 ms after. Shared-host tail timings varied widely with
 concurrent builds. We kept the change for the candidate memory bound and
 dense workload results. The 5 ms p99 target remains open.
+
+### Metadata-aware rejection masks
+
+The previous catalog snapshot used two all-ones masks for any entry with
+a keyword or alternative title. Such entries always reached scoring.
+The new snapshot ORs the field masks and byte-pair masks during construction.
+An accepted field contributes all its required bits to the union. Combining
+unrelated fields can admit extra candidates, so ranking still verifies each
+term against an individual field. File paths keep their separate fallback
+and a matching alias prefix still disables the cached filter.
+
+The regression case builds 2,100 metadata-bearing entries. It compares
+cached pages against the uncached index across 17 queries including mixed
+fields, non-ASCII tokens, transpositions and alias prefixes. Every snapshot
+entry now lacks the bit for the absent character z. This is a candidate
+rejection check. It does not establish the latency target.

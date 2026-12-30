@@ -58,14 +58,17 @@ impl Catalog {
                 .0
                 .iter()
                 .map(|item| {
-                    if item.file.is_some()
-                        || !item.keywords.is_empty()
-                        || !item.alternatives.is_empty()
-                    {
-                        (u64::MAX, u64::MAX)
-                    } else {
-                        (item.title.mask, item.title.pairs)
+                    if item.file.is_some() {
+                        // Paths are searched independently of the display title.
+                        return (u64::MAX, u64::MAX);
                     }
+                    // Every required bit supplied by any field survives OR.
+                    // Bits from unrelated fields may admit extra candidates,
+                    // but scoring still checks each term in a single field.
+                    item.keywords.iter().chain(&item.alternatives).fold(
+                        (item.title.mask, item.title.pairs),
+                        |(mask, pairs), field| (mask | field.mask, pairs | field.pairs),
+                    )
                 })
                 .collect()
         });
@@ -78,6 +81,56 @@ impl Catalog {
 mod tests {
     use super::*;
     use crate::search::{Field, Item};
+
+    #[test]
+    fn metadata_masks_reject_impossible_terms_and_preserve_mixed_field_hits() {
+        let mut items = Vec::new();
+        for i in 0..2100 {
+            let mut item = Item::new(format!("app:{i}"), "Daily Planner");
+            item.keywords
+                .push(Field::new(if i % 2 == 0 { "café" } else { "toolbox" }));
+            item.alternatives.push(Field::new(if i % 3 == 0 {
+                "東京駅"
+            } else {
+                "OfficeSuite"
+            }));
+            items.push(item);
+        }
+        let catalog = Catalog::from(Index(items));
+        let mut profile = Profile::default();
+        profile.set_alias("app:2", "zzz").unwrap();
+        for query in [
+            "caf",
+            "fé",
+            "東",
+            "東京駅",
+            "daily 東京",
+            "café 東京駅",
+            "daily suite box",
+            "planner café",
+            "suite",
+            "fice",
+            "os",
+            "zs",
+            "z",
+            "p",
+            "d",
+            "zzz",
+            "officesute",
+        ] {
+            let expected = catalog.index.search(query, &profile, 0, 12);
+            assert_eq!(catalog.search(query, &profile, 0, 12), expected, "{query}");
+        }
+        let z = super::super::files::mask("z");
+        assert!(
+            catalog
+                .filters
+                .get()
+                .unwrap()
+                .iter()
+                .all(|(mask, _)| mask & z == 0)
+        );
+    }
 
     #[test]
     fn snapshots_follow_mutations_and_profile_edits() {

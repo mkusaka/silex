@@ -6,6 +6,7 @@ mod commands;
 pub(crate) use commands::command_keywords;
 mod convert;
 mod hotkeys;
+mod images;
 mod legacy_extensions;
 mod preferences;
 mod rates;
@@ -376,12 +377,14 @@ pub fn cli(root: &Path, args: &[String]) -> Result<Value> {
     if flags.iter().any(|s| {
         !matches!(
             s.as_str(),
-            "--history" | "--hotkeys" | "--apply" | "--replace" | "--dry-run"
+            "--history" | "--images" | "--hotkeys" | "--apply" | "--replace" | "--dry-run"
         )
     }) || flag("--apply") && flag("--dry-run")
+        || flag("--images") && !flag("--history")
     {
         return Err(
-            "Expected SOURCE [--history] [--hotkeys] [--replace] [--dry-run | --apply]".into(),
+            "Expected SOURCE [--history [--images]] [--hotkeys] [--replace] [--dry-run | --apply]"
+                .into(),
         );
     }
     let apply = flag("--apply");
@@ -393,6 +396,15 @@ pub fn cli(root: &Path, args: &[String]) -> Result<Value> {
         flag("--history"),
         opted_in.then_some(&mut shortcuts),
     )?;
+    let images = if flag("--images") {
+        let (_, share) = source_dirs(Path::new(source))?;
+        let raw = files
+            .get_mut("share/clipboard.tsv")
+            .ok_or("No clipboard history to import")?;
+        Some(images::import(&share, raw)?)
+    } else {
+        None
+    };
     let count = settings.values.len()
         + usize::from(shortcuts.has_summon())
         + usize::from(files.contains_key(GIF_CONFIG));
@@ -453,16 +465,18 @@ pub fn cli(root: &Path, args: &[String]) -> Result<Value> {
                 .map_err(|_| "Write interrupted. Run migrate-profile --rollback.")?;
         }
     }
-    Ok(
-        json!({"applied":apply,"changes":undo.keys().collect::<Vec<_>>(),"conflicts":conflicts,"settings":count,"preserved_only":inert,"history":flag("--history"),"hotkeys":opted_in.then(||shortcuts.report())}),
-    )
+    let mut report = json!({"applied":apply,"changes":undo.keys().collect::<Vec<_>>(),"conflicts":conflicts,"settings":count,"preserved_only":inert,"history":flag("--history"),"hotkeys":opted_in.then(||shortcuts.report())});
+    if let Some(n) = images {
+        report["images"] = json!(n);
+    }
+    Ok(report)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn fixture() -> (PathBuf, PathBuf, PathBuf) {
+    pub(super) fn fixture() -> (PathBuf, PathBuf, PathBuf) {
         let dir =
             std::env::temp_dir().join(format!("silex-migration-{}", getrandom::u64().unwrap()));
         let source = dir.join("source");

@@ -40,7 +40,7 @@ enumerates installed applications or runs a script, extension or provider.
 | share/usage.tsv | Include only with `--history`. Preserve legacy S scores and U/A ranking rows. |
 | share/calc-history.tsv | Include only with `--history`. Validate Calculator, Convert, Currency and Crypto entries with the same decoder as the desktop. |
 | share/rates-cache.tsv | Include only with `--history`. Preserve v1 data and convert dated fiat and cryptocurrency records for offline use. |
-| share/clipboard.tsv | Include only with `--history`. Require readable v2 history. External images are never opened or copied. |
+| share/clipboard.tsv | Include only with `--history`. Require readable v2 history. External image paths stay inert unless you also request `--images`. |
 
 The GIF importer takes the last valid upstream `max_kb` value. It skips
 sizes outside the local conversion range of 64–16,384 KiB. With an existing
@@ -280,3 +280,23 @@ changed the LF fixture for preset 10 from mist to custom. Git now preserves
 LF in the tracked TSV files. A separate test supplies literal CRLF bytes
 and still expects custom. This keeps actual imported profiles independent
 of repository checkout settings.
+
+### Including saved PNGs
+
+Use `migrate-profile SOURCE --history --images --dry-run` before adding
+`--apply`. This reads the copied profile's `share/clip-images` directory
+(or its standard-layout equivalent). It never follows the directory
+portion of an image path stored in history. Copy the PNGs alongside
+`clipboard.tsv` before migrating a profile from another machine.
+
+The importer requires the reference filename `clip-<16 lowercase hex digits>.png`
+and checks the macOS SHA-256 prefix or Linux/Windows FNV-1a name against
+the file. It checks the PNG header, dimensions and any recorded byte
+count. Missing or inconsistent files abort the preview or apply step.
+The report contains the number of converted images and no image paths.
+
+The same rollback journal covers the converted history. The first
+ordinary clipboard save moves the inline bytes to the managed image
+directory. Each source image must fit the 4 MiB image limit. The encoded
+history must fit the existing 8 MiB migration limit. If it exceeds that
+limit, omitting `--images` imports history without copying the files.

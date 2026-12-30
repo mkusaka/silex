@@ -247,10 +247,29 @@ struct Origin {
     home: std::path::PathBuf,
     dir: std::path::PathBuf,
     metadata: fs::Metadata,
+    generation: Option<u64>,
 }
 
 impl Origin {
     fn current(&self) -> bool {
+        let Some(id) = self.dir.file_name().and_then(|s| s.to_str()) else {
+            return false;
+        };
+        let config = self.home.join("config");
+        if crate::extensions::lifecycle::generation(&config, id) != Ok(self.generation) {
+            return false;
+        }
+        for root in [config.join("extensions"), config.join("plugins")] {
+            let candidate = root.join(id);
+            if candidate == self.dir {
+                break;
+            }
+            if root.symlink_metadata().is_ok_and(|m| m.is_dir())
+                && candidate.symlink_metadata().is_ok_and(|m| m.is_dir())
+            {
+                return false;
+            }
+        }
         let Ok(now) = self.dir.symlink_metadata() else {
             return false;
         };
@@ -276,8 +295,14 @@ impl Origin {
             .file_name()
             .and_then(|s| s.to_str())
             .ok_or("denied")?;
-        let file = crate::extensions::lifecycle::guard(&self.home.join("config"), id)
-            .map_err(|_| "conflict")?;
+        let config = self.home.join("config");
+        if !config.exists() {
+            if !self.current() {
+                return Err("denied");
+            }
+            crate::private_dir(&config).map_err(|_| "io")?;
+        }
+        let file = crate::extensions::lifecycle::guard(&config, id).map_err(|_| "conflict")?;
         self.current().then_some(file).ok_or("denied")
     }
 }
@@ -1778,6 +1803,7 @@ impl Session {
             .ok_or("Plugin is not installed.")?;
         let origin = Origin {
             home: home.to_path_buf(),
+            generation: crate::extensions::lifecycle::generation(&home.join("config"), slug)?,
             metadata: dir
                 .symlink_metadata()
                 .map_err(|_| "Plugin directory unavailable.")?,
@@ -2268,6 +2294,42 @@ mode="no-view"
         assert!(session.send(Event::Refresh).is_err());
         fs::remove_dir_all(home).unwrap();
     }
+    #[test]
+    fn fallback_without_config_stays_read_only_until_granted_and_retires_on_purge() {
+        let home =
+            std::env::temp_dir().join(format!("silex-fallback-{}", getrandom::u64().unwrap()));
+        let src = home.join("extensions/test");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("switchblade.toml"),
+            SAMPLE.replace("notify=true", "notify=true\nstore=true"),
+        )
+        .unwrap();
+        fs::write(src.join("plugin.wasm"), GUEST_WASM).unwrap();
+        let prepare = || {
+            Session::prepare(&home, "ext:test/show")
+                .unwrap()
+                .storage()
+                .unwrap()
+        };
+        let fallback = prepare();
+        assert!(!home.join("config").exists());
+        assert!(!home.join("data").exists());
+        fallback.set(true).unwrap();
+        assert!(fallback.allowed());
+        install(&home, &src).unwrap();
+        assert!(!fallback.allowed());
+        let args = ["ext", "remove", "test", "--purge"].map(String::from);
+        crate::extensions::lifecycle::cli(&home, &args, false)
+            .unwrap()
+            .unwrap();
+        assert!(fallback.set(true).is_err());
+        assert!(!home.join("data/plugin-test.grant").exists());
+        prepare().set(true).unwrap();
+        assert!(!fallback.allowed());
+        fs::remove_dir_all(home).unwrap();
+    }
+
     #[test]
     fn stale_session_cannot_restore_grants_or_logs_after_purge_and_reinstall() {
         let home = std::env::temp_dir().join(format!("silex-purge-{}", getrandom::u64().unwrap()));

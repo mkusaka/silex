@@ -234,12 +234,20 @@ pub(super) fn archive(config: &Path, id: &str) -> Result<String, String> {
     if !archive.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return Err("Invalid archive.".into());
     }
-    let dst = archive.join(format!(
-        "{}-{:x}",
-        id,
-        getrandom::u64().map_err(|_| "Archive unavailable.")?
-    ));
+    let previous = lifecycle::generation(config, id)?;
+    let generation = getrandom::u64().map_err(|_| "Archive unavailable.")?;
+    let dst = archive.join(format!("{id}-{generation:016x}"));
+    if previous == Some(generation) || dst.symlink_metadata().is_ok() {
+        return Err("Archive destination already exists.".into());
+    }
     fs::rename(src, dst).map_err(|_| "Could not move installed pack to archive.")?;
+    // Still under the lifecycle lock. Invalidate old sessions before allowing
+    // purge to unlink any data, even when a fallback directory survives.
+    crate::save(
+        &config.join(format!(".extension-{id}.generation")),
+        &format!("{generation:016x}"),
+    )
+    .map_err(|_| "Extension archived, but sessions could not be retired. Data retained.")?;
     Ok(json!({"removed":id,"archived":true}).to_string())
 }
 

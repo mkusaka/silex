@@ -46,6 +46,26 @@ pub(crate) fn guard(config: &Path, id: &str) -> Result<File, &'static str> {
     Ok(file)
 }
 
+// A fallback directory can survive a higher-priority install and purge.
+// Filesystem creation times alone also need not distinguish rapid reinstalls.
+pub(crate) fn generation(config: &Path, id: &str) -> Result<Option<u64>, String> {
+    if !slug(id) {
+        return Err(UNSAFE.into());
+    }
+    let marker = config.join(format!(".extension-{id}.generation"));
+    if !existing(config, true)? || !existing(&marker, false)? {
+        return Ok(None);
+    }
+    let mut bytes = [0; 16];
+    let mut file = File::open(marker).map_err(|_| UNSAFE)?;
+    if file.metadata().map_err(|_| UNSAFE)?.len() != bytes.len() as u64 {
+        return Err(UNSAFE.into());
+    }
+    file.read_exact(&mut bytes).map_err(|_| UNSAFE)?;
+    let value = std::str::from_utf8(&bytes).map_err(|_| UNSAFE)?;
+    Ok(Some(u64::from_str_radix(value, 16).map_err(|_| UNSAFE)?))
+}
+
 // Stage outside the search root. Readers see either a complete package or
 // no package, including when writing a module fails before its manifest.
 pub(super) fn stage(
@@ -345,7 +365,16 @@ mod tests {
         assert!(config.join("extensions/sample/switchblade.toml").exists());
         assert!(!home.join("data").exists());
         drop(lock);
+        let marker = config.join(".extension-sample.generation");
+        fs::write(&marker, "invalid").unwrap();
+        assert!(purge().is_err());
+        assert!(config.join("extensions/sample/switchblade.toml").exists());
+        fs::remove_file(&marker).unwrap();
         purge().unwrap();
+        let first = generation(&config, "sample").unwrap().unwrap();
+        install().unwrap();
+        purge().unwrap();
+        assert_ne!(generation(&config, "sample").unwrap().unwrap(), first);
         assert!(!config.join("extensions/sample").exists());
         fs::remove_dir_all(home).unwrap();
     }

@@ -52,8 +52,11 @@ filesystem failure after archival may leave some data in place.
 Installation, removal, grant changes, store requests and log snapshots share
 a per-slug advisory lock. A concurrent operation can report a busy extension.
 Log snapshots are best effort and are skipped on contention. Silex retains
-lock files across removals and checks the installation directory identity
-before writing session state. Close stale panels and reopen a reinstalled
+lock files across removals and records an archive identifier under
+`config/.extension-<slug>.generation` before purging data. Sessions check both
+the identifier and the active installation directory before writing state.
+A session opened from a fallback directory must also be reopened after a
+higher-priority installation is removed. Close stale panels and reopen a reinstalled
 plugin to grant permissions again. These guarantees cover cooperating Silex
 processes. Avoid editing the profile externally during these operations.
 

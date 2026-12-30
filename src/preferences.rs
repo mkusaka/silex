@@ -712,6 +712,60 @@ mod tests {
     }
 
     #[test]
+    fn filtered_binding_removal_keeps_the_filter_and_checks_saved_state() {
+        let mut f = Fixture::new(false);
+        let config = f.path.join("config");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(config.join("hotkey.txt"), "Alt+Space\n").unwrap();
+        let file = config.join("item-hotkeys.json");
+        fs::write(
+            &file,
+            r#"{"command:clipboard":"Ctrl+Shift+V","command:emoji":"F13"}"#,
+        )
+        .unwrap();
+        f.frame(vec![]);
+        f.type_text("clipboard keybind shift");
+        let remove = || {
+            [true, false]
+                .map(|pressed| Event::Key {
+                    key: egui::Key::Backspace,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND,
+                })
+                .into()
+        };
+        let changed = r#"{"command:clipboard":"Ctrl+Shift+V","command:emoji":"F14"}"#;
+        fs::write(&file, changed).unwrap();
+        f.frame(remove());
+        assert_eq!(fs::read_to_string(&file).unwrap(), changed);
+        assert!(f.panel.failed);
+        f.panel.bindings.open(&f.app, "");
+        f.frame(vec![]);
+        f.frame(remove());
+        let remaining = settings::bindings::load(&config).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining["command:emoji"], "F14");
+        assert!(f.panel.page == Page::Overview);
+        assert!(f.panel.back());
+        assert!(!f.panel.back());
+    }
+
+    #[test]
+    fn row_remove_mark_drops_only_the_filtered_demo_binding() {
+        let mut f = Fixture::new(true);
+        f.panel.bindings.example("hotkeys");
+        f.frame(vec![]);
+        f.type_text("clipboard keybind shift");
+        f.click("×");
+        let remain = f.panel.bindings.saved_rows(&f.app, &[]);
+        assert_eq!(remain.len(), 1);
+        assert_eq!(remain[0].0, "command:emoji");
+        assert!(!f.path.join("config/item-hotkeys.json").exists());
+    }
+
+    #[test]
     fn space_presets_change_only_the_draft() {
         let mut f = Fixture::new(false);
         f.click("Hotkeys");

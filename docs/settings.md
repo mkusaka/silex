@@ -133,7 +133,12 @@ Choose **Save shortcut** or **Assign shortcut** to persist it, then
 restart to request registration. The hotkeys feature and a free OS
 binding are required.
 
-The Hotkeys tab lists saved item shortcuts. The main settings search and
+The Hotkeys tab lists saved item shortcuts. Click the × on a saved
+binding, or select its row and press Ctrl+Backspace (Cmd+Backspace
+on macOS) to remove it. The filter stays in place. A concurrent change
+to the saved bindings cancels removal. The listener rejects removed
+targets immediately and releases the OS registration on restart.
+ The main settings search and
 the item shortcut filter match all entered terms across the displayed title,
 shortcut, item type and saved alias. Unavailable applications show their
 filename without parent directories. Other missing targets hide the internal

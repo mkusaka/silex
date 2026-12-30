@@ -219,6 +219,14 @@ impl ItemShortcuts {
         self.draft = self.saved.get(key).cloned().unwrap_or_default();
         Ok(())
     }
+    pub(super) fn remove_saved(&mut self, app: &Launcher, key: &str) -> Result<(), String> {
+        if !self.saved.contains_key(key) {
+            return Err("Shortcut changed. Reload before editing".into());
+        }
+        self.select(key);
+        self.change(app, true)
+    }
+
     pub(super) fn saved_rows(
         &self,
         app: &Launcher,

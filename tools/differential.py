@@ -329,6 +329,17 @@ def discovery(binary, root):
     return manifest, [call(*args) for args in cases]
 
 
+def extension_listing(binary, root):
+    root.mkdir(parents=True)
+    env = environment(root)
+    rows = subprocess.check_output([binary, "ext", "list", "--demo"], env=env, timeout=15)
+    result = json.loads(subprocess.check_output(
+        [binary, "ctl", "extensions", "list", "--demo", "--json"], env=env, timeout=15))
+    if len(rows.splitlines()) != 9 or len(result["data"]["packs"]) != 3:
+        raise ValueError("Unexpected Linux demo extension catalog")
+    return rows, result
+
+
 def collections(binary, root):
     root.mkdir(parents=True, exist_ok=True)
     env = environment(root)
@@ -483,7 +494,8 @@ with tempfile.TemporaryDirectory() as tmp:
             mismatches += 1
     if baseline == candidate:
         print(f"All {len(candidate)} configuration steps and 43 settings matched")
-    for name, check in [("CLI collection", collections), ("MCP collection", collection_mcp)]:
+    for name, check in [("CLI collection", collections), ("MCP collection", collection_mcp),
+                        ("demo extension listing", extension_listing)]:
         baseline, candidate = [check(binary, Path(tmp)/f"{check.__name__}-{i}")
                                for i, binary in enumerate(sys.argv[1:])]
         for index, (left, right) in enumerate(zip(baseline, candidate, strict=True)):

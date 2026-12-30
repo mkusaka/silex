@@ -16,6 +16,7 @@ pub(super) struct Nav {
     loaded: bool,
     focus: bool,
     reset_scroll: bool,
+    selected_binding: Option<String>,
 }
 
 fn section(key: &str) -> usize {
@@ -115,6 +116,7 @@ fn supported(index: usize) -> bool {
 impl Nav {
     fn select_tab(&mut self, tab: usize) {
         self.tab = tab;
+        self.selected_binding = None;
         self.needle.clear();
         self.row = 0;
         self.focus = true;
@@ -315,6 +317,35 @@ impl Preferences {
     }
     pub(super) fn overview(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
         self.nav.tab_input(ui.ctx());
+        // Only a previously displayed binding may claim primary+Backspace.
+        // This keeps word deletion available for ordinary settings searches.
+        let remove_key = self.nav.selected_binding.take().filter(|_| {
+            !ui.ctx()
+                .data(|d| d.get_temp::<bool>(egui::Id::new("silex-ime-preedit")))
+                .unwrap_or(false)
+                && ui.input_mut(|input| {
+                    let mut remove = false;
+                    input.events.retain(|event| {
+                        if let egui::Event::Key {
+                            key: egui::Key::Backspace,
+                            pressed: true,
+                            repeat,
+                            modifiers: m,
+                            ..
+                        } = event
+                            && m.command
+                            && !m.alt
+                            && !m.shift
+                            && !(m.ctrl && m.mac_cmd)
+                        {
+                            remove |= !*repeat;
+                            return false;
+                        }
+                        true
+                    });
+                    remove
+                })
+        });
         let id = ui.id().with("settings-filter");
         if std::mem::take(&mut self.nav.focus) || !ui.memory(|memory| memory.has_focus(id)) {
             ui.memory_mut(|m| m.request_focus(id));
@@ -328,6 +359,7 @@ impl Preferences {
                 .frame(false),
         );
         if query.changed() {
+            self.message.clear();
             self.nav.row = 0;
             self.nav.reset_scroll = true;
         }
@@ -382,6 +414,7 @@ impl Preferences {
             );
             push(section(key), key, label, summary(key, &current(app, key)));
         }
+        let first_binding = rows.len();
         if self.nav.tab == 3 || !term.is_empty() {
             let terms = term.split_whitespace().collect::<Vec<_>>();
             rows.extend(self.bindings.saved_rows(app, &terms));
@@ -401,6 +434,12 @@ impl Preferences {
         if down {
             self.nav.row = (self.nav.row + 1).min(end);
         }
+        self.nav.selected_binding = rows
+            .get(self.nav.row)
+            .filter(|_| self.nav.row >= first_binding)
+            .map(|(key, _, _)| key.clone());
+        let mut remove = remove_key
+            .filter(|key| self.nav.selected_binding.as_ref() == Some(key) && !query.changed());
         let mut action = None;
         let mut scroll = egui::ScrollArea::vertical();
         if std::mem::take(&mut self.nav.reset_scroll) {
@@ -453,14 +492,36 @@ impl Preferences {
                         egui::FontId::proportional(14.),
                         text,
                     );
+                    let binding = i >= first_binding;
+                    let cross = egui::Rect::from_center_size(
+                        rect.right_center() - egui::vec2(17., 0.),
+                        egui::vec2(32., 32.),
+                    );
+                    if binding {
+                        ui.painter().text(
+                            cross.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "×",
+                            egui::FontId::proportional(17.),
+                            ui.visuals().text_color(),
+                        );
+                    }
                     ui.painter().text(
-                        rect.right_center() - egui::vec2(10., 0.),
+                        rect.right_center() - egui::vec2(if binding { 40. } else { 10. }, 0.),
                         egui::Align2::RIGHT_CENTER,
                         format!("{value}  ›"),
                         egui::FontId::proportional(13.),
                         ui.visuals().text_color(),
                     );
-                    if response.clicked() || (selected && enter) {
+                    if binding
+                        && response.clicked_by(egui::PointerButton::Primary)
+                        && response
+                            .interact_pointer_pos()
+                            .is_some_and(|p| cross.contains(p))
+                    {
+                        self.nav.row = i;
+                        remove = Some(key.clone());
+                    } else if response.clicked() || (selected && enter) {
                         self.nav.row = i;
                         action = Some(key.as_str());
                     }
@@ -469,14 +530,39 @@ impl Preferences {
                     }
                 }
             });
+        if let Some(key) = remove {
+            let result = self.bindings.remove_saved(app, &key);
+            self.report(
+                result,
+                if app.demo {
+                    "Preview removed"
+                } else {
+                    "Shortcut removed"
+                },
+            );
+            self.nav.selected_binding = None;
+            self.nav.focus = true;
+            ui.ctx().request_repaint();
+            action = None;
+        }
         ui.horizontal(|ui| {
-            ui.weak(if app.demo {
+            ui.weak(if !self.message.is_empty() {
+                self.message.as_str()
+            } else if app.demo {
                 "Settings  ·  Demo"
             } else {
                 "Settings"
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.weak("Section  Tab      Choose  Enter");
+                ui.weak(if self.nav.selected_binding.is_some() {
+                    if cfg!(target_os = "macos") {
+                        "Remove  Cmd+Backspace      Edit  Enter"
+                    } else {
+                        "Remove  Ctrl+Backspace      Edit  Enter"
+                    }
+                } else {
+                    "Section  Tab      Choose  Enter"
+                });
             });
         });
         if let Some(key) = action {

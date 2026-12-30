@@ -1,3 +1,4 @@
+mod tiles;
 use super::Row;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Stroke, vec2};
 const TEXT: Color32 = Color32::from_rgb(216, 219, 224);
@@ -48,36 +49,6 @@ pub(crate) fn shortcut(ui: &mut egui::Ui, title: &str, keys: &[&str]) -> egui::R
     }
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
     r
-}
-
-fn demo_badge(p: &egui::Painter, c: Pos2, name: &str) {
-    let base = match name {
-        "Terminal" => Color32::from_rgb(32, 36, 48),
-        "Notes" | "Calendar" => Color32::from_rgb(236, 154, 31),
-        "Activity Monitor" => Color32::from_rgb(213, 87, 35),
-        "Calculator" | "Preview" => Color32::from_rgb(216, 52, 111),
-        _ => Color32::from_rgb(46, 103, 210),
-    };
-    let tile = egui::Rect::from_center_size(c, vec2(28., 28.));
-    p.rect_filled(tile, 7., base);
-    p.rect_stroke(
-        tile,
-        7.,
-        Stroke::new(1_f32, Color32::from_white_alpha(48)),
-        egui::StrokeKind::Inside,
-    );
-    let symbol = if name == "Terminal" {
-        '>'
-    } else {
-        name.chars().next().unwrap_or('?')
-    };
-    p.text(
-        c,
-        Align2::CENTER_CENTER,
-        symbol,
-        FontId::proportional(15.),
-        Color32::WHITE,
-    );
 }
 
 fn badge(p: &egui::Painter, c: Pos2, row: &Row) {
@@ -371,7 +342,7 @@ pub(super) fn row(
         );
     } else {
         if demo && row.kind == "app" {
-            demo_badge(p, left + vec2(20., 0.), &row.title);
+            tiles::demo_badge(p, left + vec2(20., 0.), &row.detail);
         } else {
             badge(p, left + vec2(20., 0.), row);
         }

@@ -58,6 +58,39 @@ impl Routes {
     }
 }
 
+// The desired map outlives a suspension. Changes committed by Backspace
+// while recording replace it before any OS keys are requested again.
+pub(super) struct Recorder {
+    desired: bindings::Bindings,
+    paused: bool,
+}
+
+impl Recorder {
+    pub(super) fn new(desired: bindings::Bindings) -> Self {
+        Self {
+            desired,
+            paused: false,
+        }
+    }
+
+    fn edited(&mut self, saved: &bindings::Bindings) -> bool {
+        self.desired.clone_from(saved);
+        !self.paused
+    }
+
+    fn transition(&mut self, listening: bool, wait_release: bool) -> Option<bindings::Bindings> {
+        if listening == self.paused || (!listening && wait_release) {
+            return None;
+        }
+        self.paused = listening;
+        Some(if listening {
+            bindings::Bindings::new()
+        } else {
+            self.desired.clone()
+        })
+    }
+}
+
 impl Shortcut {
     pub(crate) fn active_id(&self) -> u32 {
         self.key.id()
@@ -71,17 +104,47 @@ impl Shortcut {
         if app.demo {
             return Err("Demo shortcuts stay in memory".into());
         }
+        if self.recorder.edited(saved) {
+            self.reconcile_items(app, saved)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(crate) fn record_items(
+        &mut self,
+        app: &Launcher,
+        listening: bool,
+        wait_release: bool,
+    ) -> Result<(), String> {
+        if let Some(target) = self.recorder.transition(listening, wait_release) {
+            self.reconcile_items(app, &target)?;
+        }
+        Ok(())
+    }
+
+    fn reconcile_items(
+        &mut self,
+        app: &Launcher,
+        saved: &bindings::Bindings,
+    ) -> Result<(), String> {
         // Invalidate queued presses before calling the OS. Never hold the
         // listener mutex across registration or native focus capture.
-        let listener = |routes: Arc<Routes>| -> Result<(), String> {
+        let listener = |routes: Arc<Routes>, publish: bool| -> Result<(), String> {
             let mut guard = super::LISTENER
                 .lock()
                 .map_err(|_| "Shortcut listener unavailable")?;
             let listener = guard.as_mut().ok_or("Shortcut listener unavailable")?;
             listener.routes = routes;
+            if publish {
+                listener
+                    .tx
+                    .send(super::Delivery::Changed(listener.routes.clone()))
+                    .map_err(|_| "Shortcut listener unavailable")?;
+            }
             Ok(())
         };
-        listener(Arc::default())?;
+        listener(Arc::default(), false)?;
         if let Ok(mut state) = self.state.lock() {
             state.pending = None;
         }
@@ -94,12 +157,12 @@ impl Shortcut {
             |key| self.manager.unregister(key).is_ok(),
         );
         self.routes = Arc::new(routes);
-        listener(self.routes.clone())?;
+        listener(self.routes.clone(), true)?;
         if failures == 0 {
             Ok(())
         } else {
             Err(format!(
-                "Saved · {failures} shortcut changes unavailable. Check conflicts or restart."
+                "Shortcut changes unavailable ({failures}). Check conflicts or restart."
             ))
         }
     }
@@ -108,6 +171,86 @@ impl Shortcut {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suspension_and_resume_call_the_os_once_and_wait_for_key_up() {
+        let chord = parse("Ctrl+Shift+V").unwrap();
+        let summon = parse("Alt+Space").unwrap();
+        let saved = bindings::Bindings::from([("clipboard".into(), "Ctrl+Shift+V".into())]);
+        let mut recorder = Recorder::new(saved.clone());
+        let mut held = vec![chord];
+        let mut added = Vec::new();
+        let mut removed = Vec::new();
+        for (recording, down, expected) in [
+            (false, false, None),
+            (true, false, Some(false)),
+            (true, true, None),
+            (true, false, None),
+            (false, true, None),
+            (false, true, None),
+            (false, false, Some(true)),
+            (false, false, None),
+        ] {
+            let request = recorder.transition(recording, down);
+            assert_eq!(request.as_ref().map(|map| !map.is_empty()), expected);
+            if let Some(request) = request {
+                let (routes, failures) = Routes::reconcile(
+                    &mut held,
+                    summon,
+                    &request,
+                    |_| true,
+                    |key| {
+                        added.push(key);
+                        true
+                    },
+                    |key| {
+                        removed.push(key);
+                        true
+                    },
+                );
+                assert_eq!(failures, 0);
+                assert_eq!(routes.dispatch.contains_key(&chord.id()), !recording);
+            }
+        }
+        assert_eq!(added, [chord]);
+        assert_eq!(removed, [chord]);
+        assert_eq!(recorder.desired, saved);
+    }
+
+    #[test]
+    fn recording_retains_failed_assignments_but_never_restores_a_removed_key() {
+        let summon = parse("Alt+Space").unwrap();
+        let saved = bindings::Bindings::from([("clipboard".into(), "Ctrl+Shift+V".into())]);
+        let mut recorder = Recorder::new(saved.clone());
+        let mut held = Vec::new();
+        for available in [false, true] {
+            assert!(recorder.transition(true, false).unwrap().is_empty());
+            let request = recorder.transition(false, false).unwrap();
+            let (routes, failures) = Routes::reconcile(
+                &mut held,
+                summon,
+                &request,
+                |_| true,
+                |_| available,
+                |_| panic!("no active bindings"),
+            );
+            assert_eq!(failures == 0, available);
+            assert_eq!(routes.labels.contains_key("clipboard"), available);
+            assert_eq!(recorder.desired, saved);
+        }
+        let pause = recorder.transition(true, false).unwrap();
+        Routes::reconcile(
+            &mut held,
+            summon,
+            &pause,
+            |_| true,
+            |_| panic!("unexpected registration"),
+            |_| true,
+        );
+        assert!(!recorder.edited(&Default::default()));
+        assert!(recorder.transition(false, false).unwrap().is_empty());
+        assert!(held.is_empty());
+    }
 
     #[test]
     fn unchanged_and_transferred_chords_are_not_grabbed_twice() {

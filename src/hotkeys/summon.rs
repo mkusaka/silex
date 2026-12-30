@@ -15,8 +15,13 @@ mod items;
 mod presets;
 use items::Routes;
 
+enum Delivery {
+    Key(GlobalHotKeyEvent, Arc<Routes>),
+    Changed(Arc<Routes>),
+}
+
 struct Listener {
-    tx: mpsc::Sender<(GlobalHotKeyEvent, Arc<Routes>)>,
+    tx: mpsc::Sender<Delivery>,
     routes: Arc<Routes>,
 }
 static LISTENER: Mutex<Option<Listener>> = Mutex::new(None);
@@ -326,6 +331,7 @@ pub struct Shortcut {
     active: Arc<std::sync::atomic::AtomicU32>,
     items: Vec<HotKey>,
     routes: Arc<Routes>,
+    recorder: items::Recorder,
     state: Shared,
 }
 fn configured(config: &Path) -> Result<Option<HotKey>, String> {
@@ -432,7 +438,7 @@ impl Shortcut {
             if let Ok(listener) = LISTENER.lock()
                 && let Some(active) = listener.as_ref()
             {
-                let _ = active.tx.send((e, active.routes.clone()));
+                let _ = active.tx.send(Delivery::Key(e, active.routes.clone()));
             }
         }));
         let key = keys
@@ -466,13 +472,22 @@ impl Shortcut {
         std::thread::spawn(move || {
             let mut previous = key.id();
             let mut down = HashSet::new();
-            for (event, snapshot) in rx {
+            for delivery in rx {
+                let current = listener_key.load(std::sync::atomic::Ordering::Acquire);
+                let (event, snapshot) = match delivery {
+                    Delivery::Key(event, snapshot) => (event, snapshot),
+                    Delivery::Changed(routes) => {
+                        // An unregistered key may never deliver a release.
+                        // Keep held state for transfers and the summon key.
+                        down.retain(|id| *id == current || routes.dispatch.contains_key(id));
+                        continue;
+                    }
+                };
                 let id = event.id();
                 if event.state() != HotKeyState::Pressed {
                     down.remove(&id);
                     continue;
                 }
-                let current = listener_key.load(std::sync::atomic::Ordering::Acquire);
                 if current != previous {
                     down.remove(&previous);
                     previous = current;
@@ -493,6 +508,7 @@ impl Shortcut {
             active,
             items,
             routes,
+            recorder: items::Recorder::new(saved),
             state,
         })
     }

@@ -153,6 +153,14 @@ changes the target without registering the same key twice. A failed OS
 registration leaves the saved item visible in Settings with an error and
 no active binding. Without a listener the next launch retries registration.
 
+While either shortcut recorder is listening, Silex temporarily releases
+item bindings so a chord that is already assigned can reach the recorder.
+The summon shortcut stays registered. After input, the listener waits
+for key release before restoring the current assignments. Canceling,
+leaving Settings, hiding the panel or losing focus ends recording. If
+another app claims a key during recording, Silex reports the conflict and
+keeps the assignment for a future retry.
+
 The Hotkeys tab lists saved item shortcuts. Click an available item or
 press Enter to start recording. The recorder shows held modifiers as
 you type. Space activates the selected settings row when the filter

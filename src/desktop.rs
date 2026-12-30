@@ -1523,6 +1523,21 @@ impl eframe::App for Panel {
             self.refresh();
         }
         self.draw(ctx);
+        #[cfg(feature = "hotkeys")]
+        if let Some(shortcut) = &mut self.shortcut {
+            // This runs even if a mode handler returned early on Escape,
+            // navigation, a summon toggle, or a native focus transition.
+            let focused = self.app.mode == "settings"
+                && crate::hotkeys::visibility(ctx) != Some(false)
+                && ctx.input(|input| input.focused);
+            let key_down = focused && ctx.input(|input| !input.keys_down.is_empty());
+            let (listening, wait_release) = self.preferences.recording_scope(focused, key_down);
+            if let Err(error) = shortcut.record_items(&self.app, listening, wait_release) {
+                self.notice.clone_from(&error);
+                self.preferences.recording_error(error);
+                ctx.request_repaint();
+            }
+        }
         if !self.app.demo {
             let tick = self.alarm.poll(&self.app.home.join("share"));
             self.shell.set_deadline(tick.deadline);

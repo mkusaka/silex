@@ -19,6 +19,27 @@ pub(super) struct ItemShortcuts {
 
 #[cfg(feature = "hotkeys")]
 impl super::Preferences {
+    /// Keep listening only while the recorder is in the visible, focused
+    /// settings page. A transfer confirmation is no longer listening.
+    pub(crate) fn recording_scope(&mut self, focused: bool, key_down: bool) -> (bool, bool) {
+        let summon = focused && self.page == super::Page::Shortcut;
+        let items = focused && self.page == super::Page::Bindings;
+        self.recording &= summon;
+        self.bindings.recording &= items;
+        (
+            self.recording || self.bindings.recording,
+            key_down && (summon || items),
+        )
+    }
+
+    pub(crate) fn recording_error(&mut self, error: String) {
+        if self.page == super::Page::Bindings {
+            self.bindings.message = error;
+        } else {
+            self.report(Err(error), "");
+        }
+    }
+
     pub(crate) fn active_summon(&mut self, id: u32) {
         self.bindings.active_summon = Some(id);
     }
@@ -156,7 +177,7 @@ pub(super) fn capture(ui: &egui::Ui, app: &Launcher) -> Option<Capture> {
         .data(|d| d.get_temp::<bool>(egui::Id::new("silex-ime-preedit")))
         .unwrap_or(false);
     ui.input_mut(|input| {
-        let mut result = None;
+        let mut result = (!input.focused).then_some(Capture::Finish);
         let current = input.modifiers;
         // Capture before rendering any text field. Winit translates primary
         // C, V and X into editing events. Never treat their data as input.
@@ -696,4 +717,32 @@ fn only_committed_item_edits_trigger_a_single_registration_update() {
         Ok(())
     });
     assert_eq!(preferences.bindings.message, "Shortcuts updated");
+}
+
+#[cfg(all(test, feature = "hotkeys"))]
+#[test]
+fn shortcut_capture_exits_on_back_focus_loss_and_navigation() {
+    use super::{Page, Preferences};
+    for page in [Page::Shortcut, Page::Bindings] {
+        let mut prefs = Preferences {
+            page,
+            ..Default::default()
+        };
+        let start = |p: &mut Preferences| {
+            p.recording = page == Page::Shortcut;
+            p.bindings.recording = page == Page::Bindings;
+            assert_eq!(p.recording_scope(true, false), (true, false));
+        };
+        start(&mut prefs);
+        assert!(prefs.back());
+        assert_eq!(prefs.recording_scope(true, false), (false, false));
+        start(&mut prefs);
+        assert_eq!(prefs.recording_scope(false, true), (false, false));
+        assert_eq!(prefs.recording_scope(true, false), (false, false));
+        start(&mut prefs);
+        prefs.page = Page::Overview;
+        assert_eq!(prefs.recording_scope(true, true), (false, false));
+        prefs.page = page;
+        assert_eq!(prefs.recording_scope(true, false), (false, false));
+    }
 }

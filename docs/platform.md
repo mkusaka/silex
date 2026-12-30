@@ -41,6 +41,13 @@ A shortcut and package entry for the same app can both appear when the
 shortcut's package identity is unavailable. Filesystem actions and
 process controls are omitted for packaged rows.
 
+Windows Start Menu shortcut discovery filters common maintenance and
+documentation labels by word boundaries. For example, it omits
+`Uninstall Example`, `Release Notes` and `Example Help` while retaining
+`SupportAssist` and `Driver Helper`. This filter reads shortcut filenames
+only. It does not resolve target executables or inspect arguments and
+does not filter ordinary file-search results.
+
 For per-file handler choice on macOS and Windows see [Open In](open-in.md).
 
 ## Reveal a local item

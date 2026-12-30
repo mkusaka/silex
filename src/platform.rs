@@ -4,6 +4,8 @@ pub(crate) mod macos;
 #[cfg(any(windows, test))]
 mod packages;
 mod reveal;
+#[cfg(any(windows, test))]
+mod shortcuts;
 use crate::search::FileIndex;
 pub use reveal::reveal;
 use std::{
@@ -133,8 +135,10 @@ fn apps(roots: Vec<PathBuf>) -> Vec<(String, String, bool)> {
                     }
                 }
                 #[cfg(windows)]
-                if kind.is_file() && name.to_ascii_lowercase().ends_with(".lnk") {
-                    out.push((name[..name.len() - 4].into(), s.into(), false));
+                if kind.is_file()
+                    && let Some(title) = shortcuts::title(name)
+                {
+                    out.push((title.into(), s.into(), false));
                 }
             }
         }

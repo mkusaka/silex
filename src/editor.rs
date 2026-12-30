@@ -32,6 +32,7 @@ pub struct Editor {
     from_root: bool,
     from_clipboard: bool,
     focus_form: bool,
+    review_focus: Option<egui::Id>,
     prompt: Option<(arguments::Prompt, bool)>,
     original: Option<Entry>,
     confirm: Option<bool>,
@@ -95,6 +96,9 @@ impl Editor {
         if self.from_clipboard {
             *self = Self::default();
         }
+        // collection_key checks finished_root_edit before the next show.
+        // Explicit navigation supersedes that return-to-root decision.
+        self.from_root = false;
         self.navigation_filter = Some(text);
     }
 
@@ -232,6 +236,7 @@ impl Editor {
     fn begin(&mut self, row: Option<Entry>) {
         self.actions = false;
         self.focus_form = true;
+        self.review_focus = None;
         self.browser.clear();
         self.apps = Default::default();
         self.draft = Some(row.clone().unwrap_or_default());
@@ -373,6 +378,7 @@ impl Editor {
             link,
             creating,
             std::mem::take(&mut self.focus_form),
+            self.review_focus.take(),
             [key, title, body],
         );
         ui.horizontal(|ui| {
@@ -439,12 +445,14 @@ impl Editor {
             && !self.apps.changed(&self.browser);
         ui.horizontal_wrapped(|ui| {
             if ui.add_enabled(edit, egui::Button::new("Save")).clicked() || save {
+                self.review_focus = ui.memory(|m| m.focused()).filter(|id| ids.contains(id));
                 self.confirm = Some(false);
             }
             if ui
                 .add_enabled(edit && !creating, egui::Button::new("Remove"))
                 .clicked()
             {
+                self.review_focus = ui.memory(|m| m.focused()).filter(|id| ids.contains(id));
                 self.confirm = Some(true);
             }
             if ui
@@ -505,7 +513,6 @@ impl Editor {
             self.selected = 0;
             self.actions = false;
             self.confirm = None;
-            self.from_root = false;
             self.focus = true;
             self.menu_index = 0;
         } else if let Some(serde_json::Value::String(query)) = fixture {
@@ -542,6 +549,18 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn explicit_search_wins_over_a_completed_return_to_root() {
+        let mut editor = Editor {
+            from_root: true,
+            ..Default::default()
+        };
+        assert!(editor.finished_root_edit());
+        editor.navigation_filter("incoming".into());
+        assert!(!editor.finished_root_edit());
+        assert_eq!(editor.navigation_filter.as_deref(), Some("incoming"));
+    }
+
     #[test]
     fn create_link_preserves_same_view_edits_and_never_carries_clipboard_text() {
         let mut app = Launcher::new(Default::default(), true);

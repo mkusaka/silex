@@ -16,6 +16,7 @@ pub(super) fn route(
     link: bool,
     creating: bool,
     first: bool,
+    resume: Option<Id>,
     values: [&str; 3],
 ) -> ([Id; 4], bool) {
     let ids =
@@ -41,6 +42,10 @@ pub(super) fn route(
             (true, false) => BODY,
         };
         ui.memory_mut(|m| m.request_focus(ids[field]));
+    } else if let Some(id) = resume.filter(|id| ids.contains(id)) {
+        // The review hides the original widgets. Restore focus without
+        // resetting the previous caret, selection or undo buffer.
+        ui.memory_mut(|m| m.request_focus(id));
     }
     let Some(active) = ui.memory(|m| ids.iter().position(|&id| m.has_focus(id))) else {
         return (ids, false);
@@ -186,6 +191,46 @@ mod tests {
         );
         assert_eq!(panel.confirm, Some(false));
         assert!(panel.back() && panel.draft.is_some());
+    }
+
+    #[test]
+    fn dismissing_save_review_returns_typing_to_the_previous_caret() {
+        let ctx = Context::default();
+        let mut app = Launcher::new(Default::default(), true);
+        let mut editor = Editor {
+            mode: "snippets".into(),
+            ..Default::default()
+        };
+        editor.begin(Some((";entry".into(), "Title".into(), "abc".into())));
+        frame(&ctx, &mut editor, &mut app, vec![]);
+        for _ in 0..2 {
+            frame(
+                &ctx,
+                &mut editor,
+                &mut app,
+                press(Key::Tab, Modifiers::NONE),
+            );
+        }
+        frame(
+            &ctx,
+            &mut editor,
+            &mut app,
+            press(Key::ArrowLeft, Modifiers::NONE),
+        );
+        frame(
+            &ctx,
+            &mut editor,
+            &mut app,
+            press(Key::Enter, Modifiers::NONE),
+        );
+        assert_eq!(editor.confirm, Some(false));
+        for _ in 0..2 {
+            frame(&ctx, &mut editor, &mut app, vec![]);
+        }
+        assert!(editor.back());
+        frame(&ctx, &mut editor, &mut app, vec![Event::Text("港".into())]);
+        assert_eq!(editor.draft.as_ref().unwrap().2, "ab港c");
+        assert!(editor.confirm.is_none() && editor.review_focus.is_none());
     }
 
     #[test]

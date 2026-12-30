@@ -1,5 +1,7 @@
 //! Live desktop appearance, plus an opt-in Spotlight shortcut repair.
 mod studio;
+#[cfg(any(target_os = "macos", windows, test))]
+mod tray;
 use eframe::egui::{self, IconData, ViewportCommand};
 use silex::Launcher;
 use std::{fs, path::Path};
@@ -173,9 +175,87 @@ pub struct ShellPrefs {
     actions: bool,
     #[cfg(any(target_os = "macos", windows))]
     menu: Option<platform::Menu>,
+    #[cfg(any(target_os = "macos", windows))]
+    meetings: tray::Meetings,
+    #[cfg(any(target_os = "macos", windows))]
+    deadline: Option<i64>,
 }
 
 impl ShellPrefs {
+    pub fn resident(&self) -> bool {
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            self.menu.is_some()
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        {
+            false
+        }
+    }
+
+    pub fn set_deadline(&mut self, end: Option<i64>) {
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            if self.deadline != end
+                && let Some(menu) = self.menu.as_mut()
+            {
+                menu.status(end, &self.meetings.title);
+            }
+            self.deadline = end;
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let _ = end;
+    }
+
+    pub fn poll(&mut self, ctx: &egui::Context, app: &Launcher) -> Option<&'static str> {
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            use std::sync::mpsc::TryRecvError;
+            use tray::Action;
+            if app.demo {
+                return None;
+            }
+            let menu = self.menu.as_mut()?;
+            let enabled = app
+                .options
+                .get("meeting_notifications")
+                .is_some_and(|v| v == true);
+            let meeting = self.meetings.poll(&app.home, enabled);
+            menu.status(self.deadline, meeting);
+            match menu.events.try_recv() {
+                Ok(Action::Open) => return Some("root"),
+                Ok(Action::Settings) => return Some("settings"),
+                #[cfg(any(target_os = "macos", test))]
+                Ok(Action::Join) if !meeting.is_empty() => return Some("join-meeting"),
+                #[cfg(any(target_os = "macos", test))]
+                Ok(Action::Join) => return Some("schedule"),
+                Ok(Action::Quit) => ctx.send_viewport_cmd(ViewportCommand::Close),
+                Ok(Action::Hide) => {
+                    if let Err(e) = self.apply(
+                        ctx,
+                        &app.home,
+                        Profile {
+                            menu: false,
+                            ..self.profile
+                        },
+                    ) {
+                        self.message = e;
+                    }
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.menu = None;
+                    self.meetings = Default::default();
+                    self.message = "Status icon stopped. Toggle it to retry.".into();
+                    reveal(ctx);
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let _ = (ctx, app);
+        None
+    }
+
     pub fn start(&mut self, ctx: &egui::Context, app: &Launcher) {
         self.profile = Profile::load(app);
         if app.demo {
@@ -213,6 +293,12 @@ impl ShellPrefs {
     fn set_menu(&mut self, ctx: &egui::Context, enabled: bool) -> Result<(), String> {
         #[cfg(any(target_os = "macos", windows))]
         {
+            if self.menu.is_some() == enabled {
+                return Ok(());
+            }
+            if !enabled {
+                self.meetings = Default::default();
+            }
             self.menu = if enabled {
                 Some(platform::Menu::new(ctx.clone())?)
             } else {
@@ -279,7 +365,8 @@ impl ShellPrefs {
             "menu-icon" => {
                 ui.heading("Toggle Menu Bar Icon");
                 if cfg!(any(target_os = "macos", windows)) {
-                    ui.label("Click the menu bar or tray icon to bring Silex forward.");
+                    ui.label("Click the icon to show Silex. Right-click for settings, hide and quit.");
+                    ui.label("Meeting reminders also show the next local meeting title and time on the icon menu or tooltip.");
                     ui.checkbox(&mut next.menu, "Show Silex in the menu bar or system tray");
                 } else {
                     ui.label("Menu bar icons require macOS or Windows.");
@@ -346,16 +433,17 @@ fn move_conflict(home: &Path) -> Result<bool, String> {
 }
 
 #[cfg(target_os = "macos")]
-pub use platform::timer_deadline;
-
-#[cfg(target_os = "macos")]
 mod platform {
-    use super::{IconData, egui};
+    use super::{
+        IconData, egui,
+        tray::{self, Action},
+    };
     use dispatch2::{DispatchQueue, DispatchTime};
     use objc2::{AnyThread, MainThreadMarker, rc::Retained};
     use objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSButtonType, NSImage, NSImageView,
-        NSStatusBar, NSStatusItem,
+        NSApplication, NSApplicationActivationPolicy, NSButtonType, NSEventMask,
+        NSEventModifierFlags, NSEventType, NSImage, NSImageView, NSPopUpButtonCell, NSStatusBar,
+        NSStatusItem,
     };
     use objc2_foundation::{NSData, NSString};
     use std::{
@@ -408,19 +496,25 @@ mod platform {
     // Keep AppKit objects on the UI thread. A toggle button latches the click
     // even when the launcher window is hidden and eframe is not rendering.
     thread_local! {
+        static MEETING:RefCell<String>=const{RefCell::new(String::new())};
         static DEADLINE:std::cell::Cell<Option<i64>>=const{std::cell::Cell::new(None)};
         static DISPLAY:std::cell::Cell<Option<i64>>=const{std::cell::Cell::new(None)};
         static ITEM:RefCell<Option<Retained<NSStatusItem>>>=const{RefCell::new(None)};
     }
 
-    pub fn timer_deadline(end: Option<i64>) {
-        DEADLINE.set(end);
-    }
-
     pub struct Menu {
         _lifetime: Arc<()>,
+        pub(super) events: std::sync::mpsc::Receiver<Action>,
     }
     impl Menu {
+        pub fn status(&mut self, end: Option<i64>, meeting: &str) {
+            DEADLINE.set(end);
+            MEETING.with_borrow_mut(|text| {
+                if text != meeting {
+                    meeting.clone_into(text);
+                }
+            });
+        }
         pub fn new(ctx: egui::Context) -> Result<Self, String> {
             let mtm = main_thread()?;
             let bar = NSStatusBar::systemStatusBar();
@@ -430,16 +524,21 @@ mod platform {
                 return Err("Cannot create menu bar button.".into());
             };
             button.setButtonType(NSButtonType::Toggle);
+            button.sendActionOn(NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp);
             button.setTitle(&NSString::from_str("◈"));
             button.setToolTip(Some(&NSString::from_str("Show Silex")));
             DISPLAY.set(None);
             ITEM.set(Some(item));
             let token = Arc::new(());
-            poll(ctx, Arc::downgrade(&token));
-            Ok(Self { _lifetime: token })
+            let (tx, events) = std::sync::mpsc::channel();
+            poll(ctx, Arc::downgrade(&token), tx);
+            Ok(Self {
+                _lifetime: token,
+                events,
+            })
         }
     }
-    fn poll(ctx: egui::Context, token: Weak<()>) {
+    fn poll(ctx: egui::Context, token: Weak<()>, tx: std::sync::mpsc::Sender<Action>) {
         let _ = DispatchQueue::main().after(DispatchTime::NOW.time(125_000_000), move || {
             if token.upgrade().is_none() {
                 return;
@@ -447,30 +546,63 @@ mod platform {
             let Some(mtm) = MainThreadMarker::new() else {
                 return;
             };
-            ITEM.with_borrow(|item| {
-                if let Some(button) = item.as_ref().and_then(|item| item.button(mtm)) {
-                    let left = DEADLINE.get().and_then(|end| {
-                        let remaining = end.saturating_sub(chrono::Utc::now().timestamp());
-                        (remaining > 0).then_some(remaining)
-                    });
-                    if DISPLAY.replace(left) != left {
-                        let title = left.map_or_else(|| "◈".to_owned(), silex::timers::clock);
-                        button.setTitle(&NSString::from_str(&title));
-                        if left.is_none() {
-                            ctx.request_repaint();
-                        }
+            // Never hold a RefCell borrow during AppKit's nested menu tracking loop.
+            if let Some(button) =
+                ITEM.with_borrow(|item| item.as_ref().and_then(|item| item.button(mtm)))
+            {
+                let left = DEADLINE.get().and_then(|end| {
+                    let remaining = end.saturating_sub(chrono::Utc::now().timestamp());
+                    (remaining > 0).then_some(remaining)
+                });
+                if DISPLAY.replace(left) != left {
+                    let title = left.map_or_else(
+                        || "◈".to_owned(),
+                        |n| format!("◈ {}", silex::timers::clock(n)),
+                    );
+                    button.setTitle(&NSString::from_str(&title));
+                    if left.is_none() {
+                        ctx.request_repaint();
                     }
-                    if button.state() != 0 {
-                        button.setState(0);
+                }
+                if button.state() != 0 {
+                    button.setState(0);
+                    let context = NSApplication::sharedApplication(mtm)
+                        .currentEvent()
+                        .is_some_and(|e| {
+                            matches!(
+                                e.r#type(),
+                                NSEventType::RightMouseDown | NSEventType::RightMouseUp
+                            ) || e.modifierFlags().intersects(
+                                NSEventModifierFlags::Option | NSEventModifierFlags::Control,
+                            )
+                        });
+                    if context {
+                        let choices = MEETING.with_borrow(|line| tray::mac_choices(line));
+                        let cell = NSPopUpButtonCell::new(mtm);
+                        cell.setAutoenablesItems(false);
+                        cell.addItemWithTitle(&NSString::from_str("Silex"));
+                        for (label, _) in &choices {
+                            cell.addItemWithTitle(&NSString::from_str(label));
+                        }
+                        cell.selectItemAtIndex(0);
+                        cell.performClickWithFrame_inView(button.bounds(), &button);
+                        if let Some(action) = tray::selection(&choices, cell.indexOfSelectedItem())
+                            && tx.send(action).is_ok()
+                        {
+                            super::reveal(&ctx);
+                        }
+                    } else {
                         super::reveal(&ctx);
                     }
                 }
-            });
-            poll(ctx, token);
+            }
+            poll(ctx, token, tx);
         });
     }
     impl Drop for Menu {
         fn drop(&mut self) {
+            DEADLINE.set(None);
+            MEETING.set(String::new());
             if let Some(item) = ITEM.take() {
                 NSStatusBar::systemStatusBar().removeStatusItem(&item);
             }
@@ -516,90 +648,8 @@ mod platform {
 }
 
 #[cfg(windows)]
-mod platform {
-    use super::egui;
-    use std::{
-        io::{BufRead, BufReader},
-        os::windows::process::CommandExt,
-        process::{Child, Command, Stdio},
-        sync::mpsc,
-        time::Duration,
-    };
-
-    // The tray helper sends fixed events over a private pipe and leaves when
-    // the parent process exits. No queries or profile contents cross the pipe.
-    const TRAY: &str = r#"
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-$parent = [Diagnostics.Process]::GetProcessById([int]$env:SILEX_PARENT_PID)
-$inputReader = [IO.StreamReader]::new([Console]::OpenStandardInput())
-$shutdown = $inputReader.ReadLineAsync()
-$icon = New-Object System.Windows.Forms.NotifyIcon
-try {
-    $icon.Icon = [Drawing.SystemIcons]::Application
-    $icon.Text = 'Show Silex'
-    $icon.add_Click({[Console]::Out.WriteLine('show');[Console]::Out.Flush()})
-    $icon.Visible = $true
-    [Console]::Out.WriteLine('ready')
-    [Console]::Out.Flush()
-    while (!$parent.HasExited -and !$shutdown.IsCompleted) {
-        [Windows.Forms.Application]::DoEvents()
-        Start-Sleep -Milliseconds 100
-    }
-} finally {
-    $icon.Visible = $false
-    $icon.Dispose()
-}
-"#;
-    pub struct Menu(Child);
-    impl Menu {
-        pub fn new(ctx: egui::Context) -> Result<Self, String> {
-            let mut helper = Self(
-                Command::new("powershell.exe")
-                    .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", TRAY])
-                    .env("SILEX_PARENT_PID", std::process::id().to_string())
-                    .creation_flags(0x08000000)
-                    .stdout(Stdio::piped())
-                    .stdin(Stdio::piped())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .map_err(|e| e.to_string())?,
-            );
-            let stdout = helper.0.stdout.take().ok_or("Cannot read tray helper.")?;
-            let (sender, ready) = mpsc::channel();
-            std::thread::spawn(move || {
-                for event in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    match event.as_str() {
-                        "ready" => {
-                            let _ = sender.send(());
-                        }
-                        "show" => super::reveal(&ctx),
-                        _ => {}
-                    }
-                }
-            });
-            ready
-                .recv_timeout(Duration::from_secs(5))
-                .map_err(|_| "Windows could not start the tray icon.")?;
-            Ok(helper)
-        }
-    }
-    impl Drop for Menu {
-        fn drop(&mut self) {
-            // EOF lets the helper dispose the icon before process exit.
-            drop(self.0.stdin.take());
-            for _ in 0..12 {
-                if matches!(self.0.try_wait(), Ok(Some(_))) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-}
+#[path = "shell_prefs/windows.rs"]
+mod platform;
 
 #[cfg(test)]
 mod tests {

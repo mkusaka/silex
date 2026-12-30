@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 mod alfred;
 #[path = "migration/control.rs"]
 mod control;
+#[path = "migration/templates.rs"]
+mod templates;
 pub(crate) use control::import;
 use std::{collections::HashSet, fs, io::Read, path::Path};
 
@@ -698,8 +700,8 @@ fn field<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a str> {
 }
 fn entry(v: &Value) -> Option<Entry> {
     let obj = v.get("alfredsnippet").unwrap_or(v);
-    if !matches!(obj.get("on"), None | Some(Value::Bool(true)))
-        && obj.get("on")?.as_i64() != Some(1)
+    if !matches!(obj.get("on"), None | Some(Value::Bool(true) | Value::Null))
+        && !obj.get("on")?.as_f64().is_some_and(|n| n != 0.0)
     {
         return None;
     }
@@ -734,17 +736,7 @@ fn entry(v: &Value) -> Option<Entry> {
         if !field(obj, &["openWith"])?.is_empty() {
             return None;
         }
-        let url = target.replace("{Query}", "{query}");
-        let parsed = url::Url::parse(&url).ok()?;
-        if !matches!(parsed.scheme(), "https" | "http")
-            || !parsed.has_host()
-            || !parsed.username().is_empty()
-            || parsed.password().is_some()
-            || url.chars().any(char::is_control)
-            || url.replace("{query}", "").contains(['{', '}'])
-        {
-            return None;
-        }
+        let url = templates::quicklink(target)?;
         if key.is_empty() {
             key = title
                 .chars()

@@ -109,11 +109,38 @@ fn load(path: &Path, format: &str) -> Res<(String, Vec<Value>)> {
     } else {
         "csv"
     };
-    let items = flatten(value)?;
+    let items = batch(value, resolved)?;
     if items.len() > MAX_ROWS {
         return Err("Choose at most 2,000 entries".into());
     }
     Ok((resolved.into(), items))
+}
+
+// Keep typed wrappers separate. A URL under snippets must not become a
+// Quicklink and a body under quicklinks must not become a snippet.
+fn batch(mut value: Value, format: &str) -> Res<Vec<Value>> {
+    if matches!(format, "json" | "raycast")
+        && let Some(map) = value.as_object_mut()
+    {
+        for (key, link) in [
+            ("snippets", false),
+            ("quicklinks", true),
+            ("quickLinks", true),
+        ] {
+            if let Some(items) = map.get_mut(key).and_then(Value::as_array_mut) {
+                for item in items {
+                    let url = item
+                        .get("link")
+                        .or_else(|| item.get("url"))
+                        .is_some_and(Value::is_string);
+                    if link != url {
+                        *item = Value::Null;
+                    }
+                }
+            }
+        }
+    }
+    flatten(value)
 }
 
 fn existing(path: &Path) -> Res<Option<String>> {

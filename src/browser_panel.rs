@@ -280,11 +280,11 @@ impl BrowserPanel {
             ""
         };
         let hint = if menus {
-            format!("Search {owner} menu items...")
+            format!("Search {owner} menu items…")
         } else if tabs {
-            "Search open browser tabs...".into()
+            "Search open browser tabs…".into()
         } else {
-            "Search open windows...".into()
+            "Search open windows…".into()
         };
         let label = if menus {
             format!("{owner} Menu")
@@ -308,12 +308,21 @@ impl BrowserPanel {
             }
             return;
         }
+        let copy_url = tabs
+            && self.search.is_empty()
+            && self.confirm.is_none()
+            && !self.actions
+            && ui.input_mut(|i| {
+                let n = i.events.len();
+                i.events.retain(|event| !matches!(event, egui::Event::Copy));
+                n != i.events.len()
+            });
         let input = ui.put(
-            rect(48., 14., 640., 31.),
+            rect(48., 15., 640., 30.),
             egui::TextEdit::singleline(&mut self.search)
                 .frame(false)
-                .font(font(19.))
-                .hint_text(hint),
+                .font(font(19.5))
+                .hint_text(egui::RichText::new(hint).color(dim)),
         );
         if self.focus && self.confirm.is_none() {
             input.request_focus();
@@ -344,7 +353,7 @@ impl BrowserPanel {
                 chord(Key::R),
                 chord(Key::W),
                 chord(Key::M),
-                chord(Key::C),
+                copy_url || chord(Key::C),
             )
         });
         if up || down {
@@ -371,38 +380,48 @@ impl BrowserPanel {
         } else {
             "Ctrl"
         };
-        let action = |x, width, title: &str, key: &str| {
-            let r = rect(x, 424., width, 28.);
-            let res = ui.interact(r, ui.id().with(title), Sense::click());
-            let mut edge = r.right_center() - vec2(2. * scale, 0.);
-            for glyph in key.split_whitespace().rev() {
-                let w = if glyph.chars().count() == 1 { 18. } else { 29. };
-                let chip =
-                    Rect::from_center_size(edge - vec2(w * scale / 2., 0.), vec2(w, 19.) * scale);
-                p.rect_filled(chip, 4., ink.gamma_multiply(0.12));
-                p.text(chip.center(), Align2::CENTER_CENTER, glyph, font(11.), ink);
-                edge = chip.left_center() - vec2(3. * scale, 0.);
-            }
-            p.text(
-                edge - vec2(4. * scale, 0.),
-                Align2::RIGHT_CENTER,
-                title,
-                font(12.),
-                if res.hovered() || matches!(title, "Switch" | "Press") {
+        let globe = |p: &egui::Painter, center: egui::Pos2, ink: Color32| {
+            let stroke = Stroke::new(1.15 * scale, ink);
+            p.circle_stroke(center, 4.8 * scale, stroke);
+            p.line_segment(
+                [
+                    center - vec2(4.5 * scale, 0.),
+                    center + vec2(4.5 * scale, 0.),
+                ],
+                stroke,
+            );
+            p.add(egui::epaint::EllipseShape::stroke(
+                center,
+                vec2(2.2, 4.8) * scale,
+                Stroke::new(0.75 * scale, ink),
+            ));
+        };
+        let action = |ui: &mut egui::Ui, x, width, title: &str, keys: &[&str]| {
+            let mut button = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect(x, 423., width, 30.))
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            );
+            button.visuals_mut().override_text_color =
+                Some(if matches!(title, "Switch" | "Press") {
                     ink
                 } else {
                     dim
-                },
-            );
-            res.clicked()
+                });
+            crate::desktop::results::shortcut(&mut button, title, keys).clicked()
         };
-        p.text(
-            point(20., 438.),
-            Align2::LEFT_CENTER,
-            format!("◉  {label}"),
-            font(12.),
-            dim,
-        );
+        if tabs {
+            globe(&p, point(26., 438.), dim);
+            p.text(point(39., 438.), Align2::LEFT_CENTER, label, font(13.), dim);
+        } else {
+            p.text(
+                point(20., 438.),
+                Align2::LEFT_CENTER,
+                format!("◉  {label}"),
+                font(12.),
+                dim,
+            );
+        }
         if self.job.is_some() {
             p.text(
                 point(225., 438.),
@@ -424,27 +443,27 @@ impl BrowserPanel {
                 .on_hover_text(&self.notice);
         }
         if self.confirm.is_none() {
-            if action(621., 112., "Actions", &format!("{chord} K")) || actions {
+            if action(ui, 621., 113., "Actions", &[chord, "K"]) || actions {
                 self.actions = !self.actions;
             }
             if menus {
-                if action(539., 76., "Press", "↵") {
+                if action(ui, 539., 76., "Press", &["Enter"]) {
                     op = Some(primary);
                 }
             } else {
-                if action(297., 76., "Switch", "↵") {
+                if action(ui, 297., 76., "Switch", &["Enter"]) {
                     op = Some(primary);
                 }
-                if action(378., 102., "Close", &format!("{chord} W")) || close {
+                if action(ui, 378., 104., "Close", &[chord, "W"]) || close {
                     op = Some("close");
                 }
                 if tabs {
-                    if action(481., 134., "Copy URL", &format!("{chord} C"))
+                    if action(ui, 483., 132., "Copy URL", &[chord, "C"])
                         || (copy && (self.search.is_empty() || !input.has_focus()))
                     {
                         op = Some("copy");
                     }
-                } else if action(481., 134., "Minimize", &format!("{chord} M")) || mini {
+                } else if action(ui, 483., 132., "Minimize", &[chord, "M"]) || mini {
                     op = Some("minimize");
                 }
             }
@@ -510,14 +529,22 @@ impl BrowserPanel {
                             let origin = r.left_center();
                             let icon = origin + vec2(18. * scale, 0.);
                             let white = Color32::from_gray(228);
-                            p.circle_filled(
+                            p.circle(
                                 icon,
-                                11. * scale,
+                                10.5 * scale,
                                 if item.active {
-                                    Color32::from_rgb(28, 55, 124)
+                                    Color32::from_rgb(19, 39, 90)
                                 } else {
-                                    Color32::from_white_alpha(45)
+                                    Color32::from_white_alpha(40)
                                 },
+                                Stroke::new(
+                                    scale,
+                                    if item.active {
+                                        Color32::from_rgb(55, 95, 175)
+                                    } else {
+                                        Color32::from_white_alpha(39)
+                                    },
+                                ),
                             );
                             let line = Stroke::new(1.1 * scale, white);
                             if item.checked() {
@@ -530,13 +557,7 @@ impl BrowserPanel {
                                     line,
                                 );
                             } else if tabs {
-                                p.circle_stroke(icon, 5.5 * scale, line);
-                                for axis in [vec2(5., 0.), vec2(0., 5.)] {
-                                    p.line_segment(
-                                        [icon - axis * scale, icon + axis * scale],
-                                        line,
-                                    );
-                                }
+                                globe(p, icon, white);
                             } else {
                                 p.rect_stroke(
                                     Rect::from_center_size(
@@ -561,7 +582,10 @@ impl BrowserPanel {
                                 ""
                             };
                             if !badge.is_empty() {
-                                let w = (badge.chars().count() as f32 * 6.2 + 15.).min(128.);
+                                let w = (p.layout_no_wrap(badge.into(), font(11.), dim).size().x
+                                    / scale
+                                    + 18.)
+                                    .min(128.);
                                 let chip = Rect::from_center_size(
                                     right - vec2(w * scale / 2., 0.),
                                     vec2(w, 18.) * scale,
@@ -638,14 +662,14 @@ impl BrowserPanel {
                                 origin + vec2(39., -6.5) * scale,
                                 Align2::LEFT_CENTER,
                                 title,
-                                font(14.),
+                                font(13.85),
                                 ink,
                             );
                             text.text(
-                                origin + vec2(39., 7.5) * scale,
+                                origin + vec2(39., 8.) * scale,
                                 Align2::LEFT_CENTER,
                                 detail,
-                                font(12.),
+                                font(12.25),
                                 dim,
                             );
                             if !item.url.is_empty() {
@@ -782,6 +806,42 @@ mod tests {
         panel.begin_edit(&app, panel.items[0].clone());
         assert!(panel.edit.is_some() && panel.back());
         assert!(panel.edit.is_none() && panel.job.is_none());
+    }
+    #[test]
+    fn focused_empty_filter_routes_copy_event_to_the_selected_tab() {
+        let ctx = egui::Context::default();
+        let mut app = Launcher::new(Default::default(), false);
+        app.mode = "tabs".into();
+        let mut panel = BrowserPanel {
+            mode: "tabs".into(),
+            items: browser::snapshot("tabs", true).unwrap(),
+            loaded: true,
+            focus: true,
+            ..Default::default()
+        };
+        let url = panel.items[0].url.clone();
+        for copying in [false, true] {
+            let raw = egui::RawInput {
+                events: if copying {
+                    vec![egui::Event::Copy]
+                } else {
+                    vec![]
+                },
+                ..Default::default()
+            };
+            let output = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
+            });
+            assert_eq!(
+                output
+                    .platform_output
+                    .commands
+                    .iter()
+                    .any(|op| matches!(op,egui::OutputCommand::CopyText(text) if text==&url)),
+                copying
+            );
+            assert!(panel.job.is_none());
+        }
     }
     #[test]
     fn invoke_and_close_require_a_second_action() {

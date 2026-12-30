@@ -24,7 +24,7 @@ no exports.
 
 Run `silex import FILE` for a read-only preview. Review the accepted titles, keywords, row numbers and rejection categories. Re-run with `--apply` to append the accepted rows. The report omits bodies and URLs. Each target is written atomically under the same lock as interactive edits. A mixed import may update one collection before the second write fails. Preview again before retrying. Repeated unchanged imports skip previous titles and keywords.
 
-Use `silex import FILE --format FORMAT --dry-run` to override detection. Formats are `auto`, `json`, `raycast`, `alfred`, `macos-plist` (`macos`, `plist`), `textexpander` (`te`), `espanso` (`yaml`, `yml`), `csv` and `tsv`. Replace `--dry-run` with `--apply` after reviewing the report. An explicit format selects the decoder. The JSON-based formats share the same field rules. The desktop uses automatic detection.
+Use `silex import FILE --format FORMAT --dry-run` to override detection. Formats are `auto`, `json`, `raycast`, `alfred`, `macos-plist` (`macos`, `plist`), `textexpander` (`te`), `espanso` (`yaml`, `yml`), `csv` and `tsv`. Replace `--dry-run` with `--apply` after reviewing the report. An explicit format selects the decoder. The standalone JSON-based formats share the same field rules. Control imports also check that entries belong to their declared collection. The desktop uses automatic detection.
 
 ## Control protocol
 
@@ -62,7 +62,7 @@ a reported persistence failure. This does not guarantee crash atomicity
 across the two files.
 
 Run `python3 tools/import_differential.py REFERENCE SILEX` to compare preview,
-apply, both collection lists and repeated import previews for 14 disposable
+apply, both collection lists and repeated import previews for 21 disposable
 exports. The test reports only the synthetic filename and mismatched step
 numbers. It does not use personal profiles.
 
@@ -79,7 +79,19 @@ numbers. It does not use personal profiles.
 
 The Espanso reader handles a limited YAML subset. It does not evaluate variables or invoke programs. Unsupported fields, computed replacements, forms, aliases and scripts cause the affected match to be skipped. Espanso cursor, clipboard, date and time markers are converted. TextExpander fill-ins, nested snippets, script types and key actions are skipped. Spreadsheet formulas in text remain literal text.
 
-Quicklinks require HTTP or HTTPS without credentials. The standalone importer normalizes the Query placeholder and derives a missing keyword from up to 24 ASCII letters or digits of the title. Named browser overrides, unsupported placeholders and ambiguous field aliases are skipped. Snippets support formatted dates and times, day, cursor, clipboard, selection and up to three distinct named inputs. The datetime placeholder expands to consecutive date and time placeholders separated by a space. Clipboard expansion requires a supplied value. Unrecognized brace syntax can cause a row to be skipped. Empty snippet keywords remain searchable by name. Keywords containing whitespace or exceeding 32 UTF-16 units are rejected.
+Quicklinks require HTTP or HTTPS without credentials. The importer maps case-insensitive query markers and anonymous argument
+markers to `{query}`. Named URL inputs keep their names and defaults. A
+true percent-encoding flag is redundant and removed. Repeated inputs in
+a subdomain and path share the query value. Requests to disable percent
+encoding, use a completely dynamic hostname, or specify conflicting encoding
+flags are skipped.
+
+For a Quicklink named `docs`, the standalone expansion command
+`silex quicklinks expand docs "search terms" "Owner=Example Team"` supplies
+a query and a named input. Each inserted value is encoded once. The command
+returns the URL without opening it.
+
+The standalone importer normalizes the Query placeholder and derives a missing keyword from up to 24 ASCII letters or digits of the title. Named browser overrides, unsupported placeholders and ambiguous field aliases are skipped. Snippets support formatted dates and times, day, cursor, clipboard, selection and up to three distinct named inputs. The datetime placeholder expands to consecutive date and time placeholders separated by a space. Clipboard expansion requires a supplied value. Unrecognized brace syntax can cause a row to be skipped. Empty snippet keywords remain searchable by name. Keywords containing whitespace or exceeding 32 UTF-16 units are rejected.
 
 For non-archive inputs, limits are 1 MiB total input, 4,096 records (2,000 for tables, Espanso and TextExpander), 64 table columns, 1 MiB of expanded Espanso text and labels, 24 levels of plist nesting, and regular input files. XML supports dictionaries, arrays, strings, integers and booleans. DTD subsets and custom entities are unsupported. Standalone binary plists, encrypted Raycast backups, scripts and automatic undo are outside this importer.
 

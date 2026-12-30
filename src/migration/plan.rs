@@ -91,6 +91,45 @@ impl Plan {
         if let Some(nested) = item.get_mut("alfredsnippet") {
             item = nested.take();
         }
+        if format == "macos-plist" {
+            let key = field(&item, &["shortcut", "replace"]).unwrap_or_default();
+            let label = if key.is_empty() {
+                "Text replacement"
+            } else {
+                key
+            };
+            let enabled = match item.get("on") {
+                None | Some(Value::Null) => true,
+                Some(Value::Bool(enabled)) => *enabled,
+                Some(Value::Number(n)) => n.as_f64().is_some_and(|v| v != 0.),
+                _ => false,
+            };
+            if !enabled {
+                return self.skip(0, label, "Disabled replacement");
+            }
+            let Some(body) = field(&item, &["phrase", "with"]).filter(|v| !v.is_empty()) else {
+                return self.skip(0, label, "Missing shortcut or phrase");
+            };
+            if item
+                .get("shortcut")
+                .or_else(|| item.get("replace"))
+                .is_none()
+            {
+                return self.skip(0, label, "Missing shortcut or phrase");
+            }
+            let body = body.replace("\r\n", "\n");
+            let mut name = key.trim().to_owned();
+            if name.is_empty() {
+                name = body
+                    .lines()
+                    .map(str::trim)
+                    .find(|s| !s.is_empty())
+                    .unwrap_or_default()
+                    .replace('\t', " ");
+                name.truncate(name.floor_char_boundary(64));
+            }
+            item = json!({"keyword":key,"text":body,"name":name});
+        }
         let app = item.as_object_mut().and_then(|m| m.remove("openWith"));
         let app = app
             .as_ref()
@@ -102,8 +141,21 @@ impl Plan {
         let title = if name.is_empty() { keyword } else { name };
         let link = item.get("url").is_some() || item.get("link").is_some();
         let group = if link { 2 } else { 1 };
-        if format == "macos-plist" && matches!(item.get("on"),Some(v) if v==false || v==0) {
-            return self.skip(0, title, "Disabled replacement");
+        if matches!(format, "json" | "raycast" | "alfred") {
+            let text = field(&item, &["text", "content", "snippet"]);
+            let url = field(&item, &["link", "url"]);
+            if text.is_none()
+                || url.is_none()
+                || text.is_some_and(|s| !s.is_empty()) && url.is_some_and(|s| !s.is_empty())
+            {
+                return self.skip(0, "", "");
+            }
+            if name.is_empty() && text.is_some_and(|v| !v.is_empty()) {
+                return self.skip(0, "Snippet", "Missing or invalid snippet fields");
+            }
+        }
+        if !link && keyword.trim() != keyword {
+            return self.skip(1, title, "Keyword begins or ends with whitespace");
         }
         let Some(app) = app.map(str::trim).filter(|s| {
             s.len() <= 256
@@ -160,7 +212,15 @@ impl Plan {
                 0,
                 title,
                 if link {
-                    "Invalid web address"
+                    let url = field(&item, &["link", "url"])
+                        .unwrap_or_default()
+                        .trim()
+                        .to_ascii_lowercase();
+                    if url.starts_with("http://") || url.starts_with("https://") {
+                        "Invalid web address or link fields"
+                    } else {
+                        "Only HTTP and HTTPS links are supported"
+                    }
                 } else {
                     "Missing or invalid snippet fields"
                 },

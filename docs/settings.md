@@ -252,3 +252,19 @@ to Dusk. Demo runs never load a real slot. The saved
 a tint edit. The desktop consumes fill RGB and opacity with a minimum
 opacity of 128/255. Native blur, glow and compositor effects still vary
 by platform.
+
+## Hyperkey mapping plans
+
+Saving the four Hyperkey preferences does not start a system keyboard hook.
+The editor reports an inactive remap. The demo can illustrate an active
+keyboard without changing a device.
+
+The Rust mapping planner accepts decimal property lists and hexadecimal
+HID usage pairs. Verified snapshots preserve all entries in the restore
+document, including an existing mapping to F18. Legacy recovery drops only
+old F18 assignments for the three supported physical keys. Apply replaces
+the selected source while preserving unrelated rows and their order.
+Incomplete pairs and documents exceeding the 4,096-byte output limit
+return an error before either document is returned. Tests exercise all
+three physical keys against 256 source usages. These checks cover document
+generation only. Native remapping and restoration remain unverified.

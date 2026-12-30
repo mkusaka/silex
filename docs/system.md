@@ -63,7 +63,14 @@ Each tool owns one background job at a time. Workers return values through a cha
 ## Storage navigation and review
 
 Choose a directory and **Scan**, or click **Scan Home Folder**. macOS
-also offers **Scan Data Volume**. Hover over a row for file and folder
+also offers **Scan Data Volume**. Once a scan has finished on macOS,
+click Home or Disk to scan the corresponding root. Clicking the current
+root keeps its filter and cursor. Tab moves between native inputs.
+In the offline sample, Tab toggles Home and Disk, and the buttons use
+synthetic data only. Switching roots clears drill-down history and
+preserves marked entries for review.
+
+Hover over a row for file and folder
 counts, measured space and logical size. The footer shows the accounting
 method and its tooltip includes skipped and duplicate counts.
 

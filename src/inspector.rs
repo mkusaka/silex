@@ -148,7 +148,7 @@ struct Ring<'a> {
 }
 impl Ring<'_> {
     fn segment(&self, start: f32, end: f32, inner: f32, outer: f32, color: Color32) {
-        let gap = 1.7 / self.radius;
+        let gap = 1.7 / (self.radius * outer);
         if end - start <= gap {
             return;
         }
@@ -194,7 +194,7 @@ fn storage_chart(
     let hover = response
         .hover_pos()
         .map(|p| p - center)
-        .filter(|v| v.length() >= radius * 0.46 && v.length() <= radius);
+        .filter(|v| v.length() >= radius * 0.435 && v.length() <= radius);
     let mut current = -FRAC_PI_2;
     let mut clicked = None;
     for (i, row) in rows.iter().enumerate() {
@@ -209,16 +209,22 @@ fn storage_chart(
             let angle = (v.angle() + FRAC_PI_2).rem_euclid(TAU) - FRAC_PI_2;
             (current..end).contains(&angle)
         });
-        let color = if hovered || highlight == Some(i) {
-            palette(i).lerp_to_gamma(Color32::WHITE, 0.18)
-        } else {
-            palette(i)
-        };
+        let color = palette(i);
+        if (hovered || highlight == Some(i)) && width * radius > 5. {
+            let steps = (width * radius / 4.).ceil() as usize;
+            let points = (0..=steps)
+                .map(|j| {
+                    let angle = current + 0.03 + (width - 0.06).max(0.) * j as f32 / steps as f32;
+                    center + egui::Vec2::angled(angle) * (radius * 0.435 - 4.)
+                })
+                .collect();
+            painter.line(points, egui::Stroke::new(2.5_f32, color));
+        }
         let children = row["children"].as_array().filter(|v| !v.is_empty());
         ring.segment(
             current,
             end,
-            0.46,
+            0.435,
             if children.is_some() { 0.74 } else { 1. },
             color,
         );
@@ -228,7 +234,7 @@ fn storage_chart(
             ring.segment(
                 angle,
                 next,
-                0.76,
+                0.752,
                 1.,
                 color.lerp_to_gamma(Color32::BLACK, 0.1 + (n % 2) as f32 * 0.11),
             );
@@ -248,17 +254,17 @@ fn storage_chart(
     }
     let label = title.chars().take(14).collect::<String>();
     painter.text(
-        center - egui::vec2(0., 8.),
+        center - egui::vec2(0., 7.),
         egui::Align2::CENTER_CENTER,
         storage_size(total),
-        egui::FontId::proportional((radius * 0.12).min(18.)),
+        egui::FontId::proportional((radius * 0.136).min(20.)),
         Color32::WHITE,
     );
     painter.text(
-        center + egui::vec2(0., 10.),
+        center + egui::vec2(0., 17.),
         egui::Align2::CENTER_CENTER,
         label,
-        egui::FontId::proportional((radius * 0.08).min(13.)),
+        egui::FontId::proportional((radius * 0.087).min(13.)),
         Color32::LIGHT_GRAY,
     );
     clicked
@@ -517,8 +523,14 @@ impl Inspector {
         let mut start = false;
         let mut path_focus = false;
         if !self.demo {
+            let can_switch = cfg!(target_os = "macos")
+                && !busy
+                && self.storage.data.is_some()
+                && ui.available_width() >= 440.;
+            let mut switch = None;
             ui.horizontal(|ui| {
-                let width = (ui.available_width() - 100.).max(100.);
+                let reserve = if can_switch { 212. } else { 100. };
+                let width = (ui.available_width() - reserve).max(100.);
                 let input = ui.add_enabled(
                     !busy,
                     egui::TextEdit::singleline(&mut self.path)
@@ -538,7 +550,27 @@ impl Inspector {
                 if busy {
                     ui.spinner();
                 }
+                if can_switch {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(104., 28.), egui::Sense::hover());
+                    let disk =
+                        std::path::Path::new(&self.scanned).starts_with("/System/Volumes/Data");
+                    // A native scan always requires a deliberate click. Tab stays
+                    // available to move between the path and filter fields.
+                    switch = storage::root_switch(ui, rect, disk, false);
+                }
             });
+            if let Some(disk) = switch {
+                let target = if disk {
+                    Some(std::path::PathBuf::from("/System/Volumes/Data"))
+                } else {
+                    std::env::home_dir()
+                };
+                if target.is_some_and(|path| path != std::path::Path::new(&self.scanned)) {
+                    self.storage_action(ui.ctx(), if disk { Action::Disk } else { Action::Home });
+                    return;
+                }
+            }
         }
         if start {
             self.browser = Default::default();

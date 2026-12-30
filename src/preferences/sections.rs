@@ -574,6 +574,9 @@ impl Preferences {
                 }
             });
         }
+        if !app.demo && self.nav.key.starts_with("hyperkey.") {
+            ui.weak("Settings only · No system keyboard remap is active.");
+        }
         editor(ui, spec, &mut self.nav.draft, &mut self.nav.entry);
         ui.horizontal_wrapped(|ui| {
             let save = ui.button("Save").clicked();
@@ -584,6 +587,8 @@ impl Preferences {
                     result,
                     if app.demo {
                         "Preview updated"
+                    } else if self.nav.key.starts_with("hyperkey.") {
+                        "Saved · remap inactive"
                     } else {
                         "Saved · restart to apply"
                     },

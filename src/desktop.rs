@@ -229,6 +229,10 @@ impl Panel {
             key.hide(ctx);
             return;
         }
+        if self.shell.resident() {
+            crate::hotkeys::set_visible(ctx, false);
+            return;
+        }
         ctx.send_viewport_cmd(ViewportCommand::Close)
     }
     fn activate(&mut self, ctx: &egui::Context) {
@@ -1277,11 +1281,17 @@ impl eframe::App for Panel {
             bridge.poll(ctx, self);
             self.bridge = Some(bridge);
         }
+        if let Some(mode) = self.shell.poll(ctx, &self.app)
+            && self.app.set_mode(mode).is_ok()
+        {
+            self.query.clear();
+            self.actions = false;
+            self.refresh();
+        }
         self.draw(ctx);
         if !self.app.demo {
             let tick = self.alarm.poll(&self.app.home.join("share"));
-            #[cfg(target_os = "macos")]
-            crate::shell_prefs::timer_deadline(tick.deadline);
+            self.shell.set_deadline(tick.deadline);
             if let Some(delay) = tick.after {
                 ctx.request_repaint_after(delay);
             }

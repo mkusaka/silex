@@ -41,7 +41,51 @@ def cases():
         yield f"preset-{i}", raw + extra, glass
 
 
+def collection_round_trip(reference, candidate):
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        source = root / "source"
+        target = root / "target"
+        source.mkdir()
+        target.mkdir()
+        fixture = root / "example.json"
+        fixture.write_text(json.dumps({
+            "snippets": [
+                {"keyword": ";field", "name": "Field", "text": '{argument name="User"}\n{datetime}'},
+                {"name": "Manual", "text": "Literal Ω\t雪 {cursor}"},
+            ],
+            "quicklinks": [
+                {"keyword": "sample", "name": "Example", "url": "https://example.invalid/?q={query}",
+                 "openWith": "Browser"},
+                {"name": "Manual link", "url": 'https://docs.example.invalid/{argument name="Topic"}'},
+            ],
+        }), encoding="utf-8")
+        applied = invoke(reference, source, "ctl", "import", fixture)["data"]
+        if applied["imported"] != 4:
+            raise SystemExit("Unexpected reference import count")
+        invoke(reference, source, "ctl", "quicklinks", "remove", "gh")
+        files = ["config/quicklinks.tsv", "config/snippets.tsv"]
+        expected = [(source / file).read_bytes() for file in files]
+        invoke(candidate, target, "migrate-profile", source, "--apply")
+        if [(target / file).read_bytes() for file in files] != expected:
+            raise SystemExit("Migration changed a collection export")
+        checks = [("snippets", "list"), ("quicklinks", "list"), ("search", ";field"),
+                  ("search", "sample Japan"), ("search", "Manual"), ("search", "gh")]
+        for args in checks:
+            left = invoke(reference, source, "ctl", *args)
+            right = invoke(candidate, target, "ctl", *args)
+            if left != right:
+                raise SystemExit(f"Migrated collection differs for {args[0]} {args[1]}")
+        invoke(candidate, target, "migrate-profile", "--rollback")
+        if any((target / file).exists() for file in files):
+            raise SystemExit("Rollback left migrated collections in place")
+        if [(source / file).read_bytes() for file in files] != expected:
+            raise SystemExit("A source collection changed during migration")
+        print("Both imported collections matched byte-for-byte and across six control requests")
+
+
 def main(reference, candidate):
+    collection_round_trip(reference, candidate)
     count = 0
     expected = json.loads((FIXTURE / "expected.json").read_text(encoding="utf-8"))
     for name, overrides, glass in cases():

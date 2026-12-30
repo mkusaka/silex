@@ -121,6 +121,42 @@ fn count(n: u64) -> String {
     format!("{out} items")
 }
 
+// The same control is used by the offline sample and the native macOS
+// browser. It reports an intent only. The caller decides whether to scan.
+pub(super) fn root_switch(ui: &mut egui::Ui, r: Rect, disk: bool, allow_tab: bool) -> Option<bool> {
+    let p = ui.painter();
+    p.rect_filled(r, 8., Color32::from_gray(54));
+    for (is_disk, label) in [(false, "Home"), (true, "Disk")] {
+        let half = Rect::from_center_size(
+            r.center() + vec2(if is_disk { 26. } else { -26. }, 0.),
+            vec2(52., 28.),
+        );
+        let res = ui.interact(
+            half,
+            ui.id().with(("storage-root", is_disk)),
+            Sense::click(),
+        );
+        if disk == is_disk || res.hovered() {
+            p.rect_filled(
+                half.shrink(2.),
+                6.,
+                Color32::from_gray(if disk == is_disk { 90 } else { 64 }),
+            );
+        }
+        p.text(
+            half.center(),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(12.5),
+            Color32::from_gray(if disk == is_disk { 226 } else { 146 }),
+        );
+        if res.clicked() {
+            return Some(is_disk);
+        }
+    }
+    (allow_tab && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab))).then_some(!disk)
+}
+
 impl View {
     pub(super) fn back(&mut self) -> bool {
         self.message.clear();
@@ -183,6 +219,7 @@ impl View {
                 }
             }
             Command::Review => self.review = !self.marks.is_empty(),
+            Command::Root(path) if self.page.path == path => {}
             Command::Root(path) => {
                 self.parents.clear();
                 self.page = Page::new(path.into());
@@ -249,7 +286,10 @@ impl View {
             ui.interact(r, ui.id().with(id), Sense::click()).clicked()
         };
         let mut command = None;
-        p.text(at(27., 28.), Align2::CENTER_CENTER, "‹", font(23.), quiet);
+        p.line(
+            vec![at(30., 24.), at(26., 28.), at(30., 32.)],
+            egui::Stroke::new(1.4_f32, quiet),
+        );
         if click(
             ui,
             Rect::from_center_size(at(27., 28.), vec2(36., 40.)),
@@ -273,8 +313,17 @@ impl View {
         let enter = pressed(Key::Enter);
         let up = pressed(Key::ArrowUp);
         let down = pressed(Key::ArrowDown);
+        let roots = Rect::from_center_size(at(w - 66., 28.), vec2(104., 28.));
+        if let Some(disk) = root_switch(
+            ui,
+            roots,
+            self.page.path.starts_with("Data volume"),
+            !self.actions,
+        ) {
+            command = Some(Command::Root(if disk { "Data volume" } else { "Home" }));
+        }
         if !self.marks.is_empty() {
-            let review = Rect::from_center_size(at(w - 65., 28.), vec2(105., 26.));
+            let review = Rect::from_center_size(at(w - 174., 28.), vec2(96., 26.));
             p.rect_filled(review, 7., Color32::from_gray(47));
             p.text(
                 review.center(),
@@ -288,13 +337,17 @@ impl View {
             }
         }
         let page = &mut self.page;
-        let edit = Rect::from_min_max(at(49., 15.), at(w - 125., 43.));
+        let reserved = if self.marks.is_empty() { 126. } else { 230. };
+        let edit = Rect::from_min_max(at(48., 15.), at((w - reserved).max(60.), 43.));
         let search = ui.put(
             edit,
             egui::TextEdit::singleline(&mut page.filter)
                 .char_limit(256)
-                .font(font(18.))
-                .hint_text("Filter files and folders…")
+                .font(font(19.5))
+                .hint_text(
+                    egui::RichText::new("Filter files and folders…")
+                        .color(Color32::from_rgb(139, 145, 154)),
+                )
                 .frame(false)
                 .desired_width(edit.width()),
         );
@@ -321,7 +374,7 @@ impl View {
             }
         }
         let title = page.path.rsplit('/').next().unwrap_or("Home");
-        p.text(at(19., 74.), Align2::LEFT_CENTER, title, font(16.), ink);
+        p.text(at(19., 74.), Align2::LEFT_CENTER, title, font(17.), ink);
         let wide = w > 540.;
         let list = Rect::from_min_max(
             at(12., 94.),
@@ -372,15 +425,15 @@ impl View {
                             r.left_center() + vec2(31., 0.),
                             Align2::LEFT_CENTER,
                             label,
-                            font(14.),
+                            font(14.5),
                             ink,
                         );
                         row.text(
                             r.right_center() - vec2(30., 0.),
                             Align2::RIGHT_CENTER,
                             storage_size(item["bytes"].as_u64().unwrap_or(0)),
-                            font(13.),
-                            quiet,
+                            font(14.),
+                            Color32::from_rgb(180, 188, 198),
                         );
                         if item["folder"] == true {
                             row.text(
@@ -417,7 +470,7 @@ impl View {
                     page.rows(),
                     page.report["bytes"].as_u64().unwrap_or(0),
                     title,
-                    None,
+                    current,
                     1.,
                 ) {
                     command = Some(Command::Explore(i));
@@ -444,47 +497,65 @@ impl View {
             "Ctrl"
         };
         let status = if self.message.is_empty() {
-            "68.0 GB free   ·   Scan complete"
+            "68.0 GB free   ·   Scanned just now"
         } else {
             self.message.as_str()
         };
-        p.with_clip_rect(Rect::from_min_max(
-            at(19., h - 43.),
-            at((w - 385.).max(25.), h),
-        ))
-        .text(
-            at(19., h - 22.),
-            Align2::LEFT_CENTER,
-            status,
-            font(13.),
-            quiet,
+        let mut footer = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_max(at(12., h - 37.), at(w - 16., h - 7.)))
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
-        let mut right = w - 16.;
-        for (label, button) in [
-            (format!("Actions   {modifier} K"), None),
-            (format!("Mark   {modifier} D"), current.map(Command::Mark)),
-            (
-                format!("Reveal   {modifier} ↵"),
-                current.map(Command::Reveal),
-            ),
-            ("Explore   ↵".into(), current.map(Command::Explore)),
-        ] {
-            if right < 95. {
-                break;
-            }
-            let r = Rect::from_center_size(at(right - 48., h - 22.), vec2(96., 29.));
-            p.text(r.center(), Align2::CENTER_CENTER, &label, font(12.), quiet);
-            if ui
-                .interact(r, ui.id().with(&label), Sense::click())
+        footer.spacing_mut().item_spacing.x = 8.;
+        footer.visuals_mut().override_text_color = Some(quiet);
+        use crate::desktop::results::shortcut;
+        if shortcut(&mut footer, "Actions", &[modifier, "K"]).clicked() {
+            self.actions = !self.actions;
+        }
+        if let Some(i) = current {
+            if footer.available_width() > 140.
+                && shortcut(
+                    &mut footer,
+                    if self.marks.contains_key(&page.name(i)) {
+                        "Unmark"
+                    } else {
+                        "Mark"
+                    },
+                    &[modifier, "D"],
+                )
                 .clicked()
             {
-                if label.starts_with("Actions") {
-                    self.actions = !self.actions;
-                } else {
-                    command = button;
-                }
+                command = Some(Command::Mark(i));
             }
-            right -= 98.;
+            if footer.available_width() > 140.
+                && shortcut(&mut footer, "Reveal", &[modifier, "Enter"]).clicked()
+            {
+                command = Some(Command::Reveal(i));
+            }
+            footer.visuals_mut().override_text_color = Some(ink);
+            if footer.available_width() > 110.
+                && shortcut(&mut footer, "Explore", &["Enter"]).clicked()
+            {
+                command = Some(Command::Explore(i));
+            }
+        }
+        let right = footer.available_rect_before_wrap().right();
+        if right > at(42., 0.).x {
+            let drive = Rect::from_center_size(at(26., h - 22.), vec2(10., 6.));
+            let stroke = egui::Stroke::new(1.1_f32, quiet);
+            p.rect_stroke(drive, 1.5, stroke, egui::StrokeKind::Inside);
+            p.line_segment([drive.left_center(), drive.right_center()], stroke);
+            p.with_clip_rect(Rect::from_min_max(
+                at(39., h - 43.),
+                egui::pos2(right, area.bottom()),
+            ))
+            .text(
+                at(39., h - 22.),
+                Align2::LEFT_CENTER,
+                status,
+                font(13.),
+                quiet,
+            );
         }
         if self.actions {
             egui::Area::new("storage-actions".into())
@@ -571,4 +642,44 @@ mod tests {
         assert!(v.back());
         assert_eq!(v.page.path, "Home");
     }
+}
+
+#[test]
+fn tab_switches_roots_and_discards_drill_history_without_writing() {
+    let ctx = egui::Context::default();
+    let mut view = View::default();
+    view.apply(Command::Explore(0));
+    view.apply(Command::Mark(0));
+    let draw = |view: &mut View| {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(750., 460.))),
+            events: [true, false]
+                .into_iter()
+                .map(|pressed| egui::Event::Key {
+                    key: Key::Tab,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let output = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                assert!(!view.show(ui));
+            });
+        });
+        assert!(output.platform_output.commands.is_empty());
+    };
+    draw(&mut view);
+    assert_eq!(view.page.path, "Data volume");
+    assert!(view.parents.is_empty() && view.page.filter.is_empty());
+    view.page.filter = "Users".into();
+    view.apply(Command::Root("Data volume"));
+    assert_eq!(view.page.filter, "Users");
+    draw(&mut view);
+    assert_eq!(view.page.path, "Home");
+    assert!(view.parents.is_empty() && view.page.filter.is_empty());
+    assert_eq!(view.marks.len(), 1);
 }

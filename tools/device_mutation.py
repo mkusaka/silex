@@ -8,6 +8,15 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 FILTERS = ROOT / "src/desktop/native_ui/devices"
 CASES = {
+    "hyperkey": {
+        "stale": ("source == Baseline::Legacy", "source == Baseline::Verified"),
+        "preserve": ("src != key as u64", "src == key as u64"),
+        "destination": ("dst == F18", "dst != F18"),
+        "remap": ("rows.push((key as u64, F18))", "rows.push((key as u64, 0))"),
+        "undo": ("let restore = encode(&rows)?", "let restore = encode(&[])?"),
+        "capacity": ("text.len() > 4096", "text.len() > 65536"),
+        "reorder": ("rows.push((src, dst))", "rows.insert(0, (src, dst))"),
+    },
     "audio": {
         "direction": ("d.kind == kind", "d.kind != kind"),
         "case_fold": ("query.to_lowercase()", "query.to_owned()"),
@@ -44,7 +53,8 @@ def main():
         work = Path(temp)
         modules = ["use silex::native::devices::{Device, Kind, Snapshot};"]
         for name, mutations in CASES.items():
-            original = (FILTERS / f"{name}.rs").read_text()
+            directory = ROOT / "src/settings" if name == "hyperkey" else FILTERS
+            original = (directory / f"{name}.rs").read_text()
             variants = {name: original}
             for label, (old, new) in mutations.items():
                 if original.count(old) != 1:

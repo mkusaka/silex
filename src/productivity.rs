@@ -245,7 +245,7 @@ pub(crate) fn encode(text: &str) -> String {
     }
     out
 }
-fn closing_brace(s: &str) -> Option<usize> {
+pub(crate) fn closing_brace(s: &str) -> Option<usize> {
     let mut quoted = false;
     let mut escape = false;
     for (i, c) in s.char_indices() {
@@ -262,13 +262,67 @@ fn closing_brace(s: &str) -> Option<usize> {
     }
     None
 }
+pub(crate) fn imported_argument(tag: &str) -> Option<String> {
+    // Required inputs can be absent while importing a template.
+    let _ = argument(tag, &Fields::new())?;
+    attrs(tag.strip_prefix("argument")?)?.remove("name")
+}
+
+fn placeholder_like(tag: &str) -> bool {
+    if !tag.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
+        return false;
+    }
+    let n = tag
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        .count();
+    let (head, tail) = tag.split_at(n);
+    if tail.is_empty() || tail.starts_with('|') {
+        return true;
+    }
+    if let Some(value) = tail.strip_prefix(':') {
+        return !value.is_empty() && !value.starts_with([' ', '\t']);
+    }
+    tail.starts_with([' ', '\t'])
+        && (tail.contains(['=', '|'])
+            || matches!(
+                head.to_ascii_lowercase().as_str(),
+                "date"
+                    | "time"
+                    | "day"
+                    | "datetime"
+                    | "isodate"
+                    | "clipboard"
+                    | "selection"
+                    | "cursor"
+                    | "uuid"
+                    | "uid"
+                    | "argument"
+                    | "arg"
+                    | "query"
+                    | "snippet"
+                    | "random"
+                    | "var"
+                    | "browser-tab"
+                    | "browser-url"
+                    | "file"
+                    | "selected-text"
+                    | "frontmost-app"
+            ))
+}
 /// Validate placeholders without substituting clipboard, selection or user inputs.
 pub(crate) fn import_template(mut text: &str) -> Result<(), String> {
     let mut fields = std::collections::BTreeSet::new();
-    while let Some((_, tail)) = text.split_once('{') {
-        let i = closing_brace(tail).ok_or("Unclosed placeholder")?;
+    while let Some((prefix, tail)) = text.split_once('{') {
+        let Some(i) = closing_brace(tail) else { break };
         let tag = &tail[..i];
         text = &tail[i + 1..];
+        if tag.starts_with('{') && text.starts_with('}') {
+            return Err("unsupported placeholder".into());
+        }
+        if prefix.ends_with('$') || !placeholder_like(tag) {
+            continue;
+        }
         if matches!(
             tag,
             "cursor" | "clipboard" | "selection" | "clipboard | trim"
@@ -295,7 +349,7 @@ pub(crate) fn import_template(mut text: &str) -> Result<(), String> {
             }
             continue;
         }
-        if argument(tag, &Fields::new()).is_none() {
+        let Some(name) = imported_argument(tag) else {
             // Never put arbitrary template text in a diagnostic.
             if tag.len() <= 32
                 && tag
@@ -305,12 +359,10 @@ pub(crate) fn import_template(mut text: &str) -> Result<(), String> {
                 return Err(format!("unsupported placeholder {{{tag}}}"));
             }
             return Err("unsupported placeholder".into());
-        }
-        if let Some(name) = attrs(&tag["argument".len()..]).and_then(|mut a| a.remove("name")) {
-            fields.insert(name);
-            if fields.len() > 3 {
-                return Err("More than three input fields".into());
-            }
+        };
+        fields.insert(name.to_lowercase());
+        if fields.len() > 3 {
+            return Err("More than three input fields".into());
         }
     }
     Ok(())

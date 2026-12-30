@@ -45,6 +45,49 @@ def examples():
                                  '<key>plainText</key><string>Thank you %|</string>'
                                  '</dict></array></dict></plist>'), []
 
+    yield "arguments.json", [
+        {"name": "Up", "keyword": "up", "url": "https://example.invalid/?q={QUERY}"},
+        {"name": "Anon", "keyword": "anon", "url": "https://example.invalid/?s={argument}&q={Query}"},
+        {"name": "Repeat", "keyword": "repeat",
+         "url": 'https://example.invalid/?q={argument name="Term"}&again={argument name="term"}'},
+        {"name": "Encoding", "keyword": "enc",
+         "url": 'https://example.invalid/?q={argument name="Term" percent-encoded="true"}'},
+        {"name": "Multi", "keyword": "ml",
+         "url": 'https://example.invalid/{argument name="Owner" percent-encoded="true"}/'
+                '{argument percentEncoded=true name="Repo" default="src"}?q={query}'},
+        {"name": "Host", "keyword": "host",
+         "url": 'https://{argument name="owner"}.example.invalid/{argument name="owner"}'},
+    ], []
+    yield "code.json", [
+        {"name": "Literal", "text": 'fn greet() { return 3; } const {a, b} = x; {"k": 1}; {} {if flag}'},
+        {"name": "Text", "text": '{date format="yyyy-MM-dd" offset="+1d"} {cursor} {selection}'},
+    ], []
+    yield "invalid-urls.json", [
+        {"name": "Local", "keyword": "bad", "url": "file:///unsupported"},
+        {"name": "No host", "url": "http:///"},
+        {"name": "Spaces", "url": "https://example.invalid/a b"},
+        {"name": "Valid", "keyword": "valid", "url": "https://example.invalid"},
+    ], []
+    yield "fields.json", [
+        {"name": "Overflow", "text": '{argument name="a"} {argument name="b"} {argument name="c"} {argument name="d"}'},
+        {"name": "Invalid date", "text": '{date format="w"}'},
+        {"name": "Padded", "keyword": " hi ", "text": "test"},
+        {"name": "Nbsp", "keyword": "\u00a0hi", "text": "test"},
+    ], []
+    yield "typed.json", [
+        {"text": "No title", "keyword": ";test"}, {"name": "Valid", "text": "Hi"},
+        {"name": "Both", "text": "Sample", "url": "https://example.invalid/"},
+        {"name": "Bad type", "text": 23},
+    ], []
+    yield "wrapper.json", {
+        "snippets": [{"name": "Wrong", "url": "https://sample.invalid/"}, {"name": "Valid", "content": "Yes"}],
+        "quicklinks": [{"name": "Wrong", "text": "Hello"}],
+    }, []
+    yield "numeric.json", {"NSUserReplacementItems": [
+        {"shortcut": "abc", "phrase": "Text", "on": 0.0},
+        {"shortcut": "def", "phrase": "More", "on": 1.0},
+    ]}, []
+
 
 def workflow(binary, root, source, flags):
     root.mkdir()

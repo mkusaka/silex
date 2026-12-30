@@ -207,3 +207,22 @@ validation. A local harness combining the control parser and settings
 registry matched all 223 requests against v0.1.3. The harness bypasses
 top-level argument handling. The workflow reruns these cases against the
 built launcher. All profiles use disposable directories and synthetic values.
+
+### Integrated Linux replay at 432d6946
+
+The desktop build used the Ohm compiler with warnings denied and mold.
+The library passed 418 ordinary tests. Separate invocations of the ignored
+tests passed the pinned launcher ranking comparison, the synthetic FFmpeg
+clip, and all four original Wasm guests. The X11 round trip still requires
+an isolated display. This run does not exercise a signed package.
+
+The complete executable passed 294 import steps against v0.1.3. The 80
+format and limit probes also check that source bytes and collections stay
+unchanged. Accepted operations covered 155 steps, rejection 34, subsequent
+CLI and MCP edits 13, and Unicode keyword handling 12.
+
+The earlier 2ae8b601 executable produced 54 distinct overview captures and
+49 distinct card scenes. The card run had no baseline duplicates or
+capture errors. These probes detect empty screens and accidental reuse
+of views. They do not imply that Silex pixels match Switchblade pixels.
+Repeat them after changes to typography, the launcher catalog or rendering.

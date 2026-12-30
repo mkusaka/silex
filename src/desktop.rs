@@ -4,6 +4,7 @@ mod bridge;
 #[cfg(feature = "capture")]
 pub mod capture;
 pub(crate) mod demo_edit;
+mod demo_io;
 pub(crate) mod fonts;
 mod inspect_keys;
 mod layout;
@@ -1481,6 +1482,7 @@ impl Panel {
 }
 impl eframe::App for Panel {
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        demo_io::input(self.app.demo, input);
         crate::hotkeys::guard_raw_ime(ctx, input);
     }
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
@@ -1523,6 +1525,10 @@ impl eframe::App for Panel {
                 .update(ctx, state, &mut self.app, &mut self.notice);
         }
         self.tick_session(ctx);
+        if let Some(message) = demo_io::finish(self.app.demo, ctx) {
+            self.notice = message.into();
+            ctx.request_repaint();
+        }
         if let Some(start) = trace {
             eprintln!("frame_cpu_us={}", start.elapsed().as_micros());
         }

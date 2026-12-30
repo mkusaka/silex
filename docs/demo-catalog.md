@@ -32,3 +32,17 @@ metadata in `src/search/catalog.blood` and pin defaults in
 `src/search/overrides.blood`. The CLI regression in `tests/dev_session.rs`
 checks that inspection is read-only. Unit tests in `src/reindex/demo.rs`
 exercise all four fixtures independently of the build platform.
+
+## Desktop isolation
+
+The v0.1.3 `AppDemo` service layer accepts simulated clipboard writes and
+returns empty reads. In the interactive Silex demo, widgets can still emit
+copy intents for previews. The desktop adapter discards text, image and
+URL commands before the window backend handles them. Paste text supplied
+by the window backend is discarded before it reaches widgets. The
+Clipboard shortcut keeps its navigation event without the payload.
+This does not prevent the window backend itself from receiving paste data.
+
+Window navigation and explicit development session controls remain available.
+Tests drive egui without a window or an OS clipboard and compare live and
+demo command queues.

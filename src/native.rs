@@ -10,6 +10,7 @@ mod microphone;
 pub mod open_dialog;
 pub mod open_with;
 pub mod quit;
+pub mod restart_windows;
 #[path = "native/uninstall.rs"]
 pub mod uninstall;
 use std::{
@@ -223,16 +224,6 @@ if (![Silex.Awake]::SetThreadExecutionState(2147483651)) { throw 'Unavailable' }
 "#;
 fn windows(key: &str) -> Result<Command> {
     Ok(match key {
-        "restart-frontmost" => powershell(
-            r#"Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();' -Name Window -Namespace Silex
-$focus=[Silex.Window]::GetForegroundWindow()
-if ($focus -eq [IntPtr]::Zero) {throw 'No window'}
-$p=Get-Process | Where-Object { $_.MainWindowHandle -eq $focus } | Select-Object -First 1
-if (!$p -or !$p.Path -or $p.ProcessName -in @('silex','explorer','powershell','pwsh','ApplicationFrameHost')) { throw 'Select a desktop app' }
-$executable=$p.Path
-if ([Silex.Window]::GetForegroundWindow() -ne $focus -or !$p.CloseMainWindow() -or !$p.WaitForExit(5000)) { throw 'Quit refused' }
-Start-Process -FilePath $executable"#,
-        ),
         "audio" => open("windows", "ms-settings:sound")?,
         "bluetooth" => open("windows", "ms-settings:bluetooth")?,
         "camera" => open("windows", "microsoft.windows.camera:")?,
@@ -791,6 +782,7 @@ mod tests {
             let mut found = false;
             for os in ["windows", "linux", "macos"] {
                 if quit::bulk(key)
+                    || (os == "windows" && key == "restart-frontmost")
                     || matches!(key, "latest-open" | "latest-copy")
                     || (os != "windows" && matches!(key, "audio-next-input" | "audio-next-output"))
                     || (os == "linux" && matches!(key, "dark-mode" | "hidden-files"))

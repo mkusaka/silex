@@ -7,6 +7,17 @@ use super::{Panel, egui};
 use silex::native;
 use std::sync::mpsc::{self, Receiver};
 
+struct OriginReview {
+    action: &'static str,
+    origin: (u64, u32),
+    started: std::time::SystemTime,
+}
+impl OriginReview {
+    fn matches(&self, key: &str, origin: (u64, u32)) -> bool {
+        self.action == key && self.origin == origin
+    }
+}
+
 #[derive(Default)]
 pub(super) struct NativeUi {
     discovery: discovery::Discovery,
@@ -15,7 +26,7 @@ pub(super) struct NativeUi {
     review: Option<uninstall::Review>,
     lifecycle: Option<(native::application::Operation, String, String)>,
     pending: Option<&'static str>,
-    exempt: Option<(u64, u32)>,
+    exempt: Option<OriginReview>,
     task: Option<Receiver<Result<String, String>>>,
     copy: bool,
     download: Option<native::DownloadChoice>,
@@ -84,17 +95,31 @@ impl Panel {
             return;
         }
         let mut exempt = None;
-        if key == "quit-all-other-apps" {
+        let mut restart_target = None;
+        let restart_windows = cfg!(windows) && key == "restart-frontmost";
+        if key == "quit-all-other-apps" || restart_windows {
+            let reviewed = self.native.exempt.take();
             let Some(origin) = self.exempt_origin() else {
-                self.notice = "Summon from the app you want to keep open.".into();
+                self.notice = if restart_windows {
+                    "Summon from the app you want to restart."
+                } else {
+                    "Summon from the app you want to keep open."
+                }
+                .into();
                 return;
             };
-            if confirmed && self.native.exempt.take() != Some(origin) {
-                self.notice = "The foreground application changed. Summon again.".into();
-                return;
-            }
-            if !confirmed {
-                self.native.exempt = Some(origin);
+            if confirmed {
+                let Some(ticket) = reviewed.filter(|r| r.matches(key, origin)) else {
+                    self.notice = "The foreground application changed. Summon again.".into();
+                    return;
+                };
+                restart_target = Some((origin.1, ticket.started));
+            } else {
+                self.native.exempt = Some(OriginReview {
+                    action: key,
+                    origin,
+                    started: std::time::SystemTime::now(),
+                });
             }
             exempt = Some(origin.1);
         }
@@ -145,6 +170,8 @@ impl Panel {
                 choice
                     .ok_or_else(|| String::from("Select a download first"))
                     .and_then(|c| c.open())
+            } else if confirmed && restart_windows {
+                native::restart_windows::confirmed(restart_target)
             } else if confirmed && native::quit::bulk(key) {
                 native::quit::confirmed(key, exempt)
             } else if native::requires_confirmation(key) && confirmed {
@@ -280,6 +307,7 @@ impl Panel {
                 }
                 ui.label(match key {
                     "dismiss-notifications" => "Dismiss visible notifications and notification groups in Notification Center.",
+                    "restart-frontmost" if cfg!(windows) => "Restart the app you summoned from. Save your work first. Documents and launch arguments will not be restored.",
                     "quit-all-apps" => "Request that open apps quit. Save all work first. Apps may prompt or refuse.",
                     "quit-all-other-apps" => "Keep the app you summoned from open. Other apps may prompt or refuse. Save all work first.",
                     "empty-trash" => "All items in the trash will be permanently removed.",
@@ -296,7 +324,7 @@ impl Panel {
                     self.native.download = None;
                 } else if ui.button(format!("Confirm {title}")).clicked() {
                     self.native.pending = None;
-                    if key == "restart-frontmost" {
+                    if key == "restart-frontmost" && !cfg!(windows) {
                         self.layout = Some(super::layout::Pending {
                             command: key.into(),
                             deadline: std::time::Instant::now() + std::time::Duration::from_secs(3),
@@ -410,14 +438,42 @@ fn selected_application_review_cannot_run_in_demo_or_via_enter() {
 }
 
 #[test]
-fn demo_blocks_bulk_quit_even_after_confirmation() {
+fn demo_blocks_bulk_quit_and_restart_even_after_confirmation() {
     let ctx = egui::Context::default();
     let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
-    for key in ["quit-all-apps", "quit-all-other-apps"] {
+    for key in ["quit-all-apps", "quit-all-other-apps", "restart-frontmost"] {
         for confirmed in [false, true] {
             panel.start_native(key, &ctx, confirmed);
             assert!(panel.native.pending.is_none());
             assert!(panel.native.task.is_none());
         }
+    }
+}
+
+#[test]
+fn origin_review_requires_the_same_action_pid_and_generation() {
+    let review = OriginReview {
+        action: "restart-frontmost",
+        origin: (12, 37),
+        started: std::time::UNIX_EPOCH,
+    };
+    assert!(review.matches("restart-frontmost", (12, 37)));
+    assert!(!review.matches("quit-all-other-apps", (12, 37)));
+    assert!(!review.matches("restart-frontmost", (13, 37)));
+    assert!(!review.matches("restart-frontmost", (12, 38)));
+}
+
+#[cfg(all(test, not(feature = "hotkeys")))]
+#[test]
+fn missing_summon_never_falls_back_to_quitting_every_app() {
+    let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+    panel.app.demo = false;
+    for confirmed in [false, true] {
+        panel.start_native("quit-all-other-apps", &egui::Context::default(), confirmed);
+        assert!(
+            panel.native.exempt.is_none()
+                && panel.native.task.is_none()
+                && panel.native.pending.is_none()
+        );
     }
 }

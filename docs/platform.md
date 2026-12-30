@@ -89,7 +89,7 @@ The first column contains the exact keys registered in [native](../src/native.rs
 | `sleep` | systemctl suspend | System Events | Windows Forms | Confirm |
 | `eject-all` | Unavailable | Local external removable or ejectable volumes | Removable logical disks | Confirm |
 | `quit-all-apps` `quit-all-other-apps` | Unavailable | NSRunningApplication termination requests | CloseMainWindow requests | Confirm |
-| `restart-frontmost` | Unavailable | AppKit | Foreground process window | Confirm |
+| `restart-frontmost` | Unavailable | AppKit | Reviewed summon target and normal close | Confirm |
 | `dismiss-notifications` | Unavailable | Notification Center actions and close buttons | Unavailable | Confirm |
 | `play-pause` `next-track` `previous-track` | playerctl MPRIS | Music or Spotify | Shell app command | Direct |
 | `volume-up` `volume-down` `toggle-mute` | wpctl | System output volume | Shell app command | Direct |

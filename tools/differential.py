@@ -152,6 +152,19 @@ for _, title, keywords in commands + settings:
 random_queries = {"pw", "password", "genpass", "uuid", "guid", "uuid4"}
 queries += sorted(random_queries) + ["uuid v4", "PASSWORD", "GUID"]
 queries += ["define ephemeral", "SYN Sea Ice", "etym melancholy", "origin café", "thes serendipity", "dict Brief"]
+# Probe decimal, negative and zero inputs across unit families.
+unit_pairs = ['tb to gb', 'kib to kb', 'lb to kg', 'pt to ml', 'mph to km/h', 'm/s to mph',
+ 'acre to m2', 'l to gal', 'in to cm', 'mi to ft', 'bar to psi', 'weeks to days',
+ 'cal to kcal', 'rad to deg', 'kwh to j', 'km2 to acres', 'mm to m', 'k to f',
+ 'min to sec', 'ton to kg']
+queries += [f"{value} {pair}" for value in ("1", "-0.5", "12.125", "0") for pair in unit_pairs]
+queries += ['rgb(100% 0% 0%)', 'rgba(17,34,51,0.5)', 'hsl(360 100% 50%)', 'hwb(90 5% 10%)',
+ 'oklab(0.5 0.1 -0.1)', 'hsl(-60,80%,55%)', 'hsla(30,70%,60%,0.1)', '#0000', '#abcd',
+ 'rgb(1 2 3 / 40%)', '0xffeedd', 'hsv(315 0.75 0.5)', 'rgba(0,0,0,0)', 'rgb(255 255 255)',
+ 'hsb(0,100%,100%)', '1e3+2', '4!', '100-10%', '100+5%', 'ln(2)', 'log2(8)', 'abs(-5)',
+ 'round(3.5)', 'exp(1)', '2pi', 'sin(pi/2)', '-2^2', '2^-2', '5 mod 2', 'min(2,3)',
+ 'pow(2,3)', '0x10 + 0x20', '1_000+2', '2 ** 3', '5%2', '2^0.5', '1,234+56',
+ '10 is what % of 40', '25% on 120', '15% tip on 80', '9 / 0', '1 / 7']
 queries = list(dict.fromkeys(queries))
 
 

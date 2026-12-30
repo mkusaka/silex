@@ -19,6 +19,7 @@ enum Choice {
     OpenIn,
     Folder,
     Pin,
+    MovePin(bool),
     Unpin,
     Copy,
     Lifecycle(Operation),
@@ -77,6 +78,46 @@ fn lines(app: bool, folder: bool, lifecycle: bool, pinned: bool, filter: &str) -
     rows.retain(|r| r.1.to_lowercase().contains(&q));
     rows
 }
+fn pin_moves(rows: &mut Vec<Line>, at: usize, count: usize, filter: &str) {
+    let insertion = rows
+        .iter()
+        .position(|r| matches!(r.3, Choice::Pin | Choice::Unpin | Choice::Copy))
+        .unwrap_or(rows.len());
+    let filter = filter.trim().to_lowercase();
+    let mac = cfg!(target_os = "macos");
+    let mut moves = Vec::new();
+    if at > 0 {
+        moves.push((
+            "↑",
+            "Move Up in Favorites",
+            if mac {
+                "Cmd Shift ↑"
+            } else {
+                "Ctrl Shift ↑"
+            },
+            Choice::MovePin(true),
+        ));
+    }
+    if at + 1 < count {
+        moves.push((
+            "↓",
+            "Move Down in Favorites",
+            if mac {
+                "Cmd Shift ↓"
+            } else {
+                "Ctrl Shift ↓"
+            },
+            Choice::MovePin(false),
+        ));
+    }
+    rows.splice(
+        insertion..insertion,
+        moves
+            .into_iter()
+            .filter(|r| r.1.to_lowercase().contains(&filter)),
+    );
+}
+
 fn menu_key(event: &egui::Event) -> Option<Choice> {
     use egui::Key;
     let egui::Event::Key {
@@ -89,6 +130,17 @@ fn menu_key(event: &egui::Event) -> Option<Choice> {
     else {
         return None;
     };
+    if modifiers.command
+        && modifiers.shift
+        && !modifiers.alt
+        && !(modifiers.ctrl && modifiers.mac_cmd)
+    {
+        return match key {
+            Key::ArrowUp => Some(Choice::MovePin(true)),
+            Key::ArrowDown => Some(Choice::MovePin(false)),
+            _ => None,
+        };
+    }
     if !modifiers.command || modifiers.shift {
         return None;
     }
@@ -141,6 +193,9 @@ impl Panel {
                 .take_while(|line| matches!(line.3, Choice::Activate | Choice::OpenIn))
                 .count();
             rows.insert(at, ("≡", "Copy for Open Dialog", "", Choice::OpenDialog));
+        }
+        if pinned && let Some((index, count)) = self.pin_position() {
+            pin_moves(&mut rows, index, count, &self.actions_query);
         }
         let price = self.price_focused();
         if price {
@@ -320,6 +375,7 @@ impl Panel {
             Some(Choice::FollowPrice) => self.follow_root_price(),
             Some(Choice::EditPrice) => self.price_action(false),
             Some(Choice::RefreshPrice) => self.price_action(true),
+            Some(Choice::MovePin(up)) => self.step_pin(up),
             Some(Choice::Pin) => return (false, Some(true)),
             Some(Choice::Unpin) => return (false, Some(false)),
             Some(Choice::Lifecycle(op)) if !self.app.demo => self.review_app_action(op),
@@ -498,4 +554,23 @@ fn lifecycle_shortcuts_require_a_fresh_command_chord() {
         press(Key::Enter, Modifiers::COMMAND, false),
         Some(Choice::Folder)
     );
+}
+
+#[test]
+fn favorite_moves_precede_unpin_follow_the_filter_and_respect_endpoints() {
+    let mut rows = lines(false, false, false, true, "");
+    pin_moves(&mut rows, 1, 3, "");
+    assert_eq!(rows[1].3, Choice::MovePin(true));
+    assert_eq!(rows[2].3, Choice::MovePin(false));
+    assert_eq!(rows[3].3, Choice::Unpin);
+    for (index, up) in [(0, false), (2, true)] {
+        let mut rows = Vec::new();
+        pin_moves(&mut rows, index, 3, " FaVoRiTeS ");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].3, Choice::MovePin(up));
+    }
+    let mut none = Vec::new();
+    pin_moves(&mut none, 0, 1, "");
+    pin_moves(&mut none, 1, 3, "unpin");
+    assert!(none.is_empty());
 }

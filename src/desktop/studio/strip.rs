@@ -549,6 +549,10 @@ impl Strip {
 }
 
 impl Panel {
+    pub(in crate::desktop) fn widget_focused(&self) -> bool {
+        self.studio.strip.selected.is_some()
+    }
+
     pub(crate) fn price_focused(&self) -> bool {
         let strip = &self.studio.strip;
         self.app.mode == "root"

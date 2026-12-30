@@ -47,7 +47,7 @@ struct Session {
     retry: Option<Instant>,
     previous: Option<focus::Target>,
     generation: u64,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos", test))]
     summoned: bool,
     pending: Option<(String, String)>,
 }
@@ -65,7 +65,7 @@ impl Session {
             retry: None,
             previous: None,
             generation: 0,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(windows, target_os = "macos", test))]
             summoned: false,
             pending: None,
         }
@@ -75,7 +75,7 @@ impl Session {
         self.visible = show;
         self.blur_deferred = false;
         self.storage_awaiting_focus = false;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos", test))]
         {
             self.summoned = show && summoned;
         }
@@ -120,7 +120,7 @@ impl Session {
     ) -> FocusChange {
         let was_focused = self.focused;
         self.focused = focused;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos", test))]
         if was_focused && !focused {
             self.summoned = false;
         }
@@ -589,6 +589,26 @@ mod tests {
         assert!(state.visible && state.retry.is_some());
         assert!(!state.reset("root"));
     }
+    #[test]
+    fn focus_loss_revokes_foreground_identity_until_another_summon() {
+        let mut session = Session::new();
+        let now = Instant::now();
+        session.record(true, true, now);
+        let first = session.generation;
+        session.focus_change(now, true, false, None);
+        assert!(session.summoned);
+        session.focus_change(now, false, false, None);
+        session.focus_change(now, true, false, None);
+        assert!(!session.summoned);
+        session.record(true, false, now);
+        assert!(!session.summoned);
+        session.record(true, true, now);
+        assert!(session.summoned);
+        assert_ne!(session.generation, first);
+        session.record(false, false, now);
+        assert!(!session.summoned);
+    }
+
     #[test]
     fn typed_override_precedes_legacy_shortcut() {
         let home = std::env::temp_dir().join(format!("silex-hotkey-{}", getrandom::u64().unwrap()));

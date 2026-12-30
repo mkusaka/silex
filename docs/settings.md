@@ -52,6 +52,14 @@ The operating system determines whether Silex runs at login.
 Demo mode disables both actions. The launcher never installs a script or
 changes startup registration on its own.
 
+## Moving favorites
+
+With the root search field empty, select a pinned result. Press Ctrl+Shift+Up
+or Ctrl+Shift+Down to move it one place. Use Command on macOS. The pinned
+result stays selected, and movement stops at the first and last pin. The
+same moves appear above **Unpin** in the Actions menu when available.
+Dragging a pin and using these shortcuts update the same order.
+
 ## Command line
 
 Use `silex settings show` to inspect the configured hotkey, ordered pins, aliases and hidden keys as JSON. This read creates no directories or files. The output can contain local paths. It omits usage history and clipboard data.

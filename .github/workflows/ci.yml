@@ -62,7 +62,11 @@ jobs:
           node src/native/quit_mac_mock.cjs
           target/debug/silex --motion-trace all
       - if: runner.os == 'Windows'
-        run: powershell.exe -NoProfile -NonInteractive -File src/native/quit_windows_mock.ps1
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -NonInteractive -File src/native/quit_windows_mock.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -NonInteractive -File src/native/restart_windows_mock.ps1
       - if: runner.os == 'Linux'
         name: Compare search and quick answers against the pinned release
         run: |

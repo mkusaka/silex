@@ -82,7 +82,7 @@ without claiming the device, permissions or operating system were tested.
 | `ShowDesktop` | `command:show-desktop` | MacAndWindows | X11 wmctrl | F11 or System Events | Shell minimize or undo | [native](../src/native.rs) |
 | `HideOtherApps` | `command:hide-others` | MacAndWindows | Unavailable | System Events | Foreground window and minimize | [native](../src/native.rs) |
 | `UnhideAllApps` | `command:unhide-all` | MacAndWindows | X11 wmctrl | F11 or System Events | Shell minimize or undo | [native](../src/native.rs) |
-| `RestartFrontmostApp` | `command:restart-frontmost` | MacAndWindows | Unavailable | AppKit | Foreground process window | [native](../src/native.rs) |
+| `RestartFrontmostApp` | `command:restart-frontmost` | MacAndWindows | Unavailable | AppKit | Reviewed summon target and normal close | [native](../src/native.rs) |
 | `DismissNotifications` | `command:dismiss-notifications` | MacOnly | Unavailable | Notification Center actions and close buttons | Unavailable | [native](../src/native.rs) |
 | `OpenTrash` | `command:open-trash` | All | xdg-open trash URI | Finder | Recycle Bin | [native](../src/native.rs) |
 | `OpenMenuItems` | `command:menus` | MacAndWindows | Unavailable | System Events menu leaves | Invokable UI Automation entries | [browser](../src/browser.rs) |

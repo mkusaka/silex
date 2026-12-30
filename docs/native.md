@@ -13,18 +13,34 @@ confirmation screen. Cancel or Escape discards the request. Empty Trash
 permanently clears the system trash. Restarting an app can interrupt work.
 Save documents and finish transfers first.
 
-For Hide All Apps Except Frontmost and Restart Frontmost App, switch to the
-target window before the countdown ends. The OS resolves the foreground
-application at execution time. Another application taking focus can change
-the target. Restart asks the target to quit normally and waits up to five
-seconds before giving up on the relaunch. It does not replay the original
-command line or restore a previous document.
+For Hide All Apps Except Frontmost and macOS Restart Frontmost App,
+switch to the target window before the countdown ends. The OS resolves
+the foreground application at execution time. Another application taking
+focus can change the target.
+
+On Windows, summon Silex with the global shortcut from the app to restart.
+The confirmation is bound to that summon, window owner and command.
+Leaving Silex before confirmation invalidates the request. Without the
+shortcut or with a missing origin, the command stays unavailable. Windows
+checks the process start time against the start of review and rejects
+other users, other sessions, protected system processes, helper apps,
+shells, reparse points and missing or changed main windows. A read handle
+keeps the executable open through the relaunch. This check can prevent
+some updating or packaged applications from restarting. The OS can still
+change files or windows outside these checks.
+
+Restart requests a normal quit and waits up to five seconds. A refused
+quit or open save prompt prevents relaunch. Silex does not replay the
+original command line or restore a previous document. Test the Windows
+policy with `powershell.exe -NoProfile -NonInteractive -File src/native/restart_windows_mock.ps1`.
+The mock extracts only the policy functions and uses synthetic process
+records and callbacks.
 
 ## Platform requirements
 
 | Action | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| Audio & Volume | pactl | SwitchAudioSource and AppleScript | Windows Core Audio via PowerShell |
+| Audio & Volume | pactl | system_profiler or SwitchAudioSource, plus AppleScript | Windows Core Audio via PowerShell |
 | Bluetooth | bluetoothctl | IOBluetooth or blueutil | PowerShell PnP inventory and Settings |
 | Camera | FFmpeg V4L2 or desktop camera app | FFmpeg AVFoundation or Photo Booth | FFmpeg DirectShow or Camera application |
 | Next Input Device, Next Output Device | pactl, excluding output monitors | SwitchAudioSource | Windows Core Audio via PowerShell |

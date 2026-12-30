@@ -9,6 +9,7 @@ mod inspect_keys;
 mod layout;
 pub mod motion;
 mod native_ui;
+mod pin_keys;
 mod quicklink;
 pub(crate) mod results;
 mod script_ui;
@@ -1006,6 +1007,8 @@ impl Panel {
             self.emoji_ui(ctx);
             return;
         }
+        let pin_step = (up || down) && self.pin_keys(ctx);
+        let (up, down) = if pin_step { (false, false) } else { (up, down) };
         let inline_input = self.app.mode == "root"
             && !self.actions
             && self.inspection.is_none()
@@ -1393,7 +1396,8 @@ impl Panel {
                             }
                             if selected
                                 && !self.actions
-                                && (up
+                                && (pin_step
+                                    || up
                                     || down
                                     || ctx.input(|i| {
                                         i.key_pressed(egui::Key::Home)

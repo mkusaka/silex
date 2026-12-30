@@ -17,6 +17,7 @@ pub struct Alarm {
 #[derive(Default)]
 pub struct Tick {
     pub after: Option<Duration>,
+    pub deadline: Option<i64>,
     pub notice: Option<String>,
 }
 impl Alarm {
@@ -41,9 +42,9 @@ impl Alarm {
                 });
         }
         Tick {
-            after: self
-                .next
-                .map(|end| Duration::from_secs(end.saturating_sub(now).clamp(1, 60) as u64)),
+            deadline: self.next,
+            // Recheck metadata for changes made by another frontend, even if idle.
+            after: Some(Duration::from_secs(1)),
             notice,
         }
     }
@@ -86,16 +87,26 @@ impl Alarm {
                 && item.ends <= now
                 && previous.remove(&item.id) == Some(token)
             {
-                fired.push(
-                    item.label
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .take(40)
-                        .collect(),
-                );
+                fired.push(clean_label(&item.label));
             }
         }
         fired
+    }
+}
+
+// Reserve space for the suffix within the host's 512-byte UTF-8 budget.
+fn clean_label(label: &str) -> String {
+    let mut clean = String::new();
+    for c in label.chars().filter(|c| !c.is_control()) {
+        if clean.len() + c.len_utf8() + " finished".len() > 512 {
+            break;
+        }
+        clean.push(c);
+    }
+    if clean.trim().is_empty() {
+        "Timer".into()
+    } else {
+        clean
     }
 }
 

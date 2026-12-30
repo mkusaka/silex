@@ -37,8 +37,8 @@ cargo test --locked --no-default-features --lib plugin::tests::upstream_samples 
 ```
 
 Set `SILEX_REFERENCE` to the binary and `SILEX_PLUGIN_FIXTURES` to the upstream
-plugins directory. The CLI comparison matched 140 ordered result lists containing 219 rows, all 24 MCP tool input
-schemas, 19 CLI collection operations, 12 MCP collection operations and
+plugins directory. The CLI comparison matched 608 ordered result lists containing 2,154 rows, all 24 MCP tool input
+schemas, 27 CLI collection operations, 12 MCP collection operations and
 39 typed configuration steps across 43 settings. Migration and rollback
 exercised 24 synthetic profiles, with 1,032 matching setting values. The
 ranking checks matched five queries against seven synthetic applications and 104 queries against 260 Linux desktop entries.
@@ -156,3 +156,17 @@ installation. The Rust test `signed_profile_rechecks_artifact_and_backup`
 exercises actual signed and direct rotations, damaged metadata and recovery.
 On Linux, `python3 tools/update_smoke.py --binary SILEX_BINARY` also exercises
 two signed stages and restoration across processes in a disposable profile.
+
+### Linux integration run
+
+The build for `f25a770d` passed 600 tests across all targets with Ohm and
+mold. The differential runner additionally matched nine read-only searches
+on saved profiles and 18 ordered application lists with 114 ranking receipts.
+For randomly generated answers, the comparison validates format and equality
+between the displayed and copied values before replacing both with a marker.
+Neither the generated text nor a profile is saved in test reports.
+
+The same binary passed the five-session MCP rehearsal, signed update and
+rollback rehearsal, command inventory and all 24 migration fixtures. These
+results exclude tests explicitly marked ignored. The socket test runs in
+Linux CI. The signed update test uses an ephemeral key.

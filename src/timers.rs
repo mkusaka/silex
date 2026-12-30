@@ -192,6 +192,7 @@ impl Timer {
             ("pause", State::Running) => self.state = State::Paused,
             ("resume", State::Paused) => {
                 self.ends = now.saturating_add(self.left);
+                self.notified = false;
                 self.state = State::Running
             }
             ("reset", _) => {
@@ -254,6 +255,17 @@ pub(crate) fn valid_profile(raw: &str) -> bool {
     Store::decode(raw, 0).is_some()
 }
 impl Store {
+    fn widget(&self) -> Option<&Timer> {
+        self.items.iter().min_by_key(|t| match t.state {
+            State::Running => (0, t.ends),
+            State::Paused => (1, 0),
+            State::Done => (2, 0),
+        })
+    }
+    fn view(&self) -> (usize, Vec<Value>) {
+        (self.selected, self.items.iter().map(Timer::value).collect())
+    }
+
     fn encode(&self) -> String {
         use std::fmt::Write;
         let mut text = format!("{HEADER}\nS\t{}\n", self.selected);
@@ -377,7 +389,7 @@ impl Store {
             .iter()
             .position(|t| Some(t.id) == selected)
             .unwrap_or_else(|| self.selected.min(self.items.len().saturating_sub(1)));
-        Ok(Value::Array(self.items.iter().map(Timer::value).collect()))
+        Ok(Value::Array(self.view().1))
     }
 }
 
@@ -406,15 +418,33 @@ pub fn presets() -> Value {
     )
 }
 
-/// Read the selected timer without taking a writer lock or creating a profile.
-pub fn dashboard(root: &Path) -> Option<Value> {
-    let path = root.join("timers.tsv");
-    let meta = path.symlink_metadata().ok()?;
+/// Read one atomically published snapshot without creating a profile.
+fn load(path: &Path, now: i64) -> Result<Store, String> {
+    let meta = match path.symlink_metadata() {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Store::default()),
+        Err(e) => return Err(e.to_string()),
+    };
     if !meta.is_file() || meta.len() > 1 << 20 {
-        return None;
+        return Err("Invalid timer profile. Contents preserved.".into());
     }
-    let store = Store::decode(&fs::read_to_string(path).ok()?, crate::now())?;
-    Some(store.items.get(store.selected)?.value())
+    let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    Store::decode(&raw, now).ok_or_else(|| "invalid timers file, contents preserved".into())
+}
+
+/// The selected index and rows originate from the same revision.
+pub fn view(root: &Path) -> Result<(usize, Vec<Value>), String> {
+    Ok(load(&root.join("timers.tsv"), crate::now())?.view())
+}
+
+/// The strip prioritizes the nearest running deadline over paused and completed timers.
+pub fn dashboard(root: &Path) -> Option<Value> {
+    Some(
+        load(&root.join("timers.tsv"), crate::now())
+            .ok()?
+            .widget()?
+            .value(),
+    )
 }
 
 pub fn cli(args: &[String], root: &Path) -> Result<String, String> {
@@ -432,14 +462,14 @@ pub fn cli(args: &[String], root: &Path) -> Result<String, String> {
     lock.lock().map_err(|e| e.to_string())?;
     let path = root.join("timers.tsv");
     let now = crate::now();
-    let mut store = match fs::read_to_string(&path) {
-        Ok(data) => Store::decode(&data, now).ok_or("invalid timers file, contents preserved")?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Store::default(),
-        Err(e) => return Err(e.to_string()),
-    };
+    let mut store = load(&path, now)?;
     let result = store.execute(args, now)?;
     if !args.is_empty() && args[0] != "list" {
-        crate::save(&path, &store.encode()).map_err(|e| e.to_string())?
+        let raw = store.encode();
+        if raw.len() > 1 << 20 {
+            return Err("Timer profile is full. Remove unused timers.".into());
+        }
+        crate::save(&path, &raw).map_err(|e| e.to_string())?
     }
     Ok(result.to_string())
 }

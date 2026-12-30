@@ -618,7 +618,7 @@ impl ServicesPanel {
                         }
                         if busy {
                             if ui.button("Cancel").clicked() {
-                                self.task = None;
+                                self.cancel_chat();
                                 self.notice = "Cancelled".into();
                             }
                             ui.spinner();
@@ -643,17 +643,28 @@ impl ServicesPanel {
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("chat-transcript")
             .stick_to_bottom(!self.demo && nav.is_none());
-        if previous.latest {
-            scroll = scroll.vertical_scroll_offset(previous.max);
-        } else if let Some(key) = nav {
+        if let Some(key) = nav {
             scroll = scroll.vertical_scroll_offset(previous.step(key));
         }
+        let pending = self.task.as_ref().and_then(|task| task.prompt.as_deref());
+        let viewport = ui.available_height();
         let transcript = scroll.show(ui, |ui| {
             Frame::new()
                 .inner_margin(egui::Margin::symmetric(4, 0))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    for (q, a) in &self.history {
+                    let turns = self
+                        .history
+                        .iter()
+                        .map(|(q, a)| (q.as_str(), Some(a.as_str())))
+                        .chain(pending.map(|prompt| (prompt, None)));
+                    let mut anchor = 0.0;
+                    for (index, (q, a)) in turns.enumerate() {
+                        if index > 0 {
+                            // Keep the prompt clear of the 22pt top fade, allowing
+                            // for the 10pt inset above the transcript.
+                            anchor = (ui.cursor().top() - ui.min_rect().top() - 12.).max(0.);
+                        }
                         Frame::new()
                             .fill(CARD)
                             .corner_radius(8)
@@ -667,7 +678,23 @@ impl ServicesPanel {
                                 ui.label(RichText::new(q).size(14.7).color(FG));
                             });
                         ui.add_space(5.);
-                        answer(ui, a, self.demo);
+                        if let Some(a) = a {
+                            answer(ui, a, self.demo);
+                        } else {
+                            ui.weak("Waiting for a reply…");
+                        }
+                    }
+                    // A short follow-up still has a full page of reading room.
+                    // Existing scroll position wins once the reader moves up.
+                    if anchor > 0. {
+                        ui.set_min_height(anchor + viewport);
+                    }
+                    if previous.latest && nav.is_none() {
+                        ui.scroll_to_rect_animation(
+                            ui.min_rect(),
+                            Some(Align::BOTTOM),
+                            egui::style::ScrollAnimation::none(),
+                        );
                     }
                 });
         });
@@ -691,7 +718,6 @@ impl ServicesPanel {
                 ui.ctx().request_repaint();
             }
         }
-        ui.data_mut(|data| data.insert_temp(id, position));
         if send && self.demo {
             self.notice = "Offline demo · No prompt sent".into();
         }
@@ -706,7 +732,13 @@ impl ServicesPanel {
                 p.ask_desktop(&h, &q, stop)
                     .map(|(answer, session)| Reply::Chat(q, answer, session))
             });
+            if let Some(task) = &mut self.task {
+                task.prompt = Some(std::mem::take(&mut self.query));
+                position.latest = true;
+                ui.ctx().request_repaint();
+            }
         }
+        ui.data_mut(|data| data.insert_temp(id, position));
     }
 }
 
@@ -813,4 +845,92 @@ fn transcript_arrows_page_and_home_work_with_a_focused_draft() {
     assert_eq!(frame(Some(Key::ArrowUp), Modifiers::COMMAND).offset, 0.);
     assert_eq!(panel.query, "Unsent");
     assert!(panel.task.is_none());
+}
+
+#[test]
+fn follow_up_anchors_a_short_prompt_and_respects_scroll_and_new_draft() {
+    use egui::{Key, Modifiers};
+    let app = &mut Launcher::new(Default::default(), false);
+    let ctx = egui::Context::default();
+    let (sender, incoming) = mpsc::sync_channel(1);
+    let mut panel = ServicesPanel {
+        history: vec![("First".into(), SAMPLE.repeat(2))],
+        task: Some(Task {
+            prompt: Some("Next".into()),
+            incoming,
+            cancel: Cancel::default(),
+        }),
+        ..Default::default()
+    };
+    let mut frame = |panel: &mut ServicesPanel, up: bool| {
+        let mut state = Transcript::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                vec2(750., 460.),
+            )),
+            events: if up {
+                vec![egui::Event::Key {
+                    key: Key::ArrowUp,
+                    modifiers: Modifiers::NONE,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                }]
+            } else {
+                vec![]
+            },
+            ..Default::default()
+        };
+        let result = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                panel.chat(ui, app);
+                state = ui
+                    .data(|d| d.get_temp(ui.id().with("chat-position")))
+                    .unwrap();
+            });
+        });
+        assert!(result.platform_output.commands.is_empty());
+        state
+    };
+    let pending = frame(&mut panel, false);
+    assert!(pending.max > pending.height && pending.offset == pending.max);
+    let held = frame(&mut panel, true);
+    assert_eq!(held.offset, pending.max - 44.);
+    panel.query = "Next draft".into();
+    sender
+        .send(Ok(Reply::Chat("Next".into(), SAMPLE.repeat(3), None)))
+        .ok()
+        .unwrap();
+    panel.poll();
+    let finished = frame(&mut panel, false);
+    assert!(finished.max > pending.max);
+    assert_eq!(finished.offset, held.offset);
+    assert_eq!(panel.query, "Next draft");
+}
+
+#[test]
+fn cancel_or_error_restores_prompt_only_if_composer_is_empty() {
+    for (draft, expected) in [("", "Pending"), ("New draft", "New draft")] {
+        for cancel in [false, true] {
+            let (sender, incoming) = mpsc::sync_channel(1);
+            let mut panel = ServicesPanel {
+                task: Some(Task {
+                    prompt: Some("Pending".into()),
+                    incoming,
+                    cancel: Cancel::default(),
+                }),
+                query: draft.into(),
+                ..Default::default()
+            };
+            if cancel {
+                assert!(panel.chat_back());
+            } else {
+                assert!(sender.send(Err("Failed".into())).is_ok());
+                panel.poll();
+            }
+            assert_eq!(panel.query, expected);
+            assert!(panel.task.is_none() && panel.history.is_empty());
+        }
+    }
 }

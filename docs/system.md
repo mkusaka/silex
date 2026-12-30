@@ -105,13 +105,25 @@ with disposable data on the relevant OS.
 
 ## Processes
 
-Open Processes for a read-only snapshot of the same 64 highest-resident-memory entries returned by Monitor. Refresh starts one background sample and keeps the last successful result visible while waiting. This panel does not sample periodically. The elapsed time describes the last successful sample.
+The desktop Processes panel takes a separate sample of up to 256 high-resident-memory entries. Monitor and CLI snapshots keep the 64-row cap. Invalid process IDs, PID 1 and malformed names are excluded from the interactive list. Ctrl+R starts one background sample and keeps the last successful result visible while waiting. Refresh is manual. The elapsed time describes the last successful sample.
 
-Filter by name or part of a PID. Arrow keys move the selection. Tab toggles CPU and memory ranking. The Actions menu offers refresh, PID or name copying, PID sorting and reverse order. CPU ties use descending memory then ascending PID. Missing CPU values sort last in both directions. Filtering and sorting apply to the bounded sample. Hover a row for its share of system memory. The PID may have been reused between refreshes. No process action starts or terminates a task.
+Use arrow keys to move, Ctrl+K to open actions and Enter to choose an action. Escape cancels a review, closes the menu or clears the filter before leaving the panel. Copy a PID with Ctrl+Shift+C. The menu also supports name copying and sorting by PID. With an empty filter, Tab toggles CPU and memory ranking and the menu can reverse the order. CPU ties use descending memory then ascending PID. Missing CPU values sort last in both directions. Hover a row for its share of system memory.
+
+Each space-separated search term must match a name substring, PID prefix or demo field. An optional `kill ` prefix only filters. Results rank exact names, name prefixes, port matches and other substrings, favoring main macOS app processes over helpers within a tier. CPU, memory and PID break ties. Live samples omit arguments, environment variables and port ownership.
 
 Linux derives each process percentage from changes in user plus system ticks over the same interval as aggregate CPU. A process consuming one full logical processor reports about 100%, so multiple busy threads can exceed 100%. A changed start time, decreased counters, a CPU-count change, or a missing task yields no percentage. macOS uses process percentages from ps. Windows joins formatted process performance counters to working sets by PID and can omit unavailable readings. These OS sample windows differ.
 
-The demo uses six fixed rows with the reference PIDs, labels, memory, ports and CPU figures. Its synthetic labels omit installation paths. Try `port 5173` or `:3000` in demo mode. Live samples exclude arguments, environment data and port ownership. The upstream process termination action is unavailable. This panel remains read-only.
+The demo uses six fixed rows with synthetic command labels. Try `port 5173`, `:30` or `kill python http`. Port queries prefer an exact match over a prefix. Copy actions including Copy cURL show a preview and leave the clipboard alone. Confirming a demo quit only removes the row until refresh.
+
+### Reviewing a process
+
+On Linux or in the demo, Enter or double-click requests a Quit review. Ctrl+Enter requests Force quit. Check the process name and PID. Cancel with Escape or confirm with the button or a fresh Ctrl+Shift+Enter after the focused review has been fully displayed. The review expires after 30 seconds. Use Command in place of Ctrl on macOS.
+
+Quit sends SIGTERM. Force quit sends SIGKILL and can lose unsaved work. A successful request means the kernel accepted the signal. The panel requests a fresh sample to check the result. macOS and Windows remain read-only pending equivalent support for binding a reviewed task to a stable OS handle.
+
+Linux refuses a pending or failed sample, samples older than a minute, duplicate targets, Silex and its ancestors, known session services, session leaders, children of PID 1 and ambiguous OpenCode servers. The caller and target must have matching non-root user IDs and no effective, inheritable, permitted or ambient capabilities. Identity checks also require consistent group IDs, a plain ASCII name, matching start ticks in both samples and no tracer on the target. The target must pass checks before review and again at confirmation. The reviewed Linux pidfd remains open throughout, which prevents numeric PID reuse from redirecting the signal. There is no fallback to a shell, process group or numeric PID. Policy checks cannot detect every essential service or prevent the same task changing state after the final check.
+
+Tests drive the review with synthetic keyboard events and use fake status records and a mock delivery callback. They never send a signal to a running process.
 
 
 ## Monitor captures

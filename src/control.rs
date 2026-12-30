@@ -47,6 +47,12 @@ fn configuration(
 pub fn offline(home: &std::path::Path, args: &[String]) -> Option<Result<Value, String>> {
     let (cmd, rest) = args.split_first()?;
     let config = home.join("config");
+    if cmd == "commands" && (rest.is_empty() || rest == ["--json"]) {
+        return Some(Ok(offline::discovery::describe()));
+    }
+    if cmd == "opencode-url" {
+        return Some(config::opencode_url(&config, rest));
+    }
     if cmd == "search" {
         return Some(offline::search(home, rest));
     }

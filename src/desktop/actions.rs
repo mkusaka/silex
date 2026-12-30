@@ -62,6 +62,31 @@ fn lines(app: bool, folder: bool, lifecycle: bool, pinned: bool, filter: &str) -
     rows.retain(|r| r.1.to_lowercase().contains(&q));
     rows
 }
+fn menu_key(event: &egui::Event) -> Option<Choice> {
+    use egui::Key;
+    let egui::Event::Key {
+        key,
+        modifiers,
+        pressed: true,
+        repeat: false,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    if !modifiers.command || modifiers.shift {
+        return None;
+    }
+    Some(match (key, modifiers.alt) {
+        (Key::Enter, false) => Choice::Folder,
+        (Key::H, false) => Choice::Lifecycle(Operation::Hide),
+        (Key::R, false) => Choice::Lifecycle(Operation::Restart),
+        (Key::Backspace, false) => Choice::Lifecycle(Operation::Quit),
+        (Key::Backspace, true) => Choice::Lifecycle(Operation::ForceQuit),
+        _ => return None,
+    })
+}
+
 impl Panel {
     pub(super) fn action_menu(
         &mut self,
@@ -94,6 +119,21 @@ impl Panel {
             self.menu_index = (self.menu_index + 1).min(last);
         }
         let mut selected = None;
+        let mut modified_enter = false;
+        if self.actions && was_open {
+            ctx.input_mut(|input| {
+                input.events.retain(|event| {
+                    if let Some(command) = menu_key(event) {
+                        modified_enter |= command == Choice::Folder;
+                        if selected.is_none() && rows.iter().any(|line| line.3 == command) {
+                            selected = Some(command);
+                            return false;
+                        }
+                    }
+                    true
+                });
+            });
+        }
         let area = egui::Area::new("result-actions".into())
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-10., -10.))
@@ -113,10 +153,13 @@ impl Panel {
                         ui.set_width(274.);
                         ui.spacing_mut().item_spacing.y = 0.;
                         egui::ScrollArea::vertical()
-                            .max_height(180.)
+                            .max_height(188.)
                             .auto_shrink([false, true])
                             .show(ui, |ui| {
                                 for (i, (icon, label, hint, choice)) in rows.iter().enumerate() {
+                                    if i == 1 && self.actions_query.is_empty() {
+                                        ui.add_space(8.);
+                                    }
                                     let (rect, r) = ui.allocate_exact_size(
                                         egui::vec2(ui.available_width(), 30.),
                                         egui::Sense::click(),
@@ -150,7 +193,16 @@ impl Panel {
                                     }
                                     let mut right = rect.right_center() - egui::vec2(9., 0.);
                                     for key in hint.split_whitespace().rev() {
-                                        let width = if key.len() > 1 { 28. } else { 17. };
+                                        let key = match key {
+                                            "Ctrl" if cfg!(target_os = "macos") => "Cmd",
+                                            "Alt" if cfg!(target_os = "macos") => "Opt",
+                                            _ => key,
+                                        };
+                                        let width = match key {
+                                            "Ctrl" | "Cmd" => 28.,
+                                            "Alt" | "Opt" => 24.,
+                                            _ => 18.,
+                                        };
                                         let chip = egui::Rect::from_center_size(
                                             right - egui::vec2(width / 2., 0.),
                                             egui::vec2(width, 18.),
@@ -160,16 +212,20 @@ impl Panel {
                                             4.,
                                             Color32::from_white_alpha(31),
                                         );
-                                        painter.text(
-                                            chip.center(),
-                                            egui::Align2::CENTER_CENTER,
+                                        super::results::key_symbol(
+                                            painter,
+                                            chip,
                                             key,
-                                            egui::FontId::proportional(10.),
                                             Color32::from_gray(211),
                                         );
                                         right.x -= width + 3.;
                                     }
-                                    if r.clicked() || (active && enter) {
+                                    if r.clicked()
+                                        || (active
+                                            && enter
+                                            && !modified_enter
+                                            && selected.is_none())
+                                    {
                                         selected = Some(*choice);
                                     }
                                 }
@@ -180,7 +236,7 @@ impl Panel {
                                     ui.weak("No matching actions");
                                 }
                             });
-                        ui.add_space(7.);
+                        ui.add_space(3.);
                         ui.separator();
                         ui.add_space(6.);
                         let input = ui.add(
@@ -190,7 +246,7 @@ impl Panel {
                                 .hint_text("Filter actions...")
                                 .desired_width(f32::INFINITY),
                         );
-                        ui.add_space(3.);
+                        ui.add_space(0.);
                         if self.actions {
                             input.request_focus();
                         }
@@ -286,4 +342,38 @@ fn opening_click_does_not_dismiss_the_overlay() {
     assert!(frame(false, true));
     assert!(frame(true, false));
     assert!(!frame(false, false));
+}
+
+#[test]
+fn lifecycle_shortcuts_require_a_fresh_command_chord() {
+    use egui::{Event, Key, Modifiers};
+    let press = |key, modifiers, repeat| {
+        menu_key(&Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            modifiers,
+            repeat,
+        })
+    };
+    for (key, op) in [
+        (Key::H, Operation::Hide),
+        (Key::R, Operation::Restart),
+        (Key::Backspace, Operation::Quit),
+    ] {
+        assert_eq!(
+            press(key, Modifiers::COMMAND, false),
+            Some(Choice::Lifecycle(op))
+        );
+        assert_eq!(press(key, Modifiers::COMMAND, true), None);
+        assert_eq!(press(key, Modifiers::NONE, false), None);
+    }
+    assert_eq!(
+        press(Key::Backspace, Modifiers::COMMAND | Modifiers::ALT, false),
+        Some(Choice::Lifecycle(Operation::ForceQuit))
+    );
+    assert_eq!(
+        press(Key::Enter, Modifiers::COMMAND, false),
+        Some(Choice::Folder)
+    );
 }

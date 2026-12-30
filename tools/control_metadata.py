@@ -71,6 +71,39 @@ def settings(source):
             yield platform, "setting:" + values["slug"], title, section, kws
 
 
+def discovery(source):
+    """Describe upstream discovery policies without registering an action."""
+    links = (source / "control/deep_link.blood").read_text(encoding="utf-8")
+    control = (source / "control/control.blood").read_text(encoding="utf-8")
+    raw = (source / "search/commands.blood").read_text(encoding="utf-8")
+    policy = links.split("pub fn deep_link_action_policy")[1].split("pub fn deep_link_cmd_id")[0]
+    names = {"RunBackground": "run", "Open": "open", "Deny": "deny", "Stage": "stage"}
+    by_action = {}
+    for group, rule in re.findall(r'((?:SystemAction\.\w+\s*\|?\s*)+) =>\s*\{?\s*DeepLinkPolicy\.(\w+)', policy):
+        for action in re.findall(r'SystemAction\.(\w+)', group):
+            by_action[action] = names[rule]
+    slugs = dict(re.findall(r'SystemAction\.(\w+) => "(cmd:[^"]+)"', raw))
+    slugs["OpenGif"] = "cmd:gif"
+    by_slug = {slug: by_action[name] for name, slug in slugs.items() if name in by_action}
+    by_slug.update({"cmd:quit-all-apps": "deny", "cmd:quit-all-other-apps": "deny"})
+    for slug in sorted({key for _, key, *_ in commands(source)}):
+        yield "lmw", "action", slug, by_slug[slug]
+    ids = dict(re.findall(r'ViewMode\.(\w+) => "([^"]+)"', control.split("fn ctl_mode_name")[1].split("fn ViewMode.parse")[0]))
+    order = links.split("priv const DEEP_LINK_ALL_VIEWS")[1].split("]\n")[0]
+    mode_policy = links.split("pub fn deep_link_view_policy")[1].split("fn deep_link_view_support")[0]
+    mode_support = links.split("fn deep_link_view_support")[1].split("pub fn deep_link_action_policy")[0]
+    flags, allowed = {}, {}
+    for group, accepts_query, accepts_tab in re.findall(r'((?:ViewMode\.\w+\s*\|?\s*)+) =>\s*\{?\s*DeepLinkViewPolicy.Open \{ accepts_query: (\w+), accepts_tab: (\w+)', mode_policy):
+        for mode in re.findall(r'ViewMode\.(\w+)', group):
+            flags[mode] = "query" if accepts_query == "true" else "tab" if accepts_tab == "true" else "none"
+    for group, support in re.findall(r'((?:ViewMode\.\w+\s*\|?\s*)+) => PlatformSupport\.(\w+)', mode_support):
+        for mode in re.findall(r'ViewMode\.(\w+)', group):
+            allowed[mode] = platforms("support: PlatformSupport." + support)
+    for mode in re.findall(r'ViewMode\.(\w+)', order):
+        if mode in flags:
+            yield allowed[mode], "mode", ids[mode], flags[mode]
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]) / "src"
     directory = Path(__file__).resolve().parents[1] / "src/control/offline"
@@ -82,3 +115,9 @@ if __name__ == "__main__":
             raise SystemExit(f"Unexpected {generate.__name__} inventory")
         output = "".join("\t".join([platform, *row]) + "\n" for row, platform in merged.items())
         (directory / f"{generate.__name__}.tsv").write_text(output, encoding="utf-8")
+
+    entries = list(discovery(source))
+    if len(entries) != 113 + 28:
+        raise SystemExit(f"Unexpected discovery inventory ({len(entries)})")
+    (directory / "discovery.tsv").write_text(
+        "".join("\t".join(row) + "\n" for row in entries), encoding="utf-8")

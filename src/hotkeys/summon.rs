@@ -266,6 +266,7 @@ pub struct Shortcut {
     manager: GlobalHotKeyManager,
     key: HotKey,
     items: Vec<HotKey>,
+    labels: HashMap<String, String>,
     state: Shared,
 }
 fn configured(config: &Path) -> Result<Option<HotKey>, String> {
@@ -362,6 +363,7 @@ impl Shortcut {
             .ok_or("No available launcher shortcut")?;
         let mut dispatch = HashMap::new();
         let mut items = Vec::new();
+        let mut labels = HashMap::new();
         if let Ok(saved) = bindings::load(config) {
             for (id, chord) in saved {
                 if bindings::dispatch(app, &id).is_some()
@@ -370,6 +372,7 @@ impl Shortcut {
                     && !dispatch.contains_key(&binding.id())
                     && manager.register(binding).is_ok()
                 {
+                    labels.insert(id.clone(), chord.clone());
                     dispatch.insert(binding.id(), (id, chord));
                     items.push(binding);
                 }
@@ -402,10 +405,14 @@ impl Shortcut {
             manager,
             key,
             items,
+            labels,
             state,
         })
     }
 
+    pub fn label(&self, id: &str) -> Option<&str> {
+        self.labels.get(id).map(String::as_str)
+    }
     pub fn matches(&self, spec: &str) -> bool {
         parse(spec).is_ok_and(|key| key == self.key)
     }

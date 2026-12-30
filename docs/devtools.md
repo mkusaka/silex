@@ -25,8 +25,12 @@ prefixes style ASCII while retaining other Unicode scalars. Pretty JSON
 uses a single-line label and copies the indented value. URL decoding keeps
 malformed escapes literal. IPv4 ranges separate thousands in host counts.
 
-The Linux differential run compared complete ordered result arrays for
-114 isolated queries against v0.1.3. All 141 rows matched, including
-invalid arithmetic, malformed escapes, styles and dictionary fallback.
+The Linux differential suite compares ordered result arrays for 608
+isolated queries against v0.1.3. Fixtures include invalid arithmetic,
+malformed escapes, styles, dictionary fallback, Unicode and command keywords.
+Generated answers are checked for the expected shape and matching copy
+value. Random fields are then masked before comparing the remaining data.
+[Offline automation](automation.md) describes the plain CLI password command
+and how to avoid logging its output.
 These synthetic examples do not cover every locale or installed catalog.
 The harness reports changed field names without printing returned values.

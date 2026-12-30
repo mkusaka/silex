@@ -1,4 +1,5 @@
 //! AF_UNIX only. A listener owns its endpoint and its launcher session.
+mod wire;
 use super::{Launcher, Value, read_line, wrap};
 #[cfg(unix)]
 use std::os::unix::{
@@ -102,7 +103,7 @@ pub fn serve_session(
         if !line.ends_with('\n') {
             continue;
         }
-        let args = serde_json::from_str::<Vec<String>>(&line);
+        let args = wire::decode(&line);
         let quit = args.as_ref().is_ok_and(|a| a == &["quit"]);
         let reply = if quit {
             wrap(Ok(Value::Null))
@@ -124,7 +125,16 @@ pub fn serve_session(
 pub fn request(path: &Path, args: &[String]) -> io::Result<Value> {
     let path = platform::path(path, false)?;
     platform::identity(&path)?;
-    let body = serde_json::to_vec(args)?;
+    // Accept the upstream raw-object CLI form, but never permit embedded
+    // newlines to create additional protocol frames.
+    let body = if let [raw] = args
+        && raw.trim_start().starts_with('{')
+    {
+        let object: Value = serde_json::from_str(raw)?;
+        serde_json::to_vec(&object)?
+    } else {
+        serde_json::to_vec(args)?
+    };
     if body.len() >= 1_048_576 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

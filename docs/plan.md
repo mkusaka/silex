@@ -9,7 +9,7 @@ without the corresponding user flow does not close a phase.
 |---|---|---|
 | P0 | Map reference surface and OS gates | Extracted 111 commands, 24 MCP operations and 188 source test files. All 111 actions activated and drawn in an isolated demo, including disabled side effects. Native outcomes require separate tests. |
 | P1 | Build and test on three systems | [Linux, macOS and Windows passed](https://github.com/mkusaka/silex/actions/runs/52705141225). Recheck the current revision. |
-| P2 | Replay the reference and compare outputs | 140 full CLI result lists (219 rows), five synthetic app queries, all 24 MCP input schemas and 39 configuration steps matched. The collection harness also compares 19 CLI and 12 MCP operations. 33 directly rendered scenes exhibit differences. See visual.md. |
+| P2 | Replay the reference and compare outputs | 608 full CLI result lists (2,154 rows) and nine offline ranking cases with saved profiles, five synthetic app queries, all 24 MCP input schemas and 39 configuration steps matched. The collection harness also compares 27 CLI and 12 MCP operations. 33 directly rendered scenes exhibit differences. See visual.md. |
 | P3 | Deterministic state and replaceable services | Shared launcher state and isolated demo. Finish service abstraction. |
 | P4 | Native shell and GPU proof on each OS | The desktop and demo PNG use wgpu. Offscreen regression checks use Linux Mesa. Native focus and IME checks remain. |
 | P5 | Search ordering matches fixed catalogs | All 104 generated queries on 260 isolated Linux desktop entries matched the reference order after correcting scan-order ties. Other platforms remain. |

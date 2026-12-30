@@ -14,7 +14,7 @@ without claiming the device, permissions or operating system were tested.
 | `OpenClipboard` | `command:clipboard` | All | History and manual copy | History and opt-in source filter | History and opt-in owner filter | [clipboard_os](../src/clipboard_os.rs) |
 | `OpenEmoji` | `command:emoji` | All | Bundled emoji search | Bundled emoji search | Bundled emoji search | [emoji](../src/emoji.rs) |
 | `OpenCamera` | `command:camera` | MacAndWindows | FFmpeg V4L2 | FFmpeg AVFoundation | FFmpeg DirectShow | [camera](../src/desktop/native_ui/camera.rs) |
-| `OpenProcesses` | `command:processes` | All | Read-only procfs snapshot | Read-only process snapshot | Read-only CIM snapshot | [processes](../src/processes.rs) |
+| `OpenProcesses` | `command:processes` | All | Procfs and reviewed pidfd actions | Read-only process snapshot | Read-only CIM snapshot | [processes](../src/processes.rs) |
 | `OpenWeather` | `command:weather` | All | Local cache and requested forecast | Local cache and requested forecast | Local cache and requested forecast | [forecast](../src/forecast.rs) |
 | `OpenSchedule` | `command:schedule` | MacAndWindows | iCalendar files | Calendar automation and files | Open classic Outlook and files | [source](../src/agenda/source.rs) |
 | `SearchFiles` | `command:file` | All | Configured roots and xdg-open | Configured roots and open | Configured roots and Explorer | [platform](../src/platform.rs) |
@@ -150,8 +150,8 @@ The notification controls depend on English accessibility labels. The
 calendar and contact readers use app automation. Storage and import use
 explicit local paths.
 
-**Shared limitations** include read-only process inspection and saving a shortcut for the next
-launch. Glass preferences control tint and opacity, with compositor-dependent
+[Process control](system.md#reviewing-a-process) requires Linux pidfds. Other platforms support inspection.
+**Shared limitations** include saving a shortcut for the next launch. Glass preferences control tint and opacity, with compositor-dependent
 results. Check for Updates opens the releases page. See [native actions](native.md),
 [window handling](windows.md), [clipboard](clipboard.md), [OCR](vision.md),
 [calendar and contacts](agenda.md) and [desktop settings](settings.md) for

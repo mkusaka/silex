@@ -541,6 +541,8 @@ impl Panel {
                     let args = [command.to_owned(), id.to_string()];
                     if silex::timers::cli(&args, &self.app.home.join("share")).is_err() {
                         self.notice = "Timer changed. Open Timers to review.".into();
+                    } else {
+                        crate::countdown::feedback(self.app.demo, command);
                     }
                 }
                 return;

@@ -81,6 +81,7 @@ impl Countdown {
         } else if !self.text.is_empty() || !self.notice.is_empty() {
             self.text.clear();
             self.notice.clear();
+            self.toast = None;
             true
         } else {
             false
@@ -98,7 +99,45 @@ impl Countdown {
             .map(preset)
     }
     fn actions(&mut self, ui: &mut egui::Ui) -> Option<Command> {
-        let mut chosen = None;
+        let mut items = Vec::new();
+        for row in &self.rows {
+            let label = row["label"].as_str().unwrap_or("Timer");
+            if row["state"] != "done" {
+                let verb = if row["state"] == "paused" {
+                    "Resume"
+                } else {
+                    "Pause"
+                };
+                items.push((format!("{verb} {label}"), toggle(row)));
+                items.push((format!("Add 1 Minute to {label}"), add(row, 60)));
+            }
+            for (text, verb) in [("Reset", "reset"), ("Remove", "remove")] {
+                items.push((format!("{text} {label}"), target(row, verb)));
+            }
+        }
+        if self.rows.iter().any(|r| r["state"] == "done") {
+            items.push(("Clear Finished Timers".into(), vec!["clear-done".into()]));
+        }
+        items.push(("Refresh".into(), vec!["refresh".into()]));
+        // Track the exact command. An expiration can remove actions while the
+        // menu is open. Never redirect a pending Enter to another timer.
+        let previous = self
+            .menu_key
+            .as_ref()
+            .and_then(|cmd| items.iter().position(|(_, action)| action == cmd));
+        let mut index = previous.unwrap_or(0);
+        let key = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
+        let up = key(Key::ArrowUp);
+        let down = key(Key::ArrowDown);
+        if up {
+            index = index.saturating_sub(1);
+        }
+        if down {
+            index = (index + 1).min(items.len() - 1);
+        }
+        let mut chosen =
+            (key(Key::Enter) && previous.is_some() && !up && !down).then(|| items[index].1.clone());
+        self.menu_key = Some(items[index].1.clone());
         let response = egui::Area::new("timer-menu".into())
             .order(egui::Order::Foreground)
             .movable(false)
@@ -110,49 +149,30 @@ impl Countdown {
                         && row["state"] != "done"
                     {
                         ui.horizontal(|ui| {
-                            ui.add(
+                            let adjust = ui.add(
                                 egui::DragValue::new(&mut self.delta)
                                     .range(-86400..=86400)
                                     .suffix(" s"),
                             );
-                            if ui.button("Adjust").clicked() {
+                            if adjust.has_focus() || adjust.lost_focus() {
+                                chosen = None;
+                            }
+                            if ui.button("Adjust").clicked_by(egui::PointerButton::Primary) {
                                 chosen = Some(add(row, self.delta));
                             }
                         });
                         ui.separator();
                     }
-                    if ui.button("Refresh").clicked() {
-                        self.last = None;
-                        self.menu = false;
-                    }
-                    if self.rows.iter().any(|r| r["state"] == "done")
-                        && ui.button("Clear Finished Timers").clicked()
-                    {
-                        chosen = Some(vec!["clear-done".into()]);
-                    }
                     egui::ScrollArea::vertical()
                         .max_height(208.)
                         .show(ui, |ui| {
-                            for row in &self.rows {
-                                let label = row["label"].as_str().unwrap_or("Timer");
-                                ui.separator();
-                                if row["state"] != "done" {
-                                    let text = if row["state"] == "paused" {
-                                        "Resume"
-                                    } else {
-                                        "Pause"
-                                    };
-                                    if ui.button(format!("{text} {label}")).clicked() {
-                                        chosen = Some(toggle(row));
-                                    }
-                                    if ui.button(format!("Add 1 Minute to {label}")).clicked() {
-                                        chosen = Some(add(row, 60));
-                                    }
+                            for (i, (name, command)) in items.into_iter().enumerate() {
+                                let hit = ui.selectable_label(i == index, name);
+                                if i == index && (up || down || previous.is_none()) {
+                                    hit.scroll_to_me(None);
                                 }
-                                for (text, verb) in [("Reset", "reset"), ("Remove", "remove")] {
-                                    if ui.button(format!("{text} {label}")).clicked() {
-                                        chosen = Some(target(row, verb));
-                                    }
+                                if hit.clicked_by(egui::PointerButton::Primary) {
+                                    chosen = Some(command);
                                 }
                             }
                         });
@@ -161,6 +181,11 @@ impl Countdown {
             .response;
         if chosen.is_some() || response.clicked_elsewhere() {
             self.menu = false;
+            self.menu_key = None;
+        }
+        if chosen.as_ref().is_some_and(|cmd| cmd == &["refresh"]) {
+            self.last = None;
+            return None;
         }
         chosen
     }
@@ -220,6 +245,7 @@ impl Countdown {
         let limit = (count + self.presets.len()).saturating_sub(1);
         self.selected = self.selected.min(limit);
         if key(Modifiers::COMMAND, Key::K) {
+            self.menu_key = None;
             self.menu = !self.menu;
         }
         if !self.menu {
@@ -263,6 +289,7 @@ impl Countdown {
         let input = ui.put(
             rect(48., 11., 682., 34.),
             egui::TextEdit::singleline(&mut self.text)
+                .interactive(!self.menu)
                 .font(FontId::proportional(19. * s))
                 .frame(false)
                 .hint_text(egui::RichText::new("Start a timer, e.g. 12m pasta").color(dim)),
@@ -272,6 +299,7 @@ impl Countdown {
         }
         if input.changed() {
             self.notice.clear();
+            self.toast = None;
         }
         let button = |x, y, w, h, label: &str, selected: bool| {
             let r = rect(x, y, w, h);
@@ -500,7 +528,7 @@ impl Countdown {
             pt(38., 438.),
             Align2::LEFT_CENTER,
             if self.notice.is_empty() {
-                &summary
+                self.toast.as_ref().map(|(s, _)| s).unwrap_or(&summary)
             } else {
                 &self.notice
             },
@@ -552,6 +580,7 @@ impl Countdown {
         };
         let was_open = self.menu;
         if footer("Actions", &[cmd, "K"]) {
+            self.menu_key = None;
             self.menu = !self.menu;
         }
         if preview.is_some() || self.selected >= count {

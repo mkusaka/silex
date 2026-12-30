@@ -251,3 +251,64 @@ fn generated_answers_are_shaped_correctly_and_not_saved() {
     }
     assert!(!h.0.join("config").exists() && !h.0.join("share").exists());
 }
+
+#[test]
+fn command_discovery_is_read_only_and_denied_targets_have_no_url() {
+    let h = Home::new();
+    let v = h.call(&["commands", "--json"]);
+    let views = v["data"]["views"].as_array().unwrap();
+    let commands = v["data"]["commands"].as_array().unwrap();
+    let tabs = v["data"]["settings_tabs"].as_array().unwrap();
+    assert!(
+        views
+            .iter()
+            .any(|r| r["id"] == "settings" && r["accepts_tab"] == true)
+    );
+    assert!(
+        views
+            .iter()
+            .all(|r| r["id"] != "uninstall" && r["id"] != "plugin")
+    );
+    assert!(commands.iter().any(|r| r["policy"] == "deny"));
+    for c in commands {
+        assert_eq!(c["url"] == "", c["policy"] == "deny");
+        assert!(matches!(
+            c["policy"].as_str(),
+            Some("open" | "stage" | "run" | "deny")
+        ));
+    }
+    if cfg!(target_os = "linux") {
+        assert_eq!((views.len(), commands.len(), tabs.len()), (19, 79, 9));
+    }
+    assert!(!h.0.join("config").exists());
+}
+
+#[test]
+fn endpoint_edits_are_local_and_rejected_values_never_enter_receipts_or_storage() {
+    let h = Home::new();
+    assert_eq!(h.call(&["opencode-url"])["data"]["is_default"], true);
+    let endpoint = "https://example.invalid/service";
+    let saved = h.call(&["opencode-url", "set", endpoint]);
+    assert_eq!(saved["data"]["url"], endpoint);
+    let canary = format!("marker-{}", getrandom::u64().unwrap());
+    for invalid in [
+        format!("https://fixture:{canary}@example.invalid"),
+        format!("https://example.invalid/?q={canary}"),
+        format!("https://example.invalid/#{canary}"),
+    ] {
+        let response = h.call(&["opencode-url", &invalid]);
+        assert!(response["ok"] == false && !response.to_string().contains(&canary));
+    }
+    for file in fs::read_dir(h.0.join("config")).unwrap() {
+        let path = file.unwrap().path();
+        if path.is_file() {
+            assert!(!fs::read_to_string(path).unwrap().contains(&canary));
+        }
+    }
+    assert_eq!(h.call(&["opencode-url", "get"])["data"]["url"], endpoint);
+    assert_eq!(
+        h.call(&["config", "get", "opencode.url"])["data"]["value"],
+        endpoint
+    );
+    assert_eq!(h.call(&["opencode-url", "reset"])["data"]["configured"], "");
+}

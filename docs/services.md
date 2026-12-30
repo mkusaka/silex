@@ -27,6 +27,12 @@ or resolves external content.
 
 Remote endpoints require HTTPS. Query strings, fragments and embedded credentials are rejected. Local HTTP is limited to localhost and loopback addresses and bypasses configured proxies. Curl configuration and redirects are disabled. The client accepts successful status codes 200, 201, 202 and 204, limits each JSON body to 1 MiB and suppresses provider diagnostics. **Cancel** terminates an ongoing local transfer and discards pending results. It cannot recall data already received by a server.
 
+Sending moves the prompt into the transcript and clears the composer for
+the next draft. A follow-up gets enough space to start near the top of
+the viewport even when its answer is short. Scrolling up pauses automatic
+following. Cancellation or failure restores the prompt when the composer
+is still empty. A new draft always wins.
+
 ## OpenCode
 
 The OpenCode selection reads `opencode.url` and `opencode.ai_model` from the control settings. Save updates both keys together. Switching to an OpenAI-compatible service clears the OpenCode overrides. If only the model is set, the panel proposes `http://127.0.0.1:4096`. Empty OpenCode model IDs request the server default. The launcher never discovers local credentials. To change the model without sending a request, use the following CLI commands.

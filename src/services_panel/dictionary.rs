@@ -53,6 +53,23 @@ impl ServicesPanel {
                 color,
             );
         };
+        let styled = |x, y, parts: &[(&str, f32, Color32, bool)]| {
+            let mut job = egui::text::LayoutJob::default();
+            for &(text, size, color, italics) in parts {
+                job.append(
+                    text,
+                    0.,
+                    egui::TextFormat {
+                        font_id: FontId::proportional(size * scale),
+                        italics,
+                        color,
+                        ..Default::default()
+                    },
+                );
+            }
+            let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+            painter.galley(point(x, y) - vec2(0., galley.size().y * 0.5), galley, fg);
+        };
         let hit = |x, y, width: f32, key: &str| {
             ui.interact(
                 Rect::from_center_size(point(x, y), vec2(width, 32.) * scale),
@@ -109,7 +126,7 @@ impl ServicesPanel {
             }
             return;
         }
-        label(19., 78., 26., &entry.word, fg);
+        label(19., 78., 27., &entry.word, Color32::from_gray(246));
         label(162., 81., 13.5, &entry.syllables, dim);
         label(
             249.,
@@ -118,7 +135,11 @@ impl ServicesPanel {
             &format!("/{}/", entry.pronunciation),
             accent,
         );
-        label(640., 81., 12.5, "adjective · noun", dim);
+        styled(
+            640.,
+            81.,
+            &[("adjective · noun", 13., Color32::from_gray(181), true)],
+        );
         painter.line_segment([point(19., 125.), point(731., 125.)], line);
         for (i, (x, w, title)) in [
             (19., 66., "Definitions"),
@@ -169,41 +190,95 @@ impl ServicesPanel {
                 }
             }
             _ => {
-                label(19., 150., 14., "adjective", accent);
-                label(19., 284., 14., "noun", accent);
+                styled(19., 150., &[("adjective", 14., accent, true)]);
+                styled(19., 284., &[("noun", 14., accent, true)]);
                 painter.line_segment([point(19., 262.), point(731., 262.)], line);
                 for (i, definition) in entry.definitions.iter().enumerate() {
                     let y = [174., 224., 308.][i];
                     let x = if i == 1 { 57. } else { 43. };
-                    label(x - 18., y, 14., if i == 1 { "·" } else { "1" }, dim);
+                    label(
+                        if i == 1 { 45. } else { 25. },
+                        y,
+                        14.,
+                        if i == 1 { "·" } else { "1" },
+                        dim,
+                    );
                     let (meaning, example) =
                         definition.split_once(" — ").unwrap_or((definition, ""));
-                    label(x, y, 14.2, meaning, fg);
-                    label(x, y + 21., 13.8, &format!("“{example}”"), dim);
+                    if let Some(rest) = meaning.strip_prefix("(botany)") {
+                        styled(
+                            x,
+                            y,
+                            &[("(botany)", 14.5, dim, true), (rest, 14.5, fg, false)],
+                        );
+                    } else {
+                        label(x, y, 14.5, meaning, fg);
+                    }
+                    styled(x, y + 21., &[(&format!("“{example}”"), 13.8, dim, true)]);
                 }
-                label(19., 365., 11.5, "DERIVATIVES", dim);
-                label(19., 390., 14., &entry.derivatives.join("   ·   "), fg);
+                label(19., 365., 12., "DERIVATIVES", dim);
+                let mut parts = Vec::new();
+                for derivative in &entry.derivatives {
+                    if !parts.is_empty() {
+                        parts.push(("   ·   ", 13., dim, false));
+                    }
+                    let (word, part) = derivative.split_once("  ").unwrap_or((derivative, ""));
+                    parts.extend([
+                        (word, 14., fg, false),
+                        ("  ", 12., dim, false),
+                        (part, 13., dim, true),
+                    ]);
+                }
+                styled(19., 389., &parts);
             }
         }
-        label(22., 439., 12., &format!("▤   {}", entry.source), dim);
-        if hit(666., 439., 128., "dictionary-actions-button") {
-            self.navigation.menu = Some(0);
-        }
-        if hit(562., 439., 60., "dictionary-next-tab") {
-            self.tab = (self.tab + 1) % 3;
-        }
+        let spine = Stroke::new(1.2_f32, dim);
+        painter.rect_stroke(
+            Rect::from_min_max(point(22., 433.), point(30., 443.)),
+            1.,
+            spine,
+            egui::StrokeKind::Inside,
+        );
+        painter.line_segment([point(24., 434.), point(24., 442.)], spine);
+        painter.line_segment([point(25., 436.), point(29., 436.)], spine);
+        label(39., 438., 13., &entry.source, dim);
+        let mut footer = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_max(point(376., 423.), point(734., 453.)))
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        footer.spacing_mut().item_spacing.x = 8.;
+        footer.visuals_mut().override_text_color = Some(Color32::from_gray(166));
         let ctrl = if cfg!(target_os = "macos") {
             "Cmd"
         } else {
             "Ctrl"
         };
-        label(
-            435.,
-            439.,
-            12.,
-            &format!("Copy Def   {ctrl}  C      Tab      Actions   {ctrl}  K"),
+        use crate::desktop::results::shortcut;
+        if shortcut(&mut footer, "Actions", &[ctrl, "K"]).clicked() {
+            self.navigation.menu = Some(0);
+        }
+        let tab = shortcut(&mut footer, "Tab", &[" "]);
+        // The bundled monospace face supplies the Tab glyph on every platform.
+        footer.painter().text(
+            tab.rect.right_center() - vec2(12.5, 0.),
+            Align2::CENTER_CENTER,
+            "⇥",
+            FontId::monospace(12.),
             fg,
         );
+        if tab.clicked() {
+            self.tab = (self.tab + 1) % 3;
+            self.navigation.index = 0;
+        }
+        footer.visuals_mut().override_text_color = Some(fg);
+        let copy = if self.tab == 1 {
+            "Copy Term"
+        } else {
+            "Copy Def"
+        };
+        shortcut(&mut footer, copy, &[ctrl, "C"])
+            .on_hover_text("Offline demo · Clipboard unchanged");
     }
 }
 

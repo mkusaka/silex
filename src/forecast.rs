@@ -1,13 +1,14 @@
 //! Weather stays offline until the user explicitly requests a forecast.
 mod footer;
+mod graphics;
 use eframe::egui::{self, Color32};
+use graphics::icon;
 use serde_json::{Value, json};
 use silex::online::places::{self, Place, Suggestions};
 use silex::online::weather_cache;
 type SearchResult = Receiver<Result<Vec<Place>, String>>;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 const WARM: Color32 = Color32::from_rgb(255, 200, 115);
-const COOL: Color32 = Color32::from_rgb(142, 194, 242);
 
 #[derive(Default)]
 pub struct Forecast {
@@ -38,14 +39,19 @@ pub(crate) fn condition(code: &Value) -> &'static str {
         Some(3) => "Overcast",
         Some(45 | 48) => "Fog",
         Some(51 | 53 | 55) => "Drizzle",
-        Some(56 | 57) => "Freezing drizzle",
+        Some(56 | 57 | 66 | 67) => "Freezing Rain",
         Some(61 | 63 | 65) => "Rain",
-        Some(66 | 67) => "Freezing rain",
-        Some(71 | 73 | 75 | 77) => "Snow",
+        Some(71 | 73 | 75 | 77 | 85 | 86) => "Snow",
         Some(80..=82) => "Showers",
-        Some(85 | 86) => "Snow showers",
-        Some(95 | 96 | 99) => "Thunderstorms",
+        Some(95 | 96 | 99) => "Thunderstorm",
         _ => "Unavailable",
+    }
+}
+fn description(reading: &Value) -> &'static str {
+    match (reading["weather_code"].as_u64(), reading["is_day"] == false) {
+        (Some(0), true) => "Clear",
+        (Some(1), true) => "Mostly Clear",
+        _ => condition(&reading["weather_code"]),
     }
 }
 fn measure(v: &Value, suffix: &str) -> String {
@@ -80,6 +86,7 @@ fn selected_demo(imperial: bool, index: usize, week: bool) -> Value {
     weather["week"] = json!(week);
     weather["current"]["temperature"] = hour["temperature"].clone();
     weather["current"]["weather_code"] = hour["weather_code"].clone();
+    weather["current"]["is_day"] = hour["is_day"].clone();
     weather["current"]["humidity_percent"] = json!(62 + 2 * i);
     weather["current"]["apparent_temperature"] =
         json!(hour["temperature"].as_f64().unwrap() - if imperial { 1.4 } else { 1.4 / 1.8 });
@@ -123,8 +130,11 @@ fn sky(ui: &egui::Ui) {
     ui.painter().rect_filled(area, 0., Color32::from_gray(15));
     let mut mesh = egui::Mesh::default();
     for (row, colors) in [
-        [[36, 43, 52], [53, 55, 57], [41, 45, 52]],
-        [[27, 32, 38], [34, 36, 39], [30, 33, 39]],
+        [[36, 43, 52], [56, 57, 60], [43, 48, 56]],
+        [[33, 40, 50], [51, 53, 56], [39, 44, 51]],
+        [[28, 34, 41], [40, 42, 46], [32, 36, 42]],
+        [[21, 24, 29], [27, 29, 32], [23, 26, 30]],
+        [[16, 18, 20], [18, 19, 21], [17, 18, 20]],
         [[15, 15, 15], [15, 15, 15], [15, 15, 15]],
     ]
     .into_iter()
@@ -133,7 +143,7 @@ fn sky(ui: &egui::Ui) {
         for (col, [r, g, b]) in colors.into_iter().enumerate() {
             let pos = egui::pos2(
                 area.left() + area.width() * col as f32 / 2.,
-                area.top() + row as f32 * 83.,
+                area.top() + row as f32 * 41.,
             );
             mesh.colored_vertex(pos, Color32::from_rgb(r, g, b));
             if row > 0 && col > 0 {
@@ -146,49 +156,6 @@ fn sky(ui: &egui::Ui) {
     ui.painter().add(mesh);
 }
 
-fn icon(p: &egui::Painter, center: egui::Pos2, code: &Value, night: bool) {
-    let Some(n) = code.as_u64() else { return };
-    let cloudy = n >= 2;
-    if n <= 2 {
-        let sun = if cloudy {
-            center + egui::vec2(3., -3.)
-        } else {
-            center
-        };
-        let yellow = Color32::from_rgb(255, 215, 103);
-        if night {
-            p.circle_filled(sun, 5., Color32::from_gray(243));
-            p.circle_filled(sun + egui::vec2(2., -2.), 4., Color32::from_gray(23));
-        } else {
-            p.circle_filled(sun, 4., yellow);
-            for i in 0..8 {
-                let v = egui::Vec2::angled(i as f32 * std::f32::consts::FRAC_PI_4);
-                p.line_segment(
-                    [sun + v * 5.7, sun + v * 7.5],
-                    egui::Stroke::new(1.0_f32, yellow),
-                );
-            }
-        }
-    }
-    if cloudy {
-        let c = if n >= 51 {
-            COOL
-        } else {
-            Color32::from_gray(232)
-        };
-        for (x, y, r) in [(-4., 1., 3.7), (0., -1., 5.2), (4., 1., 3.4)] {
-            p.circle_filled(center + egui::vec2(x, y), r, c);
-        }
-        if n >= 51 {
-            for x in [-4., 0., 4.] {
-                p.line_segment(
-                    [center + egui::vec2(x, 6.), center + egui::vec2(x - 1., 8.)],
-                    egui::Stroke::new(1.4_f32, COOL),
-                );
-            }
-        }
-    }
-}
 fn direction(v: &Value) -> &'static str {
     let Some(angle) = v.as_u64().filter(|&n| n <= 360) else {
         return "";
@@ -418,7 +385,7 @@ impl Forecast {
                 ui.label("Offline samples · San Francisco, Tokyo, London or Sydney");
                 return;
             };
-            if let Some(hour) = render(ui, &data) {
+            if let Some(hour) = render(ui, &data, self.city.trim().is_empty()) {
                 self.hour = hour.min(7);
                 self.week = false;
             }
@@ -503,7 +470,7 @@ impl Forecast {
                             &c["temperature"],
                             data["temperature_unit"].as_str().unwrap_or("°")
                         ),
-                        condition(&c["weather_code"]),
+                        description(c),
                         measure(&c["apparent_temperature"], "°"),
                         measure(&c["humidity_percent"], "%"),
                         measure(&c["wind_speed"], data["wind_unit"].as_str().unwrap_or("")),
@@ -513,7 +480,7 @@ impl Forecast {
                 ui.toggle_value(&mut self.week, "Week");
             });
             view["week"] = json!(self.week);
-            if let Some(hour) = render(ui, &view) {
+            if let Some(hour) = render(ui, &view, false) {
                 self.hour = hour;
             }
         } else {
@@ -524,14 +491,14 @@ impl Forecast {
         }
     }
 }
-fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
+fn render(ui: &mut egui::Ui, data: &Value, current_city: bool) -> Option<usize> {
     let mut chosen = None;
     ui.spacing_mut().item_spacing.y = 0.;
     let current = &data["current"];
     let wind = data["wind_unit"].as_str().unwrap_or("");
     let today = &data["daily"][0];
-    let muted = Color32::from_gray(180);
-    let white = Color32::from_gray(245);
+    let muted = Color32::from_rgb(177, 184, 191);
+    let white = Color32::from_rgb(245, 247, 251);
     let (head, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 90.), egui::Sense::hover());
     response.on_hover_text(format!(
@@ -548,25 +515,35 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
         head.left_center() + egui::vec2(10., 0.),
         egui::Align2::LEFT_CENTER,
         &temp,
-        egui::FontId::proportional(if temp.len() > 4 { 43. } else { 60. }),
+        egui::FontId::proportional(if temp.len() > 4 { 43. } else { 62. }),
         white,
     );
-    let details = big.right_center() + egui::vec2(18., 0.);
+    let details = big.right_center() + egui::vec2(36., 1.);
     let place = ui.painter_at(egui::Rect::from_min_max(
         egui::pos2(details.x, head.top()),
         head.max - egui::vec2(210., 0.),
     ));
-    place.text(
+    let city = place.text(
         details - egui::vec2(0., 20.),
         egui::Align2::LEFT_CENTER,
         data["location"].as_str().unwrap_or("Forecast"),
         egui::FontId::proportional(17.),
         white,
     );
+    if current_city {
+        let tip = city.right_center() + egui::vec2(13., -4.);
+        for corner in [egui::vec2(-7., 3.), egui::vec2(-3., 7.)] {
+            place.add(egui::Shape::convex_polygon(
+                vec![tip, tip + corner, tip + egui::vec2(-4., 4.)],
+                muted,
+                egui::Stroke::NONE,
+            ));
+        }
+    }
     text(
         details,
         egui::Align2::LEFT_CENTER,
-        condition(&current["weather_code"]).to_owned(),
+        description(current).to_owned(),
         14.,
         white,
     );
@@ -578,7 +555,7 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
             measure(&today["max"], "°"),
             measure(&today["min"], "°")
         ),
-        13.,
+        14.,
         muted,
     );
     for (i, (name, val)) in [
@@ -596,12 +573,12 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
     .into_iter()
     .enumerate()
     {
-        let pos = head.right_center() + egui::vec2(-10., (i as f32 - 1.) * 21.);
+        let pos = head.right_center() + egui::vec2(-10., 1. + (i as f32 - 1.) * 21.);
         text(
             pos - egui::vec2(180., 0.),
             egui::Align2::LEFT_CENTER,
             name.into(),
-            13.,
+            14.,
             muted,
         );
         text(pos, egui::Align2::RIGHT_CENTER, val, 14., white);
@@ -619,7 +596,7 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
             egui::Stroke::new(1_f32, Color32::from_gray(40)),
         );
     };
-    rule(ui, 17., 5.);
+    rule(ui, 17., 5.5);
     let width = ui.available_width();
     egui::ScrollArea::horizontal()
         .id_salt("hour-strip")
@@ -641,8 +618,8 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
                         );
                     let rect = egui::Rect::from_center_size(center, egui::vec2(60., 74.));
                     let p = ui.painter_at(rect);
-                    if i == data["selected_hour"].as_u64().unwrap_or(0) as usize || hover.hovered()
-                    {
+                    let focused = i == data["selected_hour"].as_u64().unwrap_or(0) as usize;
+                    if focused || hover.hovered() {
                         p.rect_filled(rect, 10., Color32::from_white_alpha(35));
                     }
                     let n = hour["time"]
@@ -658,13 +635,20 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
                         "—".into()
                     };
                     p.text(
-                        center - egui::vec2(0., 23.),
+                        center - egui::vec2(0., 21.),
                         egui::Align2::CENTER_CENTER,
                         stamp,
-                        egui::FontId::proportional(12.),
-                        muted,
+                        egui::FontId::proportional(13.),
+                        if focused { white } else { muted },
                     );
-                    icon(&p, center, &hour["weather_code"], hour["is_day"] == false);
+                    icon(
+                        &p,
+                        center + egui::vec2(0., 1.),
+                        &hour["weather_code"],
+                        hour["is_day"] == false,
+                        1.,
+                        white,
+                    );
                     p.text(
                         center + egui::vec2(0., 23.),
                         egui::Align2::CENTER_CENTER,
@@ -674,13 +658,13 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
                     );
                     hover.on_hover_text(format!(
                         "{}   ·   Rain {}",
-                        condition(&hour["weather_code"]),
+                        description(hour),
                         measure(&hour["rain_percent"], "%")
                     ));
                 }
             })
         });
-    rule(ui, 22., 12.);
+    rule(ui, 22., 12.5);
     let days = data["daily"].as_array()?;
     let count = if data["week"] == true { 7 } else { 5 };
     let low = days
@@ -720,7 +704,7 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
                     chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
                         .map_or_else(|_| date.into(), |day| day.format("%a").to_string())
                 };
-                let font = egui::FontId::proportional(13.);
+                let font = egui::FontId::proportional(14.);
                 p.text(
                     x(0.016),
                     egui::Align2::LEFT_CENTER,
@@ -728,12 +712,12 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
                     font.clone(),
                     white,
                 );
-                icon(&p, x(0.115), &d["weather_code"], false);
+                icon(&p, x(0.116), &d["weather_code"], false, 0.9, white);
                 p.text(
                     x(0.14),
                     egui::Align2::LEFT_CENTER,
                     condition(&d["weather_code"]),
-                    font.clone(),
+                    egui::FontId::proportional(13.),
                     muted,
                 );
                 if d["rain_percent"].as_u64().is_some_and(|v| v >= 20) {
@@ -742,7 +726,7 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
                         egui::Align2::RIGHT_CENTER,
                         measure(&d["rain_percent"], "%"),
                         font.clone(),
-                        COOL,
+                        Color32::from_rgb(180, 207, 240),
                     );
                 }
                 p.text(
@@ -759,30 +743,20 @@ fn render(ui: &mut egui::Ui, data: &Value) -> Option<usize> {
                     font,
                     white,
                 );
-                p.line_segment(
-                    [x(0.61), x(0.938)],
-                    egui::Stroke::new(4.0_f32, Color32::from_gray(60)),
+                let at = graphics::range(
+                    &p,
+                    x(0.61),
+                    x(0.938),
+                    d,
+                    low,
+                    high,
+                    data["temperature_unit"] == "°F",
                 );
-                let pos = |v: &Value| {
-                    x(0.61
-                        + 0.328
-                            * ((v.as_f64().unwrap_or(low) - low) / (high - low).max(1.))
-                                .clamp(0., 1.) as f32)
-                };
-                let start = pos(&d["min"]);
-                let end = pos(&d["max"]);
-                for j in 0..32 {
-                    p.line_segment(
-                        [
-                            start.lerp(end, j as f32 / 32.),
-                            start.lerp(end, (j + 1) as f32 / 32.),
-                        ],
-                        egui::Stroke::new(4.0_f32, COOL.lerp_to_gamma(WARM, j as f32 / 31.)),
-                    );
-                }
-                if i == 0 && current["temperature"].is_number() {
+                if i == 0
+                    && let Some(temp) = current["temperature"].as_f64()
+                {
                     p.circle(
-                        pos(&current["temperature"]),
+                        at(temp),
                         3.,
                         white,
                         egui::Stroke::new(1.2_f32, Color32::BLACK),
@@ -929,5 +903,22 @@ mod tests {
         drop(tx);
         panel.poll();
         assert!(panel.error.unwrap().contains("stopped"));
+    }
+}
+
+#[test]
+fn night_labels_and_precipitation_match_the_weather_symbols() {
+    for (code, expected) in [
+        (0, "Clear"),
+        (1, "Mostly Clear"),
+        (2, "Partly Cloudy"),
+        (57, "Freezing Rain"),
+        (86, "Snow"),
+        (96, "Thunderstorm"),
+    ] {
+        assert_eq!(
+            description(&json!({"weather_code":code,"is_day":false})),
+            expected
+        );
     }
 }

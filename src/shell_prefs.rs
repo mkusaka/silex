@@ -346,6 +346,9 @@ fn move_conflict(home: &Path) -> Result<bool, String> {
 }
 
 #[cfg(target_os = "macos")]
+pub use platform::timer_deadline;
+
+#[cfg(target_os = "macos")]
 mod platform {
     use super::{IconData, egui};
     use dispatch2::{DispatchQueue, DispatchTime};
@@ -405,7 +408,13 @@ mod platform {
     // Keep AppKit objects on the UI thread. A toggle button latches the click
     // even when the launcher window is hidden and eframe is not rendering.
     thread_local! {
+        static DEADLINE:std::cell::Cell<Option<i64>>=const{std::cell::Cell::new(None)};
+        static DISPLAY:std::cell::Cell<Option<i64>>=const{std::cell::Cell::new(None)};
         static ITEM:RefCell<Option<Retained<NSStatusItem>>>=const{RefCell::new(None)};
+    }
+
+    pub fn timer_deadline(end: Option<i64>) {
+        DEADLINE.set(end);
     }
 
     pub struct Menu {
@@ -423,6 +432,7 @@ mod platform {
             button.setButtonType(NSButtonType::Toggle);
             button.setTitle(&NSString::from_str("◈"));
             button.setToolTip(Some(&NSString::from_str("Show Silex")));
+            DISPLAY.set(None);
             ITEM.set(Some(item));
             let token = Arc::new(());
             poll(ctx, Arc::downgrade(&token));
@@ -438,11 +448,22 @@ mod platform {
                 return;
             };
             ITEM.with_borrow(|item| {
-                if let Some(button) = item.as_ref().and_then(|item| item.button(mtm))
-                    && button.state() != 0
-                {
-                    button.setState(0);
-                    super::reveal(&ctx);
+                if let Some(button) = item.as_ref().and_then(|item| item.button(mtm)) {
+                    let left = DEADLINE.get().and_then(|end| {
+                        let remaining = end.saturating_sub(chrono::Utc::now().timestamp());
+                        (remaining > 0).then_some(remaining)
+                    });
+                    if DISPLAY.replace(left) != left {
+                        let title = left.map_or_else(|| "◈".to_owned(), silex::timers::clock);
+                        button.setTitle(&NSString::from_str(&title));
+                        if left.is_none() {
+                            ctx.request_repaint();
+                        }
+                    }
+                    if button.state() != 0 {
+                        button.setState(0);
+                        super::reveal(&ctx);
+                    }
                 }
             });
             poll(ctx, token);

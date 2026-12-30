@@ -38,7 +38,7 @@ Never point a development instance at the only copy of a production profile.
 * Use `mcp` for JSON-RPC search, view changes, inspection, settings and collection queries.
 * On Unix, pass `--demo --headless-daemon --socket PATH` in a private directory.
   Use `ctl --socket PATH search Safari` and `ctl --socket PATH quit`.
-  The local socket transport currently connects Silex clients to Silex only.
+  The [local control protocol](docs/automation.md) accepts Silex argument arrays and supported Switchblade JSON operations.
 
 ## Verification
 

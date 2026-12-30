@@ -1,5 +1,6 @@
 //! Read-only v0.1.3 control catalog. No device calls, file index or installed apps.
 //! Metadata comes from tools/control_metadata.py and the MIT-licensed reference.
+pub(super) mod discovery;
 mod panes;
 use crate::{
     Action, Launcher, Row, productivity,
@@ -16,14 +17,18 @@ struct Entry {
     keywords: Vec<Field>,
 }
 
-fn catalog(raw: &'static str) -> Vec<Entry> {
-    let platform = if cfg!(windows) {
+fn platform() -> char {
+    if cfg!(windows) {
         'w'
     } else if cfg!(target_os = "macos") {
         'm'
     } else {
         'l'
-    };
+    }
+}
+
+fn catalog(raw: &'static str) -> Vec<Entry> {
+    let platform = platform();
     raw.lines()
         .filter_map(|line| {
             let mut fields = line.split('\t');

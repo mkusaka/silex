@@ -111,12 +111,20 @@ queries += [
 ]
 
 
-def linux_titles(catalog):
-    source = Path(__file__).resolve().parents[1] / "src/control/offline" / f"{catalog}.tsv"
-    return [row[2] for line in source.read_text(encoding="utf-8").splitlines()
-            if "l" in (row := line.split("\t"))[0]]
+def linux_catalog(table, expected):
+    source = Path(__file__).resolve().parents[1] / "src/control/offline" / f"{table}.tsv"
+    rows = []
+    for line in source.read_text(encoding="utf-8").splitlines():
+        platforms, key, title, _, keywords = line.split("\t")
+        if "l" in platforms:
+            rows.append((key, title, keywords.split()))
+    if len(rows) != expected or len({r[0] for r in rows}) != expected:
+        raise ValueError(f"Unexpected pinned Linux {table} inventory")
+    return rows
 
 
+commands = linux_catalog("commands", 79)
+settings = linux_catalog("settings", 33)
 # Probe whole titles as well as weak prefixes, typos and cross-category ties.
 queries += """
 clip clipboard settings pref copy g gh yt rs so x m w window left right bottom
@@ -126,21 +134,16 @@ sig todo ;s ;d ;du
 """.split()
 queries += ["settings search", "switchblade settings", "setting clipboard", "settings clip",
             "settings weather", "file search", "clip hist"]
-queries += linux_titles("commands") + linux_titles("settings")
-queries += ["settings " + title for title in linux_titles("settings")]
+queries += [title for _, title, _ in commands + settings]
+queries += ["settings " + title for _, title, _ in settings]
 empty_queries = {"", "!", ":", ":smile", ":smile:", ":80", " :80 ", ":65536", "port 80", "PORT 443"}
 queries += sorted(empty_queries) + ["::", "host:1234", "port 65536", ":+1:"]
 queries += ["aa", "  clip  ", "use  weather", "port 0", ":+1",
             "clipboard settings", "blue tooth", "calc hist", "aa bb", "usage",
             "日本語", "日本", "Straße", "éé", "Ω", "™", "ß", "á", "😊", "snip", "cal add", "snip ;sig"]
 # Compare prefixes and keyword boundaries as well as full display names.
-for table in ("commands", "settings"):
-    source = Path(__file__).resolve().parents[1] / "src/control/offline" / f"{table}.tsv"
-    for line in source.read_text(encoding="utf-8").splitlines():
-        platforms, _, title, _, keywords = line.split("\t")
-        if "l" in platforms:
-            queries.extend([title[:3].lower(), title.split()[-1].lower(),
-                            keywords.split()[0], keywords.split()[-1]])
+for _, title, keywords in commands + settings:
+    queries.extend([title[:3].lower(), title.split()[-1].lower(), keywords[0], keywords[-1]])
 random_queries = {"pw", "password", "genpass", "uuid", "guid", "uuid4"}
 queries += sorted(random_queries) + ["uuid v4", "PASSWORD", "GUID"]
 queries = list(dict.fromkeys(queries))
@@ -284,6 +287,29 @@ def schemas(binary, root):
         raise SystemExit("Expected 24 unique MCP tools")
     return result
 
+def discovery(binary, root):
+    root.mkdir(parents=True)
+    env = environment(root)
+
+    def call(*args):
+        run = subprocess.run([binary, "ctl", *args], env=env, capture_output=True, timeout=15)
+        return json.loads(run.stdout)
+
+    manifest = call("commands")["data"]
+    sizes = tuple(len(manifest[k]) for k in ("views", "commands", "settings_tabs"))
+    if sizes != (19, 79, 9):
+        raise ValueError("Unexpected Linux command catalog")
+    cases = [
+        ("opencode-url",), ("opencode-url", "get"),
+        ("opencode-url", "https://example.invalid/service/"),
+        ("config", "get", "opencode.url"),
+        ("opencode-url", "set", "https://second.invalid/service/"),
+        ("opencode-url", "invalid"), ("opencode-url", "get"),
+        ("opencode-url", "reset"), ("config", "get", "opencode.url"),
+    ]
+    return manifest, [call(*args) for args in cases]
+
+
 def collections(binary, root):
     root.mkdir(parents=True, exist_ok=True)
     env = environment(root)
@@ -402,6 +428,12 @@ with tempfile.TemporaryDirectory() as tmp:
         print("Different MCP schemas", changed)
     else:
         print("24/24 MCP input schemas matched")
+    manifest, port = [discovery(binary, Path(tmp)/f"discovery-{i}") for i, binary in enumerate(sys.argv[1:])]
+    if manifest != port:
+        print("Command discovery or OpenCode endpoint reply differs")
+        mismatches += 1
+    else:
+        print("19 views, 79 commands, 9 settings tabs and 9 endpoint operations matched")
     baseline, candidate = [configuration(binary, Path(tmp)/f"settings-{i}") for i, binary in enumerate(sys.argv[1:])]
     for index, (left, right) in enumerate(zip(baseline, candidate, strict=True)):
         if left != right:

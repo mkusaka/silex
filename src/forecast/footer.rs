@@ -12,13 +12,12 @@ impl Forecast {
         let ink = Color32::from_gray(230);
         let quiet = Color32::from_gray(158);
         let back = Rect::from_center_size(bar.left_center() + vec2(19., 0.), vec2(36., 40.));
-        p.text(
-            back.center(),
-            Align2::CENTER_CENTER,
-            "‹",
-            FontId::proportional(23.),
-            ink,
-        );
+        for dy in [-4., 4.] {
+            p.line_segment(
+                [back.center() + vec2(3., dy), back.center() - vec2(1., 0.)],
+                egui::Stroke::new(1.4_f32, ink),
+            );
+        }
         if ui
             .interact(back, ui.id().with("weather-back"), Sense::click())
             .clicked()
@@ -64,7 +63,7 @@ impl Forecast {
                 .frame(false)
                 .desired_width(input.width())
                 .hint_text(egui::RichText::new("Search for a city…").color(quiet))
-                .font(FontId::proportional(18.)),
+                .font(FontId::proportional(19.5)),
         );
         if !self.actions {
             search.request_focus();
@@ -85,7 +84,7 @@ impl Forecast {
         let at = area.left_bottom() + vec2(19., -22.);
         let p = ui.painter();
         let ink = Color32::from_gray(162);
-        super::icon(p, at + vec2(7., 0.), &serde_json::json!(2), false);
+        super::icon(p, at + vec2(7., 0.), &serde_json::json!(2), false, 0.8, ink);
         p.text(
             at + vec2(21., 0.),
             Align2::LEFT_CENTER,
@@ -94,23 +93,20 @@ impl Forecast {
             ink,
         );
         let hint = Rect::from_center_size(area.right_bottom() - vec2(68., 22.), vec2(112., 30.));
-        let label = if cfg!(target_os = "macos") {
-            "Actions    Cmd  K"
+        let modifier = if cfg!(target_os = "macos") {
+            "Cmd"
         } else {
-            "Actions    Ctrl  K"
+            "Ctrl"
         };
-        p.text(
-            hint.center(),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::proportional(13.),
-            ink,
+        let mut footer = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(hint)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
-        if ui
-            .interact(hint, ui.id().with("forecast-menu"), Sense::click())
-            .clicked()
-            || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::K))
-        {
+        footer.visuals_mut().override_text_color = Some(ink);
+        let clicked =
+            crate::desktop::results::shortcut(&mut footer, "Actions", &[modifier, "K"]).clicked();
+        if clicked || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::K)) {
             self.actions = !self.actions;
         }
         if self.actions {

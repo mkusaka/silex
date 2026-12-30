@@ -194,3 +194,50 @@ pub(super) fn command(
     }
     registry::command(config, demo, op, fields)
 }
+
+/// Offline compatibility response only. Do not contact or discover a server.
+pub(super) fn opencode_url(config: &Path, args: &[String]) -> Result<Value, String> {
+    const DEFAULT: &str = "http://127.0.0.1:49374";
+    const INVALID: &str = "invalid OpenCode URL: expected http:// or https:// host";
+    let key = "opencode.url".to_owned();
+    let offered = match args {
+        [] => None,
+        [op] if op == "get" => None,
+        [op] if matches!(op.as_str(), "reset" | "default" | "clear") => Some(""),
+        [op, raw] if op == "set" => Some(raw.trim()),
+        [raw] if raw != "set" => Some(raw.trim()),
+        _ => return Err("expected get, set URL or reset".into()),
+    };
+    let result = match offered {
+        None => command(config, false, "get", &[key])?,
+        Some("" | "reset" | "default") => command(config, false, "reset", &[key])?,
+        Some(raw) => {
+            let endpoint = raw.trim_end_matches('/');
+            if endpoint.split_once("://").is_some_and(|(_, rest)| {
+                rest.split(['/', '?', '#'])
+                    .next()
+                    .is_some_and(|s| s.contains('@'))
+            }) {
+                return Err(
+                    "invalid OpenCode URL: credentials in URL are rejected; use opencode-password"
+                        .into(),
+                );
+            }
+            if !endpoint.starts_with("https://") && !endpoint.starts_with("http://") {
+                return Err(INVALID.into());
+            }
+            crate::services::Provider::opencode(endpoint.into(), String::new())
+                .map_err(|_| INVALID)?;
+            if endpoint == DEFAULT {
+                command(config, false, "reset", &[key])?
+            } else {
+                command(config, false, "set", &[key, endpoint.into()])?
+            }
+        }
+    };
+    let stored = result["value"].as_str().ok_or(INVALID)?;
+    crate::services::Provider::opencode(stored.into(), String::new()).map_err(|_| INVALID)?;
+    let default = stored.is_empty() || stored == DEFAULT;
+    Ok(json!({"url": if default { DEFAULT } else { stored },
+        "configured": if default { "" } else { stored }, "is_default":default}))
+}

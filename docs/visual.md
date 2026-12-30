@@ -351,3 +351,8 @@ Separate redraws reduced schedule differences from 10.85% to 5.14%,
 audio from 9.04% to 5.81%, Bluetooth from 7.49% to 6.21% and widgets
 from 7.99% to 6.69%. These are per-scene comparisons. They do not
 establish native device behavior or pixel equivalence.
+
+The chat transcript at `f25a770d` reduced the changing area from 117,810 to
+87,737 pixels (8.54% to 6.36%). RGB mean absolute error fell from 8.8449
+to 6.6725 and tile error from 3.3624 to 1.8315 after aligning list markers,
+code chips and the composition area.

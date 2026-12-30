@@ -58,6 +58,7 @@ jobs:
           curl -fLsS --retry 3 https://github.com/anomalyco/switchblade/releases/download/v0.1.3/switchblade-0.1.3-linux-x64 -o "$ref"
           echo "e231ba6556ce31bb95bbc9950e1eb69e331a29b1ac29410bb63fe161dbe92b6d  $ref" | sha256sum -c -
           chmod +x "$ref"
+          python3 -B tools/reference_socket.py "$ref" target/debug/silex
           python3 -m pip install Pillow==11.3.0
           python3 tools/live_visual.py --reference "$ref" --binary target/debug/silex \
             --tolerance 8 --report-only

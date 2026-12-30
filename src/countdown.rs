@@ -16,6 +16,10 @@ pub struct Countdown {
     text: String,
     delta: i32,
     menu: bool,
+    menu_key: Option<Vec<String>>,
+    toast: Option<(String, Instant)>,
+    initialized: bool,
+
     wheel: wheel::Wheel,
     selected: usize,
     last_timer: usize,
@@ -47,28 +51,123 @@ impl Countdown {
 
     fn refresh(&mut self, app: &Launcher) {
         self.last = Some(Instant::now());
-        match self.command(app, &["list".into()]) {
-            Ok(Value::Array(rows)) => self.rows = rows,
-            Ok(_) => self.notice = "Unexpected timer list".into(),
-            Err(e) => self.notice = e,
+        let (initial, rows) = if app.demo {
+            match self.command(app, &["list".into()]) {
+                Ok(Value::Array(rows)) => (self.selected, rows),
+                _ => {
+                    self.notice = "Could not load demo timers".into();
+                    return;
+                }
+            }
+        } else {
+            match timers::view(&app.home.join("share")) {
+                Ok(snapshot) => snapshot,
+                Err(e) => {
+                    self.notice = e;
+                    return;
+                }
+            }
+        };
+        if self.initialized {
+            let remap = |index: usize| -> usize {
+                let Some(current) = self.rows.get(index) else {
+                    return rows.len() + (index - self.rows.len());
+                };
+                rows.iter()
+                    .position(|r| r["id"] == current["id"])
+                    .unwrap_or_else(|| {
+                        self.rows[..index]
+                            .iter()
+                            .filter(|old| rows.iter().any(|new| old["id"] == new["id"]))
+                            .count()
+                            .min(rows.len().saturating_sub(1))
+                    })
+            };
+            self.selected = remap(self.selected);
+            self.last_timer = remap(self.last_timer).min(rows.len().saturating_sub(1));
+            if app.demo {
+                let done = rows
+                    .iter()
+                    .filter(|new| {
+                        new["state"] == "done"
+                            && self
+                                .rows
+                                .iter()
+                                .any(|old| old["id"] == new["id"] && old["state"] == "running")
+                    })
+                    .collect::<Vec<_>>();
+                match done.as_slice() {
+                    [] => {}
+                    [one] => self.finished(&format!(
+                        "{} finished",
+                        one["label"].as_str().unwrap_or("Timer")
+                    )),
+                    many => self.finished(&format!("{} timers finished", many.len())),
+                }
+            }
+        } else {
+            self.selected = initial;
+            self.initialized = true;
         }
+        self.rows = rows;
     }
+
+    pub fn finished(&mut self, message: &str) {
+        self.toast = Some((message.to_owned(), Instant::now()));
+    }
+
+    /// Root and the panel share a single session even before the first panel draw.
+    pub fn start(&mut self, app: &Launcher, query: &str) -> String {
+        self.prepare(app);
+        self.apply(app, &["start".into(), query.into()]);
+        if !self.notice.is_empty() {
+            return self.notice.clone();
+        }
+        self.toast
+            .as_ref()
+            .map(|(s, _)| s.clone())
+            .unwrap_or_else(|| "Timer started".into())
+    }
+
     fn apply(&mut self, app: &Launcher, args: &[String]) {
+        let verb = args.first().map(String::as_str).unwrap_or_default();
+        let previous = self.rows.iter().find(|r| {
+            args.get(1)
+                .and_then(|id| id.parse::<u64>().ok())
+                .is_some_and(|id| r["id"] == id)
+        });
+        let previous_name = previous
+            .and_then(|r| r["label"].as_str())
+            .unwrap_or("Timer")
+            .to_owned();
         match self.command(app, args) {
             Ok(reply) => {
-                let selected = if args.first().is_some_and(|s| s == "start") {
-                    reply["id"].as_u64()
-                } else {
-                    self.rows.get(self.selected).and_then(|r| r["id"].as_u64())
+                let label = reply["label"].as_str().unwrap_or(&previous_name);
+                let note = match verb {
+                    "start" => format!(
+                        "Started {}",
+                        timers::preview(&args[1], true)
+                            .map(|p| p.0)
+                            .unwrap_or_else(|| label.into())
+                    ),
+                    "pause" => format!("Paused {label}"),
+                    "resume" => format!("Resumed {label}"),
+                    "reset" => format!("Restarted {label}"),
+                    "remove" => format!("Removed {label}"),
+                    "clear-done" => "Cleared finished timers".into(),
+                    _ => format!("Adjusted {label}"),
                 };
                 self.notice.clear();
-                if args.first().is_some_and(|s| s == "start") {
-                    self.text.clear();
-                }
+                self.finished(&note);
+                feedback(app.demo, verb);
                 self.refresh(app);
-                let index = selected.and_then(|id| self.rows.iter().position(|r| r["id"] == id));
-                self.selected =
-                    index.unwrap_or_else(|| self.selected.min(self.rows.len().saturating_sub(1)));
+                if verb == "start" {
+                    self.text.clear();
+                    if let Some(index) = self.rows.iter().position(|r| r["id"] == reply["id"]) {
+                        self.selected = index;
+                        self.last_timer = index;
+                    }
+                }
                 self.reveal = None;
             }
             Err(e) => self.notice = e,
@@ -94,7 +193,7 @@ impl Countdown {
         Ok(())
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
+    fn prepare(&mut self, app: &Launcher) {
         let fixture = app
             .options
             .get("_timers")
@@ -117,6 +216,17 @@ impl Countdown {
                 self.notice = e;
             }
         }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
+        self.prepare(app);
+        if self
+            .toast
+            .as_ref()
+            .is_some_and(|(_, t)| t.elapsed() >= Duration::from_secs(4))
+        {
+            self.toast = None;
+        }
         if self
             .last
             .is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
@@ -126,6 +236,24 @@ impl Countdown {
         ui.ctx().request_repaint_after(Duration::from_secs(1));
         if let Some(args) = self.dashboard(ui, app) {
             self.apply(app, &args);
+        }
+    }
+}
+
+pub(crate) fn feedback(demo: bool, verb: &str) {
+    if !demo && matches!(verb, "start" | "pause" | "resume" | "reset") {
+        #[cfg(all(target_os = "macos", not(test)))]
+        {
+            use objc2_app_kit::{
+                NSHapticFeedbackManager, NSHapticFeedbackPattern, NSHapticFeedbackPerformanceTime,
+                NSHapticFeedbackPerformer,
+            };
+            if objc2::MainThreadMarker::new().is_some() {
+                NSHapticFeedbackManager::defaultPerformer().performFeedbackPattern_performanceTime(
+                    NSHapticFeedbackPattern::Alignment,
+                    NSHapticFeedbackPerformanceTime::Now,
+                );
+            }
         }
     }
 }

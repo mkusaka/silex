@@ -1,4 +1,9 @@
-//! Read-only process inspection over the same bounded snapshot as the monitor CLI.
+//! Bounded process inspection with explicit single-target review.
+#[cfg(target_os = "linux")]
+mod linux;
+mod menu;
+mod review;
+mod search;
 use eframe::egui;
 use serde_json::{Value, json};
 use std::{
@@ -16,6 +21,9 @@ enum Sort {
 }
 
 struct Row {
+    main_app: bool,
+    #[cfg(target_os = "linux")]
+    start: Option<u64>,
     name: String,
     pid: u64,
     bytes: u64,
@@ -26,9 +34,20 @@ struct Row {
 
 impl Row {
     fn parse(row: &Value) -> Option<Self> {
+        let name = row["name"].as_str()?;
+        let pid = row["pid"].as_u64()?;
+        if !(2..=i32::MAX as u64).contains(&pid)
+            || name.trim().is_empty()
+            || name.chars().any(char::is_control)
+        {
+            return None;
+        }
         Some(Self {
-            name: row["name"].as_str()?.to_owned(),
-            pid: row["pid"].as_u64()?,
+            main_app: row["main_app"].as_bool().unwrap_or(false),
+            #[cfg(target_os = "linux")]
+            start: row["start_ticks"].as_u64(),
+            name: name.to_owned(),
+            pid,
             bytes: row["rss_bytes"].as_u64()?,
             port: row["fixture_port"]
                 .as_u64()
@@ -81,6 +100,9 @@ pub struct Processes {
     error: Option<String>,
     updated: Option<Instant>,
     menu: bool,
+    menu_row: usize,
+    review: Option<review::Review>,
+    notice: Option<String>,
 }
 
 impl Processes {
@@ -89,6 +111,7 @@ impl Processes {
             return;
         }
         self.error = None;
+        self.notice = None;
         if self.demo == Some(true) {
             self.replace(demo());
             return;
@@ -98,7 +121,7 @@ impl Processes {
         match std::thread::Builder::new()
             .name("silex-processes".into())
             .spawn(move || {
-                let _ = tx.send(silex::system::snapshot(&["monitor".into()]));
+                let _ = tx.send(silex::system::process_snapshot());
                 ctx.request_repaint();
             }) {
             Ok(_) => self.pending = Some(rx),
@@ -110,7 +133,7 @@ impl Processes {
             self.error = Some("Process data unavailable.".into());
             return;
         };
-        self.rows = rows.iter().take(64).filter_map(Row::parse).collect();
+        self.rows = rows.iter().filter_map(Row::parse).take(256).collect();
         self.total = snapshot["memory_total_bytes"].as_u64().filter(|n| *n != 0);
         if self.sort == Sort::Cpu && !self.has_cpu() {
             self.sort = Sort::Memory;
@@ -142,23 +165,10 @@ impl Processes {
     }
     fn visible(&self) -> Vec<usize> {
         let q = self.filter.trim().to_lowercase();
-        let mut ids: Vec<_> = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| {
-                if let Some(port) = q.strip_prefix(':').or_else(|| q.strip_prefix("port ")) {
-                    return r.port.is_some_and(|n| port.trim().parse() == Ok(n));
-                }
-                q.is_empty()
-                    || r.name.to_lowercase().contains(&q)
-                    || r.pid.to_string().contains(&q)
-                    || r.example
-                        .as_ref()
-                        .is_some_and(|s| s.to_lowercase().contains(&q))
-            })
-            .map(|(i, _)| i)
-            .collect();
+        if !q.is_empty() {
+            return search::ranked(&self.rows, &q);
+        }
+        let mut ids: Vec<_> = (0..self.rows.len()).collect();
         ids.sort_unstable_by(|&a, &b| {
             let (a, b) = (&self.rows[a], &self.rows[b]);
             let order = match self.sort {
@@ -204,6 +214,10 @@ impl Processes {
             self.filter = q;
         }
         self.poll();
+        if self.review.is_some() {
+            self.confirm_panel(ui);
+            return;
+        }
         let ctx = ui.ctx().clone();
         let frame = ui.max_rect().expand(8.);
         let scale = (frame.width() / 750.)
@@ -240,9 +254,22 @@ impl Processes {
             vec![point(30., 24.), point(26., 28.), point(30., 32.)],
             Stroke::new(1.5 * scale, ink),
         );
+        let enter = ctx.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Key {
+                    key: Key::Enter,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } if !modifiers.alt && !modifiers.shift => Some(modifiers.command),
+                _ => None,
+            })
+        });
         let filter = ui.put(
             rect(48., 14., 676., 31.),
             egui::TextEdit::singleline(&mut self.filter)
+                .interactive(!self.menu)
                 .frame(false)
                 .font(font(19.))
                 .hint_text(if app.demo {
@@ -268,9 +295,11 @@ impl Processes {
             self.refresh(&ctx);
         }
         if actions {
+            self.menu_row = 0;
             self.menu = !self.menu;
         }
         if filter.changed() {
+            self.notice = None;
             self.selected = None;
         }
         let cpu = self.has_cpu();
@@ -302,12 +331,16 @@ impl Processes {
             );
             response.clicked()
         };
-        if (sort || action(416., sort_label, "Tab", 128.)) && (cpu || self.sort == Sort::Pid) {
+        if self.filter.trim().is_empty()
+            && (sort || action(416., sort_label, "Tab", 128.))
+            && (cpu || self.sort == Sort::Pid)
+        {
             self.sort = next;
             self.ascending = false;
             self.selected = None;
         }
         if action(614., "Actions   Ctrl", "K", 123.) {
+            self.menu_row = 0;
             self.menu = !self.menu;
         }
         let copy = copy || action(548., "PID", "C", 62.);
@@ -327,7 +360,7 @@ impl Processes {
                 dim,
             );
             ctx.request_repaint_after(Duration::from_millis(150));
-        } else if let Some(e) = &self.error {
+        } else if let Some(e) = self.error.as_ref().or(self.notice.as_ref()) {
             painter.with_clip_rect(rect(127., 424., 280., 28.)).text(
                 point(130., 438.),
                 Align2::LEFT_CENTER,
@@ -352,6 +385,7 @@ impl Processes {
             .iter()
             .position(|&i| Some(self.rows[i].pid) == self.selected)
             .unwrap_or_default();
+        let (up, down) = (up && !self.menu, down && !self.menu);
         if up {
             cursor = cursor.saturating_sub(1);
         }
@@ -360,7 +394,7 @@ impl Processes {
         }
         self.selected = ids.get(cursor).map(|&i| self.rows[i].pid);
         if copy && let Some(pid) = self.selected {
-            ctx.copy_text(pid.to_string());
+            self.copy(&ctx, pid.to_string());
         }
         if ids.is_empty() && self.pending.is_none() {
             painter.text(
@@ -371,6 +405,7 @@ impl Processes {
                 dim,
             );
         }
+        let mut double_click = None;
         ui.scope_builder(
             egui::UiBuilder::new().max_rect(rect(12., 56., 726., 356.)),
             |ui| {
@@ -384,7 +419,10 @@ impl Processes {
                                 vec2(ui.available_width(), 36. * scale),
                                 Sense::click(),
                             );
-                            if response.clicked() {
+                            if !self.menu && response.clicked() {
+                                if response.double_clicked() {
+                                    double_click = Some(ctx.input(|i| i.modifiers.command));
+                                }
                                 self.selected = Some(row.pid);
                             }
                             let active = Some(row.pid) == self.selected;
@@ -497,54 +535,9 @@ impl Processes {
             },
         );
         if self.menu {
-            let mut close = false;
-            let menu = egui::Area::new("process-menu".into())
-                .anchor(Align2::RIGHT_BOTTOM, vec2(-10., -35.))
-                .order(egui::Order::Foreground)
-                .show(&ctx, |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        if ui.button("Refresh     Ctrl R").clicked() {
-                            self.refresh(&ctx);
-                            close = true;
-                        }
-                        if let Some(pid) = self.selected
-                            && ui.button("Copy PID     Ctrl Shift C").clicked()
-                        {
-                            ctx.copy_text(pid.to_string());
-                            close = true;
-                        }
-                        if ui.button("Copy process name").clicked()
-                            && let Some(row) = ids.get(cursor).map(|&i| &self.rows[i])
-                        {
-                            ctx.copy_text(row.name.clone());
-                            close = true;
-                        }
-                        for (label, mode) in [
-                            ("Sort by CPU", Sort::Cpu),
-                            ("Sort by Memory", Sort::Memory),
-                            ("Sort by PID", Sort::Pid),
-                        ] {
-                            if (mode != Sort::Cpu || cpu) && ui.button(label).clicked() {
-                                self.sort = mode;
-                                self.ascending = mode == Sort::Pid;
-                                self.selected = None;
-                                close = true;
-                            }
-                        }
-                        if ui.button("Reverse order").clicked() {
-                            self.ascending = !self.ascending;
-                            self.selected = None;
-                            close = true;
-                        }
-                    });
-                });
-            if close
-                || (menu.response.clicked_elsewhere()
-                    && !rect(614., 424., 123., 28.)
-                        .contains(ctx.pointer_latest_pos().unwrap_or_default()))
-            {
-                self.menu = false;
-            }
+            self.actions(&ctx, rect(614., 424., 123., 28.), enter.is_some());
+        } else if let Some(force) = double_click.or(enter) {
+            self.request(force);
         }
     }
 }

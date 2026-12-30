@@ -50,6 +50,20 @@ silex ctl quicklinks list
 silex ctl quicklinks remove example
 ```
 
+Plain `ctl commands` returns the pinned reference discovery manifest for
+the current platform. The `switchblade://` URLs and policies in this JSON
+describe Switchblade v0.1.3. Silex accepts a restricted set of navigation
+links and does not execute command URLs. Use `--demo ctl commands` for
+the Silex demo inventory consumed by the packaging and coverage checks.
+
+`ctl opencode-url` reads the stored endpoint. Use `set URL` or `reset` to
+change it. This is a local settings edit. No HTTP request or server discovery
+takes place. The compatibility reply reports the reference default on port
+49374 when no URL is stored. Silex keeps its separate provider configuration
+and local fallback on port 4096. Configure an explicit HTTPS or loopback
+HTTP URL to select the same endpoint in both paths. URLs with embedded
+credentials, queries or fragments are rejected without echoing the input.
+
 The CLI and MCP collection commands return structured records with raw
 templates. Add returns the saved record and remove returns its keyword.
 A missing snippet store shows six starter snippets without creating a
@@ -86,7 +100,7 @@ The read-only command and settings metadata in `src/control/offline/` comes
 from the MIT-licensed Switchblade v0.1.3 sources. To regenerate the tables
 from a local checkout, run `python3 tools/control_metadata.py CHECKOUT`.
 `tools/differential.py` compares the Linux titles, settings qualifiers,
-typos, configured providers and application omission against a locally
+typos, configured providers, saved ranking profiles and application omission against a locally
 built reference. This comparison does not cover native macOS and Windows
 ranking or commands whose labels depend on live system state.
 
@@ -99,7 +113,7 @@ or `false` case-insensitively. OpenCode URLs and models are validated
 offline. Provider requests still require an explicit separate operation.
 
 The [differential check](../tools/differential.py) uses isolated homes
-and a pinned v0.1.3 reference. It compares 39 config operations, 19
+and a pinned v0.1.3 reference. It compares 39 config operations, 27
 collection CLI operations and 12 MCP collection replies, including
 failed edits, repeated reads, optional metadata and template preservation.
 
@@ -162,7 +176,12 @@ xvfb-run -a python3 tools/offline_mcp.py --binary target/debug/silex --desktop
 Start `silex --demo --headless-daemon --socket PATH` and issue commands with
 `silex ctl --socket PATH status` or `silex --socket PATH mcp`. The process owns
 one launcher and one automation session. Each AF_UNIX connection carries one
-newline-terminated JSON array of strings and one JSON response. Input lines
+newline-terminated request and one JSON response. The server accepts an
+array of strings or a v0.1.3 object with an `op` field. For example,
+`silex ctl --socket PATH '{"op":"search","query":"rocket","limit":12}'`
+uses the object form. The shared MCP argument validator maps supported
+operations into the same session. Additional aliases include `state`, `tree`,
+`logs`, `pin` and `open_url`. Unknown verbs are rejected. Input lines
 are limited to 1 MiB. No TCP listener is created. Use `ctl --socket PATH quit`
 to shut down and remove the endpoint. Existing files and sockets are never
 replaced at startup. A stale endpoint after abnormal termination requires

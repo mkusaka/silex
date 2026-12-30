@@ -43,23 +43,7 @@ pub(crate) fn shortcut(ui: &mut egui::Ui, title: &str, keys: &[&str]) -> egui::R
         let chip =
             egui::Rect::from_center_size(egui::pos2(x - w / 2., rect.center().y), vec2(w, 19.));
         p.rect_filled(chip, 4., ink.gamma_multiply(0.17));
-        if *k == "Enter" {
-            let c = chip.center();
-            let stroke = Stroke::new(1.2_f32, ink);
-            p.line_segment([c + vec2(5., -4.), c + vec2(5., 1.)], stroke);
-            p.line_segment([c + vec2(5., 1.), c + vec2(-5., 1.)], stroke);
-            for y in [-2., 4.] {
-                p.line_segment([c + vec2(-2., y), c + vec2(-5., 1.)], stroke);
-            }
-        } else {
-            p.text(
-                chip.center(),
-                Align2::CENTER_CENTER,
-                *k,
-                FontId::proportional(11.),
-                ink,
-            );
-        }
+        key_symbol(p, chip, k, ink);
         x -= w + 3.;
     }
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
@@ -388,4 +372,112 @@ fn suffix_respects_unicode_boundaries_and_case() {
     assert_eq!(completion("n", "日本"), None);
     assert_eq!(completion("notes", "Notes"), None);
     assert_eq!(completion("", "Notes"), None);
+}
+
+/// Keep the shortcut display in the same order as the registered chord.
+pub(super) fn binding(ui: &egui::Ui, rect: egui::Rect, chord: &str) {
+    if !ui.is_rect_visible(rect) || rect.width() < 320. {
+        return;
+    }
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let mut x = rect.right() - 8.;
+    let ink = ui.visuals().strong_text_color();
+    for part in chord.rsplit('+') {
+        let label = match part {
+            "Super" if cfg!(target_os = "macos") => "Cmd",
+            "Super" if cfg!(windows) => "Win",
+            "Alt" if cfg!(target_os = "macos") => "Opt",
+            part => part,
+        };
+        let text = painter.layout_no_wrap(label.into(), FontId::proportional(12.), ink);
+        let width = (text.size().x + 10.).max(18.);
+        if x - width < rect.left() + 145. {
+            break;
+        }
+        let chip = egui::Rect::from_center_size(
+            egui::pos2(x - width / 2., rect.center().y),
+            vec2(width, 18.),
+        );
+        painter.rect_filled(chip, 4., ink.gamma_multiply(0.12));
+        painter.rect_stroke(
+            chip,
+            4.,
+            Stroke::new(0.7_f32, ink.gamma_multiply(0.19)),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(chip.center() - text.size() / 2., text, ink);
+        x -= width + 4.;
+    }
+}
+
+pub(super) fn key_symbol(p: &egui::Painter, chip: egui::Rect, key: &str, ink: Color32) {
+    let c = chip.center();
+    let stroke = Stroke::new(1.2_f32, ink);
+    match key {
+        "Enter" => {
+            p.line_segment([c + vec2(5., -4.), c + vec2(5., 1.)], stroke);
+            p.line_segment([c + vec2(5., 1.), c + vec2(-5., 1.)], stroke);
+            for y in [-2., 4.] {
+                p.line_segment([c + vec2(-2., y), c + vec2(-5., 1.)], stroke);
+            }
+        }
+        "⌫" => {
+            p.add(egui::Shape::closed_line(
+                vec![
+                    c + vec2(-6., 0.),
+                    c + vec2(-2., -4.),
+                    c + vec2(6., -4.),
+                    c + vec2(6., 4.),
+                    c + vec2(-2., 4.),
+                ],
+                stroke,
+            ));
+            for y in [-2., 2.] {
+                p.line_segment([c + vec2(0., y), c + vec2(4., -y)], stroke);
+            }
+        }
+        _ => {
+            p.text(
+                c,
+                Align2::CENTER_CENTER,
+                key,
+                FontId::proportional(11.),
+                ink,
+            );
+        }
+    }
+}
+pub(super) fn launcher_mark(ui: &mut egui::Ui) -> egui::Response {
+    let (r, response) = ui.allocate_exact_size(vec2(30., 32.), egui::Sense::drag());
+    let p = ui.painter();
+    let c = r.center();
+    let ink = ui.visuals().text_color();
+    let tip = c + vec2(6., -7.);
+    p.add(egui::Shape::convex_polygon(
+        vec![tip, c + vec2(3., 2.), c + vec2(-3., 1.), c + vec2(-3., -3.)],
+        ink,
+        Stroke::NONE,
+    ));
+    p.line_segment(
+        [c + vec2(-6., 6.), c + vec2(-2., 1.)],
+        Stroke::new(3.0_f32, ink),
+    );
+    p.line_segment(
+        [c + vec2(-6., -1.), c + vec2(1., 6.)],
+        Stroke::new(1.5_f32, ink),
+    );
+    p.circle_filled(c + vec2(2., -3.), 1.2, ui.visuals().panel_fill);
+    response
+}
+pub(super) fn fade_list(ui: &egui::Ui, rect: egui::Rect, fill: Color32) {
+    let bottom = rect.bottom();
+    let mut mesh = egui::Mesh::default();
+    for (y, color) in [(bottom - 14., Color32::TRANSPARENT), (bottom, fill)] {
+        for x in [rect.left(), rect.right()] {
+            mesh.colored_vertex(egui::pos2(x, y), color);
+        }
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(2, 1, 3);
+    ui.painter().add(mesh);
 }

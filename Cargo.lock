@@ -2510,6 +2510,7 @@ dependencies = [
  "png",
  "pollster",
  "quircs",
+ "rustix 1.1.7",
  "rxing",
  "serde_json",
  "sha2",

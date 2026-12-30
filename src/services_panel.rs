@@ -29,6 +29,7 @@ enum Reply {
     Created(String, Vec<Gif>),
 }
 struct Task {
+    prompt: Option<String>,
     cancel: Cancel,
     incoming: Receiver<Result<Reply, String>>,
 }
@@ -90,8 +91,22 @@ impl ServicesPanel {
                 let _ = tx.send(job(&flag));
                 ctx.request_repaint();
             }) {
-            Ok(_) => self.task = Some(Task { cancel, incoming }),
+            Ok(_) => {
+                self.task = Some(Task {
+                    prompt: None,
+                    cancel,
+                    incoming,
+                })
+            }
             Err(_) => self.notice = "Could not start worker.".into(),
+        }
+    }
+    fn cancel_chat(&mut self) {
+        if let Some(mut task) = self.task.take()
+            && self.query.is_empty()
+            && let Some(prompt) = task.prompt.take()
+        {
+            self.query = prompt;
         }
     }
     fn poll(&mut self) {
@@ -101,7 +116,11 @@ impl ServicesPanel {
             Err(TryRecvError::Empty) => return,
             Err(_) => Err("Worker stopped.".into()),
         };
-        self.task = None;
+        if reply.is_err() {
+            self.cancel_chat();
+        } else {
+            self.task = None;
+        }
         match reply {
             Err(e) => self.notice = e,
             Ok(Reply::Notice(message)) => self.notice = message,
@@ -120,7 +139,6 @@ impl ServicesPanel {
             }
             Ok(Reply::Chat(q, a, session)) => {
                 self.quick_session = session;
-                self.query.clear();
                 self.history.push((q, a));
                 if self.history.len() > 8 {
                     self.history.remove(0);
@@ -312,7 +330,7 @@ impl ServicesPanel {
             self.chat_actions = false;
             self.chat_focus = false;
         } else if self.task.is_some() {
-            self.task = None;
+            self.cancel_chat();
             self.notice = "Cancelled".into();
         } else {
             return false;
@@ -347,7 +365,7 @@ impl ServicesPanel {
             } else if app.mode == "ai-model" && self.mode == "ai" && self.demo == app.demo {
                 let mut previous = std::mem::take(self);
                 previous.chat_actions = false;
-                previous.task = None;
+                previous.cancel_chat();
                 self.enter(app, ui.ctx());
                 self.suspended = Some(Box::new(previous));
             } else {
@@ -840,6 +858,7 @@ mod tests {
         let cancel = Cancel::default();
         let mut panel = ServicesPanel {
             task: Some(Task {
+                prompt: None,
                 cancel: cancel.clone(),
                 incoming,
             }),

@@ -399,17 +399,7 @@ impl Panel {
                 self.dismiss(ctx);
             }
             Action::Timer(q) => {
-                if self.app.demo {
-                    self.notice = "Demo · timer disabled".into();
-                    return;
-                }
-                self.notice = match silex::timers::cli(
-                    &["start".into(), q.clone()],
-                    &self.app.home.join("share"),
-                ) {
-                    Ok(_) => "Timer started".into(),
-                    Err(e) => e,
-                };
+                self.notice = self.countdown.start(&self.app, q);
                 return;
             }
             Action::Copy(s) if s.is_empty() && row.key.starts_with("crypto:") => {
@@ -443,6 +433,7 @@ impl Panel {
                 true
             }
             "storage" => self.inspector.storage_back(),
+            "processes" => self.processes.back(),
             "monitor" => self.inspector.monitor_back(),
             "weather" => self.forecast.dismiss_menu(),
             _ => false,
@@ -953,7 +944,10 @@ impl Panel {
                 egui::Frame::new()
                     .fill(self.studio.color())
                     .corner_radius(18)
-                    .inner_margin(12),
+                    .inner_margin(egui::Margin {
+                        bottom: 0,
+                        ..egui::Margin::same(12)
+                    }),
             )
             .show(ctx, |ui| {
                 ui.add_space(3.);
@@ -1030,11 +1024,12 @@ impl Panel {
                     _ => "Open",
                 };
                 egui::TopBottomPanel::bottom("status")
-                    .exact_height(36.)
+                    .show_separator_line(false)
+                    .exact_height(44.)
                     .frame(egui::Frame::new().fill(self.studio.color()))
                     .show_inside(ui, |ui| {
                         ui.horizontal_centered(|ui| {
-                            if results::lens(ui).drag_started() {
+                            if results::launcher_mark(ui).drag_started() {
                                 ctx.send_viewport_cmd(ViewportCommand::StartDrag);
                             }
                             if self.notice.is_empty() && !self.query.is_empty() {
@@ -1176,15 +1171,30 @@ impl Panel {
                                 .options
                                 .get("search.hide_row_types")
                                 .is_some_and(|v| v == false);
+                            let chord = if self.app.demo {
+                                (row.key == "app:Terminal.app").then_some("Alt+T")
+                            } else {
+                                #[cfg(feature = "hotkeys")]
+                                {
+                                    self.shortcut.as_ref().and_then(|s| s.label(&row.key))
+                                }
+                                #[cfg(not(feature = "hotkeys"))]
+                                {
+                                    None
+                                }
+                            };
                             let response = results::row(
                                 ui,
                                 row,
                                 selected,
-                                types && !held,
+                                types && !held && chord.is_none(),
                                 self.app.demo,
                                 &self.query,
                                 (i < pinned).then_some(&mut self.motion),
                             );
+                            if !held && let Some(chord) = chord {
+                                results::binding(ui, response.rect, chord);
+                            }
                             if i < pinned
                                 && response.drag_stopped()
                                 && let Some(pointer) = response.interact_pointer_pos()
@@ -1224,6 +1234,11 @@ impl Panel {
                             }
                         }
                     });
+                if results.content_size.y
+                    > results.state.offset.y + results.inner_rect.height() + 1.
+                {
+                    results::fade_list(ui, results.inner_rect, self.studio.color());
+                }
                 self.search_view.offset(results.state.offset.y);
             });
         let (picked, pin) = self.action_menu(ctx, up, down, enter, was_open);
@@ -1265,11 +1280,14 @@ impl eframe::App for Panel {
         self.draw(ctx);
         if !self.app.demo {
             let tick = self.alarm.poll(&self.app.home.join("share"));
+            #[cfg(target_os = "macos")]
+            crate::shell_prefs::timer_deadline(tick.deadline);
             if let Some(delay) = tick.after {
                 ctx.request_repaint_after(delay);
             }
             if let Some(msg) = tick.notice {
                 self.notice = msg;
+                self.countdown.finished(&self.notice);
                 ctx.request_repaint();
             }
         }

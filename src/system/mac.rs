@@ -1,6 +1,7 @@
 //! macOS counters with an injectable read-only command interface.
 use super::*;
 pub(super) fn snapshot(
+    limit: usize,
     read_command: impl Fn(&str, &[&str]) -> Result<String, String>,
 ) -> Result<Value, String> {
     let network = || {
@@ -27,7 +28,15 @@ pub(super) fn snapshot(
             .unwrap_or_default()
             .to_string_lossy();
         sum += percent;
-        rows.push((rss,json!({"pid":pid,"name":name,"rss_bytes":rss.saturating_mul(1024),"cpu_percent":percent})));
+        let mut row = json!({"pid":pid,"name":name,"rss_bytes":rss.saturating_mul(1024),"cpu_percent":percent});
+        if limit > 64 {
+            row["main_app"] = json!(
+                command
+                    .split_once(".app/Contents/")
+                    .is_some_and(|(_, tail)| tail.starts_with("MacOS/"))
+            );
+        }
+        rows.push((rss, row));
     }
     rows.sort_unstable_by_key(|v| std::cmp::Reverse(v.0));
     let sys = |key: &str| {
@@ -66,7 +75,7 @@ pub(super) fn snapshot(
         telemetry::rates(&before, &after, end.duration_since(start))
     });
     Ok(
-        json!({"cpu_percent":percent,"memory_total_bytes":total,"memory_used_bytes":used,"pressure":pressure,"rx_bytes_per_sec":rates.map(|r|r.0),"tx_bytes_per_sec":rates.map(|r|r.1),"processes":rows.into_iter().take(64).map(|(_,row)|row).collect::<Vec<_>>()}),
+        json!({"cpu_percent":percent,"memory_total_bytes":total,"memory_used_bytes":used,"pressure":pressure,"rx_bytes_per_sec":rates.map(|r|r.0),"tx_bytes_per_sec":rates.map(|r|r.1),"processes":rows.into_iter().take(limit).map(|(_,row)|row).collect::<Vec<_>>()}),
     )
 }
 
@@ -92,7 +101,7 @@ mod tests {
     }
     #[test]
     fn mac_snapshot_without_live_software() {
-        let sample = snapshot(read_command).unwrap();
+        let sample = snapshot(64, read_command).unwrap();
         assert_eq!(sample["pressure"], "Critical");
         assert_eq!(sample["memory_used_bytes"], 61440);
         assert_eq!(sample["rx_bytes_per_sec"], 0);
@@ -102,7 +111,7 @@ mod tests {
 
     #[test]
     fn absent_network_and_memory_counters_do_not_mask_processes() {
-        let data = snapshot(|program, args| {
+        let data = snapshot(64, |program, args| {
             if program == "/bin/ps" {
                 read_command(program, args)
             } else {

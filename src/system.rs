@@ -314,7 +314,7 @@ mod platform {
         let ticks = after.1.checked_sub(before.1)?;
         Some(ticks.min(total) as f64 * 100. * cores as f64 / total as f64)
     }
-    fn process_rows() -> Vec<(u64, u32, String)> {
+    fn process_rows(limit: usize) -> Vec<(u64, u32, String)> {
         let mut rows = Vec::new();
         let Ok(pids) = fs::read_dir("/proc") else {
             return Vec::new();
@@ -336,10 +336,10 @@ mod platform {
             rows.push((bytes, pid, name.to_owned()));
         }
         rows.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        rows.truncate(64);
+        rows.truncate(limit);
         rows
     }
-    pub(super) fn monitor() -> Result<Value, String> {
+    pub(super) fn monitor(limit: usize) -> Result<Value, String> {
         let sample = || {
             let raw = read("/proc/stat");
             let cores = raw.as_deref().map_or(0, |s| {
@@ -355,7 +355,7 @@ mod platform {
             let net = read("/proc/net/dev").map(|s| telemetry::linux_network(&s));
             (Instant::now(), cpu, net, cores)
         };
-        let rows = process_rows();
+        let rows = process_rows(limit);
         let (t0, c0, n0, cores) = sample();
         let first: Vec<_> = rows.iter().map(|(_, pid, _)| task_sample(*pid)).collect();
         std::thread::sleep(Duration::from_millis(120));
@@ -380,10 +380,18 @@ mod platform {
             .into_iter()
             .zip(first)
             .map(|((rss, pid, name), prev)| {
+                let current = task_sample(pid);
                 let load = prev
                     .zip(total)
-                    .and_then(|(a, t)| task_percent(a, task_sample(pid)?, t, cores));
-                json!({"name":name,"pid":pid,"rss_bytes":rss,"cpu_percent":load})
+                    .and_then(|(a, t)| task_percent(a, current?, t, cores));
+                let mut row = json!({"name":name,"pid":pid,"rss_bytes":rss,"cpu_percent":load});
+                if limit > 64
+                    && let Some((a, b)) = prev.zip(current)
+                    && a.0 == b.0
+                {
+                    row["start_ticks"] = json!(a.0);
+                }
+                row
             })
             .collect();
         let rates = n0
@@ -487,8 +495,8 @@ mod mac;
 #[cfg(target_os = "macos")]
 mod platform {
     use super::*;
-    pub(super) fn monitor() -> Result<Value, String> {
-        mac::snapshot(read_command)
+    pub(super) fn monitor(limit: usize) -> Result<Value, String> {
+        mac::snapshot(limit, read_command)
     }
 }
 
@@ -498,10 +506,15 @@ mod windows;
 #[cfg(windows)]
 mod platform {
     use super::*;
-    pub(super) fn monitor() -> Result<Value, String> {
+    pub(super) fn monitor(limit: usize) -> Result<Value, String> {
         let text = read_command(
             "powershell.exe",
-            &["-NoProfile", "-NonInteractive", "-Command", windows::SCRIPT],
+            &[
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &windows::SCRIPT.replace("-First 64", &format!("-First {limit}")),
+            ],
         )?;
         windows::parse(&text)
     }
@@ -509,16 +522,21 @@ mod platform {
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod platform {
-    pub(super) fn monitor() -> Result<serde_json::Value, String> {
+    pub(super) fn monitor(_: usize) -> Result<serde_json::Value, String> {
         Err("unsupported platform".into())
     }
+}
+
+/// Larger interactive sample without publishing process identity data in CLI output.
+pub fn process_snapshot() -> Result<Value, String> {
+    platform::monitor(256)
 }
 
 /// A structured snapshot for desktop workers. Never run a scan on the UI thread.
 pub fn snapshot(args: &[String]) -> Result<Value, String> {
     match args {
         [verb] if verb == "monitor" => {
-            let sample = platform::monitor()?;
+            let sample = platform::monitor(64)?;
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             let sample = {
                 let mut sample = sample;

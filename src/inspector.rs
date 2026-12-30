@@ -1,6 +1,8 @@
 //! Non-blocking local tools. Each view owns at most one in-flight request.
 mod dashboard;
+mod drill;
 mod scan;
+mod storage;
 use eframe::egui::{self, Color32, RichText};
 use serde_json::{Value, json};
 use std::{
@@ -269,7 +271,8 @@ pub struct Inspector {
     history: VecDeque<Sample>,
     demo: bool,
     fixture: String,
-    expanded: Option<usize>,
+    parents: Vec<drill::Parent>,
+    preview: storage::View,
     storage_filter: String,
     path: String,
     scanned: String,
@@ -437,13 +440,20 @@ impl Inspector {
         self.dashboard(ui);
     }
     pub fn storage_back(&mut self) -> bool {
+        if self.demo {
+            return self.preview.back();
+        }
         if !self.storage_filter.is_empty() {
             self.storage_filter.clear();
             return true;
         }
-        self.expanded.take().is_some()
+        self.restore_directory()
     }
     fn storage(&mut self, ui: &mut egui::Ui) {
+        if self.demo && self.scan_started.is_none() {
+            self.back = self.preview.show(ui);
+            return;
+        }
         let now = ui.input(|input| input.time);
         if self.storage.poll() {
             self.start_scan_animation(now);
@@ -486,7 +496,7 @@ impl Inspector {
             });
         }
         if start {
-            self.expanded = None;
+            self.parents.clear();
             self.storage_filter.clear();
             self.scanned = self.path.clone();
             self.storage.data = None;
@@ -496,6 +506,10 @@ impl Inspector {
         }
         if let Some(e) = &self.storage.error {
             ui.colored_label(AMBER, e);
+        }
+        if !self.parents.is_empty() && ui.button("← Parent").clicked() {
+            self.restore_directory();
+            return;
         }
         let Some(report) = simulation
             .as_ref()
@@ -513,30 +527,14 @@ impl Inspector {
                 .desired_width(f32::INFINITY),
         );
         ui.add_space(5.);
-        let root = report["rows"]
+        let rows = report["rows"]
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let expanded = self.expanded.and_then(|i| root.get(i));
-        let rows = expanded
-            .and_then(|row| row["children"].as_array())
-            .map_or(root, Vec::as_slice);
-        let total = expanded.unwrap_or(report)["bytes"]
-            .as_u64()
-            .unwrap_or_default();
-        let title = expanded
-            .and_then(|v| v["name"].as_str())
-            .unwrap_or(&self.scanned);
-        ui.horizontal(|ui| {
-            if expanded.is_some() && ui.button("← Parent").clicked() {
-                self.expanded = None;
-                self.storage_filter.clear();
-            }
-            ui.add(
-                egui::Label::new(RichText::new(title).size(17.).color(Color32::WHITE)).truncate(),
-            )
+        let total = report["bytes"].as_u64().unwrap_or_default();
+        let title = &self.scanned;
+        ui.add(egui::Label::new(RichText::new(title).size(17.).color(Color32::WHITE)).truncate())
             .on_hover_text(title);
-        });
         let needle = self.storage_filter.trim().to_lowercase();
         let mut click = None;
         let mut hover = None;
@@ -548,7 +546,7 @@ impl Inspector {
             cols[0].set_opacity(opacity);
             cols[1].set_opacity(opacity);
             egui::ScrollArea::vertical()
-                .id_salt(("storage-results", self.expanded))
+                .id_salt(("storage-results", title))
                 .max_height(height)
                 .show(&mut cols[0], |ui| {
                     let mut found = false;
@@ -569,9 +567,7 @@ impl Inspector {
                             continue;
                         }
                         found = true;
-                        let can_enter = item["children"]
-                            .as_array()
-                            .is_some_and(|list| !list.is_empty());
+                        let can_enter = item["folder"] == true;
                         let n = item["bytes"].as_u64().unwrap_or_default();
                         let (rect, response, alpha) = if let Some((sample, stride, bounds)) = layout
                         {
@@ -658,14 +654,6 @@ impl Inspector {
                 }
             });
         });
-        if let Some(i) = click
-            && rows[i]["children"]
-                .as_array()
-                .is_some_and(|v| !v.is_empty())
-        {
-            self.expanded = Some(i);
-            self.storage_filter.clear();
-        }
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             if simulation.is_some() {
@@ -691,6 +679,9 @@ impl Inspector {
                 ui.colored_label(MINT, "Scan complete");
             }
         });
+        if let Some(i) = click {
+            self.enter_directory(ui.ctx(), i);
+        }
     }
 }
 

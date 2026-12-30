@@ -1,5 +1,7 @@
 //! Calendar, meeting and contact panels. Creating an event requires explicit activation.
 mod appointment;
+mod preview;
+mod schedule;
 use eframe::egui::{self, Color32, RichText};
 use serde_json::Value;
 use silex::{
@@ -123,6 +125,13 @@ impl Source {
 
 #[derive(Default)]
 pub struct People {
+    pub back: bool,
+    pub create_event: bool,
+    pub return_schedule: bool,
+    actions: bool,
+    action_index: usize,
+    resume: Option<(String, usize, usize, bool)>,
+    saved_demo: Vec<Value>,
     source: Source,
     mode: String,
     location: String,
@@ -177,6 +186,12 @@ fn contact_values(item: &Value) -> Vec<(&'static str, &str)> {
 }
 
 impl People {
+    pub fn from_schedule(&self) -> bool {
+        self.resume.is_some()
+    }
+    pub fn dismiss_actions(&mut self) -> bool {
+        std::mem::take(&mut self.actions)
+    }
     pub fn prefill(&mut self, text: &str, demo: bool) {
         *self = Self {
             mode: "create-event".into(),
@@ -281,6 +296,9 @@ impl People {
             }
             Err(e) => self.notice = e,
         }
+        if app.demo && app.mode == "schedule" {
+            self.merge_demo();
+        }
     }
 
     fn schedule(&mut self, ui: &mut egui::Ui, app: &Launcher, first: bool) {
@@ -289,46 +307,18 @@ impl People {
         ui.painter()
             .rect_filled(background, 0., Color32::from_gray(15));
         ui.visuals_mut().weak_text_color = Some(Color32::from_gray(155));
-        let mut refresh = first;
-        ui.horizontal(|ui| {
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .desired_width((ui.available_width() - 165.).max(100.))
-                    .hint_text("Filter upcoming events…")
-                    .frame(false)
-                    .font(egui::FontId::proportional(17.)),
-            );
-            if self.focus {
-                response.request_focus();
-                self.focus = false
-            }
-            refresh |= response.changed();
-            ui.menu_button(["Upcoming", "Today", "Tomorrow"][self.filter], |ui| {
-                for (i, label) in ["Upcoming", "Today", "Tomorrow"].iter().enumerate() {
-                    if ui.selectable_value(&mut self.filter, i, *label).changed() {
-                        refresh = true;
-                        ui.close();
-                    }
-                }
-                refresh |= ui.checkbox(&mut self.meetings, "Video meetings").changed();
-                if ui.button("Refresh").clicked() {
-                    refresh = true;
-                    ui.close();
-                }
-            });
-            if self.meetings {
-                ui.weak("Video");
-            }
-        });
-        if refresh {
-            self.refresh(app);
-            self.selected = 0
-        }
+        let (moved, activate) = self.schedule_header(ui, app, first);
         if !self.notice.is_empty() {
             ui.weak(&self.notice);
         }
         if self.rows.is_empty() {
-            ui.weak("No matching events");
+            ui.vertical_centered(|ui| {
+                ui.add_space((ui.available_height() * 0.36).max(0.));
+                ui.heading("No matching events");
+                ui.weak("Try another date or event name");
+            });
+            ui.add_space((ui.available_height() - 36.).max(0.));
+            self.schedule_footer(ui, app);
             return;
         }
         let now = if app.demo {
@@ -337,12 +327,16 @@ impl People {
             chrono::Local::now().naive_local()
         };
         let mut open = None;
-        let height = (ui.available_height() - 28.).max(70.);
+        if activate {
+            self.open_selected(app);
+        }
+        let height = (ui.available_height() - 31.).max(70.);
         let mut prior = None;
         egui::ScrollArea::vertical()
             .max_height(height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.;
                 for (i, item) in self.rows.iter().enumerate() {
                     let (Ok(start), Ok(end)) = (
                         chrono::NaiveDateTime::parse_from_str(
@@ -365,16 +359,20 @@ impl People {
                         if prior.is_some() {
                             ui.add_space(8.);
                         }
-                        ui.weak(label);
+                        ui.weak(format!("   {label}"));
                         prior = Some(start.date());
                     }
                     let (rect, response) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), 41.),
+                        egui::vec2(ui.available_width(), 44.),
                         egui::Sense::click(),
                     );
+                    if moved && self.selected == i {
+                        response.scroll_to_me(None);
+                    }
                     if !ui.is_rect_visible(rect) {
                         continue;
                     }
+                    let rect = rect.shrink2(egui::vec2(4., 0.));
                     let painter = ui.painter_at(rect);
                     if i == self.selected || response.hovered() {
                         painter.rect_filled(
@@ -383,7 +381,7 @@ impl People {
                             Color32::from_gray(if i == self.selected { 37 } else { 29 }),
                         );
                     }
-                    if response.clicked() {
+                    if response.clicked() && !self.actions {
                         self.selected = i;
                     }
                     let name = field(item, "title");
@@ -391,33 +389,31 @@ impl People {
                     let provider = field(&item["meeting"], "provider");
                     let right = if provider.is_empty() { 0. } else { 205. };
                     let label_rect = egui::Rect::from_min_max(
-                        rect.min + egui::vec2(10., 0.),
+                        rect.min + egui::vec2(7., 0.),
                         rect.max - egui::vec2(right, 0.),
                     );
                     let text = ui.painter_at(label_rect);
                     text.text(
-                        label_rect.min + egui::vec2(0., 2.),
+                        label_rect.min + egui::vec2(0., 5.),
                         egui::Align2::LEFT_TOP,
                         if name.is_empty() {
                             "Untitled event"
                         } else {
                             name
                         },
-                        egui::FontId::proportional(15.),
-                        Color32::WHITE,
+                        egui::FontId::proportional(14.),
+                        Color32::from_gray(229),
                     );
                     let when = if item["all_day"] == true {
                         "All Day".to_owned()
                     } else if start == end {
                         start.format("%-I:%M %p").to_string()
                     } else {
-                        let before =
-                            if start.format("%p").to_string() == end.format("%p").to_string() {
-                                "%-I:%M"
-                            } else {
-                                "%-I:%M %p"
-                            };
-                        format!("{} – {}", start.format(before), end.format("%-I:%M %p"))
+                        format!(
+                            "{} – {}",
+                            start.format("%-I:%M %p"),
+                            end.format("%-I:%M %p")
+                        )
                     };
                     let font = egui::FontId::proportional(12.);
                     let muted = Color32::from_gray(166);
@@ -434,7 +430,15 @@ impl People {
                     } else {
                         category
                     };
-                    if !tag.is_empty() {
+                    if category == "Birthdays" {
+                        text.text(
+                            stamp.right_center() + egui::vec2(5., 0.),
+                            egui::Align2::LEFT_CENTER,
+                            "· Birthdays",
+                            font.clone(),
+                            muted,
+                        );
+                    } else if !tag.is_empty() {
                         let color = match category {
                             "Engineering" => Color32::from_rgb(27, 173, 248),
                             "Design" => Color32::from_rgb(204, 115, 225),
@@ -474,9 +478,9 @@ impl People {
                         let countdown = if item["ongoing"] == true {
                             "Now".into()
                         } else if wait > 0 && wait < 60 {
-                            format!("in {wait}m")
+                            format!("In {wait}m")
                         } else if (60..1440).contains(&wait) {
-                            format!("in {}h {}m", wait / 60, wait % 60)
+                            format!("In {}h {}m", wait / 60, wait % 60)
                         } else {
                             String::new()
                         };
@@ -487,14 +491,27 @@ impl People {
                             font,
                             muted,
                         );
-                        ui.add_enabled_ui(url.is_some(), |ui| {
-                            if ui
-                                .put(button, egui::Button::new(format!("Join {label}")))
-                                .clicked()
-                            {
+                        let join =
+                            ui.interact(button, ui.id().with(("join", i)), egui::Sense::click());
+                        painter.rect_filled(
+                            button,
+                            5.,
+                            Color32::from_gray(if join.hovered() { 68 } else { 54 }),
+                        );
+                        painter.text(
+                            button.center(),
+                            egui::Align2::CENTER_CENTER,
+                            format!("Join {label}"),
+                            egui::FontId::proportional(12.),
+                            Color32::from_gray(225),
+                        );
+                        if join.clicked() && !self.actions {
+                            if app.demo {
+                                self.notice = "Demo · no meeting opened".into();
+                            } else {
                                 open = url;
                             }
-                        });
+                        }
                     }
                 }
             });
@@ -503,35 +520,49 @@ impl People {
         {
             self.notice = "Could not open the meeting link".into();
         }
-        ui.horizontal(|ui| {
-            ui.weak(if app.demo {
-                "Schedule    ·    Demo"
-            } else {
-                "Schedule"
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.weak(format!("{} events", self.rows.len()));
-                if ui.small_button("Refresh").clicked() {
-                    self.refresh(app);
-                    self.selected = 0;
-                }
-            });
-        });
+        self.schedule_footer(ui, app);
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
         let contacts = app.mode == "contacts";
         let first = self.mode != app.mode || self.demo != app.demo;
         if first {
+            let carry = self.demo == app.demo
+                && matches!(
+                    (self.mode.as_str(), app.mode.as_str()),
+                    ("schedule", "create-event") | ("create-event", "schedule")
+                );
+            let saved_demo = if carry && app.demo {
+                std::mem::take(&mut self.saved_demo)
+            } else {
+                vec![]
+            };
+            let resume = if carry { self.resume.take() } else { None };
+            let source = if carry {
+                std::mem::take(&mut self.source)
+            } else {
+                Source::default()
+            };
             *self = Self {
                 mode: app.mode.clone(),
                 demo: app.demo,
                 focus: true,
+                saved_demo,
+                resume,
+                source,
                 ..Self::default()
             };
+            if app.mode == "schedule"
+                && let Some((q, index, filter, meetings)) = self.resume.take()
+            {
+                self.query = q;
+                self.selected = index;
+                self.filter = filter;
+                self.meetings = meetings;
+            }
         }
         if app.mode == "create-event" {
-            if first && app.demo {
+            if first && app.demo && !self.from_schedule() {
                 self.query = app
                     .options
                     .get("_event_query")
@@ -540,7 +571,11 @@ impl People {
                     .into();
                 self.location = "Studio".into();
             }
-            self.creator(ui, app);
+            if app.demo {
+                self.preview(ui, app);
+            } else {
+                self.creator(ui, app);
+            }
             return;
         }
         let kind = if contacts {

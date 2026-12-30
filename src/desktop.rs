@@ -431,6 +431,12 @@ impl Panel {
         match self.app.mode.as_str() {
             "clipboard" => self.deck.back(),
             "history" => self.calc_history.back(),
+            "schedule" => self.people.dismiss_actions(),
+            "create-event" if self.people.from_schedule() => {
+                let _ = self.app.set_mode("schedule");
+                self.refresh();
+                true
+            }
             "storage" => self.inspector.storage_back(),
             "monitor" => self.inspector.monitor_back(),
             "weather" => self.forecast.dismiss_menu(),
@@ -716,7 +722,12 @@ impl Panel {
                     ) && !(self.app.demo
                         && matches!(
                             self.app.mode.as_str(),
-                            "translate" | "dictionary" | "plugin" | "storage"
+                            "translate"
+                                | "dictionary"
+                                | "plugin"
+                                | "storage"
+                                | "schedule"
+                                | "create-event"
                         ))
                         && !self.app.options.contains_key("_speed_demo")
                         && (if self.app.mode == "history"
@@ -827,6 +838,18 @@ impl Panel {
                         "contacts" | "schedule" | "create-event" | "join-meeting"
                     ) {
                         self.people.show(ui, &self.app);
+                        let create = std::mem::take(&mut self.people.create_event);
+                        let schedule = std::mem::take(&mut self.people.return_schedule);
+                        if std::mem::take(&mut self.people.back) || create || schedule {
+                            let _ = self.app.set_mode(if schedule {
+                                "schedule"
+                            } else if create {
+                                "create-event"
+                            } else {
+                                "root"
+                            });
+                            self.refresh();
+                        }
                     } else if self.app.mode == "settings" {
                         self.preferences.show(ui, &mut self.app);
                     } else {

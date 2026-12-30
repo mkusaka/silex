@@ -73,6 +73,22 @@ room collapse into one choice. Expired, all-day and zero-duration items
 are excluded. Check the title and provider before clicking **Join**.
 Refresh to recalculate after a calendar or clock change.
 
+## Schedule controls
+
+Use the arrow keys to select a visible event. Return opens the selected
+meeting link when available and displays the appointment details for a
+non-meeting row. Demo meetings never open the browser. Command-R
+recalculates the current rows without requesting another account read.
+Command-K opens Actions, including day and video filters. Command-N
+starts a draft even when no event matches. Outside macOS, use Ctrl
+instead of Command.
+
+The demo schedule supplies six synthetic appointments. Creating a demo
+event inserts a sorted session-only row. The current demo Schedule and
+Create Event views share this list. Leaving them discards it. Canceling
+a draft restores the filter and row that were selected before the draft.
+An empty demo draft also supports Backspace to return to Schedule.
+
 ## Create Event
 
 Review the interpreted appointment and its optional location, then select
@@ -96,7 +112,7 @@ these files with the original export, up to 4,096 local events and 8 MiB
 total. A CLI query with an explicit `--file` reads that export alone.
 **Open in calendar app** hands one created file to the OS association.
 Finish importing in the calendar app if required. No remote invitation
-is sent. Demo mode disables saving and opening.
+is sent. Demo mode never writes a calendar file or opens an application.
 
 Tests cover conflict selection, duration and time-range parsing,
 invalid dates and intervals, Unicode folding, preserving existing

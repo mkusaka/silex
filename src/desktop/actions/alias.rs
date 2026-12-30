@@ -123,6 +123,7 @@ enum Decision {
     Save,
     Delete,
     Cancel,
+    Quit,
 }
 
 impl AliasEditor {
@@ -178,31 +179,6 @@ impl AliasEditor {
     fn show(&mut self, ctx: &egui::Context) -> Decision {
         let editing = !self.expected.is_empty();
         let mut decision = Decision::Stay;
-        ctx.input_mut(|input| {
-            input.events.retain(|event| {
-                let egui::Event::Key {
-                    key,
-                    pressed: true,
-                    repeat,
-                    modifiers,
-                    ..
-                } = event
-                else {
-                    return true;
-                };
-                let choice = match key {
-                    Key::Escape => Decision::Cancel,
-                    Key::K if modifiers.command => Decision::Cancel,
-                    Key::Backspace if modifiers.command && editing => Decision::Delete,
-                    Key::Enter => Decision::Save,
-                    _ => return true,
-                };
-                if !repeat && decision == Decision::Stay {
-                    decision = choice;
-                }
-                false
-            });
-        });
         let id = egui::Id::new("root-alias-draft");
         if self.fresh {
             ctx.data_mut(|data| data.remove::<egui::text_edit::TextEditState>(id));
@@ -216,6 +192,71 @@ impl AliasEditor {
             state.store(ctx, id);
         }
         ctx.memory_mut(|memory| memory.request_focus(id));
+        // TextEdit removes the selection before inserting. If even the first
+        // character cannot fit, keep the selection and the prior alias intact.
+        let selected = egui::TextEdit::load_state(ctx, id)
+            .and_then(|s| s.cursor.char_range())
+            .map_or(0, |r| self.draft.char_range(r.as_sorted_char_range()).len());
+        let room = 16usize.saturating_sub(self.draft.0.len() - selected);
+        ctx.input_mut(|input| {
+            input.events.retain_mut(|event| {
+                if let egui::Event::Paste(text) = event {
+                    *text = text.trim().to_owned();
+                }
+                if let egui::Event::Paste(text) | egui::Event::Text(text) = event {
+                    return text
+                        .chars()
+                        .find(|c| !c.is_control())
+                        .is_some_and(|c| c.len_utf8() <= room);
+                }
+                let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat,
+                    modifiers,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                let choice = match *key {
+                    Key::Escape => Decision::Cancel,
+                    Key::K if modifiers.command => Decision::Cancel,
+                    Key::Q
+                        if modifiers.command
+                            && !modifiers.shift
+                            && !modifiers.alt
+                            && !(modifiers.ctrl && modifiers.mac_cmd) =>
+                    {
+                        Decision::Quit
+                    }
+                    Key::ArrowLeft | Key::ArrowRight if modifiers.command => {
+                        *key = if *key == Key::ArrowLeft {
+                            Key::Home
+                        } else {
+                            Key::End
+                        };
+                        *modifiers = egui::Modifiers {
+                            shift: modifiers.shift,
+                            ..egui::Modifiers::NONE
+                        };
+                        return true;
+                    }
+                    Key::Backspace if modifiers.command && editing => Decision::Delete,
+                    Key::Backspace if modifiers.command => {
+                        self.draft.clear();
+                        self.note.clear();
+                        return false;
+                    }
+                    Key::Enter => Decision::Save,
+                    _ => return true,
+                };
+                if !*repeat && decision == Decision::Stay {
+                    decision = choice;
+                }
+                false
+            });
+        });
         let area = egui::Area::new("edit-alias".into())
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12., -50.))
@@ -302,6 +343,7 @@ impl Panel {
         match decision {
             Decision::Stay => self.alias_editor = Some(editor),
             Decision::Cancel => (),
+            Decision::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Decision::Save | Decision::Delete => {
                 self.finish_alias(editor, decision == Decision::Delete)
             }
@@ -416,6 +458,36 @@ mod tests {
         press(&mut panel, Key::Backspace, egui::Modifiers::COMMAND);
         assert_eq!(row_alias(&panel.app, &target), None);
         assert_eq!(panel.app.mode, "root");
+    }
+
+    #[test]
+    fn rejected_multibyte_replacement_keeps_the_old_selection() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::new("root-alias-draft");
+        let mut editor = AliasEditor {
+            key: "command:clipboard".into(),
+            title: "Clipboard".into(),
+            expected: String::new(),
+            draft: Draft("abcdefghijklmnop".into()),
+            note: String::new(),
+            fresh: false,
+        };
+        let mut state = egui::text_edit::TextEditState::default();
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(2),
+                egui::text::CCursor::new(3),
+            )));
+        state.store(&ctx, id);
+        let input = egui::RawInput {
+            events: vec![egui::Event::Paste("é".into())],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            assert!(editor.show(ctx) == Decision::Stay);
+        });
+        assert_eq!(editor.draft.0, "abcdefghijklmnop");
     }
 
     #[test]

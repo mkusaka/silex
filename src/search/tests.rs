@@ -933,3 +933,30 @@ fn launcher_masks_follow_displayed_rows_without_changing_wire_results() {
         }
     }
 }
+
+#[test]
+fn exact_alias_wins_before_inline_answers_and_respects_scope_and_visibility() {
+    let mut app = crate::Launcher::demo_catalog(Default::default(), true);
+    let key = "command:clipboard";
+    assert_eq!(app.search("red", 1)[0].kind, "color");
+    app.profile.set_alias(key, "red").unwrap();
+    assert_eq!(app.search("red", 1)[0].key, key);
+    let (rows, masks) = app.search_with_highlights("red", 2);
+    assert_eq!(rows[0].key, key);
+    assert_eq!(rows[1].kind, "color");
+    assert_eq!(masks.len(), 2);
+    assert_eq!(masks[1], 0);
+    app.profile.set_alias(key, "  :FiRe  ").unwrap();
+    assert_eq!(app.profile.aliases()[key], ":fire");
+    for text in [":fire", ":FIRE", ":fire "] {
+        assert_eq!(app.search(text, 1)[0].key, key);
+    }
+    app.profile.hide(key, true);
+    assert_eq!(app.search(":fire", 1)[0].kind, "emoji");
+    app.profile.hide(key, false);
+    app.set_mode("emoji").unwrap();
+    assert_eq!(app.search(":fire", 1)[0].kind, "emoji");
+    app.set_mode("root").unwrap();
+    app.profile.set_alias(key, "$btc").unwrap();
+    assert_eq!(app.search("$BTC", 1)[0].key, "crypto:BTC");
+}

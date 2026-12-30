@@ -488,9 +488,20 @@ impl Launcher {
         (rows, masks)
     }
 
+    fn exact_root_alias(&self, q: &str) -> Option<&str> {
+        if self.mode != "root" || self.profile.aliases().is_empty() {
+            return None;
+        }
+        let folded = q.trim().to_lowercase();
+        self.profile.aliases().iter().find_map(|(key, alias)| {
+            (alias == &folded && !self.profile.hidden().contains(key)).then_some(key.as_str())
+        })
+    }
+
     fn search_rows(&self, q: &str, limit: usize, mut record: impl FnMut(usize, u64)) -> Vec<Row> {
         let mut hits = vec![];
         let limit = if limit == 0 { 10 } else { limit.min(50) };
+        let exact_alias = self.exact_root_alias(q);
         if self.mode == "root"
             && let Some(row) = services::dictionary::preview(self, q)
         {
@@ -499,9 +510,22 @@ impl Launcher {
         if self.mode == "root"
             && let Some(rows) = online::quotes::rows(self, q)
         {
-            return rows.into_iter().take(limit).collect();
+            // Explicit cashtags keep their pinned quote even if an alias collides.
+            if exact_alias.is_none() || online::quotes::symbol(q).is_some() {
+                return rows.into_iter().take(limit).collect();
+            }
+            hits = rows;
         }
-        if self.mode == "emoji" || (self.mode == "root" && emoji::is_shortcode(q)) {
+        if self.mode == "emoji"
+            || (self.mode == "root"
+                && emoji::is_shortcode(q)
+                && exact_alias.is_none()
+                && !self.rows.iter().any(|r| {
+                    r.kind == "quicklink"
+                        && productivity::same_keyword(&r.detail, q)
+                        && !self.profile.hidden().contains(&r.key)
+                }))
+        {
             return emoji::combos::Store::load(&self.home, self.demo)
                 .map_or_else(|_| emoji::search(q, limit), |store| store.search(q, limit))
                 .into_iter()
@@ -557,23 +581,30 @@ impl Launcher {
                 action: Action::Calendar(text.into()),
             });
         }
-        let (query, arg) = q
-            .split_once(' ')
-            .filter(|(kw, _)| {
-                self.rows
-                    .iter()
-                    .any(|r| r.kind == "quicklink" && productivity::same_keyword(&r.detail, kw))
-            })
-            .unwrap_or((q, ""));
+        let (query, arg) =
+            q.split_once(' ')
+                .filter(|(kw, _)| {
+                    exact_alias.is_none()
+                        && self.rows.iter().any(|r| {
+                            r.kind == "quicklink" && productivity::same_keyword(&r.detail, kw)
+                        })
+                })
+                .unwrap_or((q, ""));
         let root = self.mode == "root";
         let kind = (!root).then(|| self.mode.trim_end_matches('s'));
+        hits.truncate(limit);
+        let mut first = true;
         for (i, mask) in
             self.index
                 .search_map(query, &self.profile, now(), limit, kind, |i, mask| {
                     (i, mask)
                 })
         {
-            if hits.len() == limit {
+            // A unique exact alias wins tier six. Promote the first ranked
+            // owner before counting inline answers against the result limit.
+            let promote = first && exact_alias == Some(self.rows[i].key.as_str());
+            first = false;
+            if !promote && hits.len() == limit {
                 break;
             }
             let mut row = self.rows[i].clone();
@@ -589,8 +620,14 @@ impl Launcher {
                 };
                 *url = expanded;
             }
-            record(hits.len(), mask);
-            hits.push(row);
+            if promote {
+                record(0, mask);
+                hits.insert(0, row);
+                hits.truncate(limit);
+            } else {
+                record(hits.len(), mask);
+                hits.push(row);
+            }
         }
         if root && hits.is_empty() {
             return self.fallback_rows(q, limit);

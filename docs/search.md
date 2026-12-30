@@ -19,6 +19,11 @@ the existing suffix on a long paste and limits aliases to 16 UTF-8 bytes.
 A conflict leaves the draft open. A concurrent alias change is checked
 under the settings lock before writing. Demo changes stay in memory.
 
+In Root, a visible exact alias outranks inline answers even with a one-row
+limit. A saved colon alias takes precedence over the corresponding emoji
+shortcode. Explicit cashtag quotes keep the first row. Hidden owners and
+dedicated emoji searches do not intercept shortcodes.
+
 The list reserves a complete 18-point alias pill and 80 points for the
 title, otherwise it omits the pill. An identical quicklink keyword appears
 once. Held modifier numbers and item shortcuts use separate keycaps.

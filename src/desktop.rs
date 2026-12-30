@@ -102,9 +102,15 @@ fn run(
                 p.app.options.insert("_shader_desktop".into(), true.into());
             }
             p.screen_share.sync(&cc.egui_ctx, &p.app);
-            p.shell.start(&cc.egui_ctx, &mut p.app);
+            // A protocol launch is a one-shot window. Leave tray ownership
+            // and global shortcuts with the user's existing resident process.
+            let standalone = p.app.options.contains_key("_incoming_navigation")
+                || p.app.options.contains_key("_celebrate_link");
+            if !standalone {
+                p.shell.start(&cc.egui_ctx, &mut p.app);
+            }
             #[cfg(feature = "hotkeys")]
-            if !p.app.demo && std::env::var_os("SILEX_NO_HOTKEY").is_none() {
+            if !standalone && !p.app.demo && std::env::var_os("SILEX_NO_HOTKEY").is_none() {
                 match crate::hotkeys::Shortcut::register(
                     &cc.egui_ctx,
                     &p.app,
@@ -132,6 +138,9 @@ fn run(
             } else {
                 p.query = query;
                 p.refresh();
+            }
+            if p.app.options.remove("_celebrate_link").is_some() {
+                p.studio.celebrate(&cc.egui_ctx, p.app.demo);
             }
             if let Some(session) = session {
                 p.start_session(session);
@@ -317,10 +326,11 @@ impl Panel {
         }
         if let Some(shortcut) = self.app.options.remove("_navigation_shortcut") {
             match (self.app.mode.as_str(), shortcut.as_str()) {
-                ("snippets", Some("new-snippet")) if !self.editor.editing() => {
-                    self.editor.create(&self.app)
+                ("snippets", Some("new-snippet")) => self.editor.navigation_create(&self.app),
+                ("clipboard", Some("deck")) => {
+                    self.editor.navigation_clipboard();
+                    self.deck.open_queue(&self.app);
                 }
-                ("clipboard", Some("deck")) => self.deck.open_queue(&self.app),
                 _ => {}
             }
             self.refresh();
@@ -344,7 +354,10 @@ impl Panel {
             "ai" | "dictionary" => self.services.navigation_query(&self.app, query),
             "translate" => self.translator.navigation_query(&self.app, query),
             "weather" => self.forecast.navigation_query(&self.app, query),
-            "clipboard" => self.deck.navigation_query(&self.app, query),
+            "clipboard" => {
+                self.editor.navigation_clipboard();
+                self.deck.navigation_query(&self.app, query);
+            }
             "snippets" | "quicklinks" => self.editor.navigation_filter(query),
             "tabs" | "windows" | "menus" => self.browser.navigation_filter(query),
             "processes" => self.processes.navigation_filter(query),

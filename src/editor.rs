@@ -65,6 +65,30 @@ fn list(config: &Path, mode: &str, demo: bool) -> Result<Vec<Entry>, String> {
     serde_json::from_str(&data).map_err(|_| "Invalid collection".into())
 }
 impl Editor {
+    pub(crate) fn navigation_create(&mut self, app: &Launcher) {
+        if app.mode != "snippets" {
+            return;
+        }
+        // A second Create link must not erase a draft from this collection,
+        // commit it, or carry a pending delete confirmation across the link.
+        if self.demo == app.demo && self.mode == app.mode && !self.from_clipboard && self.editing()
+        {
+            self.actions = false;
+            self.confirm = None;
+            self.from_root = false;
+            self.navigation_filter = None;
+        } else {
+            self.create(app);
+        }
+    }
+
+    pub(crate) fn navigation_clipboard(&mut self) {
+        if self.clipboard_active() {
+            self.confirm = None;
+            self.actions = false;
+        }
+    }
+
     pub(crate) fn navigation_filter(&mut self, text: String) {
         // Clipboard drafts must be released when leaving that view. Reset
         // them before retain_for can discard the new collection filter.
@@ -518,6 +542,31 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn create_link_preserves_same_view_edits_and_never_carries_clipboard_text() {
+        let mut app = Launcher::new(Default::default(), true);
+        let mut editor = Editor::default();
+        app.mode = "clipboard".into();
+        editor.stage_clipboard_text(&app, "isolated demo".into());
+        editor.confirm = Some(false);
+        editor.navigation_clipboard();
+        assert!(editor.clipboard_active() && editor.confirm.is_none());
+        assert_eq!(editor.draft.as_ref().unwrap().2, "isolated demo");
+
+        app.mode = "snippets".into();
+        editor.navigation_create(&app);
+        editor.retain_for(&app, true);
+        assert!(!editor.clipboard_active());
+        assert_eq!(editor.draft, Some(Entry::default()));
+        editor.draft.as_mut().unwrap().2 = "unfinished".into();
+        editor.confirm = Some(true);
+        editor.navigation_create(&app);
+        assert!(editor.editing() && editor.confirm.is_none());
+        assert_eq!(editor.draft.as_ref().unwrap().2, "unfinished");
+        assert!(editor.back());
+        assert!(!editor.editing());
+    }
+
     #[test]
     fn navigation_keeps_collection_search_under_drafts_and_drops_old_reviews() {
         let mut app = Launcher::new(Default::default(), true);

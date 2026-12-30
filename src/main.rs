@@ -39,6 +39,7 @@ mod preferences;
 mod processes;
 #[cfg(feature = "desktop")]
 mod quote_panel;
+mod run_link;
 #[cfg(feature = "desktop")]
 mod services_panel;
 #[cfg(feature = "desktop")]
@@ -436,6 +437,11 @@ fn run() -> Result<(), String> {
     }
     let mut app = start.launcher(home, demo);
     start.apply(&mut app)?;
+    if let [verb, link] = args.as_slice()
+        && verb == "run-link"
+    {
+        return run_link::run(app, link);
+    }
     #[cfg(feature = "desktop")]
     if let [link] = args.as_slice()
         && link.contains("://")

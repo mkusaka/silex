@@ -106,3 +106,18 @@ cancels pending login review and shortcut capture.
   starts a desktop process without forwarding it to a running instance.
   The macOS bundle includes an optional [link receiver](packaging.md#macos-link-receiver).
   Explicit CLI navigation and desktop sockets work without enrollment.
+
+## Local background commands
+
+Use `silex --demo run-link 'silex://command/window_left_half'` to print
+the resolved command ID without performing an operation. The explicit
+`run-link` subcommand accepts exactly the 46 actions marked `run` in the
+pinned catalog. It rejects arguments in the URL, hidden commands, other
+policies and user-defined aliases. Without `--demo`, supported media,
+window and desktop actions affect the current session. Local platform
+support still applies. A catalog refresh affects the invoking process.
+Confetti needs a desktop window.
+
+The reference can run these commands from a registered URL. Silex requires
+a separate local invocation so an external web page cannot trigger desktop
+changes. Neither the single-URL entry point nor the control socket opts in.

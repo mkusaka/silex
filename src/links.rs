@@ -76,6 +76,15 @@ fn split(input: &str) -> Result<(String, &str), String> {
 /// Only a direct desktop launch can select an action for later review.
 /// Return a catalog identifier, never a query assembled from user input.
 pub fn desktop_stage(input: &str) -> Option<&'static str> {
+    catalog_command(input, "stage")
+}
+
+/// Only the explicit run-link subcommand may opt in to background actions.
+pub fn background_command(input: &str) -> Option<&'static str> {
+    catalog_command(input, "run")
+}
+
+fn catalog_command(input: &str, policy: &str) -> Option<&'static str> {
     let (route, args) = split(input).ok()?;
     if !args.is_empty() {
         return None;
@@ -89,13 +98,14 @@ pub fn desktop_stage(input: &str) -> Option<&'static str> {
                 return None;
             }
             let id = fields.next()?;
-            (fields.next()? == "stage" && id.strip_prefix("cmd:")? == name).then_some(id)
+            (fields.next()? == policy && id.strip_prefix("cmd:")? == name).then_some(id)
         })
 }
 
 #[test]
 fn stage_is_not_a_control_command() {
     let mut count = 0;
+    let mut runnable = 0;
     for line in include_str!("control/offline/discovery.tsv").lines() {
         let mut fields = line.split('\t');
         if fields.nth(1) != Some("action") {
@@ -106,7 +116,16 @@ fn stage_is_not_a_control_command() {
             "SILEX://COMMAND/{}/",
             id.strip_prefix("cmd:").unwrap().to_uppercase()
         );
-        if fields.next() == Some("stage") {
+        let policy = fields.next();
+        if policy == Some("run") {
+            assert_eq!(background_command(&url), Some(id));
+            assert!(navigation(&url).is_err());
+            assert_eq!(background_command(&format!("{url}?q=run")), None);
+            runnable += 1;
+        } else {
+            assert_eq!(background_command(&url), None);
+        }
+        if policy == Some("stage") {
             assert_eq!(desktop_stage(&url), Some(id));
             assert!(navigation(&url).is_err());
             assert!(desktop_stage(&format!("{url}?q=go")).is_none());
@@ -116,6 +135,7 @@ fn stage_is_not_a_control_command() {
         }
     }
     assert_eq!(count, 31);
+    assert_eq!(runnable, 46);
     for url in [
         "other://command/restart",
         "silex://command/restart#go",

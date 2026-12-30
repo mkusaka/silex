@@ -424,3 +424,37 @@ fn socket_privacy_is_a_server_choice_and_demo_never_reads_saved_clips() {
     );
     assert!(!session.log.iter().any(|line| line.contains(sample)));
 }
+
+#[test]
+fn explicit_background_links_resolve_only_known_demo_actions() {
+    let h = Home::new("background-link");
+    for (id, expected) in [
+        ("window_left_half", "window_left-half"),
+        ("audio_vol_up", "volume-up"),
+        ("media_prev", "previous-track"),
+        ("confetti", "confetti"),
+        ("reload_apps", "reload-apps"),
+        ("dark_mode", "dark-mode"),
+    ] {
+        let out = h.run(
+            &["--demo", "run-link", &format!("switchblade://command/{id}")],
+            "",
+        );
+        assert_eq!(out.trim(), format!("command:{expected}"));
+    }
+    for target in [
+        "command/quit-all-apps",
+        "command/restart",
+        "command/emoji",
+        "command/media_prev?q=1",
+        "mode/windows",
+    ] {
+        assert!(
+            !h.cmd(&["--demo", "run-link", &format!("silex://{target}")])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+}

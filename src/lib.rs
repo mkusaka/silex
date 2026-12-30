@@ -410,7 +410,14 @@ impl Launcher {
     }
     /// Select a visible built-in by stable ID without searching user content.
     pub fn staged_command(&self, url: &str) -> Option<Row> {
-        let id = links::desktop_stage(url)?;
+        self.visible_command(links::desktop_stage(url)?)
+    }
+
+    pub fn background_command(&self, url: &str) -> Option<Row> {
+        self.visible_command(links::background_command(url)?)
+    }
+
+    fn visible_command(&self, id: &str) -> Option<Row> {
         let key = profile_migration::command_target(id)?;
         if self.profile.hidden().contains(key) {
             return None;

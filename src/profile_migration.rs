@@ -1,5 +1,6 @@
 //! Explicit offline migration. Never enumerate a home directory or run a provider.
 pub mod calculation;
+mod commands;
 mod convert;
 mod hotkeys;
 mod rates;

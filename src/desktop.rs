@@ -5,6 +5,7 @@ mod bridge;
 pub mod capture;
 pub(crate) mod demo_edit;
 mod fonts;
+mod inspect_keys;
 mod layout;
 pub mod motion;
 mod native_ui;
@@ -1015,7 +1016,7 @@ impl Panel {
                 self.selected == 0,
                 self.rows.is_empty(),
             );
-        let mut reveal_field = false;
+        let mut reveal_field = self.inspection_shortcut(ctx);
         if let Some(fields) = &self.inspection {
             let previous = self.field_index;
             let page = ctx
@@ -1040,7 +1041,7 @@ impl Panel {
                     current
                 }
             });
-            reveal_field = previous != self.field_index;
+            reveal_field |= previous != self.field_index;
             if enter && let Some((_, value)) = fields.get(self.field_index) {
                 ctx.copy_text(value.clone());
                 self.notice = "Copied".into();
@@ -1063,20 +1064,10 @@ impl Panel {
         let mut activate = enter && !self.actions && !strip_input;
         let held = ctx.input(|i| i.modifiers.command) && !self.actions && self.inspection.is_none();
         if held
-            && let Some(n) = [
-                Key::Num1,
-                Key::Num2,
-                Key::Num3,
-                Key::Num4,
-                Key::Num5,
-                Key::Num6,
-                Key::Num7,
-                Key::Num8,
-                Key::Num9,
-            ]
-            .iter()
-            .take(self.rows.len())
-            .position(|&k| ctx.input(|i| i.key_pressed(k)))
+            && let Some(n) = inspect_keys::DIGITS
+                .iter()
+                .take(self.rows.len())
+                .position(|&k| ctx.input(|i| i.key_pressed(k)))
         {
             self.root_plugins.reset_selection();
             self.selected = n;

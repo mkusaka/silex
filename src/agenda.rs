@@ -189,9 +189,21 @@ fn contact(c: &Card, q: &[String]) -> Option<Value> {
     }) {
         return None;
     }
-    Some(
-        json!({"name":name,"organization":organization,"title":title,"nickname":nick,"phones":phones,"emails":emails,"addresses":addresses,"birthday":c.get("BDAY")}),
-    )
+    let mut item = json!({"name":name,"organization":organization,"title":title,"nickname":nick,"phones":phones,"emails":emails,"addresses":addresses,"birthday":c.get("BDAY")});
+    for (field, key) in [("EMAIL", "emails"), ("TEL", "phones"), ("ADR", "addresses")] {
+        let labels: Vec<_> = c
+            .0
+            .iter()
+            .filter(|(name, _, value)| {
+                name == field && (field != "ADR" || value.split(';').any(|s| !s.trim().is_empty()))
+            })
+            .map(|(_, params, _)| params.strip_prefix("label:").unwrap_or_default())
+            .collect();
+        if labels.iter().any(|s| !s.is_empty()) {
+            item["labels"][key] = json!(labels);
+        }
+    }
+    Some(item)
 }
 
 fn meeting(s: &str) -> Option<(&'static str, String)> {

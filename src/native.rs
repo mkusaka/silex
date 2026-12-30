@@ -9,6 +9,7 @@ mod microphone;
 #[cfg(any(target_os = "macos", test))]
 pub mod open_dialog;
 pub mod open_with;
+pub mod quit;
 #[path = "native/uninstall.rs"]
 pub mod uninstall;
 use std::{
@@ -37,6 +38,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("keep-awake", "Keep Awake"),
     ("show-desktop", "Show Desktop"),
     ("hidden-files", "Toggle Hidden Files"),
+    ("quit-all-apps", "Quit All Apps"),
+    ("quit-all-other-apps", "Quit All Apps Except Frontmost"),
     ("hide-others", "Hide All Apps Except Frontmost"),
     ("unhide-all", "Unhide All Apps"),
     ("open-trash", "Open Trash"),
@@ -66,6 +69,8 @@ pub fn requires_confirmation(key: &str) -> bool {
             | "latest-open"
             | "restart-frontmost"
             | "dismiss-notifications"
+            | "quit-all-apps"
+            | "quit-all-other-apps"
     )
 }
 type Result<T> = std::result::Result<T, String>;
@@ -785,7 +790,8 @@ mod tests {
             assert!(titles.insert(title));
             let mut found = false;
             for os in ["windows", "linux", "macos"] {
-                if matches!(key, "latest-open" | "latest-copy")
+                if quit::bulk(key)
+                    || matches!(key, "latest-open" | "latest-copy")
                     || (os != "windows" && matches!(key, "audio-next-input" | "audio-next-output"))
                     || (os == "linux" && matches!(key, "dark-mode" | "hidden-files"))
                 {
@@ -836,6 +842,8 @@ mod tests {
                     | "latest-open"
                     | "restart-frontmost"
                     | "dismiss-notifications"
+                    | "quit-all-apps"
+                    | "quit-all-other-apps"
             );
             assert_eq!(requires_confirmation(key), guarded, "{key}");
         }

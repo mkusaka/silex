@@ -165,7 +165,7 @@ fn target(item: &Value, demo: bool) -> Option<&str> {
         .then_some(s)
 }
 
-fn contact_values(item: &Value) -> Vec<(&'static str, &str)> {
+fn contact_values(item: &Value) -> Vec<(String, &str)> {
     let mut values = Vec::new();
     for (label, key) in [
         ("Name", "name"),
@@ -175,15 +175,20 @@ fn contact_values(item: &Value) -> Vec<(&'static str, &str)> {
         ("Birthday", "birthday"),
     ] {
         let value = &item[key];
-        for s in value
+        for (index, s) in value
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_else(|| std::slice::from_ref(value))
             .iter()
-            .filter_map(Value::as_str)
-            .filter(|s| !s.is_empty())
+            .enumerate()
+            .filter_map(|(i, s)| Some((i, s.as_str()?)))
+            .filter(|(_, s)| !s.is_empty())
         {
-            values.push((label, s));
+            let caption = item["labels"][key][index]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map_or_else(|| label.to_owned(), |detail| format!("{label} ({detail})"));
+            values.push((caption, s));
         }
     }
     values
@@ -766,8 +771,14 @@ mod tests {
         let card = serde_json::json!({"name":"Fixture","emails":["one@example.test","two@example.test"],"phones":["555-0123"],"addresses":["Example Ave"]});
         let entries = contact_values(&card);
         assert_eq!(entries.len(), 5);
-        assert_eq!(entries[2], ("Email", "two@example.test"));
-        assert_eq!(entries[4], ("Address", "Example Ave"));
+        assert_eq!(entries[2], ("Email".into(), "two@example.test"));
+        assert_eq!(entries[4], ("Address".into(), "Example Ave"));
+        let labeled =
+            serde_json::json!({"emails":["one@example.test"],"labels":{"emails":["Work"]}});
+        assert_eq!(
+            contact_values(&labeled)[0],
+            ("Email (Work)".into(), "one@example.test")
+        );
     }
     #[test]
     fn create_event_cards_keep_input_and_preview_without_writes() {

@@ -87,6 +87,11 @@ mod platform {
         owner: (u32, u32),
     }
 
+    impl Target {
+        pub(crate) fn active_pid(&self) -> Option<u32> {
+            (self.window.GetWindowThreadProcessId() == self.owner).then_some(self.owner.1)
+        }
+    }
     pub fn capture() -> Option<Target> {
         let window = HWND::GetForegroundWindow()?;
         let owner = window.GetWindowThreadProcessId();

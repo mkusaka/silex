@@ -36,8 +36,6 @@ pub(super) fn unescape(raw: &str) -> String {
     out
 }
 
-// Only launcher views with a direct target are portable. Do not turn a
-// source command into a different operation merely because its title matches.
 pub(super) fn target(id: &str) -> std::borrow::Cow<'_, str> {
     if let Some(keyword) = id.strip_prefix("ql:").filter(|word| !word.is_empty()) {
         return format!("quicklink:{keyword}").into();
@@ -48,31 +46,10 @@ pub(super) fn target(id: &str) -> std::borrow::Cow<'_, str> {
     {
         return format!("snippet:{keyword}").into();
     }
-    let Some(slug) = id.strip_prefix("cmd:") else {
-        return id.into();
-    };
-    let mode = match slug {
-        "clipboard" | "emoji" | "gif" | "processes" | "weather" | "schedule" | "widgets"
-        | "snippets" | "dictionary" | "timers" | "tabs" | "windows" | "contacts" | "translate"
-        | "storage" | "settings" => slug,
-        "search_files" => "file",
-        "search_screenshots" => "screenshots",
-        "chat" => "ai",
-        "glass_settings" => "glass",
-        "screen_ocr" => "ocr",
-        "import_launcher" => "import",
-        "edit_quicklinks" => "quicklinks",
-        "save_current_page" => "save-tab",
-        "menu_items" => "menus",
-        "join_next_meeting" => "join-meeting",
-        "create_event" => "create-event",
-        "calc_history" => "history",
-        "system_monitor" => "monitor",
-        "default_ai_model" => "ai-model",
-        "onboarding" => "tour",
-        _ => return id.into(),
-    };
-    format!("command:{mode}").into()
+    match super::commands::target(id) {
+        Some(key) => key.into(),
+        None => id.into(),
+    }
 }
 
 pub(super) fn usage(raw: &str) -> String {
@@ -541,4 +518,24 @@ fn headerless_overrides_use_v2_escapes_until_a_version_marker() {
     ] {
         assert!(Settings::default().overrides(invalid, None).is_err());
     }
+}
+
+#[test]
+fn native_command_ranking_ids_survive_migration_without_execution() {
+    let input = concat!(
+        "# switchblade-overrides v2\n",
+        "P\tcmd:paste_deck\nA\trefresh\tcmd:reload_apps\n",
+        "X\tcmd:window_left_half\nX\tcmd:quit-all-apps\nX\tcmd:unmapped\n",
+    );
+    let raw = Settings::default().overrides(input, None).unwrap();
+    let profile = crate::search::Profile::from_tsv("", &raw);
+    assert_eq!(profile.pins(), ["command:deck"]);
+    assert_eq!(profile.aliases()["command:reload-apps"], "refresh");
+    assert!(profile.hidden().contains("command:window_left-half"));
+    assert!(profile.hidden().contains("command:quit-all-apps"));
+    assert!(profile.hidden().contains("cmd:unmapped"));
+    assert_eq!(
+        usage("U\tcmd:audio_mute\t99\nA\tcmd:quit\tcmd:audio_mute\t100\n"),
+        "U\tcommand:toggle-mute\t99\nA\tcmd:quit\tcommand:toggle-mute\t100\n"
+    );
 }

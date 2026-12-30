@@ -140,11 +140,16 @@ impl Editor {
             self.begin(Some(item));
             return;
         }
+        let link = self.mode == "quicklinks";
+        if let Some(prompt) = arguments::Prompt::from_entry(item.clone(), link, "", true) {
+            self.prompt = Some((prompt, action == Action::Copy));
+            self.notice.clear();
+            return;
+        }
         if self.demo {
             self.notice = "Demo · read only".into();
             return;
         }
-        let link = self.mode == "quicklinks";
         let needs_input = ["{query}", "{argument", "{selection", "{clipboard"]
             .iter()
             .any(|tag| item.2.contains(tag));
@@ -155,9 +160,20 @@ impl Editor {
         }
         let value = self.expanded(&app.home.join("config"));
         self.back();
+        self.finish(value, action == Action::Copy, ctx, app);
+    }
+
+    fn finish(
+        &mut self,
+        value: Result<String, String>,
+        copy: bool,
+        ctx: &egui::Context,
+        app: &Launcher,
+    ) {
+        let link = self.mode == "quicklinks";
         self.notice = match value {
             Err(e) => e,
-            Ok(value) if action == Action::Copy || (!link && !crate::clipboard_os::SUPPORTED) => {
+            Ok(value) if copy || (!link && !crate::clipboard_os::SUPPORTED) => {
                 ctx.copy_text(value);
                 "Copied".into()
             }
@@ -165,6 +181,53 @@ impl Editor {
             Ok(text) => crate::clipboard_os::paste_back(ctx, app, &text)
                 .map_or_else(|e| e, |_| "Switch to the target within 3 seconds".into()),
         };
+    }
+
+    pub(super) fn arguments(&mut self, ui: &mut egui::Ui, app: &Launcher) {
+        let Some((mut prompt, copy)) = self.prompt.take() else {
+            return;
+        };
+        let mut submit = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+        let mut cancel = false;
+        let label = match (prompt.link, copy) {
+            (true, true) => "Copy URL",
+            (true, false) => "Open",
+            (false, false) if crate::clipboard_os::SUPPORTED => "Paste snippet",
+            (false, _) => "Copy snippet",
+        };
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            prompt.draw(ui);
+            ui.horizontal(|ui| {
+                cancel = ui.button("Cancel").clicked();
+                submit |= ui.button(label).clicked();
+            });
+        });
+        if cancel {
+            self.focus = true;
+            return;
+        }
+        if submit && prompt.validate() {
+            if self.demo || app.demo {
+                self.notice = "Demo · read only".into();
+                self.focus = true;
+                return;
+            }
+            match productivity::editor::resolve_form(
+                &app.home.join("config"),
+                &self.mode,
+                &prompt.original,
+                &prompt.query,
+                &prompt.values,
+            ) {
+                Ok(value) => {
+                    self.finish(Ok(value), copy, ui.ctx(), app);
+                    self.focus = true;
+                    return;
+                }
+                Err(e) => prompt.error = e,
+            }
+        }
+        self.prompt = Some((prompt, copy));
     }
 
     pub(super) fn browse(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
@@ -595,5 +658,51 @@ impl Editor {
         if let Some(action) = action {
             self.perform(action, selected.cloned(), app, ui.ctx());
         }
+    }
+}
+
+#[test]
+fn collection_form_keeps_copy_intent_and_escape_discards_input_without_dispatch() {
+    let ctx = egui::Context::default();
+    let mut app = Launcher::new(Default::default(), true);
+    for (mode, action, template) in [
+        (
+            "quicklinks",
+            Action::Copy,
+            r#"https://example.test/{argument name="Owner"}/?q={query}"#,
+        ),
+        (
+            "snippets",
+            Action::Activate,
+            r#"Hi {argument name="Name"} from {argument name="Sender" default="Alex"}"#,
+        ),
+    ] {
+        app.mode = mode.into();
+        let mut editor = Editor::default();
+        editor.load(&app);
+        editor.perform(
+            action,
+            Some(("example".into(), "Example".into(), template.into())),
+            &app,
+            &ctx,
+        );
+        let (prompt, copy) = editor.prompt.as_mut().unwrap();
+        assert_eq!(*copy, action == Action::Copy);
+        assert!(!prompt.validate());
+        prompt.values[0] = "a/b".into();
+        if mode == "quicklinks" {
+            assert!(!prompt.validate());
+            assert_eq!(prompt.error, "Enter Search query");
+            assert_eq!(prompt.selected, 1);
+            prompt.query = "fix & test".into();
+        } else {
+            assert_eq!(prompt.values[1], "Alex");
+        }
+        assert!(prompt.ready());
+        let output = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| editor.show(ui, &mut app));
+        });
+        assert!(output.platform_output.commands.is_empty());
+        assert!(editor.back() && editor.prompt.is_none() && editor.notice.is_empty());
     }
 }

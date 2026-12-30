@@ -32,6 +32,26 @@ snapshot. An unsuccessful read leaves the previous selection visible.
 | Windows | Read open Outlook | Default calendar of an already running classic Outlook session |
 | Linux | Choose export… | Local .ics or .vcf file |
 
+The macOS Contacts snapshot keeps localized display names where usable.
+It drops placeholder names and whole generated identifiers, recovers email
+addresses stored in name fields and ignores duplicate addresses regardless
+of case. Human-readable plus aliases remain distinct. Matched field labels
+appear in the **Copy** menu. Copying an item uses its value alone.
+Record IDs stay inside the script. Labels with control characters or more
+than 128 UTF-8 bytes are discarded. This cleanup applies to the macOS app
+reader and leaves local vCards untouched.
+
+The macOS Calendar reader excludes canceled events and invalid intervals.
+It retains the first event per combination of start, end, all-day flag
+and case-insensitive title across calendars. Two independent events with
+identical values for those fields will also collapse to one. The snapshot
+only retains recognized meeting links from notes.
+
+Exercise both scripts with `node src/agenda/mock_import.cjs`. The Node
+fixtures simulate app responses and verify field filtering, calendar
+boundaries, label alignment and duplicate handling. They cannot verify
+Apple Events permissions or live account behavior.
+
 macOS may open the app and ask for Automation permission. The Apple adapter
 uses the app's scripting interface. Its recurring event coverage may differ
 from EventKit. Windows uses Windows PowerShell and classic Outlook COM

@@ -112,11 +112,29 @@ impl Kind {
                     .as_array()
                     .map(Vec::as_slice)
                     .unwrap_or_else(|| std::slice::from_ref(value));
-                for s in all
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                {
+                for field in all {
+                    let labeled = self == Self::Contacts
+                        && matches!(name, "TEL" | "EMAIL" | "ADR")
+                        && field.is_object();
+                    let (value, params) = if labeled {
+                        let label = field["label"].as_str().unwrap_or_default().trim();
+                        // Raw export parameters are uppercased by cards(). This
+                        // internal lowercase tag cannot come from an export.
+                        let params = if !label.is_empty()
+                            && label.len() <= 128
+                            && !label.chars().any(char::is_control)
+                        {
+                            format!("label:{label}")
+                        } else {
+                            String::new()
+                        };
+                        (&field["value"], params)
+                    } else {
+                        (field, String::new())
+                    };
+                    let Some(s) = value.as_str().filter(|s| !s.is_empty()) else {
+                        continue;
+                    };
                     // Preserve individual values. A name containing a newline
                     // must never be interpreted as more vCard or iCal data.
                     let s = if name == "DESCRIPTION" {
@@ -127,7 +145,7 @@ impl Kind {
                     } else {
                         s.to_owned()
                     };
-                    row.0.push((name.to_owned(), String::new(), s));
+                    row.0.push((name.to_owned(), params, s));
                 }
             }
             rows.push(row);
@@ -211,6 +229,21 @@ mod tests {
         assert!(snapshot.search(&["schedule".into()]).is_err());
         assert!(Kind::Contacts.decode("not json").is_err());
         assert!(Kind::Contacts.decode("[false]").is_err());
+    }
+
+    #[test]
+    fn method_labels_survive_filters_without_becoming_contact_values() {
+        let data = r#"[{"FN":"Fixture","EMAIL":[{"value":"first@example.test","label":"Work"},{"value":"second@example.test","label":"Bad\nLabel"}],"TEL":["1234"],"ADR":[{"value":";;;","label":"Skip"},{"value":"St;City","label":"Home"}]}]"#;
+        let snapshot = Kind::Contacts.decode(data).unwrap();
+        let result = snapshot
+            .search(&["contacts".into(), "fixture".into()])
+            .unwrap();
+        let item = &result["contacts"][0];
+        assert_eq!(item["labels"]["emails"], serde_json::json!(["Work", ""]));
+        assert_eq!(item["labels"]["addresses"], serde_json::json!(["Home"]));
+        assert_eq!(item["addresses"][0], "St, City");
+        assert_eq!(item["emails"][0], "first@example.test");
+        assert!(item["labels"]["phones"].is_null());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Reference commands by platform
 
-This review covers 111 actions from [Switchblade 0.1.3](reference.json).
+This review covers 111 main actions and two synthetic quit commands from [Switchblade 0.1.3](reference.json).
 The reference labels apply to the upstream catalog. **All** means Linux,
 macOS and Windows, **MacAndWindows** excludes Linux, and **MacOnly** is
 specific to macOS. Silex registers the same rows across platforms and can
@@ -40,13 +40,13 @@ without claiming the device, permissions or operating system were tested.
 | `ReloadApps` | `command:reload-apps` | All | XDG desktop entries | Application bundles | Start Menu shortcuts | [platform](../src/platform.rs) |
 | `ResetAllRanking` | `command:reset-ranking` | All | Review and reset learned scores | Review and reset learned scores | Review and reset learned scores | [preferences](../src/preferences.rs) |
 | `UnhideItems` | `command:unhide` | All | Profile visibility settings | Profile visibility settings | Profile visibility settings | [desktop](../src/desktop.rs) |
-| `OpenAudio` | `command:audio` | All | PulseAudio-compatible pactl | system_profiler inventory or SwitchAudioSource | Windows Core Audio via PowerShell | [devices](../src/native/devices.rs) |
+| `OpenAudio` | `command:audio` | All | PulseAudio-compatible pactl | system_profiler inventory, SwitchAudioSource for switching | Windows Core Audio via PowerShell | [devices](../src/native/devices.rs) |
 | `OpenBluetooth` | `command:bluetooth` | MacAndWindows | bluetoothctl | IOBluetooth or blueutil | PnP inventory and Settings only | [devices](../src/native/devices.rs) |
 | `AudioToggleMute` | `command:toggle-mute` | All | wpctl | System output volume | Shell app command | [media](../src/media.rs) |
 | `AudioVolumeUp` | `command:volume-up` | All | wpctl | System output volume | Shell app command | [media](../src/media.rs) |
 | `AudioVolumeDown` | `command:volume-down` | All | wpctl | System output volume | Shell app command | [media](../src/media.rs) |
-| `AudioNextOutput` | `command:audio-next-output` | All | PulseAudio-compatible pactl | SwitchAudioSource | Windows Core Audio via PowerShell | [native](../src/native.rs) |
-| `AudioNextInput` | `command:audio-next-input` | All | PulseAudio-compatible pactl | SwitchAudioSource | Windows Core Audio via PowerShell | [native](../src/native.rs) |
+| `AudioNextOutput` | `command:audio-next-output` | All | PulseAudio-compatible pactl | system_profiler inventory, SwitchAudioSource for switching | Windows Core Audio via PowerShell | [native](../src/native.rs) |
+| `AudioNextInput` | `command:audio-next-input` | All | PulseAudio-compatible pactl | system_profiler inventory, SwitchAudioSource for switching | Windows Core Audio via PowerShell | [native](../src/native.rs) |
 | `ScreenOcr` | `command:ocr` | All | Tesseract with grim or ImageMagick | Tesseract with screencapture | Tesseract with Windows Forms region picker | [vision](../src/vision.rs) |
 | `OpenSnippets` | `command:snippets` | All | Local snippet editor | Local snippet editor | Local snippet editor | [editor](../src/editor.rs) |
 | `CreateSnippet` | `command:new-snippet` | All | Open blank snippet editor | Open blank snippet editor | Open blank snippet editor | [editor](../src/editor.rs) |
@@ -68,6 +68,8 @@ without claiming the device, permissions or operating system were tested.
 | `CheckUpdates` | `command:check-updates` | All | xdg-open | open | Explorer | [native](../src/native.rs) |
 | `Confetti` | `command:confetti` | MacAndWindows | egui animation | egui animation | egui animation | [studio](../src/desktop/studio.rs) |
 | `SendFeedback` | `command:feedback` | All | xdg-open | open | Explorer | [native](../src/native.rs) |
+| `QuitAllApps` | `command:quit-all-apps` | MacAndWindows | Unavailable | NSRunningApplication termination requests | CloseMainWindow requests | [native](../src/native/quit.rs) |
+| `QuitAllOtherApps` | `command:quit-all-other-apps` | MacAndWindows | Unavailable | NSRunningApplication termination requests | CloseMainWindow requests | [native](../src/native/quit.rs) |
 | `QuitSwitchblade` | `command:quit` | All | Request viewport close | Request viewport close | Request viewport close | [desktop](../src/desktop.rs) |
 | `Restart` | `command:restart` | All | systemctl | System Events | shutdown.exe | [native](../src/native.rs) |
 | `ShutDown` | `command:shut-down` | All | systemctl | System Events | shutdown.exe | [native](../src/native.rs) |
@@ -163,7 +165,7 @@ Run `python3 tools/coverage.py --check --binary PATH` against a current
 Silex build. It compares the action and platform tags with
 [reference.json](reference.json), resolves local keys through the same
 one-to-one matching used by the inventory, checks each linked Rust source
-exists, and requires exact OS descriptions for the 65 commands in the
+exists, and requires exact OS descriptions for the 67 commands in the
 [native action table](platform.md). Update both tables when an adapter
 changes. Recheck narrowed behavior in this section even when titles and
 keys are unchanged.

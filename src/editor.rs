@@ -1,4 +1,5 @@
 //! Editing and activation share the same profile-backed template implementation as the CLI.
+pub(crate) mod arguments;
 mod browse;
 use eframe::egui;
 use silex::{Launcher, productivity};
@@ -21,6 +22,7 @@ pub struct Editor {
     menu_index: usize,
     focus: bool,
     draft: Option<Entry>,
+    prompt: Option<(arguments::Prompt, bool)>,
     original: Option<Entry>,
     confirm: Option<bool>,
     query: String,
@@ -116,6 +118,10 @@ impl Editor {
         }
     }
     pub fn back(&mut self) -> bool {
+        if self.prompt.take().is_some() {
+            self.focus = true;
+            return true;
+        }
         if self.actions {
             self.actions = false;
         } else if self.confirm.take().is_some() {
@@ -378,6 +384,10 @@ impl Editor {
             self.first = 0;
             self.selected = 0;
             self.actions = false;
+        }
+        if self.prompt.is_some() {
+            self.arguments(ui, app);
+            return;
         }
         if self.draft.is_none() {
             self.browse(ui, app);

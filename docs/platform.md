@@ -55,7 +55,7 @@ Headless tests use synthetic desktop entries and temporary file trees. Command-c
 
 See [all 111 reference actions](command-platforms.md) for the OS-by-OS
 review of desktop panels, profile commands and native actions. The table
-below details the 65 commands registered by the three native dispatchers.
+below details the 67 commands registered by the three native dispatchers.
 
 This matrix describes dispatch code. A named adapter still needs an installed helper, an active session, any required permissions and a compatible device. “Unavailable” means there is no corresponding implementation. The source links and checks below distinguish dispatch coverage from verification on a live desktop.
 
@@ -88,6 +88,7 @@ The first column contains the exact keys registered in [native](../src/native.rs
 | `log-out` | GNOME session | System Events | shutdown.exe | Confirm |
 | `sleep` | systemctl suspend | System Events | Windows Forms | Confirm |
 | `eject-all` | Unavailable | Local external removable or ejectable volumes | Removable logical disks | Confirm |
+| `quit-all-apps` `quit-all-other-apps` | Unavailable | NSRunningApplication termination requests | CloseMainWindow requests | Confirm |
 | `restart-frontmost` | Unavailable | AppKit | Foreground process window | Confirm |
 | `dismiss-notifications` | Unavailable | Notification Center actions and close buttons | Unavailable | Confirm |
 | `play-pause` `next-track` `previous-track` | playerctl MPRIS | Music or Spotify | Shell app command | Direct |
@@ -103,6 +104,8 @@ The first column contains the exact keys registered in [native](../src/native.rs
 | `toggle-fullscreen` | Window manager or compositor | Accessibility fullscreen attribute | Maximize or restore | Direct |
 
 Camera preview requires an explicit start. The system camera application can be opened separately. The device switch UI uses [device providers](../src/native/devices.rs). Windows Bluetooth connection changes are delegated to Settings. The feedback and update commands open the repository issue form and release page. They do not send a report or install a release. Opening a download uses a reviewed file choice. See [desktop actions](native.md), [camera](camera.md), [media](media.md) and [window positioning](windows.md).
+
+Bulk quit requests normal shutdown only. Keeping the original foreground application requires a valid capture at summon and matching identity at confirmation. Missing identity cancels the operation.
 
 ### Other platform-dependent surfaces
 

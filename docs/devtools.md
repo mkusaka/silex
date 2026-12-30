@@ -63,3 +63,10 @@ or milliseconds. Negative epochs use floor division for whole seconds.
 Inspect a color to copy HEX, RGB, HSL and OKLCH. A contrast pair also
 reports the pair ratio. Contrast against the dark and light backgrounds
 always starts with the original foreground, including its alpha.
+
+### Inspector keyboard controls
+
+With result fields visible, use Command on macOS or Ctrl elsewhere.
+Combine it with 1–9 to select and copy a field, C to copy the current
+field or Shift+C to copy all fields. For JSON, decoded Base64 and URL
+conversions the last shortcut uses the full conversion result when available.

@@ -148,7 +148,7 @@ impl Import {
             let device = crate::native::devices::command_panel(&owner).is_some();
             #[cfg(not(target_os = "macos"))]
             let device = false;
-            if !device && !owner.starts_with("command:") && !owner.starts_with("app:") {
+            if !device && !super::commands::is_view(&owner) && !owner.starts_with("app:") {
                 self.unsupported += 1;
                 return Ok(());
             }
@@ -303,6 +303,26 @@ mod tests {
             assert!(hardware(invalid.0, invalid.1, false).is_err())
         }
     }
+    #[test]
+    fn ranking_mappings_do_not_enable_action_hotkeys() {
+        let mut import = Import::default();
+        for id in [
+            "cmd:quit",
+            "cmd:quit-all-apps",
+            "cmd:quit-all-other-apps",
+            "cmd:reload_apps",
+            "cmd:paste_deck",
+            "cmd:window_left_half",
+            "command:lock-screen",
+            "command:unknown",
+        ] {
+            import.parse("H", &format!("{id}\t4\t40\tK")).unwrap();
+        }
+        assert_eq!(import.unsupported, 8);
+        assert!(import.entries.is_empty());
+        assert!(import.conflicts.is_empty());
+    }
+
     #[test]
     fn duplicate_source_assignments_are_detected() {
         let mut import = Import::default();

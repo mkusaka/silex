@@ -164,9 +164,16 @@ do not exercise desktop registration or native effects.
 
 ### Launcher targets and shortcuts
 
-Migration translates known Switchblade command IDs in pins, aliases,
-hidden rows and usage records. For example, `cmd:calc_history` becomes
-`command:history`. Quicklink and keyword-based snippet IDs map to
+Migration translates all 113 command IDs in the combined
+v0.1.3 catalog for pins, aliases, hidden rows and usage records.
+
+The [explicit mapping](../src/profile_migration/commands.rs) distinguishes
+31 launcher views from 82 other commands. For example, `cmd:calc_history`
+becomes `command:history`, which opens a launcher view. Only those 31
+views can receive imported command shortcuts. Migration never runs
+a command.
+
+Quicklink and keyword-based snippet IDs map to
 their catalog rows. Usage and fallback records keep the `ql:` prefix.
 Query text, unknown IDs and keywordless snippet fingerprints remain
 unchanged. Keywordless snippets lack a matching catalog key.

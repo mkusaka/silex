@@ -8,22 +8,30 @@ function run() {
     const stamp = (d, allDay) => String(d.getFullYear()) + pad(d.getMonth() + 1)
         + pad(d.getDate()) + (allDay ? "" : "T" + pad(d.getHours())
         + pad(d.getMinutes()) + pad(d.getSeconds()));
-    const rows = [];
+    const rows = [], seen = new Set();
     for (const calendar of Application("Calendar").calendars()) {
         const name = calendar.name();
         const events = calendar.events.whose({_and: [
             {startDate: {_lessThan: limit}}, {endDate: {_greaterThan: start}}
         ]})();
         for (const event of events) {
-            if (rows.length >= 4096) throw Error("Too many events");
             const info = event.properties();
-            if (info.status === "cancelled") continue;
+            if (/^cancell?ed$/i.test(info.status)) continue;
+            const first = info.startDate, last = info.endDate;
+            if (!(first instanceof Date) || !(last instanceof Date)
+                || !(first < limit && last > start && last > first)) continue;
+            const title = typeof info.summary === "string" ? info.summary : "";
+            const key = JSON.stringify([first.getTime(), last.getTime(),
+                Boolean(info.alldayEvent), title.toLowerCase()]);
+            if (seen.has(key)) continue;
+            if (rows.length >= 4096) throw Error("Too many events");
+            seen.add(key);
             rows.push({
-                SUMMARY: info.summary, CATEGORIES: name, LOCATION: info.location,
+                SUMMARY: title, CATEGORIES: name, LOCATION: info.location,
                 DTSTART: stamp(info.startDate, info.alldayEvent),
                 DTEND: stamp(info.endDate, info.alldayEvent),
                 URL: info.url,
-                DESCRIPTION: ((info.description || "").match(/https:\/\/[^\s<>"']+/gi) || []).join(" ")
+                DESCRIPTION: ((typeof info.description === "string" ? info.description : "").match(/https:\/\/[^\s<>"']+/gi) || []).join(" ")
             });
         }
     }

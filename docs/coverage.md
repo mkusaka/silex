@@ -178,4 +178,4 @@ Of 111 actions, 0 match by identifier, 108 by title and 3 by reviewed alias. 0 h
 
 Additional local rows
 
-`command:app`, `command:calculator`
+`command:app`, `command:calculator`, `command:quit-all-apps`, `command:quit-all-other-apps`

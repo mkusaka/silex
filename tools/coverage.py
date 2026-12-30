@@ -123,6 +123,12 @@ def platform_check(reference, report, matrix, native):
     """Check the reviewed routes without invoking an OS action."""
     expected = index(reference["commands"], "action")
     require(not report["missing"], "Missing commands have no platform routing")
+    keys = {action: match[1] for action, match in report["matched"].items()}
+    for action, slug in (("QuitAllApps", "quit-all-apps"), ("QuitAllOtherApps", "quit-all-other-apps")):
+        key = f"command:{slug}"
+        require(key in report["extra"] and action not in expected, f"Missing synthetic command {action}")
+        expected[action] = {"platform": "MacAndWindows"}
+        keys[action] = key
     routes = {}
     for row in native.split("### Registered actions", 1)[-1].split("### Other platform", 1)[0].splitlines():
         if row.startswith("| `"):
@@ -143,7 +149,7 @@ def platform_check(reference, report, matrix, native):
         action, key = (s.strip("`") for s in cells[:2])
         require(action in expected and action not in seen, f"Unexpected platform row {action}")
         seen.add(action)
-        require(key == report["matched"][action][1], f"Incorrect local key for {action}")
+        require(key == keys[action], f"Incorrect local key for {action}")
         require(cells[2] == expected[action]["platform"], f"Wrong upstream OS tag for {action}")
         require(all(cells[3:6]), f"Missing OS description for {action}")
         route = key.removeprefix("command:").removeprefix("window_")

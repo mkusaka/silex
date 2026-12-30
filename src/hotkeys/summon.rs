@@ -461,6 +461,18 @@ impl Shortcut {
         bindings::dispatch(app, &id)
     }
 
+    #[cfg(any(windows, target_os = "macos"))]
+    pub(crate) fn exempt_origin(&self) -> Option<(u64, u32)> {
+        let s = self.state.lock().ok()?;
+        if !s.visible || !s.focused || !s.summoned {
+            return None;
+        }
+        #[cfg(target_os = "macos")]
+        let pid = s.previous.as_ref()?.dialog_owner()?.0;
+        #[cfg(windows)]
+        let pid = s.previous.as_ref()?.active_pid()?;
+        Some((s.generation, pid))
+    }
     #[cfg(target_os = "macos")]
     pub(crate) fn dialog_origin(&self) -> Option<silex::native::open_dialog::Origin> {
         let s = self.state.lock().ok()?;

@@ -67,11 +67,7 @@ pub fn collect(mut text: &str) -> Form {
     form
 }
 
-pub(super) fn render(
-    template: &str,
-    query: Option<&str>,
-    values: &[String],
-) -> Result<String, String> {
+pub fn render(template: &str, query: Option<&str>, values: &[String]) -> Result<String, String> {
     let form = collect(template);
     if query.is_some_and(|q| form.query && q.trim().is_empty()) {
         return Err("Enter a search term.".into());

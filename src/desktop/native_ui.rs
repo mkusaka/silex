@@ -15,6 +15,7 @@ pub(super) struct NativeUi {
     review: Option<uninstall::Review>,
     lifecycle: Option<(native::application::Operation, String, String)>,
     pending: Option<&'static str>,
+    exempt: Option<(u64, u32)>,
     task: Option<Receiver<Result<String, String>>>,
     copy: bool,
     download: Option<native::DownloadChoice>,
@@ -24,6 +25,7 @@ impl NativeUi {
     pub(super) fn reset_review_on_summon(&mut self) {
         self.lifecycle = None;
         self.pending = None;
+        self.exempt = None;
         self.download = None;
         self.camera = None;
         self.devices = None;
@@ -48,6 +50,16 @@ impl NativeUi {
     }
 }
 impl Panel {
+    fn exempt_origin(&self) -> Option<(u64, u32)> {
+        #[cfg(all(feature = "hotkeys", any(windows, target_os = "macos")))]
+        {
+            self.shortcut.as_ref()?.exempt_origin()
+        }
+        #[cfg(not(all(feature = "hotkeys", any(windows, target_os = "macos"))))]
+        {
+            None
+        }
+    }
     pub(super) fn start_native(&mut self, key: &'static str, ctx: &egui::Context, confirmed: bool) {
         if key == "camera" {
             self.native.camera = Some(camera::Camera::new(
@@ -70,6 +82,21 @@ impl Panel {
         if self.app.demo {
             self.notice = "Demo · system actions disabled".into();
             return;
+        }
+        let mut exempt = None;
+        if key == "quit-all-other-apps" {
+            let Some(origin) = self.exempt_origin() else {
+                self.notice = "Summon from the app you want to keep open.".into();
+                return;
+            };
+            if confirmed && self.native.exempt.take() != Some(origin) {
+                self.notice = "The foreground application changed. Summon again.".into();
+                return;
+            }
+            if !confirmed {
+                self.native.exempt = Some(origin);
+            }
+            exempt = Some(origin.1);
         }
         if !confirmed && native::requires_confirmation(key) {
             if key == "latest-open" {
@@ -118,6 +145,8 @@ impl Panel {
                 choice
                     .ok_or_else(|| String::from("Select a download first"))
                     .and_then(|c| c.open())
+            } else if confirmed && native::quit::bulk(key) {
+                native::quit::confirmed(key, exempt)
             } else if native::requires_confirmation(key) && confirmed {
                 native::run_confirmed(key)
             } else {
@@ -251,6 +280,8 @@ impl Panel {
                 }
                 ui.label(match key {
                     "dismiss-notifications" => "Dismiss visible notifications and notification groups in Notification Center.",
+                    "quit-all-apps" => "Request that open apps quit. Save all work first. Apps may prompt or refuse.",
+                    "quit-all-other-apps" => "Keep the app you summoned from open. Other apps may prompt or refuse. Save all work first.",
                     "empty-trash" => "All items in the trash will be permanently removed.",
                     "latest-open" => "Open the most recent download using its default application.",
                     "eject-all" => {
@@ -261,6 +292,7 @@ impl Panel {
                 ui.add_space(22.);
                 if ui.button("Cancel").clicked() || escape {
                     self.native.pending = None;
+                    self.native.exempt=None;
                     self.native.download = None;
                 } else if ui.button(format!("Confirm {title}")).clicked() {
                     self.native.pending = None;
@@ -375,4 +407,17 @@ fn selected_application_review_cannot_run_in_demo_or_via_enter() {
     let _ = ctx.run(Default::default(), |ctx| assert!(p.poll_native(ctx, true)));
     assert!(p.native.lifecycle.is_none());
     assert!(p.native.task.is_none());
+}
+
+#[test]
+fn demo_blocks_bulk_quit_even_after_confirmation() {
+    let ctx = egui::Context::default();
+    let mut panel = Panel::new(silex::Launcher::new(Default::default(), true));
+    for key in ["quit-all-apps", "quit-all-other-apps"] {
+        for confirmed in [false, true] {
+            panel.start_native(key, &ctx, confirmed);
+            assert!(panel.native.pending.is_none());
+            assert!(panel.native.task.is_none());
+        }
+    }
 }

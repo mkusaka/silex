@@ -1,121 +1,8 @@
 //! Named arguments stay in the form. Validate the saved row again before
 //! copying or opening anything, even when the same keyword still exists.
 use super::*;
-use silex::productivity::{editor, forms};
-
-pub(in crate::desktop) struct Prompt {
-    original: (String, String, String),
-    link: bool,
-    form: forms::Form,
-    values: Vec<String>,
-    query: String,
-    selected: usize,
-    focus: bool,
-    error: String,
-}
-
-impl Prompt {
-    fn new(row: &Row, search: &str) -> Option<Self> {
-        let (template, link) = match (row.kind, &row.action) {
-            ("snippet", Action::Copy(text)) => (text, false),
-            ("quicklink", Action::Open(url)) => (url, true),
-            _ => return None,
-        };
-        let mut form = forms::collect(template);
-        if form.fields.is_empty() {
-            return None;
-        }
-        form.query &= link;
-        let query = search
-            .split_once(' ')
-            .filter(|(key, _)| form.query && key.to_lowercase() == row.detail.to_lowercase())
-            .map_or("", |(_, s)| s.trim())
-            .to_owned();
-        let values = form
-            .fields
-            .iter()
-            .map(|f| f.default.clone().unwrap_or_default())
-            .collect();
-        Some(Self {
-            original: (row.detail.clone(), row.title.clone(), template.clone()),
-            link,
-            form,
-            values,
-            query,
-            selected: 0,
-            focus: true,
-            error: String::new(),
-        })
-    }
-
-    fn ready(&self) -> bool {
-        (!self.form.query || !self.query.trim().is_empty())
-            && self
-                .form
-                .fields
-                .iter()
-                .zip(&self.values)
-                .all(|(f, v)| !f.required() || !v.trim().is_empty())
-    }
-
-    fn draw(&mut self, ui: &mut egui::Ui) {
-        ui.heading(&self.original.1);
-        let offset = usize::from(self.form.query);
-        let count = self.values.len() + offset;
-        let direction = ui.input_mut(|i| {
-            if i.consume_key(egui::Modifiers::SHIFT, Key::Tab) {
-                count - 1
-            } else if i.consume_key(egui::Modifiers::NONE, Key::Tab) {
-                1
-            } else {
-                0
-            }
-        });
-        if direction != 0 {
-            self.selected = (self.selected + direction) % count;
-            self.focus = true;
-        }
-        for index in 0..count {
-            let (name, required, value) = if self.form.query && index == 0 {
-                ("Query", true, &mut self.query)
-            } else {
-                let i = index - offset;
-                let field = &self.form.fields[i];
-                (field.name.as_str(), field.required(), &mut self.values[i])
-            };
-            ui.add_space(6.);
-            ui.horizontal(|ui| {
-                ui.label(name);
-                if !required {
-                    ui.weak("Optional");
-                }
-            });
-            let id = ui.id().with(("template-field", index));
-            if self.focus && self.selected == index {
-                ui.memory_mut(|m| m.request_focus(id));
-                self.focus = false;
-            }
-            let edit = ui.add(
-                egui::TextEdit::singleline(value)
-                    .id(id)
-                    .char_limit(4096)
-                    .desired_width(f32::INFINITY),
-            );
-            if edit.clicked() {
-                self.selected = index;
-            }
-            if edit.changed() {
-                self.error.clear();
-            }
-        }
-        if self.form.overflow {
-            ui.weak("Only the first three named fields are filled. Later fields stay literal.");
-        }
-        if !self.error.is_empty() {
-            ui.colored_label(egui::Color32::LIGHT_RED, &self.error);
-        }
-    }
-}
+pub(in crate::desktop) use crate::editor::arguments::Prompt;
+use silex::productivity::editor;
 
 impl Panel {
     pub(in crate::desktop) fn begin_arguments(&mut self, row: &Row) -> bool {
@@ -179,9 +66,12 @@ impl Panel {
             return true;
         }
         if submit || copy {
-            if !prompt.ready() {
-                prompt.error = "Fill in all required fields.".into();
-            } else if self.app.demo {
+            if !prompt.validate() {
+                self.arguments = Some(prompt);
+                ctx.request_repaint();
+                return true;
+            }
+            if self.app.demo {
                 self.notice = "Demo · template action disabled".into();
                 return true;
             } else {
@@ -240,8 +130,11 @@ mod tests {
         assert!(!prompt.ready());
         prompt.values[0] = "team".into();
         assert!(prompt.ready());
-        prompt.query.clear();
-        assert!(!prompt.ready());
+        let mut missing = Prompt::new(&link(), "repo").unwrap();
+        missing.values[0] = "team".into();
+        assert!(!missing.validate());
+        assert_eq!(missing.error, "Enter Search query");
+        assert_eq!(missing.selected, 2);
         let snippet = Row {
             kind: "snippet",
             action: Action::Copy(r#"Hi {argument name="Name"}"#.into()),

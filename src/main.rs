@@ -176,6 +176,12 @@ fn run() -> Result<(), String> {
                 .map(|p| PathBuf::from(p).join(".silex"))
         })
         .ok_or("missing home directory")?;
+    if socket.is_none()
+        && let Some(output) = silex::extensions::list_cli(&args, &home.join("config"), demo)
+    {
+        print!("{}", output?);
+        return Ok(());
+    }
     if args.first().is_some_and(|s| s == "--headless-daemon") {
         args.remove(0);
         #[cfg(any(unix, windows))]

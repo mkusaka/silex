@@ -7,6 +7,8 @@ use std::{
     path::Path,
 };
 use toml::Value;
+mod list;
+pub use list::list_cli;
 mod registry;
 mod runtime;
 pub mod speedtest;
@@ -17,6 +19,7 @@ pub use runtime::{Inputs, Plan};
 const MANIFEST: &str = "switchblade.toml";
 
 struct Pack {
+    source: &'static str,
     slug: String,
     title: String,
     sensitive: bool,
@@ -32,6 +35,7 @@ pub struct Command {
     parts: Vec<String>,
     input: String,
     model: String,
+    tint: String,
     keywords: String,
     name: String,
     pub title: String,
@@ -279,6 +283,12 @@ fn parse(raw: &str) -> Result<Pack, String> {
         }
         commands.push(Command {
             speed: None,
+            tint: c
+                .get("tint")
+                .or_else(|| m.get("tint"))
+                .and_then(Value::as_str)
+                .unwrap_or("accent")
+                .into(),
             keywords: aliases.join(" "),
             parts,
             model: model.into(),
@@ -294,6 +304,7 @@ fn parse(raw: &str) -> Result<Pack, String> {
         });
     }
     Ok(Pack {
+        source: "user",
         slug: id.into(),
         title: title.into(),
         sensitive,
@@ -353,9 +364,10 @@ fn discover(config: &Path) -> Vec<Pack> {
             .collect::<Vec<_>>();
         paths.sort();
         for path in paths {
-            if let Ok((p, _)) = read(&path)
+            if let Ok((mut p, _)) = read(&path)
                 && seen.insert(p.slug.clone())
             {
+                p.source = if folder { "user" } else { "providers.d" };
                 packs.push(p);
             }
         }

@@ -1,7 +1,7 @@
 //! Profile manifests shadow app integrations and then the bundled starter packs.
 use super::*;
 use std::path::PathBuf;
-const BUNDLED: [&str; 6] = [
+pub(super) const BUNDLED: [&str; 6] = [
     include_str!("hex.toml"),
     include_str!("cleanshot.toml"),
     include_str!("spotify.toml"),
@@ -17,7 +17,7 @@ fn has_program(name: &str) -> bool {
             .any(|dir| dir.join(name).is_file())
     })
 }
-fn registry(config: &Path) -> Vec<Pack> {
+pub(super) fn registry(config: &Path) -> Vec<Pack> {
     let mut packs = discover(config);
     let mut seen: HashSet<_> = packs.iter().map(|p| p.slug.clone()).collect();
     for id in crate::plugin::catalog(config.parent().unwrap_or(config)) {
@@ -37,9 +37,10 @@ fn registry(config: &Path) -> Vec<Pack> {
         paths.sort();
         for path in paths {
             if path.extension().is_some_and(|v| v == "toml")
-                && let Ok((p, _)) = read(&path)
+                && let Ok((mut p, _)) = read(&path)
                 && seen.insert(p.slug.clone())
             {
+                p.source = "providers.d";
                 packs.push(p)
             }
         }
@@ -55,7 +56,7 @@ fn registry(config: &Path) -> Vec<Pack> {
         };
         // A sidecar may contribute only ordinary web links until the host has
         // verified the owning application's signature and quarantine state.
-        if let Ok((p, _)) = read(&source)
+        if let Ok((mut p, _)) = read(&source)
             && !p.sensitive
             && p.commands.iter().all(|c| {
                 c.link
@@ -74,6 +75,7 @@ fn registry(config: &Path) -> Vec<Pack> {
             )
             && seen.insert(p.slug.clone())
         {
+            p.source = "app";
             packs.push(p)
         }
     }
@@ -99,6 +101,7 @@ fn registry(config: &Path) -> Vec<Pack> {
             _ => false,
         };
         if present {
+            pack.source = "bundled";
             packs.push(pack)
         }
     }

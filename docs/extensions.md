@@ -18,6 +18,7 @@ url = "https://example.org/?q={query}"
 silex ext validate ./switchblade.toml
 silex ext install ./switchblade.toml
 silex ext list
+silex ctl extensions list --demo --json
 silex ext inspect docs
 silex ext disable ext:docs/find
 silex ext enable docs/find
@@ -26,6 +27,8 @@ silex ext remove docs
 ```
 
 ## Registry
+
+Use `ext` or `extensions` with an optional `ctl` prefix. The default list prints one tab-separated line per command with its key, title, source and target kind. Use `list --json` to get separate `data.packs` and `data.commands` arrays. To avoid disclosing local paths, the manifest field uses logical identifiers such as `user:docs`. WebAssembly entries use the slug for the pack title and the accent tint. The `list --demo` option reads only the bundled manifests for the current platform, ignoring installed packs and host applications.
 
 A schema 1 install copies only the validated manifest. An ABI 1 schema 2 install also checks and copies its WebAssembly module using the [plugin loader](plugin.md). Neither starts the command or replaces an existing pack. Remove moves an installed directory to `config/extensions-removed` and preserves its data. A restart or Reload Scripts refreshes launcher search.
 

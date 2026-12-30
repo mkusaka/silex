@@ -52,4 +52,22 @@ fn sdk_choices_round_trip() {
     let back = session.send(Event::Back).unwrap();
     assert_eq!(back["view"], "list");
     assert_eq!(back["metadata"]["selected"], "venus");
+    let layout = session.send(Event::Action("layout", "")).unwrap();
+    assert_eq!(layout["view"], "form");
+    assert_eq!(layout["metadata"]["submit"], "Apply");
+    let mut field = layout["metadata"]["fields"][0].clone();
+    assert_eq!(field["type"], "check");
+    assert_eq!(field["value"], false);
+    field["value"] = true.into();
+    let changed = session.send(Event::Field(&field)).unwrap();
+    assert_eq!(changed["metadata"]["fields"][0]["value"], true);
+    let cancelled = session.send(Event::Back).unwrap();
+    assert_eq!(cancelled["view"], "list");
+    let layout = session.send(Event::Action("layout", "")).unwrap();
+    assert_eq!(layout["metadata"]["fields"][0]["value"], false);
+    let grid = session.send(Event::Submit(&[field])).unwrap();
+    assert_eq!(grid["view"], "grid");
+    assert_eq!(grid["metadata"]["columns"], 2);
+    assert_eq!(grid["metadata"]["selected"], "venus");
+    assert_eq!(grid["items"][1]["actions"][0]["id"], "inspect");
 }

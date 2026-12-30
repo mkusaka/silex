@@ -272,6 +272,9 @@ impl Panel {
         }
     }
     fn refresh(&mut self) {
+        if self.app.mode != "settings" {
+            self.preferences.leave_settings();
+        }
         self.result_page = Default::default();
         self.quicklink_stage = None;
         self.arguments = None;

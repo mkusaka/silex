@@ -264,6 +264,19 @@ impl Nav {
 }
 
 impl Preferences {
+    pub(super) fn preset_open(&self) -> bool {
+        self.nav.presets.is_some()
+    }
+
+    pub(crate) fn leave_settings(&mut self) {
+        if self.nav.presets.take().is_some() {
+            self.nav.focus = true;
+        }
+        self.nav.preset_target = false;
+        self.nav.selected_binding = None;
+        let _ = self.nav.summon.take();
+    }
+
     pub fn back(&mut self) -> bool {
         if self.nav.presets.take().is_some() {
             self.nav.focus = true;
@@ -1256,6 +1269,22 @@ fn hyperkey_uses_platform_key_names() {
 mod navigation_tests {
     use super::*;
     use egui::{Context, Event, Key, Modifiers, RawInput};
+
+    #[test]
+    fn leaving_settings_discards_presets_and_stale_removal_targets() {
+        let mut panel = Preferences::default();
+        panel.nav.presets = Some(2);
+        panel.nav.preset_target = true;
+        panel.nav.selected_binding = Some("Shortcut".into());
+        panel.nav.summon.get_or_init(|| None);
+        assert!(panel.editing());
+        panel.leave_settings();
+        assert!(!panel.editing());
+        assert!(!panel.nav.preset_target);
+        assert!(panel.nav.selected_binding.is_none());
+        assert!(panel.nav.summon.get().is_none());
+        assert!(!panel.back());
+    }
 
     fn frame(ctx: &Context, panel: &mut Preferences, app: &mut Launcher, events: Vec<Event>) {
         let _ = ctx.run(

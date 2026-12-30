@@ -19,7 +19,8 @@ The `instant!` macro exports the ABI version, init, update and view functions on
 
 The [choices example](examples/choices.rs) renders a sectioned list,
 handles selection and Enter, opens a detail view and restores the
-selected row on Back. It uses `interactive!(init, update, render)`
+selected row on Back. Open Layout to switch to a two-column grid
+using a checkbox form. The guest uses `interactive!(init, update, render)`
 and requests no capabilities. See the [view API](../docs/plugin-sdk.md#interactive-views)
 for the callback types and action handling.
 

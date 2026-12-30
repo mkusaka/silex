@@ -31,10 +31,51 @@ pub enum Event<'a> {
     Query { text: &'a str, composing: bool },
     Select(&'a str),
     Action { id: &'a str, item_id: &'a str },
+    FieldChange(FieldEntry<'a>),
+    Submit(Vec<FieldEntry<'a>>),
     EndReached,
     Back,
     Refresh { user: bool },
     Http(http::Event<'a>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct FieldEntry<'a> {
+    pub id: &'a str,
+    pub value: FieldValue<'a>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FieldValue<'a> {
+    Text(&'a str),
+    Check(bool),
+    Choice(&'a str),
+}
+
+fn field_entry<'a>(entry: &super::Fields<'a>) -> Result<FieldEntry<'a>> {
+    let id = entry.required("i")?.text()?;
+    identifier(id)?;
+    let field = entry.required("v")?.fields()?;
+    let value = match field.required("t")?.text()? {
+        "bool" => FieldValue::Check(match field.required("v")?.0 {
+            [0xf4] => false,
+            [0xf5] => true,
+            _ => return Err(Error::Transfer),
+        }),
+        tag @ ("text" | "choice") => {
+            let text = field.get("v").map_or(Ok(""), |mut v| v.text())?;
+            if text.len() > 16384 {
+                return Err(Error::TooLarge);
+            }
+            if tag == "choice" {
+                FieldValue::Choice(text)
+            } else {
+                FieldValue::Text(text)
+            }
+        }
+        _ => return Err(Error::Transfer),
+    };
+    Ok(FieldEntry { id, value })
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Option<Event<'_>>> {
@@ -54,6 +95,25 @@ pub fn decode(bytes: &[u8]) -> Result<Option<Event<'_>>> {
             id: id()?,
             item_id: fields.get("m").map_or(Ok(""), |mut v| v.text())?,
         },
+        "field" => Event::FieldChange(field_entry(&fields)?),
+        "submit" => {
+            let mut entries = Vec::new();
+            let mut ids = BTreeSet::new();
+            if let Some(mut items) = fields.get("f") {
+                let n = items.size(4)?;
+                if n > 64 {
+                    return Err(Error::TooLarge);
+                }
+                for _ in 0..n {
+                    let entry = field_entry(&items.fields()?)?;
+                    if !ids.insert(entry.id) {
+                        return Err(Error::Rejected);
+                    }
+                    entries.push(entry);
+                }
+            }
+            Event::Submit(entries)
+        }
         "end" => Event::EndReached,
         "back" => Event::Back,
         "refresh" => Event::Refresh {
@@ -132,7 +192,60 @@ pub struct Detail {
     pub actions: Vec<Action>,
 }
 
+#[derive(Default)]
+pub struct Grid {
+    pub placeholder: String,
+    pub host_filter: bool,
+    pub loading: bool,
+    pub error: String,
+    /// The desktop supports two to eight columns, defaulting to five.
+    pub columns: Option<u8>,
+    pub selected: Option<String>,
+    pub items: Vec<Item>,
+    pub empty_title: String,
+    pub empty_message: String,
+    pub can_go_back: bool,
+    pub actions: Vec<Action>,
+}
+
+#[derive(Default)]
+pub struct Form {
+    pub title: String,
+    pub submit_label: String,
+    pub loading: bool,
+    pub fields: Vec<Field>,
+    pub error: String,
+    pub can_go_back: bool,
+    pub actions: Vec<Action>,
+}
+
+pub struct Field {
+    pub id: String,
+    pub label: String,
+    pub input: Input,
+    pub error: String,
+}
+
+pub enum Input {
+    Text {
+        placeholder: String,
+        value: String,
+    },
+    TextArea {
+        placeholder: String,
+        value: String,
+    },
+    Checkbox(bool),
+    /// Options are (value, display label) pairs in visible order.
+    Dropdown {
+        options: Vec<(String, String)>,
+        value: String,
+    },
+}
+
 pub enum View {
+    Grid(Grid),
+    Form(Form),
     None,
     List(List),
     Detail(Detail),
@@ -228,7 +341,16 @@ impl<'a> Map<'a> {
             m.optional("cf", &action.confirm)
         })
     }
-    fn items(&mut self, items: &[Item], ids: &mut BTreeSet<String>) -> Result {
+    fn empty(&mut self, title: &str, message: &str) -> Result {
+        if !title.is_empty() || !message.is_empty() {
+            self.key("em")?;
+            let mut empty = Map::new(self.out);
+            empty.put("t", title)?;
+            empty.optional("m", message)?;
+        }
+        Ok(())
+    }
+    fn items(&mut self, items: &[Item], ids: &mut BTreeSet<String>, grid: bool) -> Result {
         self.array("it", items, 128, |out, item| {
             identifier(&item.id)?;
             if ids.len() == 128 {
@@ -244,9 +366,11 @@ impl<'a> Map<'a> {
             m.optional("ic", &item.icon)?;
             m.optional("tn", &item.tint)?;
             m.array("kw", &item.keywords, 64, |out, k| text(out, k))?;
-            m.optional("cp", &item.completion)?;
-            m.optional("ac", &item.accessory)?;
-            m.optional("md", &item.detail_md)?;
+            if !grid {
+                m.optional("cp", &item.completion)?;
+                m.optional("ac", &item.accessory)?;
+                m.optional("md", &item.detail_md)?;
+            }
             m.actions(&item.actions)
         })
     }
@@ -274,17 +398,85 @@ pub fn encode(view: &View) -> Result<Vec<u8>> {
             m.array("sc", &list.sections, 128, |out, section| {
                 let mut section_map = Map::new(out);
                 section_map.optional("t", &section.title)?;
-                section_map.items(&section.items, &mut ids)
+                section_map.items(&section.items, &mut ids, false)
             })?;
-            if !list.empty_title.is_empty() || !list.empty_message.is_empty() {
-                m.key("em")?;
-                let mut empty = Map::new(m.out);
-                empty.put("t", &list.empty_title)?;
-                empty.optional("m", &list.empty_message)?;
-            }
+            m.empty(&list.empty_title, &list.empty_message)?;
             m.flag("sd", list.show_detail)?;
             m.flag("bk", list.can_go_back)?;
             m.actions(&list.actions)?;
+        }
+        View::Grid(grid) => {
+            m.put("t", "grid")?;
+            m.optional("ph", &grid.placeholder)?;
+            if grid.host_filter {
+                m.put("fm", "host")?;
+            }
+            m.flag("ld", grid.loading)?;
+            m.optional("er", &grid.error)?;
+            if let Some(columns) = grid.columns {
+                if !(2..=8).contains(&columns) {
+                    return Err(Error::Rejected);
+                }
+                if columns != 5 {
+                    m.key("co")?;
+                    m.out.push(columns);
+                }
+            }
+            if let Some(id) = &grid.selected {
+                identifier(id)?;
+                m.put("sl", id)?;
+            }
+            m.items(&grid.items, &mut ids, true)?;
+            m.empty(&grid.empty_title, &grid.empty_message)?;
+            m.flag("bk", grid.can_go_back)?;
+            m.actions(&grid.actions)?;
+        }
+        View::Form(form) => {
+            m.put("t", "form")?;
+            m.optional("ti", &form.title)?;
+            if form.submit_label != "Submit" {
+                m.optional("sb", &form.submit_label)?;
+            }
+            m.flag("ld", form.loading)?;
+            m.array("f", &form.fields, 64, |out, field| {
+                identifier(&field.id)?;
+                if !ids.insert(field.id.clone()) {
+                    return Err(Error::Rejected);
+                }
+                let mut f = Map::new(out);
+                let kind = match &field.input {
+                    Input::Text { .. } => "text",
+                    Input::TextArea { .. } => "area",
+                    Input::Checkbox(_) => "check",
+                    Input::Dropdown { .. } => "drop",
+                };
+                f.put("t", kind)?;
+                f.put("i", &field.id)?;
+                f.optional("l", &field.label)?;
+                match &field.input {
+                    Input::Text { placeholder, value } | Input::TextArea { placeholder, value } => {
+                        f.optional("ph", placeholder)?;
+                        f.optional("v", value)?;
+                    }
+                    Input::Checkbox(value) => f.flag("v", *value)?,
+                    Input::Dropdown { options, value } => {
+                        let mut seen = BTreeSet::new();
+                        f.array("o", options, 64, |out, (value, label)| {
+                            if !seen.insert(value.clone()) {
+                                return Err(Error::Rejected);
+                            }
+                            let mut option = Map::new(out);
+                            option.put("v", value)?;
+                            option.put("l", label)
+                        })?;
+                        f.optional("v", value)?;
+                    }
+                }
+                f.optional("er", &field.error)
+            })?;
+            m.optional("er", &form.error)?;
+            m.flag("bk", form.can_go_back)?;
+            m.actions(&form.actions)?;
         }
         View::Detail(detail) => {
             m.put("t", "detail")?;
@@ -307,7 +499,7 @@ pub fn encode(view: &View) -> Result<Vec<u8>> {
             fallback_only,
         } => {
             m.put("t", "inline")?;
-            m.items(items, &mut ids)?;
+            m.items(items, &mut ids, false)?;
             m.flag("ld", *loading)?;
             m.flag("fb", *fallback_only)?;
         }
@@ -472,5 +664,102 @@ mod tests {
             })),
             Err(Error::TooLarge)
         );
+    }
+
+    #[test]
+    fn field_changes_and_submit_events_preserve_value_types_and_order() {
+        let changed = b"\xa3\x61t\x65field\x61i\x61x\x61v\xa2\x61t\x64bool\x61v\xf5";
+        assert_eq!(
+            decode(changed),
+            Ok(Some(Event::FieldChange(FieldEntry {
+                id: "x",
+                value: FieldValue::Check(true)
+            })))
+        );
+        let submitted=b"\xa2\x61t\x66submit\x61f\x82\xa2\x61i\x61x\x61v\xa1\x61t\x64text\xa2\x61i\x61y\x61v\xa2\x61t\x66choice\x61v\x61a";
+        assert_eq!(
+            decode(submitted),
+            Ok(Some(Event::Submit(vec![
+                FieldEntry {
+                    id: "x",
+                    value: FieldValue::Text("")
+                },
+                FieldEntry {
+                    id: "y",
+                    value: FieldValue::Choice("a")
+                },
+            ])))
+        );
+        let mut duplicate = submitted.to_vec();
+        *duplicate.iter_mut().find(|byte| **byte == b'y').unwrap() = b'x';
+        assert_eq!(decode(&duplicate), Err(Error::Rejected));
+        assert_eq!(
+            decode(b"\xa3\x61t\x65field\x61i\x61x\x61v\xa1\x61t\x64bool"),
+            Err(Error::Transfer)
+        );
+    }
+
+    fn field(id: &str, input: Input) -> Field {
+        Field {
+            id: id.into(),
+            label: String::new(),
+            error: String::new(),
+            input,
+        }
+    }
+
+    #[test]
+    fn form_encodes_multiline_and_choice_controls() {
+        let form = View::Form(Form {
+            submit_label: "Apply".into(),
+            fields: vec![
+                field(
+                    "x",
+                    Input::TextArea {
+                        value: "a\nb".into(),
+                        placeholder: String::new(),
+                    },
+                ),
+                field(
+                    "y",
+                    Input::Dropdown {
+                        options: vec![("a".into(), "A".into())],
+                        value: "a".into(),
+                    },
+                ),
+                field("z", Input::Checkbox(true)),
+            ],
+            ..Default::default()
+        });
+        assert_eq!(encode(&form).unwrap(), b"\xa3\x61t\x64form\x62sb\x65Apply\x61f\x83\xa3\x61t\x64area\x61i\x61x\x61v\x63a\nb\xa4\x61t\x64drop\x61i\x61y\x61o\x81\xa2\x61v\x61a\x61l\x61A\x61v\x61a\xa3\x61t\x65check\x61i\x61z\x61v\xf5");
+        let duplicate = View::Form(Form {
+            fields: vec![
+                field("x", Input::Checkbox(false)),
+                field("x", Input::Checkbox(true)),
+            ],
+            ..Default::default()
+        });
+        assert_eq!(encode(&duplicate), Err(Error::Rejected));
+    }
+
+    #[test]
+    fn grid_column_limits_and_shared_row_fields() {
+        let grid = |columns| {
+            View::Grid(Grid {
+                columns: Some(columns),
+                items: vec![Item {
+                    id: "x".into(),
+                    title: "A".into(),
+                    detail_md: "list only".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+        };
+        assert_eq!(
+            encode(&grid(2)).unwrap(),
+            b"\xa3\x61t\x64grid\x62co\x02\x62it\x81\xa2\x61i\x61x\x61t\x61A"
+        );
+        assert_eq!(encode(&grid(9)), Err(Error::Rejected));
     }
 }

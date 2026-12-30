@@ -88,6 +88,7 @@ fn open_login_panel(os: &str, demo: bool) -> Result<(), String> {
 impl Preferences {
     pub(crate) fn editing(&self) -> bool {
         self.editing_alias
+            || self.preset_open()
             || self.recording
             || self.confirm
             || self.page == Page::Option
@@ -95,6 +96,7 @@ impl Preferences {
     }
 
     pub fn open_shortcut(&mut self, ranking: bool) {
+        self.leave_settings();
         self.page = if ranking {
             Page::Ranking
         } else {
@@ -469,6 +471,8 @@ impl Preferences {
                     self.shortcut = Some(data["hotkey"].as_str().unwrap_or_default().to_string())
                 }
                 Err(e) => {
+                    // Record Hotkey can arm capture before the initial read.
+                    self.recording = false;
                     self.report(Err(e), "");
                     return;
                 }
@@ -1117,6 +1121,19 @@ mod tests {
         assert!(!path.exists());
         f.click("Save shortcut");
         assert_eq!(fs::read_to_string(path).unwrap().trim(), "Ctrl+Space");
+    }
+
+    #[test]
+    fn unreadable_shortcut_disarms_capture_without_suspending_items() {
+        let mut f = Fixture::new(false);
+        fs::create_dir_all(f.path.join("config/hotkey.txt")).unwrap();
+        f.panel.open_shortcut(false);
+        f.panel.recording = true;
+        f.frame(Vec::new());
+        assert!(f.panel.failed);
+        assert!(!f.panel.recording);
+        #[cfg(feature = "hotkeys")]
+        assert_eq!(f.panel.recording_scope(true, false), (false, false));
     }
 
     #[test]

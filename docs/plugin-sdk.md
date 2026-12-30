@@ -8,16 +8,16 @@ The original `instant!(run)` form ignores updates. Use
 
 ## Interactive views
 
-The [choices example](../sdk/examples/choices.rs) exports a list and a
-detail view through `interactive!(init, update, render)`. Its
+The [choices example](../sdk/examples/choices.rs) exports a list, grid,
+form and detail view through `interactive!(init, update, render)`. Its
 [manifest](../sdk/choices/switchblade.toml) declares a view command
 with no host permissions.
 
 | Callback | Contract |
 | --- | --- |
 | `init(&Context) -> Result` | Initialize guest state. Use `context.trigger()?` to distinguish a command, widget or inline invocation |
-| `update(view::Event<'_>) -> Result<view::Change>` | Apply a query, selection, action, back, refresh, end-of-list or HTTP event. Return `Redraw` when the view changes |
-| `render() -> Result<view::View>` | Return a list, detail, inline result or empty view. Host service calls are disabled during rendering |
+| `update(view::Event<'_>) -> Result<view::Change>` | Apply a query, selection, action, form edit, submission, back, refresh, end-of-list or HTTP event. Return `Redraw` when the view changes |
+| `render() -> Result<view::View>` | Return a list, grid, form, detail, inline result or empty view. Host service calls are disabled during rendering |
 
 A list contains sections of rows with stable IDs. Host filtering matches
 words against the row title, subtitle, accessory, section and keywords.
@@ -30,7 +30,20 @@ Enter activates the first non-destructive action for the selected row.
 An explicit `confirm` prompt or a destructive action requires confirmation
 before delivery. A shortcut label does not register a global shortcut.
 
-The SDK rejects missing, ambiguous or control-character IDs. A list or
+Use `Grid` to arrange items in two to eight columns. The default is five.
+The example's Layout action opens a `Form` with a “Use a grid” checkbox.
+Back discards the edit. Apply switches layouts and retains the selected
+planet for the current session.
+
+Each form accepts up to 64 fields with unique IDs. Build a `Field` with
+`Input::Text`, `TextArea`, `Checkbox` or `Dropdown`. Dropdowns hold up to
+64 (value, label) pairs with distinct values. Handle `Event::FieldChange`
+for a single edit and `Event::Submit` for the ordered set of entries.
+Each `FieldEntry` pairs a field ID with a `FieldValue` of type `Text`,
+`Choice` or `Check`. Text and choice values borrow the event buffer.
+Copy any value needed by the next render. The SDK omits secret fields.
+
+The SDK rejects missing, ambiguous or control-character IDs. A list, grid or
 inline view may contain up to 128 rows and each action collection may
 contain up to 64 entries. A detail view supports Markdown, label/value
 metadata, bottom pinning, Back and view-level actions. The encoder
@@ -143,11 +156,14 @@ After building the examples in the default SDK target directory, run
 the host tests from the repository root.
 
 ```sh
+cargo test --locked --lib plugin::sdk_choices::sdk_choices_round_trip -- --ignored --exact
 cargo test --locked --lib plugin::sdk_store::sdk_store_round_trip -- --ignored --exact
 cargo test --locked --lib plugin::tests::sdk_stream_round_trip -- --ignored --exact
 ```
 
-The store test uses a disposable home, installs the compiled guest and
+The choices test checks selection, details, Back, a cancelled edit and
+the switch to a grid on submission. The store test uses a disposable
+home, installs the compiled guest and
 checks initial denial, grant, persistence across launches, revocation
 and restoration. It verifies that the persisted bytes remain unchanged
 during reads and after revocation. The stream test replays synthetic

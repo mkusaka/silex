@@ -33,6 +33,9 @@ def steps():
     yield {"op": "config.set", "key": "window_gaps", "value": 4}
     yield {"op": "config.reset", "all": True}
     yield {"op": "config.list"}
+    yield {"op": "config.reset", "key": " accent ", "all": None}
+    yield {"op": "config.reset", "key": None, "all": True}
+    yield {"op": "config.reset", "key": " ", "all": True}
     yield {"op": "snippets.list"}
     yield {"op": "snippets.add", "keyword": ";sample", "name": "Fixture", "content": "One\nTwo"}
     yield {"op": "snippets.add", "name": "Generated", "content": "Sample text"}
@@ -56,6 +59,15 @@ def steps():
 
 
 def failures():
+    yield {"op": "config.reset"}
+    yield {"op": "config.reset", "key": False}
+    yield {"op": "config.reset", "key": None, "all": 1}
+    yield {"op": "config.reset", "key": "accent", "all": True}
+    yield {"op": "config.reset", "key": "--all"}
+    yield {"op": "config.get", "key": False}
+    yield {"op": "config.set", "key": "accent", "value": None}
+    yield {"op": "config.set", "key": "accent"}
+    yield {"op": "config.set", "key": "hotkey", "value": "fixture"}
     yield {"op": "config.get", "key": "fixture.unknown"}
     yield {"op": "config.set", "key": "accent", "value": "invalid-value"}
     yield {"op": "snippets.add", "name": "Empty", "content": " "}

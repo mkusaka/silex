@@ -120,12 +120,18 @@ an error object on standard output and exit status 1.
 ```
 
 Run `python3 -B tools/raw_control_differential.py REFERENCE SILEX` with
-the pinned Linux executable and the candidate binary to compare 68 requests
+the pinned Linux executable and the candidate binary to compare 80 requests
 in separate temporary profiles. The search checks cover empty and Unicode
 queries, option-like text and ordered results at the limit boundaries.
 Omitting the JSON limit or passing zero requests ten rows. The upper bound
 is 50. Discovery and status are checked again after collection edits.
-The check omits the app-specific version string from status replies.
+Reset checks include nullable optional fields, conflicting targets and
+invalid JSON types. Use `"all": true` to reset all settings. The literal
+key `--all` is rejected. The check omits the app-specific version string
+from status replies.
+
+A socket `quit` request returns `{"ok":true,"data":{"quitting":true}}`
+before the endpoint closes. Malformed requests leave the session running.
 
 ### Collection commands
 

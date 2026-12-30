@@ -68,7 +68,7 @@ impl Demo {
         serde_json::from_slice(&output.stdout).unwrap()
     }
     fn stop(&mut self) {
-        assert_eq!(self.ctl(&["quit"])["ok"], true);
+        assert_eq!(self.ctl(&["quit"])["data"]["quitting"], true);
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             if let Some(status) = self.child.as_mut().unwrap().try_wait().unwrap() {

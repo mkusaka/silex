@@ -169,7 +169,9 @@ fn daemon_lifecycle() {
             previous = frame;
         }
     }
-    h.run(&["ctl", "--socket", p, "quit"], "");
+    let quit: Value =
+        serde_json::from_str(&h.run(&["ctl", "--socket", p, r#"{"op":"quit"}"#], "")).unwrap();
+    assert_eq!(quit["data"]["quitting"], true);
     assert!(child.wait().unwrap().success());
     assert!(!sock.exists());
 }

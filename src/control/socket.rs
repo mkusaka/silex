@@ -128,16 +128,7 @@ impl Server {
             if !line.ends_with('\n') {
                 continue;
             }
-            let args = wire::decode(&line);
-            let quit = args.as_ref().is_ok_and(|a| a == &["quit"]);
-            let reply = if quit {
-                wrap(Ok(Value::Null))
-            } else {
-                wrap(
-                    args.map_err(|_| "invalid request".to_string())
-                        .and_then(|a| execute(&a)),
-                )
-            };
+            let (reply, quit) = respond(&line, &mut execute);
             let _ = writeln!(stream, "{reply}");
             if quit {
                 break;
@@ -147,6 +138,24 @@ impl Server {
         Ok(())
     }
 }
+// A quit acknowledgement must reach the client before the endpoint closes.
+// Never dispatch a malformed quit into the session and leave the loop alive.
+fn respond(
+    line: &str,
+    execute: &mut impl FnMut(&[String]) -> Result<Value, String>,
+) -> (Value, bool) {
+    let result = match wire::decode(line) {
+        Ok(args) if args == ["quit"] => {
+            return (wrap(Ok(serde_json::json!({"quitting":true}))), true);
+        }
+        Ok(args) if args.first().is_some_and(|cmd| cmd == "quit") => Err("invalid request".into()),
+        Ok(args) => execute(&args),
+        Err(error) if error == "invalid request" => Err("invalid json request".into()),
+        Err(error) => Err(error),
+    };
+    (wrap(result), false)
+}
+
 fn encode(args: &[String]) -> io::Result<(Vec<u8>, Duration)> {
     // Accept the upstream raw-object CLI form, but never permit embedded
     // newlines to create additional protocol frames.
@@ -199,6 +208,34 @@ mod tests {
         assert!(request(&path, &["status".to_string()]).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "keep");
         fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn socket_replies_do_not_dispatch_quit_or_invalid_requests() {
+    use serde_json::json;
+    let mut unexpected = |_: &[String]| -> Result<Value, String> { panic!("unexpected dispatch") };
+    for line in [r#"{"op":"quit"}"#, r#"["quit"]"#] {
+        assert_eq!(
+            respond(line, &mut unexpected),
+            (json!({"ok":true,"data":{"quitting":true}}), true)
+        );
+    }
+    for (line, error) in [
+        (r#"["quit","extra"]"#, "invalid request"),
+        (r#"{"op":"quit","extra":true}"#, "invalid control arguments"),
+        (r#"{"op":"missing.action"}"#, "unknown op: missing.action"),
+        (r#"{"op":"not/a/name"}"#, "unsupported operation"),
+        (
+            r#"{"op":"reload"}"#,
+            "reload requires the resident dev host",
+        ),
+        (r#"{"op":"quit""#, "invalid json request"),
+    ] {
+        assert_eq!(
+            respond(line, &mut unexpected),
+            (json!({"ok":false,"error":error}), false)
+        );
     }
 }
 

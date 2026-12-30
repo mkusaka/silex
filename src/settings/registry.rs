@@ -18,7 +18,7 @@ fn spec(key: &str) -> Result<&'static Value, String> {
 const PASSWORD_HINT: &str =
     "use 'switchblade ctl opencode-password' to set or clear the OpenCode server password";
 
-fn requested_spec(raw: &str) -> Result<&'static Value, String> {
+pub(crate) fn requested_spec(raw: &str) -> Result<&'static Value, String> {
     let key = raw.trim();
     match key {
         "" => return Err("key is required".into()),

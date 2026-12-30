@@ -1,6 +1,48 @@
 //! Normalize the two AF_UNIX encodings before dispatching either to the same session.
 use serde_json::{Value, json};
 
+// Object requests use the reference registry. Validate before translating
+// into CLI arguments so that a key cannot select a CLI-only alias or flag.
+fn normalize_config(op: &str, value: &mut Value) -> Result<(), String> {
+    use crate::settings::registry::requested_spec;
+    match op {
+        "config.get" | "config.set" => {
+            let key = value["key"].as_str().unwrap_or_default().trim();
+            requested_spec(key)?;
+            if op == "config.set" && value["value"].is_null() {
+                return Err("value is required".into());
+            }
+            value["key"] = json!(key);
+        }
+        "config.reset" => {
+            let all = match &value["all"] {
+                Value::Null => false,
+                Value::Bool(all) => *all,
+                _ => return Err("invalid 'all' field: expected boolean".into()),
+            };
+            let key = match &value["key"] {
+                Value::Null => "",
+                Value::String(key) => key.trim(),
+                _ => return Err("invalid 'key' field: expected string".into()),
+            };
+            match (all, key.is_empty()) {
+                (true, false) => return Err("specify either 'key' or 'all: true', not both".into()),
+                (false, true) => return Err("specify a config 'key' or pass 'all: true'".into()),
+                (true, true) => {
+                    value.as_object_mut().unwrap().remove("key");
+                }
+                (false, false) => {
+                    requested_spec(key)?;
+                    value["key"] = json!(key);
+                    value.as_object_mut().unwrap().remove("all");
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 pub(super) fn decode(line: &str) -> Result<Vec<String>, String> {
     let mut value: Value = serde_json::from_str(line).map_err(|_| "invalid request")?;
     if value.is_array() {
@@ -11,6 +53,7 @@ pub(super) fn decode(line: &str) -> Result<Vec<String>, String> {
         .and_then(|obj| obj.remove("op"))
         .ok_or("missing operation")?;
     let op = op.as_str().ok_or("invalid operation")?;
+    normalize_config(op, &mut value)?;
     let fields = value.as_object().ok_or("expected object")?;
     let only = |field: &str| fields.keys().all(|key| key == field);
     let name = match op {
@@ -74,6 +117,14 @@ pub(super) fn decode(line: &str) -> Result<Vec<String>, String> {
         | "config.set" | "config.reset" => op.replace('.', "_"),
         "status" | "inspect" | "show" | "hide" | "quit" | "screenshot" | "search" | "run"
         | "toast" | "active_tab" | "import" => op.into(),
+        "reload" => return Err("reload requires the resident dev host".into()),
+        _ if op.len() <= 64
+            && op
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) =>
+        {
+            return Err(format!("unknown op: {op}"));
+        }
         _ => return Err("unsupported operation".into()),
     };
     let mut decoded = None;
@@ -124,6 +175,28 @@ mod tests {
             ),
             (json!({"op":"pin","mode":"off"}), vec!["pin", "off"]),
             (json!({"op":"quit"}), vec!["quit"]),
+            (json!({"op":"state"}), vec!["status"]),
+            (
+                json!({"op":"tree","mode":"emoji"}),
+                vec!["inspect", "emoji"],
+            ),
+            (json!({"op":"logs"}), vec!["logs.tail", "50", "false"]),
+            (
+                json!({"op":"config.set","key":"search.files","value":false}),
+                vec!["config.set-json", "search.files", "false"],
+            ),
+            (
+                json!({"op":"config.set","key":"search.fallbacks","value":["g","ai"]}),
+                vec!["config.set-json", "search.fallbacks", r#"["g","ai"]"#],
+            ),
+            (
+                json!({"op":"config.reset","key":" accent ","all":null}),
+                vec!["config.reset", "accent"],
+            ),
+            (
+                json!({"op":"config.reset","key":null,"all":true}),
+                vec!["config.reset", "--all"],
+            ),
         ] {
             assert_eq!(decode(&object.to_string()).unwrap(), expected);
             assert_eq!(decode(&json!(expected).to_string()).unwrap(), expected);
@@ -149,6 +222,14 @@ mod tests {
             json!({"op":"--allow-private"}),
             json!({"op":"search","limit":-1,"query":"a"}),
             json!({"op":"quit","extra":true}),
+            json!({"op":"config.reset","key":"--all"}),
+            json!({"op":"config.reset","key":"hotkey"}),
+            json!({"op":"config.reset","all":"true"}),
+            json!({"op":"config.reset","all":true,"key":1}),
+            json!({"op":"config.reset","all":true,"key":"accent"}),
+            json!({"op":"config.reset","all":true,"extra":true}),
+            json!({"op":"config.set","key":"window_gaps","value":null}),
+            json!({"op":"config.set","key":"search.fallbacks","value":["g",false]}),
             json!(["search", 0]),
             json!({"op":"mode","mode":true}),
         ] {

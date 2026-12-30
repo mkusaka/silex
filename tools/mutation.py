@@ -1,5 +1,6 @@
 """Offline mutation checks for clipboard policy and ranking."""
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -43,6 +44,7 @@ def prepare(root):
         variants[name] = original.replace(old, new)
     # Each mutation uses the same default storage policy without a profile.
     modules = ["""
+#![allow(dead_code, unused_imports)]
 mod settings { pub mod registry {
     pub fn clipboard_rules(_: &std::path::Path)
     -> Result<(bool, Vec<String>, Vec<String>, i64, usize, u64), String> {
@@ -58,14 +60,33 @@ mod settings { pub mod registry {
         shutil.copyfile(SOURCE / "clipboard/tests.rs", folder / "clipboard/tests.rs")
         wrapper = "\npub(super) fn glob_for_test(p:&str,t:&str)->bool { glob(p,t) }\n"
         (folder / "policy.rs").write_text(source + wrapper)
-        (folder / "mod.rs").write_text((SOURCE / "clipboard.rs").read_text() + CONTROLS)
+        # Demo cards depend on the link preview service and are never exercised
+        # by policy tests. Keep the complete history, codec and policy code.
+        history = (SOURCE / "clipboard.rs").read_text().replace("pub mod demo;", "")
+        (folder / "mod.rs").write_text(history + CONTROLS)
         modules.append(f"mod {name};")
     (root / "check.rs").write_text("\n".join(modules))
-    subprocess.run(
-        ["rustc", "--edition=2024", "--test", "-A", "dead_code",
-         "-C", "link-arg=-fuse-ld=mold", "check.rs", "-o", "check"],
-        cwd=root, check=True, timeout=180,
+    # Reuse versions from the project lockfile. CI has already fetched both
+    # crates during the main test build. Keep all generated files private.
+    shutil.copyfile(SOURCE.parent / "Cargo.lock", root / "Cargo.lock")
+    (root / "Cargo.toml").write_text("""[package]
+name = "policy-check"
+version = "0.1.0"
+edition = "2024"
+[lib]
+path = "check.rs"
+[dependencies]
+chrono = "0.4"
+getrandom = "0.4"
+""")
+    result = subprocess.run(
+        ["cargo", "test", "--offline", "--no-run", "--lib", "--message-format=json-render-diagnostics", "-j1"],
+        cwd=root, check=True, timeout=420, stdout=subprocess.PIPE, text=True,
+        env=dict(os.environ, RUSTFLAGS="-C link-arg=-fuse-ld=mold"),
     )
+    (exe,) = [msg["executable"] for msg in map(json.loads, result.stdout.splitlines())
+              if msg.get("executable") and msg["target"]["name"] == "policy_check"]
+    shutil.copy2(exe, root / "check")
 
 
 def failed(root, name):

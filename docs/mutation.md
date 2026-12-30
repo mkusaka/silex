@@ -1,6 +1,8 @@
 # Clipboard policy mutation check
 
-Run `python3 tools/mutation.py` on Linux with the local Ohm Rust compiler on PATH as `rustc`, a C compiler driver and mold. The check uses Python's standard library and a single standalone Rust test build. It does not call Cargo, download dependencies, read the clipboard, use a profile or write to the shared build directory.
+Run `python3 tools/mutation.py` on Linux with Ohm providing both Rust commands locally. CI uses stable Cargo and rustc. Both builds link with mold. Run the main test build first to populate the local dependency cache. The clipboard harness uses an offline temporary crate with the project lockfile to resolve chrono and getrandom. The ranking harness uses rustc directly. Neither test accesses the system clipboard or a real user profile.
+
+The clipboard harness excludes the demo card module, which depends on an unrelated link preview provider. It retains the production history, policy, query and codec implementation. The previous standalone build failed when local timestamps and isolated temporary directories added crate dependencies. Compiling the same tests with Cargo restored the baseline and the mutation controls.
 
 The script creates temporary copies of the clipboard module. Each variant changes exactly one expression in `src/clipboard/policy.rs`. An unchanged baseline and all eight variants compile together in separate Rust modules. The test runner executes four named tests per module, 36 test cases in total. All inputs are synthetic. Compilation errors, missing cases, abnormal runner exits, baseline failures and surviving mutations fail the check.
 

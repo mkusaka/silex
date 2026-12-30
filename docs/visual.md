@@ -455,3 +455,17 @@ The desktop previously split its available width equally. It now reserves
 the widths together. Rows use the reference 36-point stride. Synthetic
 contacts use a drawn person symbol instead of loading native photos.
 The geometry and region tests do not establish a pixel match.
+
+### Root result metadata
+
+Root rows use a 40-point stride. A type label, an assigned shortcut and
+the temporary numbered shortcut can compete for space on the right. The
+renderer now measures keycaps from the available right edge and clips the
+title and subtitle before the first keycap. A subtitle needs six points
+after the title and eight points before metadata, with more than 40 points
+left for the text. Files keep their path when row types are hidden. Apps
+suppress their path in that mode. Quicklinks and snippets use the first
+line of their existing detail, never their expanded payload. The tests
+cover width boundaries, duplicate text, hidden app paths and dragging a
+row with its shortcut. The layout change needs a paired render before
+claiming an improvement in the pixel metrics.

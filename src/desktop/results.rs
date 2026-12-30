@@ -197,11 +197,35 @@ fn display_title(row: &Row) -> String {
         .collect::<String>()
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Labels<'a> {
+    pub types: bool,
+    pub chord: Option<&'a str>,
+    pub slot: bool,
+}
+
+fn subtitle<'a>(kind: &str, title: &str, detail: &'a str, types: bool) -> Option<&'a str> {
+    if !matches!(kind, "file" | "quicklink" | "snippet" | "app") || (kind == "app" && !types) {
+        return None;
+    }
+    detail
+        .lines()
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != title)
+}
+
+fn subtitle_bounds(title_right: f32, metadata_left: f32) -> Option<(f32, f32)> {
+    let start = title_right + 6.;
+    let end = metadata_left - 8.;
+    (end - start > 40.).then_some((start, end))
+}
+
 pub(super) fn row(
     ui: &mut egui::Ui,
     row: &Row,
     selected: bool,
-    types: bool,
+    labels: Labels<'_>,
     demo: bool,
     query: &str,
     motion: Option<(&mut super::motion::State, bool)>,
@@ -305,7 +329,20 @@ pub(super) fn row(
         _ => "Copy result",
     };
     let mut clip = rect.shrink(4.);
-    clip.max.x -= 105.;
+    let types = labels.types && !labels.slot;
+    let reserved = if labels.slot {
+        64.
+    } else if types || answer {
+        105.
+    } else {
+        10.
+    };
+    let right = rect.right() - reserved;
+    clip.max.x = if let Some(chord) = labels.chord {
+        binding(ui, &view, chord, right)
+    } else {
+        right
+    };
     let left = rect.left_center();
     let title = display_title(row);
     view.response.widget_info(|| {
@@ -362,13 +399,27 @@ pub(super) fn row(
         } else {
             badge(p, left + vec2(20., 0.), row);
         }
-        p.with_clip_rect(clip).text(
+        let bounds = p.with_clip_rect(clip).text(
             left + vec2(42., 0.),
             Align2::LEFT_CENTER,
-            title,
+            &title,
             FontId::proportional(14.),
             contrast.unwrap_or(if light { Color32::from_gray(31) } else { TEXT }),
         );
+        if let Some(text) = subtitle(row.kind, &title, &row.detail, labels.types)
+            && let Some((start, end)) = subtitle_bounds(bounds.right(), clip.right())
+        {
+            let mut area = clip;
+            area.min.x = start;
+            area.max.x = end;
+            p.with_clip_rect(area).text(
+                egui::pos2(start, center.y),
+                Align2::LEFT_CENTER,
+                text.chars().take(180).collect::<String>(),
+                FontId::proportional(13.),
+                detail_ink,
+            );
+        }
     }
     if !types && !answer {
         return view;
@@ -404,13 +455,13 @@ fn suffix_respects_unicode_boundaries_and_case() {
 }
 
 /// Keep the shortcut display in the same order as the registered chord.
-pub(super) fn binding(ui: &egui::Ui, view: &RowView, chord: &str) {
+fn binding(ui: &egui::Ui, view: &RowView, chord: &str, right: f32) -> f32 {
     let rect = view.painted;
     if !ui.is_rect_visible(rect) || rect.width() < 320. {
-        return;
+        return right;
     }
     let painter = view.painter.with_clip_rect(rect.intersect(ui.clip_rect()));
-    let mut x = rect.right() - 8.;
+    let mut x = right;
     let ink = ui.visuals().strong_text_color();
     for part in chord.rsplit('+') {
         let label = match part {
@@ -438,6 +489,7 @@ pub(super) fn binding(ui: &egui::Ui, view: &RowView, chord: &str) {
         painter.galley(chip.center() - text.size() / 2., text, ink);
         x -= width + 4.;
     }
+    x
 }
 
 pub(super) fn key_symbol(p: &egui::Painter, chip: egui::Rect, key: &str, ink: Color32) {
@@ -527,7 +579,18 @@ fn accesskit_exposes_displayed_result_titles_and_selection_only() {
     for selected in [false, true] {
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                row(ui, &result, selected, true, true, "", None);
+                row(
+                    ui,
+                    &result,
+                    selected,
+                    Labels {
+                        types: true,
+                        ..Default::default()
+                    },
+                    true,
+                    "",
+                    None,
+                );
             });
         });
         let tree = output.platform_output.accesskit_update.unwrap();
@@ -566,9 +629,20 @@ fn duplicate_titles_have_distinct_targets_and_replacement_rejects_old_clicks() {
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     for (i, item) in items.iter().enumerate() {
-                        if row(ui, item, i == 0, true, true, "", None)
-                            .response
-                            .clicked()
+                        if row(
+                            ui,
+                            item,
+                            i == 0,
+                            Labels {
+                                types: true,
+                                ..Default::default()
+                            },
+                            true,
+                            "",
+                            None,
+                        )
+                        .response
+                        .clicked()
                         {
                             clicked = Some(i);
                         }
@@ -628,8 +702,18 @@ fn dragged_row_and_binding_share_a_clipped_layer_above_results() {
         let _ = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 state.list_start(ui);
-                let view = self::row(ui, &row, true, false, true, "", Some((&mut state, true)));
-                binding(ui, &view, "Alt+T");
+                let view = self::row(
+                    ui,
+                    &row,
+                    true,
+                    Labels {
+                        chord: Some("Alt+T"),
+                        ..Default::default()
+                    },
+                    true,
+                    "",
+                    Some((&mut state, true)),
+                );
                 assert_eq!(view.painter.clip_rect(), ui.clip_rect());
                 sample = Some((
                     view.response.rect,
@@ -659,4 +743,22 @@ fn dragged_row_and_binding_share_a_clipped_layer_above_results() {
     assert_eq!(layer, egui::Order::Middle);
     assert_eq!(paint(0.03, vec![button(moved, false)]).2, layer);
     assert_eq!(paint(0.5, vec![]), (original, original, base));
+}
+
+#[test]
+fn subtitles_follow_row_visibility_and_leave_space_for_shortcuts() {
+    assert_eq!(subtitle("app", "Editor", "Applications", false), None);
+    assert_eq!(
+        subtitle("app", "Editor", "Applications", true),
+        Some("Applications")
+    );
+    assert_eq!(subtitle("file", "Sample", "Docs", false), Some("Docs"));
+    assert_eq!(
+        subtitle("snippet", "Example", "kw\nother", false),
+        Some("kw")
+    );
+    assert_eq!(subtitle("quicklink", "Find", "Find", true), None);
+    assert_eq!(subtitle("command", "Search", "internal", true), None);
+    assert_eq!(subtitle_bounds(30., 84.), None);
+    assert_eq!(subtitle_bounds(30., 85.), Some((36., 77.)));
 }

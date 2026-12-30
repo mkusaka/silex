@@ -1471,7 +1471,11 @@ impl Panel {
                                 ui,
                                 row,
                                 selected,
-                                types && !held && chord.is_none(),
+                                results::Labels {
+                                    types,
+                                    chord,
+                                    slot: held && i < 9,
+                                },
                                 self.app.demo,
                                 &self.query,
                                 animate_list.then_some((&mut self.motion, i < pinned)),
@@ -1484,9 +1488,6 @@ impl Panel {
                                 self.selected = i;
                             }
                             self.result_page.row(i, response.rect, ui.clip_rect());
-                            if !held && let Some(chord) = chord {
-                                results::binding(ui, &row_view, chord);
-                            }
                             if i < pinned && response.drag_started() {
                                 self.selected = i;
                             }

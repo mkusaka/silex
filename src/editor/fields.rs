@@ -103,6 +103,10 @@ pub(super) fn route(
         });
     });
     if let Some(field) = next {
+        // egui schedules focus movement before we consume Tab. A freshly
+        // focused edit does not acquire its lock until the next frame, so
+        // consecutive Tabs would otherwise move twice.
+        ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
         let id = ids[field];
         if field == APP {
             ui.memory_mut(|m| m.request_focus(id));

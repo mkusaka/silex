@@ -120,7 +120,7 @@ impl Catalog {
             .copied()
             .chain((self == Self::Mac).then_some("Finder"));
         let entries = names
-            .map(|name| (name.to_owned(), format!("{name}.app"), true))
+            .map(|name| crate::platform::CatalogEntry::new(name, format!("{name}.app"), true))
             .collect();
         let mut files = Files::new(true, entries, true);
         for (row, item) in files.rows.iter().zip(&mut files.items) {

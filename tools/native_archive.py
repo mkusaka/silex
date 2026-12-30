@@ -230,9 +230,17 @@ def install_cycle(archive, system, version, signer):
         account.mkdir()
         env = environment(account)
         installed = destination(account, system, Path(env["LOCALAPPDATA"]))
+
+        def verify_payload(folder):
+            if signer and system != "Linux":
+                signer.verify(folder / ("Silex.app" if system == "Darwin" else EXECUTABLES[system]))
+
         if signer and system == "Linux":
             signer.verify(archive)
         unpack(archive, staging, system, version, signed=signer is not None)
+        # Authenticate the extracted executables before invoking even the
+        # byte-matched installer. Recheck every installed copy independently.
+        verify_payload(staging)
         for name, expected in [("LICENSE", ROOT / "LICENSE"), ("README.md", ROOT / "README.md"),
                                ("INSTALL.md", ROOT / "docs/INSTALL.md")]:
             require((staging / name).read_bytes() == expected.read_bytes(),
@@ -253,11 +261,10 @@ def install_cycle(archive, system, version, signer):
             invoke(installer, "install")
             require(not installed.exists(), "Install preview modified the prefix")
             invoke(installer, "install", "--apply")
+            verify_payload(installed)
             require(b"Verified installation" in invoke(installed / "install.py", "status"),
                     "Installer did not recognize the installed payload")
             binary = installed / EXECUTABLES[system]
-            if signer and system != "Linux":
-                signer.verify(installed / "Silex.app" if system == "Darwin" else binary)
             if system == "Darwin":
                 check_login_status(installed, env)
             if not reinstall:
@@ -267,10 +274,11 @@ def install_cycle(archive, system, version, signer):
                 invoke(installer, "upgrade")
                 require(binary.is_file(), "Upgrade preview removed the executable")
                 invoke(installer, "upgrade", "--apply")
+                verify_payload(installed)
                 require(b"Verified installation" in invoke(installer, "status"),
                         "Upgrade did not preserve the expected application")
-                if signer and system != "Linux":
-                    signer.verify(installed / "Silex.app" if system == "Darwin" else binary)
+                if system == "Darwin":
+                    check_login_status(installed, env)
                 smoke(binary, home, version, upgraded=True)
             invoke(installer, "uninstall")
             require(binary.is_file(), "Uninstall preview removed the executable")

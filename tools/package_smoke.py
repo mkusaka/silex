@@ -15,16 +15,16 @@ import tarfile
 import tempfile
 import tomllib
 import zipfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 if __package__:
     from . import package
     from .deb_smoke import check_linux_icons
-    from .native_archive import check_bundle_icon, check_login_status
+    from .native_archive import check_bundle_icon, check_login_status, install_cycle
 else:
     import package
     from deb_smoke import check_linux_icons
-    from native_archive import check_bundle_icon, check_login_status
+    from native_archive import check_bundle_icon, check_login_status, install_cycle
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -94,6 +94,32 @@ def check_mac_helper(stage):
                 "Packaged login check must only request status")
 
 
+def check_signature_barrier(archive, system, version):
+    """An unverifiable native ZIP must stop before even the first installer preview."""
+    candidate = archive.parent.parent / "rejected.zip"
+    shutil.copyfile(archive, candidate)
+    if system == "Darwin":
+        # The signed layout adds CodeResources. No signature or credential is created.
+        with zipfile.ZipFile(candidate, "a") as bundle:
+            item = zipfile.ZipInfo(package.CODE_RESOURCES)
+            item.create_system = 3
+            item.external_attr = 0o100644 << 16
+            bundle.writestr(item, b"fixture")
+    signer = Mock()
+    signer.verify.side_effect = SystemExit("mock refusal")
+    with patch.object(subprocess, "run", side_effect=AssertionError("Ran unverified payload")):
+        try:
+            install_cycle(candidate, system, version, signer)
+        except SystemExit as error:
+            require(str(error) == "mock refusal", "Did not reach signature check")
+        else:
+            raise SystemExit("Accepted an unauthenticated payload")
+    signer.verify.assert_called_once()
+    target = signer.verify.call_args.args[0]
+    require(target.name == ("Silex.app" if system == "Darwin" else "silex.exe")
+            and target.parent.name == "staging", "Wrong preflight signature target")
+
+
 def check_zip_layouts(stage, version, env):
     """Exercise the real ZIP paths with placeholder bytes, without a native toolchain."""
     driver = """
@@ -148,6 +174,7 @@ entry()
             require(bundle.read(exe) == b"placeholder", "Wrong ZIP executable")
         require(Path(f"{archive}.sha256").read_bytes()
                 == f"{digest(archive)}  {archive.name}\n".encode("ascii"), "Wrong ZIP digest")
+        check_signature_barrier(archive, system, version)
         # A signing request must stop before an OS tool is invoked when no
         # identity was supplied. Never create keys or sign placeholder bytes.
         rejected = subprocess.run(

@@ -6,6 +6,13 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone, Default)]
 pub struct TrapHistory(Arc<Mutex<Option<Failure>>>);
 
+impl TrapHistory {
+    /// Reports whether a foreground call trapped without taking the next init record.
+    pub fn has_trap(&self) -> bool {
+        self.0.lock().is_ok_and(|record| record.is_some())
+    }
+}
+
 struct Failure {
     identity: Identity,
     info: Info,
@@ -104,8 +111,11 @@ mod tests {
             },
             next: TrapHistory::default(),
         };
+        assert!(!run.next.has_trap());
         run.record("update", 512, Some(12));
+        assert!(run.next.has_trap());
         let info = run.previous(run.next.clone()).unwrap();
+        assert!(!run.next.has_trap());
         assert_eq!(info.used, 500);
         let mut e = Encoder::new(Vec::new());
         info.encode(&mut e);

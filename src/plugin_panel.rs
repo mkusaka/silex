@@ -2,6 +2,7 @@
 mod confirmation;
 mod demo;
 mod detail;
+mod failure;
 mod form;
 mod inline;
 #[cfg(test)]
@@ -68,7 +69,7 @@ struct Worker {
     stop: silex::services::Cancel,
     grant: Receiver<(bool, plugin::Storage)>,
     input: SyncSender<Message>,
-    output: Receiver<Result<Value, String>>,
+    output: Receiver<Result<Value, failure::Failure>>,
 }
 
 #[derive(Default)]
@@ -88,6 +89,7 @@ pub struct PluginPanel {
     suspend_pending: bool,
     wake: Option<std::time::Instant>,
     error: String,
+    failure_title: Option<&'static str>,
     retry_ready: bool,
     key: String,
     arg: String,
@@ -223,6 +225,7 @@ impl PluginPanel {
             grant,
         });
         self.busy = true;
+        let failures = self.failures.clone();
         std::thread::spawn(move || {
             let (mut session, initial) =
                 match Session::prepare_tracked(&home, &key, &arg, environment, history).and_then(
@@ -246,7 +249,7 @@ impl PluginPanel {
                 ) {
                     Ok(pair) => pair,
                     Err(e) => {
-                        let _ = tx.send(Err(e));
+                        let _ = tx.send(Err(failure::Failure::startup(&e, failures.has_trap())));
                         return;
                     }
                 };
@@ -273,7 +276,11 @@ impl PluginPanel {
                     view["logs"] = serde_json::json!(session.logs().collect::<Vec<_>>());
                 }
                 let failed = response.is_err();
-                if tx.send(response).is_err() || failed {
+                if tx
+                    .send(response.map_err(|_| failure::Failure::STOPPED))
+                    .is_err()
+                    || failed
+                {
                     break;
                 }
             }
@@ -281,6 +288,11 @@ impl PluginPanel {
             // thread. A stopped or revoked session rejects further calls.
             session.retire();
         });
+    }
+    fn worker_failure(&mut self, failure: failure::Failure) {
+        self.failure_title = Some(failure.title);
+        self.error = failure.detail.into();
+        self.worker = None;
     }
     fn poll(&mut self, ui: &egui::Ui) {
         let Some(worker) = self.worker.as_ref().filter(|_| self.busy) else {
@@ -310,14 +322,8 @@ impl PluginPanel {
                     return;
                 }
             }
-            Ok(Err(e)) => {
-                self.error = e;
-                self.worker = None;
-            }
-            Err(TryRecvError::Disconnected) => {
-                self.error = "Plugin worker exited.".into();
-                self.worker = None;
-            }
+            Ok(Err(failure)) => self.worker_failure(failure),
+            Err(TryRecvError::Disconnected) => self.worker_failure(failure::Failure::STOPPED),
             Err(TryRecvError::Empty) => {
                 ui.ctx().request_repaint_after(Duration::from_millis(40));
                 return;
@@ -356,8 +362,7 @@ impl PluginPanel {
                 self.busy = true;
                 ctx.request_repaint()
             } else {
-                self.error = "Could not send plugin event.".into();
-                self.worker = None
+                self.worker_failure(failure::Failure::STOPPED);
             }
         }
     }
@@ -530,6 +535,9 @@ impl PluginPanel {
             }
         }
         if !self.error.is_empty() {
+            if let Some(title) = self.failure_title {
+                ui.heading(title);
+            }
             ui.colored_label(Color32::LIGHT_RED, &self.error);
             self.retry_ready = self.worker.is_none() && !self.from_root && !self.busy;
             if self.retry_ready && confirmation::retry(ui, retry_ready) {

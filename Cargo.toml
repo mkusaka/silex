@@ -15,7 +15,7 @@ sha2 = "0.10.9"
 chrono = "0.4"
 getrandom = "0.4"
 global-hotkey = {version="0.7",optional=true}
-wasmi = { version = "0.46", features = ["simd"] }
+wasmi = { version = "0.47", features = ["simd"] }
 minicbor = { version = "0.26", features = ["std"] }
 url = "2"
 wgpu = { version = "27", optional = true }

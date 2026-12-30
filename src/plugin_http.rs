@@ -7,8 +7,19 @@ use std::collections::BTreeMap;
 pub(super) struct Queue {
     pub domains: Vec<String>,
     pub review: bool,
-    pub pending: BTreeMap<u64, String>,
+    pub pending: BTreeMap<u64, Pending>,
     serial: u64,
+}
+
+pub(super) struct Pending {
+    pub url: String,
+    timeout_ms: u32,
+}
+
+impl Pending {
+    fn timeout(&self) -> String {
+        format!("{}.{:03}", self.timeout_ms / 1000, self.timeout_ms % 1000)
+    }
 }
 
 fn declared(host: &str, pattern: &str) -> bool {
@@ -30,12 +41,13 @@ fn declared(host: &str, pattern: &str) -> bool {
     }
 }
 
-fn request(payload: &[u8], domains: &[String]) -> Wasm<String> {
+fn request(payload: &[u8], domains: &[String]) -> Wasm<Pending> {
     if payload.len() > 4096 {
         return Err(invalid());
     }
     let mut d = Decoder::new(payload);
     let mut target = None;
+    let mut timeout_ms = 10_000;
     let mut query = Vec::new();
     for _ in 0..pairs(&mut d)? {
         match d.str().map_err(|_| invalid())? {
@@ -43,7 +55,7 @@ fn request(payload: &[u8], domains: &[String]) -> Wasm<String> {
             "m" if d.str().ok() == Some("GET") => (),
             "s" if d.str().ok() == Some("memory") => (),
             "to" => {
-                d.u32().map_err(|_| invalid())?;
+                timeout_ms = d.u32().map_err(|_| invalid())?.clamp(1, 10_000);
             }
             "q" => {
                 let count = d
@@ -91,16 +103,19 @@ fn request(payload: &[u8], domains: &[String]) -> Wasm<String> {
     if url.as_str().len() > 2048 {
         return Err(invalid());
     }
-    Ok(url.into())
+    Ok(Pending {
+        url: url.into(),
+        timeout_ms,
+    })
 }
 impl Queue {
     pub fn enqueue(&mut self, payload: &[u8]) -> Option<u64> {
         if !self.review || self.pending.len() >= 16 {
             return None;
         }
-        let url = request(payload, &self.domains).ok()?;
+        let pending = request(payload, &self.domains).ok()?;
         self.serial = self.serial.checked_add(1)?;
-        self.pending.insert(self.serial, url);
+        self.pending.insert(self.serial, pending);
         Some(self.serial)
     }
 }
@@ -111,8 +126,9 @@ fn response(mut bytes: Vec<u8>) -> Option<(u16, Vec<u8>)> {
     bytes.truncate(start);
     (100..600).contains(&status).then_some((status, bytes))
 }
-fn get(url: &str, stop: &Cancel) -> Option<(u16, Vec<u8>)> {
+fn get(request: &Pending, stop: &Cancel) -> Option<(u16, Vec<u8>)> {
     use std::net::{IpAddr, ToSocketAddrs};
+    let url = &request.url;
     let parsed = url::Url::parse(url).ok()?;
     let host = parsed.domain()?;
     let ip = (host, 443)
@@ -135,13 +151,14 @@ fn get(url: &str, stop: &Cancel) -> Option<(u16, Vec<u8>)> {
         "--resolve",
         &resolve,
         "--max-time",
-        "10",
+        &request.timeout(),
         "--write-out",
         "%{http_code}",
         "--url",
         url,
     ]);
-    response(checked(&mut cmd, None, 1024 * 1024 + 3, stop, 11).ok()?)
+    let seconds = u64::from(request.timeout_ms).div_ceil(1000) + 1;
+    response(checked(&mut cmd, None, 1024 * 1024 + 3, stop, seconds).ok()?)
 }
 pub(super) fn done(id: u64, result: Option<(u16, &[u8])>, approved: bool) -> Vec<u8> {
     let mut e = Encoder::new(Vec::new());
@@ -190,11 +207,15 @@ impl Session {
         approve: bool,
         stop: &Cancel,
     ) -> Result<Json, String> {
-        if self.stopped || self.store.data().queue.pending.get(&id).map(String::as_str) != Some(url)
-        {
-            return Err("This request is no longer active.".into());
-        }
-        let reply = if approve { get(url, stop) } else { None };
+        let request = self
+            .store
+            .data()
+            .queue
+            .pending
+            .get(&id)
+            .filter(|req| !self.stopped && req.url == url)
+            .ok_or("This request is no longer active.")?;
+        let reply = if approve { get(request, stop) } else { None };
         self.send(Event::Http(
             id,
             reply
@@ -207,6 +228,30 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn deadlines_are_bound_to_the_reviewed_request() {
+        let mut queue = Queue {
+            review: true,
+            domains: vec!["example.org".into()],
+            ..Default::default()
+        };
+        for (n, expected) in [(0, "0.001"), (1234, "1.234"), (u32::MAX, "10.000")] {
+            let mut e = Encoder::new(Vec::new());
+            e.map(2)
+                .unwrap()
+                .str("u")
+                .unwrap()
+                .str("https://example.org")
+                .unwrap()
+                .str("to")
+                .unwrap()
+                .u32(n)
+                .unwrap();
+            let id = queue.enqueue(&e.into_writer()).unwrap();
+            assert_eq!(queue.pending[&id].timeout(), expected);
+        }
+        assert_eq!(queue.pending[&2].timeout(), "1.234");
+    }
     #[test]
     fn wildcard_only_covers_one_label() {
         let patterns = ["*.example.org".into()];
@@ -239,7 +284,7 @@ mod tests {
         assert_eq!(queue.enqueue(raw), None);
         queue.domains.push("example.org".into());
         assert_eq!(queue.enqueue(raw), Some(1));
-        assert_eq!(queue.pending[&1], "https://example.org/?q=a%26b");
+        assert_eq!(queue.pending[&1].url, "https://example.org/?q=a%26b");
         assert_eq!(queue.enqueue(b"\xa1\x61u\x72http://example.org"), None);
         assert_eq!(
             queue.enqueue(b"\xa2\x61u\x73https://example.org\x62sk\x61a"),

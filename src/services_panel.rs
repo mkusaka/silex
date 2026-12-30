@@ -524,6 +524,10 @@ impl ServicesPanel {
         self.query = prompt.trim().to_owned();
         self.chat_focus = true;
     }
+    pub(crate) fn enter_dictionary_tab(&mut self, app: &Launcher, ctx: &egui::Context, tab: usize) {
+        self.enter(app, ctx);
+        self.tab = tab;
+    }
     pub fn prefill_dictionary(&mut self, app: &Launcher, ctx: &egui::Context, word: &str) {
         self.enter(app, ctx);
         let (tab, term) = services::dictionary_query(word);

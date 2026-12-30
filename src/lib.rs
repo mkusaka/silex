@@ -643,21 +643,7 @@ impl Launcher {
             let lower = word.to_ascii_lowercase();
             if (3..=40).contains(&word.len())
                 && word.bytes().all(|b| b.is_ascii_alphabetic())
-                && !matches!(
-                    lower.as_str(),
-                    "def"
-                        | "define"
-                        | "dict"
-                        | "dictionary"
-                        | "syn"
-                        | "syns"
-                        | "synonyms"
-                        | "thes"
-                        | "thesaurus"
-                        | "etym"
-                        | "etymology"
-                        | "origin"
-                )
+                && services::dictionary::tab_keyword(word).is_none()
                 && !self.profile.hidden().contains(&format!("dict:{lower}"))
             {
                 hits.push(Row {

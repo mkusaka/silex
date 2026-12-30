@@ -268,6 +268,34 @@ impl Panel {
         }
         ctx.send_viewport_cmd(ViewportCommand::Close)
     }
+    fn dictionary_tab_target(&self) -> Option<usize> {
+        if self.app.mode != "root"
+            || self.actions
+            || self.inspection.is_some()
+            || self.root_plugins.focused()
+            || self.app.profile.hidden().contains("command:dictionary")
+        {
+            return None;
+        }
+        let selected = self.rows.get(self.selected);
+        if selected.is_some_and(|row| {
+            row.kind == "quicklink" && row.detail.eq_ignore_ascii_case(self.query.trim())
+        }) {
+            return None;
+        }
+        silex::services::dictionary::tab_keyword(&self.query).or_else(|| {
+            selected
+                .filter(|row| row.key == "command:dictionary")
+                .map(|_| 0)
+        })
+    }
+    fn enter_dictionary_tab(&mut self, ctx: &egui::Context, tab: usize) {
+        if self.app.set_mode("dictionary").is_ok() {
+            self.services.enter_dictionary_tab(&self.app, ctx, tab);
+            self.query.clear();
+            self.refresh();
+        }
+    }
     fn activate(&mut self, ctx: &egui::Context) {
         let Some(row) = self.rows.get(self.selected).cloned() else {
             return;
@@ -666,6 +694,8 @@ impl Panel {
                 self.root_plugins.complete();
             } else if self.inspection.is_some() {
                 self.inspection = None;
+            } else if let Some(tab) = self.dictionary_tab_target() {
+                self.enter_dictionary_tab(ctx, tab);
             } else {
                 self.open_inspection(0);
             }
@@ -1020,6 +1050,7 @@ impl Panel {
         }
         let was_open = self.actions;
         let mut reorder = None;
+        let mut tab_pick = None;
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -1149,6 +1180,16 @@ impl Panel {
                                     }
                                     if results::shortcut(ui, action, &["Enter"]).clicked() {
                                         activate = true;
+                                    }
+                                    if let Some(tab) = self.dictionary_tab_target()
+                                        && results::shortcut(
+                                            ui,
+                                            ["Definitions", "Thesaurus", "Etymology"][tab],
+                                            &["Tab"],
+                                        )
+                                        .clicked()
+                                    {
+                                        tab_pick = Some(tab);
                                     }
                                 },
                             );
@@ -1338,7 +1379,9 @@ impl Panel {
             });
         let (picked, pin) = self.action_menu(ctx, up, down, enter, was_open);
         activate = picked || (activate && !was_open);
-        if let Some((from, to)) = reorder {
+        if let Some(tab) = tab_pick {
+            self.enter_dictionary_tab(ctx, tab);
+        } else if let Some((from, to)) = reorder {
             if let Err(e) = self.reorder(from, to) {
                 self.notice = e;
             }
@@ -1467,6 +1510,33 @@ mod tests {
             let _ = ctx.run(Default::default(), |c| panel.draw(c));
         }
     }
+    #[test]
+    fn dictionary_keyword_tab_opens_the_requested_view_and_preserves_other_tab_actions() {
+        for (keyword, tab) in [("DEF", 0), ("syn", 1), ("origin", 2)] {
+            let ctx = egui::Context::default();
+            let mut panel = Panel::new(Launcher::new(Default::default(), true));
+            panel.query = keyword.into();
+            panel.refresh();
+            assert_eq!(panel.dictionary_tab_target(), Some(tab));
+            panel.actions = true;
+            assert!(panel.dictionary_tab_target().is_none());
+            panel.actions = false;
+            let input = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: Key::Tab,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                }],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |c| panel.draw(c));
+            assert_eq!(panel.app.mode, "dictionary");
+            assert!(panel.query.is_empty() && panel.inspection.is_none());
+        }
+    }
+
     #[test]
     fn tab_inspects_and_escape_keeps_original_expression() {
         let ctx = egui::Context::default();

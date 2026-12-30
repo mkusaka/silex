@@ -28,6 +28,7 @@ enumerates installed applications or runs a script, extension or provider.
 | config/emoji-favorites.tsv | Require the v1 favorites header and validate the input size. |
 | config/glass-custom-1.tsv through config/glass-custom-6.tsv | Preserve saved slots with valid fill channels. Additional fields remain available for round trips. |
 | config/window-layouts.tsv | Validate saved names, bundle ordinals, display indices and normalized rectangles before copying. |
+| config/gif.tsv | Import the conversion size only. Keep the destination library path and ignore source paths. |
 | config/widgets.tsv | Validate v1 widget ordering, enabled slots and price symbol. |
 | config/snippets.tsv | Preserve v1 snippet templates without expanding them. |
 | config/quicklinks.tsv | Preserve HTTP and HTTPS rows and deletion markers. Reject URLs containing inline credentials. |
@@ -40,6 +41,13 @@ enumerates installed applications or runs a script, extension or provider.
 | share/calc-history.tsv | Include only with `--history`. Validate Calculator, Convert, Currency and Crypto entries with the same decoder as the desktop. |
 | share/rates-cache.tsv | Include only with `--history`. Preserve v1 data and convert dated fiat and cryptocurrency records for offline use. |
 | share/clipboard.tsv | Include only with `--history`. Require readable v2 history. External images are never opened or copied. |
+
+The GIF importer takes the last valid upstream `max_kb` value. It skips
+sizes outside the local conversion range of 64–16,384 KiB. With an existing
+destination file, a changed limit requires `--replace`. The importer appends
+the new limit and preserves the destination's previous settings. It never
+follows the source library path, opens media or copies the GIF index.
+The machine-specific application cache (`catalog.tsv`) is also excluded.
 
 ### Local conversions and history
 
@@ -169,8 +177,8 @@ silex migrate-profile "$SOURCE" --hotkeys --apply
 
 The command skips byte-identical files. A different destination file
 blocks the entire apply unless you explicitly add `--replace`. That option
-replaces affected TSV files in full. Typed settings and item shortcuts
-retain unrelated destination entries. Repeat any flags such as `--history`
+replaces affected TSV files in full, except for the GIF settings merge.
+Typed settings and item shortcuts retain unrelated destination entries. Repeat any flags such as `--history`
 or `--hotkeys` when applying.
 A dry run makes no changes. Applying reopens and validates the source,
 so keep both directories stable between review and application.

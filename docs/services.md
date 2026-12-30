@@ -59,7 +59,7 @@ A loopback rehearsal found that curl's include mode buffered the response header
 
 ## Dictionary & Thesaurus
 
-From the root search field, use `define`, `def`, `dict`, `syn`, `syns`, `synonyms`, `thes`, `thesaurus`, `etym`, `etymology` or `origin` followed by a word or phrase. The preview reads only local entries, or built-in examples in the demo. A missing local entry prompts Enter. Enter opens the requested tab with the original spelling. The control search row exposes the answer as copy text.
+Type a dictionary keyword alone and press Tab to open that section. The footer shows the target tab. From the root search field, use `define`, `def`, `dict`, `syn`, `syns`, `synonyms`, `thes`, `thesaurus`, `etym`, `etymology` or `origin` followed by a word or phrase. The preview reads only local entries, or built-in examples in the demo. A missing local entry prompts Enter. Enter opens the requested tab with the original spelling. The control search row exposes the answer as copy text.
 
 The offline demo contains ephemeral, serendipity, perspicacious, pansy,
 switchblade, blood and anomaly. It also recognizes serendipitous,

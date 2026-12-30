@@ -439,13 +439,11 @@ pub struct Entry {
 }
 pub fn dictionary_query(raw: &str) -> (usize, &str) {
     let text = raw.trim();
-    if let Some((prefix, word)) = text.split_once(' ') {
-        match prefix.to_ascii_lowercase().as_str() {
-            "def" | "dict" | "define" => (0, word.trim()),
-            "syn" | "syns" | "synonyms" | "thes" | "thesaurus" => (1, word.trim()),
-            "etym" | "etymology" | "origin" => (2, word.trim()),
-            _ => (0, text),
-        }
+    if let Some((prefix, word)) = text.split_once(' ')
+        && !prefix.eq_ignore_ascii_case("dictionary")
+        && let Some(tab) = dictionary::tab_keyword(prefix)
+    {
+        (tab, word.trim())
     } else {
         (0, text)
     }

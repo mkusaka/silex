@@ -1594,7 +1594,7 @@ impl Session {
                     .queue
                     .pending
                     .iter()
-                    .map(|(i, url)| json!({"id":i,"url":url}))
+                    .map(|(i, request)| json!({"id":i,"url":request.url}))
                     .collect::<Vec<_>>()
             );
         }

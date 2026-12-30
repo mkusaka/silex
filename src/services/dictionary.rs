@@ -2,6 +2,17 @@
 use super::{Entry, dictionary_query, local_dictionary};
 use crate::{Action, Launcher, Row};
 
+/// The bare Dictionary keyword also opens Definitions. Only its shorter aliases
+/// accept a word on the same line in the reference launcher.
+pub fn tab_keyword(query: &str) -> Option<usize> {
+    match query.trim().to_ascii_lowercase().as_str() {
+        "def" | "dict" | "define" | "dictionary" => Some(0),
+        "syn" | "syns" | "synonyms" | "thes" | "thesaurus" => Some(1),
+        "etym" | "etymology" | "origin" => Some(2),
+        _ => None,
+    }
+}
+
 pub(crate) fn preview(app: &Launcher, query: &str) -> Option<Row> {
     let raw = query.trim();
     let (tab, term) = dictionary_query(raw);
@@ -236,6 +247,26 @@ pub fn entry(word: &str) -> Entry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_keywords_are_bare_and_case_insensitive() {
+        for (tab, words) in [
+            (0, "def dict define Dictionary"),
+            (1, "syn syns synonyms thes thesaurus"),
+            (2, "etym etymology origin"),
+        ] {
+            for keyword in words.split_whitespace() {
+                assert_eq!(
+                    tab_keyword(&format!("  {}  ", keyword.to_uppercase())),
+                    Some(tab)
+                );
+            }
+        }
+        for other in ["", "dic", "def word", "ephemeral"] {
+            assert_eq!(tab_keyword(other), None);
+        }
+        assert_eq!(dictionary_query("dictionary word"), (0, "dictionary word"));
+    }
 
     #[test]
     fn root_previews_share_offline_entries_and_tab_aliases() {

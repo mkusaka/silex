@@ -23,6 +23,7 @@ const FILES: &[&str] = &[
     "config/glass-custom-5.tsv",
     "config/glass-custom-6.tsv",
     "config/widgets.tsv",
+    GIF_CONFIG,
     "config/emoji-combos.tsv",
     "config/emoji-favorites.tsv",
     "config/window-layouts.tsv",
@@ -130,6 +131,42 @@ fn languages(line: &str) -> bool {
         _ => false,
     }
 }
+const GIF_CONFIG: &str = "config/gif.tsv";
+const GIF_LIMIT: u64 = 65536;
+
+// Import only the numeric conversion setting. A source library can point to
+// any local directory, and must never select a destination for future writes.
+fn gif_limit(raw: &str) -> Option<u32> {
+    raw.lines().rev().find_map(|line| {
+        let (key, value) = line.split_once('\t')?;
+        if !key.trim().eq_ignore_ascii_case("max_kb") {
+            return None;
+        }
+        let value = value.trim();
+        if !value.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let n = value.parse().ok()?;
+        (64..=1_048_576).contains(&n).then_some(n)
+    })
+}
+
+fn merge_gif(previous: &str, setting: &str) -> Result<String> {
+    if gif_limit(previous) == gif_limit(setting) {
+        return Ok(previous.to_owned());
+    }
+    let separator = if previous.is_empty() || previous.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    let result = format!("{previous}{separator}{setting}");
+    if result.len() as u64 > GIF_LIMIT {
+        return Err(INVALID.into());
+    }
+    Ok(result)
+}
+
 fn validate(name: &str, raw: &str) -> Result<()> {
     let mut lines = raw.lines();
     let first = lines.next().unwrap_or_default();
@@ -220,6 +257,12 @@ fn collect(
         match name {
             "config/overrides.tsv" => raw = settings.overrides(&raw, shortcuts.as_deref_mut())?,
             "config/glass.tsv" => settings.glass(&raw)?,
+            GIF_CONFIG => {
+                let Some(kb @ 64..=16384) = gif_limit(&raw) else {
+                    continue;
+                };
+                raw = format!("max_kb\t{kb}\n");
+            }
             "share/rates-cache.tsv" => rates::translate(&raw, &mut files)?,
             "share/usage.tsv" => {
                 validate(name, &raw)?;
@@ -344,7 +387,9 @@ pub fn cli(root: &Path, args: &[String]) -> Result<Value> {
         flag("--history"),
         opted_in.then_some(&mut shortcuts),
     )?;
-    let count = settings.values.len() + usize::from(shortcuts.has_summon());
+    let count = settings.values.len()
+        + usize::from(shortcuts.has_summon())
+        + usize::from(files.contains_key(GIF_CONFIG));
     let inert = settings.inert + shortcuts.unsupported;
     if files.contains_key(rates::FIAT) || files.contains_key(rates::CRYPTO) {
         base(root, "cache")?;
@@ -363,13 +408,19 @@ pub fn cli(root: &Path, args: &[String]) -> Result<Value> {
     }
     let mut undo = Undo::new();
     let mut conflicts = Vec::new();
-    for (name, new) in &files {
-        let old = read(&root.join(name), LIMIT)?;
+    for (name, new) in &mut files {
+        let old = read(
+            &root.join(name),
+            if name == GIF_CONFIG { GIF_LIMIT } else { LIMIT },
+        )?;
+        if name == GIF_CONFIG {
+            *new = merge_gif(old.as_deref().unwrap_or_default(), new)?;
+        }
         if old.as_ref() == Some(new) {
             continue;
         }
         if old.is_some() {
-            conflicts.push(name);
+            conflicts.push(name.clone());
         }
         undo.insert(name.clone(), (old, digest(new)));
     }
@@ -462,6 +513,49 @@ mod tests {
     }
 
     #[test]
+    fn gif_conversion_limit_never_imports_the_library_path() {
+        let (dir, source, dst) = fixture();
+        let path = source.to_string_lossy().into_owned();
+        let setting = "# comment\nlibrary\tprivate-marker\nMAX_KB\t65\nmax_kb\t512\nmax_kb\t1\n";
+        fs::write(source.join(GIF_CONFIG), setting).unwrap();
+        let existing = "library\tlocal-marker\nmax_kb\t256";
+        fs::create_dir_all(dst.join("config")).unwrap();
+        fs::write(dst.join(GIF_CONFIG), existing).unwrap();
+        let mut args = vec![path];
+        let report = cli(&dst, &args).unwrap();
+        assert_eq!(report["conflicts"], json!([GIF_CONFIG]));
+        assert!(!report.to_string().contains("marker"));
+        args.push("--apply".into());
+        assert!(cli(&dst, &args).is_err());
+        args.push("--replace".into());
+        cli(&dst, &args).unwrap();
+        assert_eq!(
+            fs::read_to_string(dst.join(GIF_CONFIG)).unwrap(),
+            format!("{existing}\nmax_kb\t512\n")
+        );
+        assert_eq!(cli(&dst, &args).unwrap()["changes"], json!([]));
+        cli(&dst, &["--rollback".into()]).unwrap();
+        assert_eq!(fs::read_to_string(dst.join(GIF_CONFIG)).unwrap(), existing);
+        for raw in [
+            "max_kb\t1",
+            "max_kb\t+64",
+            "max_kb\t2048\nmax_kb\t16385",
+            "library\tprivate-marker",
+        ] {
+            fs::write(source.join(GIF_CONFIG), raw).unwrap();
+            let preview = cli(&dst, &args[..1]).unwrap();
+            assert_eq!(preview["conflicts"], json!([]));
+            assert!(
+                !preview["changes"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(GIF_CONFIG))
+            );
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn portable_profile_import_and_guarded_rollback() {
         let (dir, source, dst) = fixture();
         let path = source.to_string_lossy().into_owned();
@@ -483,19 +577,20 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+        assert_eq!(
+            crate::settings::registry::hotkey(&dst.join("config")).as_deref(),
+            Some(if cfg!(windows) {
+                "Ctrl+Space"
+            } else {
+                "Super+Space"
+            })
+        );
         let values = crate::settings::registry::overrides(&dst.join("config")).unwrap();
         for (key, value) in [
             ("accent", json!("copper")),
             ("app_icon", json!("velvet")),
             ("app_icon_thread", json!(true)),
-            (
-                "summon_hotkey",
-                json!(if cfg!(windows) {
-                    "ctrl+space"
-                } else {
-                    "cmd+space"
-                }),
-            ),
+            ("summon_hotkey", json!("cmd+space")),
             ("clipboard.enabled", json!(false)),
             ("clipboard.ignored_apps", json!(["editor"])),
             ("hyperkey.quick_press", json!("escape")),

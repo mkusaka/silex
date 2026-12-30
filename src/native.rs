@@ -5,6 +5,7 @@ pub mod application;
 pub mod devices;
 #[path = "native/linux_settings.rs"]
 mod linux_settings;
+mod microphone;
 #[cfg(any(target_os = "macos", test))]
 pub mod open_dialog;
 pub mod open_with;
@@ -159,9 +160,7 @@ if (!workspace.openURL(url)) throw Error("Reopen failed");
             "x-apple.systempreferences:com.apple.BluetoothSettings",
         )?,
         "camera" => cmd("/usr/bin/open", &["-a", "Photo Booth"]),
-        "mic-mute" => osascript(
-            "if (input volume of (get volume settings)) > 0 then\n set volume input volume 0\nelse\n set volume input volume 75\nend if",
-        ),
+        "mic-mute" => microphone::level(),
         "pick-color" => osascript(
             "set rgb to choose color\nreturn ((item 1 of rgb) as text) & \",\" & (item 2 of rgb) & \",\" & (item 3 of rgb)",
         ),
@@ -732,6 +731,7 @@ fn dispatch(os: &str, key: &str) -> Result<String> {
         "latest-open" => Err("Confirm a specific download before opening".into()),
         "audio-next-input" | "audio-next-output" => cycle(os, key),
         "keep-awake" => toggle_awake(os),
+        "mic-mute" if os == "macos" => microphone::toggle(),
         "copy-now-playing" => playing(crate::media::snapshot()?),
         "eject-all" if os == "macos" => eject_status(&execute(plan(os, key)?, None, true, 30)?),
         "dismiss-notifications" if os == "macos" => dismissal_status(&read(plan(os, key)?)?),

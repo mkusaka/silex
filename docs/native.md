@@ -28,7 +28,7 @@ command line or restore a previous document.
 | Bluetooth | bluetoothctl | blueutil | PowerShell PnP inventory and Settings |
 | Camera | FFmpeg V4L2 or desktop camera app | FFmpeg AVFoundation or Photo Booth | FFmpeg DirectShow or Camera application |
 | Next Input Device, Next Output Device | pactl, excluding output monitors | SwitchAudioSource | Windows Core Audio via PowerShell |
-| Toggle Microphone Mute | wpctl | Input volume toggles between zero and 75 percent | Windows Core Audio via PowerShell |
+| Toggle Microphone Mute | wpctl | Input gain with per-device restore | Windows Core Audio via PowerShell |
 | Copy Now Playing | playerctl | Running Music or Spotify | Windows media session |
 | Pick Color | Zenity | System color dialog | Windows Forms color dialog |
 | Lock Screen, Start Screen Saver | loginctl, xdg-screensaver | System Events, ScreenSaverEngine | Workstation lock, system command |
@@ -284,3 +284,21 @@ names or identifiers are returned. Requests can partly succeed before
 an error or the 30-second timeout. Verify the volume has disappeared
 before disconnecting a device. Run `node src/native/eject_mock.cjs` to
 exercise the selection logic with synthetic volumes and a recording sink.
+
+### Microphone gain on macOS
+
+The microphone command reduces input gain to zero through Standard
+Additions. It is not a hardware privacy switch. When SwitchAudioSource
+is installed, the command checks the exact default input UID before,
+during and after the change. Successful reductions retain the previous
+gain for up to 16 inputs in memory. Restoring one removes its record.
+An unknown device without a saved value, or a system without the optional
+helper, uses 75 percent when restoring from zero. No UID or gain is saved
+to disk.
+
+The installer does not add the helper. A failed helper read aborts the
+operation. Concurrent requests are refused. Gain is rechecked immediately
+before the write and read back afterward. A hot-plug event during the
+write can still affect the newly selected input. Channel-level Core Audio
+mute controls are outside this gain fallback. The Rust fixtures use
+synthetic UIDs, level readings and write receipts.

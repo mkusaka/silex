@@ -21,15 +21,17 @@ impl Session {
     }
 
     pub(super) fn read(&self, text: &str, path: &str) -> Option<super::CatalogEntry> {
-        use std::os::unix::fs::PermissionsExt;
-        let mut entry = parse(text, &self.desktops, |name| {
-            available(name, &self.dirs, |path| {
-                path.metadata()
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            })
-        })?;
+        let mut entry = parse(text, &self.desktops, |name| self.available(name))?;
         entry.path = path.into();
         Some(entry)
+    }
+
+    fn available(&self, name: &str) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        available(name, &self.dirs, |path| {
+            path.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
     }
 }
 
@@ -51,12 +53,104 @@ fn matches_desktop(list: &str, current: &str) -> bool {
         .any(|name| current.split(':').any(|session| session == name))
 }
 
+fn fields(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    let mut active = false;
+    text.lines().map(str::trim).filter_map(move |line| {
+        if line.starts_with('[') {
+            active = line == "[Desktop Entry]";
+            return None;
+        }
+        if !active {
+            return None;
+        }
+        let (key, value) = line.split_once('=')?;
+        Some((key.trim(), value.trim()))
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn launch(target: &str, web: bool) -> Result<std::process::Command, String> {
+    use std::io::Read;
+    let path = Path::new(target);
+    let mut data = String::new();
+    let entry = if !web && target.ends_with(".desktop") && !path.is_dir() {
+        const LIMIT: u64 = 1024 * 1024;
+        let invalid = "Cannot read this desktop entry.";
+        if !path
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= LIMIT)
+        {
+            return Err(invalid.into());
+        }
+        std::fs::File::open(path)
+            .and_then(|f| f.take(LIMIT + 1).read_to_string(&mut data))
+            .map_err(|_| invalid)?;
+        if data.len() as u64 > LIMIT {
+            return Err(invalid.into());
+        }
+        Some(data.as_str())
+    } else {
+        None
+    };
+    plan(
+        entry,
+        |name| Session::capture().available(name),
+        Path::is_dir,
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn plan(
+    entry: Option<&str>,
+    executable: impl Fn(&str) -> bool,
+    directory: impl Fn(&Path) -> bool,
+) -> Result<std::process::Command, String> {
+    use std::process::Command;
+    let mut command = if let Some(text) = entry {
+        let mut required = None;
+        let mut working = None;
+        for (key, value) in fields(text).filter(|(_, v)| !v.is_empty()) {
+            match key {
+                "TryExec" if required.is_none() => required = Some(value),
+                "Path" => {
+                    let dir = Path::new(value);
+                    if working.is_some()
+                        || value.chars().any(char::is_control)
+                        || !dir.is_absolute()
+                        || !directory(dir)
+                    {
+                        return Err("Application working directory unavailable.".into());
+                    }
+                    working = Some(dir);
+                }
+                _ => {}
+            }
+        }
+        if required.is_some_and(|name| !executable(name)) {
+            return Err(
+                "Required application unavailable. Reload Applications and try again.".into(),
+            );
+        }
+        let mut cmd = Command::new("gio");
+        cmd.arg("launch");
+        if let Some(dir) = working {
+            cmd.current_dir(dir);
+        }
+        cmd
+    } else {
+        Command::new("xdg-open")
+    };
+    for key in ["ARGV0", "APPIMAGE", "APPDIR", "OWD"] {
+        command.env_remove(key);
+    }
+    Ok(command)
+}
+
 pub(super) fn parse(
     text: &str,
     current: &str,
     executable: impl FnOnce(&str) -> bool,
 ) -> Option<super::CatalogEntry> {
-    let mut active = false;
     let mut title = None;
     let mut icon = false;
     let mut generic = "";
@@ -65,18 +159,8 @@ pub(super) fn parse(
     let mut required = None;
     let mut only = None;
     let mut excluded = None;
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            active = line == "[Desktop Entry]";
-            continue;
-        }
-        if !active {
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        match (key.trim(), value.trim()) {
+    for (key, value) in fields(text) {
+        match (key, value) {
             ("Type", kind) if kind != "Application" => return None,
             ("NoDisplay" | "Hidden", "true") => return None,
             (_, "") => (),
@@ -114,6 +198,34 @@ pub(super) fn parse(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn activation_rechecks_prerequisites_without_evaluating_exec_or_action_sections() {
+        let raw = "[Desktop Entry]\nTryExec=example\nPath=/fixture/Work & Notes\nExec=example $(inert)\n[Desktop Action Other]\nPath=/wrong\nTryExec=missing";
+        let cmd = plan(
+            Some(raw),
+            |name| name == "example",
+            |dir| dir == Path::new("/fixture/Work & Notes"),
+        )
+        .unwrap();
+        assert_eq!(cmd.get_program(), "gio");
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["launch"]);
+        assert_eq!(
+            cmd.get_current_dir(),
+            Some(Path::new("/fixture/Work & Notes"))
+        );
+        assert!(plan(Some(raw), |_| false, |_| true).is_err());
+        assert!(plan(Some(raw), |_| true, |_| false).is_err());
+        assert!(plan(Some("[Desktop Entry]\nPath=relative"), |_| true, |_| true).is_err());
+        let regular = plan(None, |_| panic!("no TryExec"), |_| panic!("no Path")).unwrap();
+        assert_eq!(regular.get_program(), "xdg-open");
+        for c in [&cmd, &regular] {
+            for name in ["ARGV0", "APPIMAGE", "APPDIR", "OWD"] {
+                assert!(c.get_envs().any(|(k, v)| k == name && v.is_none()));
+            }
+        }
+    }
 
     #[test]
     fn search_metadata_uses_the_first_unlocalized_application_fields() {

@@ -17,6 +17,12 @@ PATH directory. Discovery checks file mode bits without executing the program. E
 same desktop entry scan. Semicolon and whitespace delimit keywords. Search
 metadata does not change the title or activation target.
 
+Linux checks TryExec again on activation and verifies that a declared
+working directory is absolute and still exists before handing the entry
+to GIO. A directory whose name ends in .desktop opens as a folder. External
+GIO and xdg-open launches omit the AppImage runtime variables ARGV0,
+APPIMAGE, APPDIR and OWD from the child environment.
+
 macOS retains bundle filenames as display titles.
 
 The macOS live catalog also includes Finder from CoreServices. A canonical

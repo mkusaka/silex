@@ -280,13 +280,7 @@ fn launch_command(target: &str) -> Result<Command, String> {
         }
     }
     #[cfg(target_os = "linux")]
-    let mut cmd = if !web && target.ends_with(".desktop") {
-        let mut c = Command::new("gio");
-        c.arg("launch");
-        c
-    } else {
-        Command::new("xdg-open")
-    };
+    let mut cmd = desktop_entry::launch(target, web)?;
     #[cfg(target_os = "macos")]
     let mut cmd = Command::new("/usr/bin/open");
     #[cfg(windows)]

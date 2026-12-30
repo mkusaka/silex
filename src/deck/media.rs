@@ -129,6 +129,25 @@ impl Image {
         })
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RichAction {
+    Copy,
+    Paste,
+}
+
+fn rich_allowed(app: &Launcher, clip: &Clip, supported: bool) -> bool {
+    supported
+        && !app.demo
+        && app.mode == "clipboard"
+        && app.options.get("clipboard.enabled") != Some(&serde_json::Value::Bool(false))
+        && clip.kind != Kind::Image
+        && !clip.text.is_empty()
+        && (!clip.html.is_empty() || !clip.rtf.is_empty())
+        && [&clip.text, &clip.html, &clip.rtf]
+            .into_iter()
+            .all(|part| part.len() <= 262_144 && !part.contains('\0'))
+}
+
 #[derive(Default)]
 pub(super) struct Media {
     pub import: bool,
@@ -142,6 +161,7 @@ pub(super) struct Media {
     pending: Option<Receiver<Result<String>>>,
     copy: Option<Receiver<Result<serde_json::Value>>>,
     paste: bool,
+    review: Option<RichAction>,
 }
 impl Drop for Media {
     fn drop(&mut self) {
@@ -158,6 +178,62 @@ impl Media {
                 Ok(image) => self.image = Some(image),
                 Err(e) => self.notice = e,
             }
+        }
+    }
+    pub(super) fn review_rich(
+        &mut self,
+        ctx: &egui::Context,
+        app: &Launcher,
+        i: usize,
+        clip: &Clip,
+        action: RichAction,
+    ) -> bool {
+        if !rich_allowed(app, clip, crate::clipboard_os::SUPPORTED) {
+            return false;
+        }
+        self.open(ctx, i, clip);
+        self.review = Some(action);
+        true
+    }
+
+    fn format_buttons(&mut self, ui: &mut egui::Ui, app: &Launcher, clip: &Clip) {
+        if self.copy.is_some() {
+            ui.weak("Writing formatted text…");
+            return;
+        }
+        if !rich_allowed(app, clip, crate::clipboard_os::SUPPORTED) {
+            return;
+        }
+        let mut request = None;
+        for (action, label) in [
+            (RichAction::Copy, "Copy with formatting"),
+            (RichAction::Paste, "Paste formatted in 3s"),
+        ] {
+            if self.review.is_none_or(|desired| desired == action) && ui.button(label).clicked() {
+                request = Some(action);
+            }
+        }
+        match self.review {
+            Some(RichAction::Copy) if ui.button("Copy plain text").clicked() => {
+                ui.ctx().copy_text(clip.text.clone());
+                self.notice = "Copied plain text.".into();
+                self.review = None;
+            }
+            Some(RichAction::Paste) if ui.button("Paste plain text in 3s").clicked() => {
+                self.notice = crate::clipboard_os::paste_back(ui.ctx(), app, &clip.text)
+                    .map_or_else(
+                        |e| e,
+                        |()| "Focus the destination within three seconds.".into(),
+                    );
+                self.review = None;
+            }
+            _ => {}
+        }
+        if let Some(action) = request {
+            self.paste = action == RichAction::Paste;
+            self.copy = Some(crate::clipboard_os::copy_rich(ui.ctx(), clip));
+            self.review = None;
+            self.notice.clear();
         }
     }
     pub fn import(&mut self, ui: &mut egui::Ui, app: &Launcher) -> bool {
@@ -208,6 +284,12 @@ impl Media {
                     }
                 }
             }
+        }
+        if (self.copy.is_some() || self.review.is_some())
+            && !rich_allowed(app, clip, crate::clipboard_os::SUPPORTED)
+        {
+            *self = Self::default();
+            return false;
         }
         if let Some(rx) = &self.copy {
             match rx.try_recv() {
@@ -287,14 +369,7 @@ impl Media {
                         });
                     }
                 }
-                if !app.demo && crate::clipboard_os::SUPPORTED && self.copy.is_none() {
-                    let copy=ui.button("Copy with formatting").clicked();
-                    let paste=ui.button("Paste formatted in 3s").clicked();
-                    if copy || paste {
-                        self.paste=paste;
-                        self.copy=Some(crate::clipboard_os::copy_rich(ui.ctx(),clip));
-                    }
-                }
+                self.format_buttons(ui,app,clip);
             }
         });
         reload
@@ -304,6 +379,67 @@ impl Media {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formatted_transfer_requires_active_history_and_an_eligible_text_clip() {
+        let mut app = Launcher::new(Default::default(), true);
+        app.mode = "clipboard".into();
+        let mut clip = clipboard::demo::samples(1_000_000).items.remove(0);
+        assert!(!rich_allowed(&app, &clip, true));
+        app.demo = false;
+        app.options.insert("clipboard.enabled".into(), true.into());
+        assert!(rich_allowed(&app, &clip, true));
+        assert!(!rich_allowed(&app, &clip, false));
+        app.mode = "history".into();
+        assert!(!rich_allowed(&app, &clip, true));
+        app.mode = "clipboard".into();
+        app.options.insert("clipboard.enabled".into(), false.into());
+        assert!(!rich_allowed(&app, &clip, true));
+        app.options.insert("clipboard.enabled".into(), true.into());
+        clip.kind = Kind::Image;
+        assert!(!rich_allowed(&app, &clip, true));
+        clip.kind = Kind::Code;
+        clip.html.clear();
+        assert!(rich_allowed(&app, &clip, true));
+        clip.rtf.push('\0');
+        assert!(!rich_allowed(&app, &clip, true));
+        clip.rtf.clear();
+        assert!(!rich_allowed(&app, &clip, true));
+        clip.html = "a".repeat(262_145);
+        assert!(!rich_allowed(&app, &clip, true));
+    }
+
+    #[test]
+    fn review_never_writes_and_revocation_discards_a_pending_reply() {
+        let mut app = Launcher::new(Default::default(), true);
+        app.mode = "clipboard".into();
+        app.demo = false;
+        app.options.insert("clipboard.enabled".into(), true.into());
+        let clip = clipboard::demo::samples(1_000_000).items.remove(0);
+        let ctx = egui::Context::default();
+        let mut media = Media::default();
+        for action in [RichAction::Copy, RichAction::Paste] {
+            assert_eq!(
+                media.review_rich(&ctx, &app, 0, &clip, action),
+                crate::clipboard_os::SUPPORTED
+            );
+            assert!(media.copy.is_none() && !media.paste);
+            assert_eq!(media.review == Some(action), crate::clipboard_os::SUPPORTED);
+        }
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(serde_json::json!({"ok":true,"sequence":1})))
+            .unwrap();
+        media.copy = Some(rx);
+        media.paste = true;
+        app.options.insert("clipboard.enabled".into(), false.into());
+        let output = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                assert!(!media.inspect(ui, &app, 0, &clip));
+            });
+        });
+        assert!(output.platform_output.commands.is_empty());
+        assert!(media.copy.is_none() && media.index.is_none() && !media.paste);
+    }
 
     #[test]
     fn png_roundtrip_stale_ocr_and_inert_legacy_paths() {

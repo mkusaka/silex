@@ -39,36 +39,38 @@ enum Pick {
     Shortcut(Action),
 }
 
+fn bindings() -> [(Action, Modifiers, Key); 13] {
+    use Action::*;
+    let cmd = Modifiers::COMMAND;
+    [
+        (Copy, cmd, Key::C),
+        (CopyDetails, cmd | Modifiers::SHIFT, Key::C),
+        (Delete, cmd, Key::Backspace),
+        (Snippet, cmd, Key::S),
+        (Question, cmd, Key::J),
+        (Inspect, cmd, Key::Y),
+        (Review, cmd, Key::D),
+        (Pin, cmd, Key::P),
+        (Open, cmd, Key::O),
+        (Markdown, cmd | Modifiers::SHIFT, Key::M),
+        (Plain, Modifiers::SHIFT | Modifiers::ALT, Key::Enter),
+        (Toggle, Modifiers::ALT, Key::Enter),
+        (Next, Modifiers::SHIFT, Key::Enter),
+    ]
+}
+
 // egui's consume_key accepts extra Shift or Alt. A modified Return must
 // never activate the selected row if the requested action was filtered out.
 fn pick(key: Key, mods: Modifiers, empty: bool) -> Option<Pick> {
-    use Action::*;
     if key == Key::Enter && mods.matches_exact(Modifiers::NONE) {
         return Some(Pick::Current);
     }
-    let action = if mods.matches_exact(Modifiers::COMMAND) {
-        match key {
-            Key::Backspace if empty => Delete,
-            Key::S => Snippet,
-            Key::J => Question,
-            Key::Y => Inspect,
-            Key::D => Review,
-            Key::P => Pin,
-            Key::O => Open,
-            _ => return None,
-        }
-    } else if key == Key::M && mods.matches_exact(Modifiers::COMMAND | Modifiers::SHIFT) {
-        Markdown
-    } else if key == Key::Enter && mods.matches_exact(Modifiers::SHIFT | Modifiers::ALT) {
-        Plain
-    } else if key == Key::Enter && mods.matches_exact(Modifiers::ALT) {
-        Toggle
-    } else if key == Key::Enter && mods.matches_exact(Modifiers::SHIFT) {
-        Next
-    } else {
+    if !empty && matches!(key, Key::C | Key::Backspace) {
         return None;
-    };
-    Some(Pick::Shortcut(action))
+    }
+    bindings().into_iter().find_map(|(action, chord, k)| {
+        (key == k && mods.matches_exact(chord)).then_some(Pick::Shortcut(action))
+    })
 }
 
 fn read_pick(ctx: &egui::Context, empty: bool) -> Option<Pick> {
@@ -88,7 +90,16 @@ fn read_pick(ctx: &egui::Context, empty: bool) -> Option<Pick> {
             return None;
         }
         let mut result = None;
+        let shift = input.modifiers.shift;
         input.events.retain(|event| {
+            if empty && matches!(event, egui::Event::Copy) {
+                result = Some(Pick::Shortcut(if shift {
+                    Action::CopyDetails
+                } else {
+                    Action::Copy
+                }));
+                return false;
+            }
             let egui::Event::Key {
                 key,
                 modifiers,
@@ -188,6 +199,11 @@ impl Deck {
                 self.actions = false;
                 rows.get(self.cursor).map(|r| r.0)
             }
+            Some(Pick::Shortcut(Action::CopyDetails)) if self.menu.query.is_empty() => rows
+                .iter()
+                .find(|r| r.0 == Action::CopyDetails)
+                .or_else(|| rows.iter().find(|r| r.0 == Action::Copy))
+                .map(|r| r.0),
             Some(Pick::Shortcut(wanted)) => rows.iter().find(|r| r.0 == wanted).map(|r| r.0),
             None => None,
         };
@@ -209,7 +225,25 @@ impl Deck {
                     } else {
                         egui::RichText::new(label)
                     };
-                    let row = ui.selectable_label(n == self.cursor, title);
+                    if n > 0
+                        && self.menu.query.is_empty()
+                        && matches!(
+                            a,
+                            Action::Plain | Action::Snippet | Action::Pin | Action::Delete
+                        )
+                    {
+                        ui.separator();
+                    }
+                    let mut button = egui::Button::selectable(n == self.cursor, title);
+                    if let Some((_, mods, key)) = bindings().into_iter().find(|r| r.0 == a)
+                        && (self.menu.query.is_empty() || !matches!(key, Key::C | Key::Backspace))
+                    {
+                        button = button.shortcut_text(
+                            ui.ctx()
+                                .format_shortcut(&egui::KeyboardShortcut::new(mods, key)),
+                        );
+                    }
+                    let row = ui.add(button);
                     self.menu.page.row(n, row.rect, ui.clip_rect());
                     if scroll && n == self.cursor {
                         row.scroll_to_me(None);
@@ -233,6 +267,15 @@ mod tests {
         let app = Launcher::new(Default::default(), true);
         let mut deck = Deck::default();
         deck.load(&app);
+        let rows = deck.commands();
+        assert!(rows[2].0 == Action::Plain);
+        let save = rows.iter().position(|r| r.0 == Action::Snippet).unwrap();
+        assert!(
+            save > 2 && rows[save + 1].0 == Action::Question && rows[save + 2].0 == Action::Pin
+        );
+        for (action, mods, key) in bindings() {
+            assert!(matches!(pick(key, mods, true), Some(Pick::Shortcut(h)) if h == action));
+        }
         let mut search = |text: &str| {
             deck.menu.query = text.into();
             deck.filtered_actions()

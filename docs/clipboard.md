@@ -70,9 +70,8 @@ Modified Return only runs a matching visible shortcut. Escape clears the
 action search first, then closes the menu and restores history search focus.
 Demo mode ignores clipboard pastes into the action filter.
 
-**Paste as Plain Text** sends only the text of a non-image clip. The
-current paste adapter also uses this text for ordinary text pastes. Rich
-formats remain available for inspection. **Clear Paste Stack** empties
+**Paste as Plain Text** (Alt-Shift-Return) sends only the text of a
+non-image clip and skips formatting review. **Clear Paste Stack** empties
 the session queue and leaves all history entries in place.
 
 ### Paste Deck
@@ -228,8 +227,12 @@ converts a published bitmap to PNG. Some applications offer only other
 image formats. HTML and RTF are retained alongside plain text when each
 format is nonblank and within 256 KiB. Unsupported encodings can be lost.
 
-The normal Copy and Paste buttons use plain text. Use **Formats…** to
-inspect markup as inert text and copy its source. On macOS and Windows
+With Clipboard History enabled on macOS and Windows, normal Copy and
+Paste on a rich text clip open a choice between formatted and plain text.
+Escape cancels before writing. This review keeps hidden markup from
+leaving the launcher without an explicit choice. A plain clip goes directly
+to the requested action. **Formats…** shows markup as inert text and
+can copy the source. On macOS and Windows
 **Copy with formatting** and **Paste formatted in 3s** restore the available
 native formats alongside the plain text. A delayed formatted paste also
 checks the clipboard sequence reported by the write. Paste Together remains plain text. Rich formats can include hidden information and

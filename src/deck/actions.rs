@@ -76,26 +76,12 @@ impl Deck {
                         "Copy to Clipboard"
                     },
                 ),
-                (
-                    Toggle,
-                    if self.queue.contains(&index) {
-                        "Remove from deck"
-                    } else {
-                        "Add to deck"
-                    },
-                ),
             ]);
         }
-        if item.kind != Kind::Image {
-            if item.kind == Kind::Link {
-                items.extend([(Markdown, "Copy Markdown Link"), (Open, "Open in Browser")]);
-            }
-            items.push((Plain, "Paste as Plain Text"));
-            super::transforms::append_actions(item, &mut items);
-            items.push((Snippet, "Save as snippet…"));
-        }
-        if question(item).is_some() {
-            items.push((Question, "Ask AI About This Clip…"));
+        if item.kind == Kind::Image {
+            items.push((Inspect, "Image / OCR…"));
+        } else if item.kind == Kind::Link {
+            items.extend([(Open, "Open in Browser"), (Markdown, "Copy Markdown Link")]);
         }
         if self.details(item).is_some() {
             items.push((
@@ -107,15 +93,13 @@ impl Deck {
                 },
             ));
         }
-        if item.kind == Kind::Image || !item.html.is_empty() || !item.rtf.is_empty() {
-            items.push((
-                Inspect,
-                if item.kind == Kind::Image {
-                    "Image / OCR…"
-                } else {
-                    "Formats…"
-                },
-            ));
+        if item.kind != Kind::Image {
+            items.push((Plain, "Paste as Plain Text"));
+            super::transforms::append_actions(item, &mut items);
+            items.push((Snippet, "Save as Snippet…"));
+        }
+        if question(item).is_some() {
+            items.push((Question, "Ask AI About This Clip…"));
         }
         items.push((
             Pin,
@@ -125,6 +109,16 @@ impl Deck {
                 "Pin Entry"
             },
         ));
+        if item.kind != Kind::Image || item.png().is_some() {
+            items.push((
+                Toggle,
+                if self.queue.contains(&index) {
+                    "Remove from Paste Stack"
+                } else {
+                    "Add to Paste Stack"
+                },
+            ));
+        }
         items.push((Review, "Open Paste Deck"));
         if !self.queue.is_empty() {
             items.push((Next, "Paste Next from Stack"));
@@ -135,6 +129,9 @@ impl Deck {
                     (Together(true), "Paste as Markdown List…"),
                 ]);
             }
+        }
+        if item.kind != Kind::Image && (!item.html.is_empty() || !item.rtf.is_empty()) {
+            items.push((Inspect, "Formats…"));
         }
         items.push((Delete, "Delete Entry…"));
         if self.history.items.iter().any(|c| !c.pinned) {
@@ -212,7 +209,7 @@ impl Deck {
             (cmd, Key::S, Snippet),
             (cmd | Modifiers::SHIFT, Key::M, Markdown),
             (cmd, Key::O, Open),
-            (Modifiers::ALT | Modifiers::SHIFT, Key::Enter, Paste),
+            (Modifiers::ALT | Modifiers::SHIFT, Key::Enter, Plain),
             (Modifiers::ALT, Key::Enter, Toggle),
             (Modifiers::SHIFT, Key::Enter, Next),
         ] {
@@ -332,8 +329,12 @@ impl Deck {
                         act = Some(if enter_copy { Copy } else { Paste });
                     }
                     if enter_copy {
-                        if shortcut(ui, "Paste", &[alt, "Shift", "Enter"]).clicked() {
-                            act = Some(Paste);
+                        if image {
+                            if shortcut(ui, "Paste", &[]).clicked() {
+                                act = Some(Paste);
+                            }
+                        } else if shortcut(ui, "Paste Plain", &[alt, "Shift", "Enter"]).clicked() {
+                            act = Some(Plain);
                         }
                     } else {
                         let keys: &[&str] = if self.query.is_empty() {
@@ -373,7 +374,7 @@ impl Deck {
                 .movable(false)
                 .show(ui.ctx(), |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.set_width(245.);
+                        ui.set_width(295.);
                         act = self.action_menu(ui, app.demo);
                     });
                 });
@@ -413,6 +414,21 @@ impl Deck {
         let clip = &self.history.items[i];
         let text = clip.kind != Kind::Image;
         self.notice.clear();
+        if matches!(action, Copy | Paste)
+            && self.media.review_rich(
+                ctx,
+                app,
+                i,
+                clip,
+                if action == Copy {
+                    super::media::RichAction::Copy
+                } else {
+                    super::media::RichAction::Paste
+                },
+            )
+        {
+            return;
+        }
         match action {
             Toggle => self.toggle(i),
             Paste | Copy if !text => self.send_image(ctx, app, i, None, action == Paste),

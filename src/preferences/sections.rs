@@ -35,6 +35,19 @@ struct SummonOverride {
 }
 
 impl SummonOverride {
+    fn label(&self) -> String {
+        if let Some(portable) = &self.typed {
+            return portable.chars().take(25).collect();
+        }
+        let legacy = self.legacy.trim();
+        if legacy != "default"
+            && let Ok(chord) = silex::settings::shortcut(legacy)
+        {
+            return chord.chars().take(25).collect();
+        }
+        "Custom".into()
+    }
+
     fn read(app: &Launcher) -> Option<Self> {
         if app.demo {
             return None;
@@ -585,15 +598,7 @@ impl Preferences {
                         .summon
                         .get_or_init(|| SummonOverride::read(app))
                         .as_ref()
-                        .map(|saved| {
-                            saved
-                                .typed
-                                .as_deref()
-                                .unwrap_or(saved.legacy.trim())
-                                .chars()
-                                .take(25)
-                                .collect()
-                        })
+                        .map(SummonOverride::label)
                         .unwrap_or_else(|| "Auto".into())
                 } else {
                     String::new()

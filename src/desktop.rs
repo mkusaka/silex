@@ -569,8 +569,9 @@ impl Panel {
             self.notice = e;
         }
     }
-    fn back_within_view(&mut self) -> bool {
+    fn back_within_view(&mut self, ctx: &egui::Context) -> bool {
         match self.app.mode.as_str() {
+            "plugin" => self.plugin.back(ctx),
             "dictionary" => self.services.dictionary_back(),
             "clipboard" if self.editor.clipboard_active() => self.editor.back(),
             "clipboard" => self.deck.back(),
@@ -720,9 +721,6 @@ impl Panel {
         if self.arguments_tick(ctx, enter, esc) || self.quicklink_tick(ctx, enter, esc) {
             return;
         }
-        if esc && self.app.mode == "plugin" && self.plugin.back(ctx) {
-            return;
-        }
         if esc && self.app.mode == "ai-model" && self.services.return_chat(&mut self.app) {
             return;
         }
@@ -745,7 +743,7 @@ impl Panel {
         {
             return;
         }
-        if esc && self.back_within_view() {
+        if esc && self.back_within_view(ctx) {
             return;
         }
         if esc && self.app.mode == "widgets" && self.studio.widget_back() {
@@ -939,7 +937,7 @@ impl Panel {
                             ui.button("Back").clicked()
                         })
                     {
-                        if self.back_within_view() {
+                        if self.back_within_view(ctx) {
                             return;
                         }
                         if self.app.mode == "ai-model" && self.services.return_chat(&mut self.app) {
@@ -1613,6 +1611,17 @@ impl eframe::App for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn header_back_and_escape_cancel_a_plugin_confirmation_before_leaving() {
+        let ctx = egui::Context::default();
+        let mut panel = Panel::new(Launcher::new(Default::default(), true));
+        panel.app.set_mode("plugin").unwrap();
+        panel.plugin = crate::plugin_panel::PluginPanel::with_test_confirmation();
+        assert!(panel.back_within_view(&ctx));
+        assert_eq!(panel.app.mode, "plugin");
+        assert!(!panel.back_within_view(&ctx));
+    }
+
     #[test]
     fn every_reference_command_activates_and_draws_in_an_isolated_demo() {
         let reference: serde_json::Value =

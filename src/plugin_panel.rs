@@ -1,4 +1,5 @@
 //! One worker per active command. Closing the panel disconnects both channels.
+mod confirmation;
 mod demo;
 mod detail;
 mod inline;
@@ -476,14 +477,14 @@ impl PluginPanel {
         }
         if let Some((text, _)) = &self.confirmation {
             ui.label(text);
-            if ui.button("Confirm action").clicked()
-                || ui.input(|i| i.key_pressed(egui::Key::Enter))
-            {
-                if let Some((_, msg)) = self.confirmation.take() {
-                    self.submit(ui.ctx(), msg)
+            match confirmation::buttons(ui) {
+                Some(true) => {
+                    if let Some((_, msg)) = self.confirmation.take() {
+                        self.submit(ui.ctx(), msg)
+                    }
                 }
-            } else if ui.button("Cancel").clicked() {
-                self.confirmation = None
+                Some(false) => self.confirmation = None,
+                None => {}
             }
             return;
         }

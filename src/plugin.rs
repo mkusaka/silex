@@ -1350,25 +1350,32 @@ fn form_fields(d: &mut Decoder<'_>, options: bool) -> Wasm<Vec<Json>> {
     let mut seen = std::collections::BTreeSet::new();
     for _ in 0..n {
         let mut field = json!({});
+        // CBOR maps may put the field value before the control type.
+        let mut text_value = None;
         for _ in 0..pairs(d)? {
             match d.str().map_err(|_| invalid())? {
                 "i" if !options => field["id"] = json!(identifier(d)?),
                 "v" if d.datatype().ok() == Some(minicbor::data::Type::Bool) => {
+                    text_value = None;
                     field["value"] = json!(d.bool().map_err(|_| invalid())?)
                 }
+                "v" => text_value = Some(d.str().map_err(|_| invalid())?),
                 "o" if !options => field["options"] = json!(form_fields(d, true)?),
-                k @ ("t" | "l" | "ph" | "er" | "v") => {
+                k @ ("t" | "l" | "ph" | "er") => {
                     let key = match k {
                         "t" => "type",
                         "l" => "label",
                         "ph" => "placeholder",
-                        "er" => "error",
-                        _ => "value",
+                        _ => "error",
                     };
                     field[key] = json!(sanitized(d.str().map_err(|_| invalid())?));
                 }
                 _ => skip(d)?,
             }
+        }
+        if let Some(value) = text_value {
+            let multiline = !options && field["type"] == "area";
+            field["value"] = json!(clean_text(value, multiline));
         }
         if options {
             if !field["value"].is_string() || !field["label"].is_string() {
@@ -2561,6 +2568,16 @@ mode="no-view"
             json!({"keywords":["k"],"section":"S","detail":"a\nb"})
         );
         assert_eq!(clean_text("hello\u{202e}\nworld", false), "helloworld");
+    }
+    #[test]
+    fn form_textareas_preserve_lines_in_either_map_order() {
+        let bytes = b"\x83\xa3\x61v\x65a\n\tb\x00\x61t\x64area\x61i\x61x\
+            \xa3\x61i\x61y\x61t\x64area\x61v\x63a\nb\
+            \xa3\x61v\x64a\n\tb\x61i\x61z\x61t\x64text";
+        let fields = form_fields(&mut Decoder::new(bytes), false).unwrap();
+        assert_eq!(fields[0]["value"], "a\n\tb");
+        assert_eq!(fields[1]["value"], "a\nb");
+        assert_eq!(fields[2]["value"], "ab");
     }
     #[test]
     fn form_values_and_secret_denial() {

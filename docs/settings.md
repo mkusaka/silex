@@ -164,6 +164,15 @@ that key. The command leaves Spotlight preferences intact. Linux uses the
 custom shortcut editor instead. Without a listener, the editor saves for
 the next launch. A demo never registers shortcuts.
 
+On macOS and Windows, select **Hotkeys → Shortcut** and press Cmd+K or
+Ctrl+K, respectively, or right-click the row. Both “summon hotkey” and
+`summon_hotkey` find this row. Arrow keys and Enter choose an action.
+**Record Hotkey** starts a draft. A Space preset uses the same save and
+registration path as **Save shortcut**. **Reset to Default** appears for
+explicit overrides. **Edit portable preference** opens the typed registry
+editor for the next launch. Escape returns to the filtered list.
+Linux keeps the custom editor on Enter without the preset menu.
+
 ### Recording and key names
 
 Use **Hotkeys → Shortcut → Record** for the launcher or **Hotkeys → Item
@@ -188,14 +197,19 @@ is empty and separates search terms once you start typing.
 
 Click the × on a saved binding or select its row and press Ctrl+Backspace
 (Cmd+Backspace on macOS) to remove it. The filter stays in place.
-A concurrent change to saved bindings cancels removal. On **Shortcut** or
-**Summon Hotkey**, the same key combination resets an explicit summon
+A concurrent change to saved bindings cancels removal. On **Shortcut**,
+the same key combination resets an explicit summon
 override to Auto. The editor checks both the typed preference and legacy
 binding again before applying the reset. With Auto already selected,
 the key remains available for editing filter text.
 
-The main settings search and
-the item shortcut filter match all entered terms across the displayed title,
+A conflict label names the active summon shortcut or another owner even
+when the filter hides that owner. The shortcut list displays an otherwise
+valid item file containing duplicate chords in read-only mode. Registration
+and writes reject that file. Resolve duplicates in `config/item-hotkeys.json`
+while the launcher is closed, then relaunch.
+
+The main settings search and the item shortcut filter match all entered terms across the displayed title,
 shortcut, item type and saved alias. Unavailable applications show their
 filename without parent directories. Other missing targets hide the internal
 identifier.

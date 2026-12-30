@@ -5,6 +5,18 @@ use std::{
     time::Instant,
 };
 
+impl PluginPanel {
+    pub(crate) fn with_test_confirmation() -> Self {
+        Self {
+            confirmation: Some((
+                "Apply?".into(),
+                Message::Action("apply".into(), "row".into()),
+            )),
+            ..Self::default()
+        }
+    }
+}
+
 struct Home(PathBuf);
 impl Drop for Home {
     fn drop(&mut self) {

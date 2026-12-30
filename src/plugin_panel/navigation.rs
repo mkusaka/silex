@@ -31,18 +31,66 @@ pub(super) fn request(action: &Value, target: &str) -> (String, Message) {
     )
 }
 
-pub(super) fn key(ui: &egui::Ui, search: egui::Id, grid: bool) -> Option<egui::Key> {
-    use egui::Key::*;
-    if !ui.is_enabled()
-        || ui.memory(|m| m.focused().is_some_and(|id| id != search))
-        || ui.data(|d| {
+fn can_navigate(ui: &egui::Ui, search: egui::Id) -> bool {
+    ui.is_enabled()
+        && !ui.memory(|m| m.focused().is_some_and(|id| id != search))
+        && !ui.data(|d| {
             d.get_temp::<bool>(egui::Id::new("silex-ime-preedit"))
                 .unwrap_or(false)
         })
+}
+
+pub(super) fn complete(
+    ui: &egui::Ui,
+    search: egui::Id,
+    view: &Value,
+    selected: &str,
+    query: &mut String,
+) -> bool {
+    if view["view"] != "list"
+        || selected.is_empty()
+        || !ui.input(|i| {
+            i.events.iter().any(|e| matches!(e,
+            egui::Event::Key {key: egui::Key::Tab, modifiers, pressed:true, repeat:false, ..}
+            if modifiers.is_none()
+        ))
+        })
+        || !can_navigate(ui, search)
     {
+        return false;
+    }
+    let Some(row) = view["items"].as_array().into_iter().flatten().find(|row| {
+        field(row, "id") == selected
+            && (view["metadata"]["filter"] != "host" || super::matches(row, query))
+    }) else {
+        return false;
+    };
+    let text = field(row, "completion");
+    if text.is_empty() || !ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)) {
+        return false;
+    }
+    ui.memory_mut(|m| {
+        m.move_focus(egui::FocusDirection::None);
+        m.request_focus(search);
+    });
+    let mut state = egui::TextEdit::load_state(ui.ctx(), search).unwrap_or_default();
+    let end = egui::text::CCursor::new(text.chars().count());
+    state
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::one(end)));
+    egui::TextEdit::store_state(ui.ctx(), search, state);
+    if query == text {
+        return false;
+    }
+    text.clone_into(query);
+    true
+}
+
+pub(super) fn key(ui: &egui::Ui, search: egui::Id, grid: bool) -> Option<egui::Key> {
+    use egui::Key::*;
+    if !can_navigate(ui, search) {
         return None;
     }
-    let horizontal = grid && !ui.memory(|m| m.has_focus(search));
     ui.input_mut(|input| {
         let mut pressed = None;
         input.events.retain(|event| {
@@ -54,8 +102,9 @@ pub(super) fn key(ui: &egui::Ui, search: egui::Id, grid: bool) -> Option<egui::K
                 ..
             } = event
                 && modifiers.is_none()
-                && (matches!(key, Enter | ArrowDown | ArrowUp | PageUp | PageDown)
-                    || horizontal && matches!(key, ArrowLeft | ArrowRight))
+                && (matches!(key, Enter | ArrowDown | ArrowUp)
+                    || !grid && matches!(key, PageUp | PageDown)
+                    || grid && matches!(key, ArrowLeft | ArrowRight))
             {
                 if !*repeat || *key != Enter {
                     pressed.get_or_insert(*key);
@@ -71,16 +120,19 @@ pub(super) fn key(ui: &egui::Ui, search: egui::Id, grid: bool) -> Option<egui::K
 pub(super) fn destination(key: egui::Key, pos: usize, count: usize, width: usize) -> Option<usize> {
     use egui::Key::*;
     let last = count.checked_sub(1)?;
+    if pos > last || width == 0 {
+        return None;
+    }
     let index = match key {
-        ArrowUp => pos.saturating_sub(width),
-        ArrowDown => (pos + width).min(last),
-        ArrowLeft => pos.saturating_sub(1),
-        ArrowRight => (pos + 1).min(last),
-        PageUp => pos.saturating_sub(width * 6),
-        PageDown => (pos + width * 6).min(last),
+        ArrowUp => pos.checked_sub(width)?,
+        ArrowDown => pos.checked_add(width)?,
+        ArrowLeft => pos.checked_sub(1)?,
+        ArrowRight => pos.checked_add(1)?,
+        PageUp if width == 1 => pos.saturating_sub(6),
+        PageDown if width == 1 => pos.saturating_add(6).min(last),
         _ => return None,
     };
-    (index != pos).then_some(index)
+    (index != pos && index < count).then_some(index)
 }
 
 #[cfg(test)]
@@ -106,9 +158,90 @@ mod tests {
         use egui::Key::*;
         assert_eq!(destination(ArrowDown, 0, 0, 1), None);
         assert_eq!(destination(ArrowDown, 1, 9, 3), Some(4));
-        assert_eq!(destination(ArrowDown, 4, 6, 3), Some(5));
-        assert_eq!(destination(PageUp, 4, 6, 3), Some(0));
-        assert_eq!(destination(PageDown, 5, 6, 3), None);
+        assert_eq!(destination(ArrowDown, 4, 7, 3), None);
+        assert_eq!(destination(ArrowUp, 2, 7, 3), None);
+        assert_eq!(destination(ArrowDown, 3, 7, 3), Some(6));
+        assert_eq!(destination(ArrowRight, 2, 7, 3), Some(3));
+        assert_eq!(destination(ArrowRight, 6, 7, 3), None);
+        assert_eq!(destination(PageUp, 4, 6, 3), None);
+        assert_eq!(destination(PageDown, 0, 6, 3), None);
+        assert_eq!(destination(PageUp, 4, 6, 1), Some(0));
+        assert_eq!(destination(PageDown, 0, 8, 1), Some(6));
         assert_eq!(destination(Enter, 0, 1, 1), None);
+    }
+
+    #[test]
+    fn host_filter_matches_a_single_substring() {
+        let row = json!({"title":"Hello","subtitle":"WORLD","keywords":["冬 空", "alias"],
+            "accessory":"info", "section":"Tools"});
+        for query in ["   ", "hEL", " WoRL ", "冬 空", "LIAS"] {
+            assert!(super::super::matches(&row, query));
+        }
+        for query in ["world HEL alias", "hello world", "冬  空", "info", "tools"] {
+            assert!(!super::super::matches(&row, query));
+        }
+    }
+
+    #[test]
+    fn tab_completes_only_visible_list_rows_outside_composition() {
+        let view = json!({"view":"list", "metadata":{"filter":"host"},
+            "items":[{"id":"a","title":"Venus", "completion":"Venus 金星"}]});
+        for (kind, query, selected, composing, changed) in [
+            ("list", "ve", "a", false, true),
+            ("list", "hidden", "a", false, false),
+            ("grid", "ve", "a", false, false),
+            ("list", "ve", "b", false, false),
+            ("list", "ve", "a", true, false),
+        ] {
+            let mut current = view.clone();
+            current["view"] = kind.into();
+            let ctx = egui::Context::default();
+            let mut input = egui::RawInput::default();
+            input.events.push(egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            let mut text = query.to_owned();
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let search = ui.make_persistent_id("query");
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new("silex-ime-preedit"), composing));
+                    assert_eq!(complete(ui, search, &current, selected, &mut text), changed);
+                    if changed {
+                        assert!(
+                            ui.add(egui::TextEdit::singleline(&mut text).id(search))
+                                .has_focus()
+                        );
+                        assert!(!ui.input(|i| i.key_pressed(egui::Key::Tab)));
+                    }
+                });
+            });
+            assert_eq!(text, if changed { "Venus 金星" } else { query });
+        }
+    }
+
+    #[test]
+    fn horizontal_keys_navigate_a_focused_grid_but_leave_list_edits_alone() {
+        let ctx = egui::Context::default();
+        let mut input = egui::RawInput::default();
+        input.events.push(egui::Event::Key {
+            key: egui::Key::ArrowRight,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let search = ui.make_persistent_id("query");
+                ui.memory_mut(|m| m.request_focus(search));
+                assert_eq!(key(ui, search, false), None);
+                assert_eq!(key(ui, search, true), Some(egui::Key::ArrowRight));
+                assert_eq!(key(ui, search, true), None);
+            });
+        });
     }
 }

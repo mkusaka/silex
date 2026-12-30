@@ -108,22 +108,19 @@ fn may_paste(effect: &Value, from_root: bool) -> bool {
 }
 
 fn matches(row: &Value, query: &str) -> bool {
-    let mut haystack = ["title", "subtitle", "accessory", "section"]
-        .map(|key| field(row, key))
-        .join(" ")
-        .to_lowercase();
-    for keyword in row["keywords"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        haystack.push(' ');
-        haystack.push_str(&keyword.to_lowercase());
-    }
-    query
-        .split_whitespace()
-        .all(|word| haystack.contains(&word.to_lowercase()))
+    let needle = query.trim().to_lowercase();
+    needle.is_empty()
+        || ["title", "subtitle"]
+            .into_iter()
+            .map(|key| field(row, key))
+            .chain(
+                row["keywords"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str),
+            )
+            .any(|value| value.to_lowercase().contains(&needle))
 }
 fn actions(ui: &mut egui::Ui, owner: &Value, target: &str) -> Option<(String, Message)> {
     let mut result = None;
@@ -698,6 +695,10 @@ impl PluginPanel {
         let mut next = None;
         let search_id = ui.make_persistent_id("plugin-query");
         let kind = field(&self.view, "view");
+        if navigation::complete(ui, search_id, &self.view, &self.selected, &mut self.query) && !host
+        {
+            next = Some(Message::Query(self.query.clone()));
+        }
         let key = if matches!(kind, "list" | "grid" | "inline" | "detail") {
             navigation::key(ui, search_id, kind == "grid")
         } else {
@@ -971,10 +972,7 @@ mod tests {
         assert!(!may_paste(&e, false));
     }
     #[test]
-    fn host_filter_and_demo() {
-        let row = serde_json::json!({"title":"Hello","subtitle":"WORLD","keywords":["alias"]});
-        assert!(matches(&row, "world HEL alias"));
-        assert!(!matches(&row, "hello bye"));
+    fn demo_keeps_plugin_worker_offline() {
         let mut panel = PluginPanel::default();
         panel.open(&Launcher::new(Default::default(), true), "ext:test/run");
         assert!(panel.worker.is_none());

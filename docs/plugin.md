@@ -6,7 +6,7 @@ The baseline is the [Switchblade v0.1.3 ABI](https://github.com/anomalyco/switch
 - `silex plugin run DIR NAME [ARG]` opens a fresh instance, runs initialization and renders one view. Inline commands additionally receive a query event. JSON contains fuel counters, the view kind, sanitized previews, selected metadata and up to 128 item summaries. Declared widget names are also valid triggers.
 - `silex ext install DIR` reviews the requested capabilities and asks for approval before publishing the validated module and manifest. Use `--yes` for a reviewed package in a script. The separate `silex plugin install DIR` command validates and installs directly without an interactive prompt. Both refuse replacement and leave the guest unstarted. See [local pack management](extensions.md#install-and-remove-local-packs).
 - Discovery searches `config/extensions/<slug>`, then `config/plugins/<slug>`, then `extensions/<slug>` in the selected profile. Both installers target the first location. `ext remove` archives only that installation. A lower-priority copy can become visible again.
-- After restarting the launcher, open an installed command by title or use the Extensions panel. Each activation starts a worker for one guest. Select a row, run its action, search, refresh, go back or request more rows. A host-filtered list matches words against the title, subtitle, accessory, section and keywords. Inline and widget triggers run on activation. A guest confirmation or destructive flag requires confirmation in the panel. Close session to release the worker.
+- After restarting the launcher, open an installed command by title or use the Extensions panel. Each activation starts a worker for one guest. Select a row, run its action, search, refresh, go back or request more rows. A host-filtered list or grid looks for the entire trimmed query in a title, subtitle or individual keyword, ignoring case. Inline and widget triggers run on activation. A guest confirmation or destructive flag requires confirmation in the panel. Close session to release the worker.
 
 The loader accepts a local `switchblade.toml` and a sibling binary. Limits include 1 MiB for the manifest, 16 MiB for the binary, 16–64 MiB of linear memory, one table of at most 65,536 elements, 4 MiB per guest payload, and a cumulative host transfer budget. Events receive five million interpreter fuel units and the view receives two million. Fuel measurements are engine specific. Host operations during initialization of the module, constructors, ABI negotiation or view generation trap. The host clears exported memory when the session is dropped or a subsequent event traps. A failing start drops the incomplete instance.
 
@@ -88,10 +88,16 @@ The [Reference SDK workflow](../.github/workflows/reference-sdk.yml) builds the 
 
 ### Session keyboard navigation
 
-In a list or grid, Up and Down move by one visible row. Page Up and
-Page Down move by six rows. Left and Right move between cards while
-the query editor is unfocused. Host filtering excludes hidden items
-from navigation and action dispatch.
+In a list, Up and Down move one item and Page Up and Page Down move
+six items. Tab replaces the query with the selected row's completion
+when available. A changed completion filters locally or sends the guest
+a query, depending on the view's filter mode.
+
+In a grid, Left and Right move between cards, including while the query
+editor has focus. Up and Down stay in the current column. If the last
+row lacks that column, Down leaves the selection unchanged. Page keys
+do not move the grid selection. Hidden items are excluded from navigation,
+completion and action dispatch.
 
 Return in a host-filtered list or grid takes the first non-destructive
 action with an ID on the selected item, falling back to the view actions.

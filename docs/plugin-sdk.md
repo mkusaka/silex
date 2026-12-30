@@ -51,7 +51,9 @@ for the others. A nonempty command opens that plugin command with
 the card argument when the user clicks the card.
 
 A list contains sections of rows with stable IDs. Host filtering matches
-words against the row title, subtitle, accessory, section and keywords.
+the entire trimmed query as a case-insensitive substring of the title,
+subtitle or one keyword. Accessory and section labels are display-only.
+A nonempty row completion lets Tab replace the query in a list.
 With guest filtering, a query event includes the text and its composition
 flag. Avoid treating an unfinished composition as a submitted command.
 

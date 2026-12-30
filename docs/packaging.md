@@ -289,3 +289,20 @@ screenshots containing private data and signing logs from public evidence.
 
 This checklist is manual. A successful archive smoke test does not establish
 an installed-desktop result or successful native signing.
+
+## Native installation checks
+
+The package workflow exercises the [mounted macOS disk image](dmg.md)
+after verifying the archive. On Windows x64, install Inno Setup 6 and
+run `python -B tools/windows_setup.py` after the release build. This
+produces a per-user Windows 11 setup executable and SHA-256 sidecar
+under `dist`. It installs the launcher, license and README. Startup
+at sign-in and registration of the `silex://` scheme are opt-in. It
+leaves the user's PATH alone. The ZIP remains independently usable.
+
+The Windows CI runner installs twice into a temporary folder with
+spaces. Both launches must return the expected calculation result
+and match the compiled executable digest. The uninstaller must
+remove its own files and preserve an unrelated file. The smoke
+test runs on a disposable hosted runner with optional tasks and
+shortcuts disabled. The resulting preview has no publisher signature.

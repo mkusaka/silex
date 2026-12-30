@@ -9,6 +9,9 @@ on:
       - 'tools/install.py'
       - 'tools/install_smoke.py'
       - 'tools/native_archive.py'
+      - 'tools/windows_setup.py'
+      - 'packaging/windows/silex.iss'
+      - 'tools/dmg_smoke.py'
       - 'Cargo.lock'
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -39,6 +42,14 @@ jobs:
           target/release/silex --demo ctl search "20% off 150"
           python3 tools/package.py
           python3 tools/native_archive.py
+      - name: Exercise Windows setup and uninstaller
+        if: runner.os == 'Windows'
+        env:
+          SILEX_SETUP_RUNNER: ${{ runner.environment }}
+        run: python -B tools/windows_setup.py --smoke
+      - name: Verify the mounted disk image
+        if: runner.os == 'macOS'
+        run: python3 -B tools/dmg_smoke.py
       - name: Measure cold CLI startup and release footprint
         if: runner.os == 'Linux'
         run: |

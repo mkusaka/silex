@@ -21,6 +21,8 @@ use wasmi::{
 };
 
 #[cfg(test)]
+mod sdk_choices;
+#[cfg(test)]
 mod sdk_store;
 
 const PAYLOAD: usize = 4 * 1024 * 1024;

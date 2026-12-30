@@ -2,6 +2,8 @@
 mod demo;
 mod detail;
 mod inline;
+#[cfg(test)]
+mod keyboard_test;
 mod navigation;
 mod pack;
 pub use inline::RootPlugins;
@@ -344,13 +346,23 @@ impl PluginPanel {
         }
         self.busy = false;
     }
-    fn submit(&mut self, ui: &egui::Ui, msg: Message) {
+    pub(crate) fn back(&mut self, ctx: &egui::Context) -> bool {
+        if self.confirmation.take().is_some() {
+            return true;
+        }
+        if self.worker.is_some() && !self.busy && self.view["metadata"]["back"] == true {
+            self.submit(ctx, Message::Back);
+            return true;
+        }
+        false
+    }
+    fn submit(&mut self, ctx: &egui::Context, msg: Message) {
         if let Some(worker) = &self.worker
             && !self.busy
         {
             if worker.input.try_send(msg).is_ok() {
                 self.busy = true;
-                ui.ctx().request_repaint()
+                ctx.request_repaint()
             } else {
                 self.error = "Could not send plugin event.".into();
                 self.worker = None
@@ -468,7 +480,7 @@ impl PluginPanel {
                 || ui.input(|i| i.key_pressed(egui::Key::Enter))
             {
                 if let Some((_, msg)) = self.confirmation.take() {
-                    self.submit(ui, msg)
+                    self.submit(ui.ctx(), msg)
                 }
             } else if ui.button("Cancel").clicked() {
                 self.confirmation = None
@@ -496,7 +508,7 @@ impl PluginPanel {
                     .show(ui, |ui| draw_form(ui, rows, &label))
                     .inner
             {
-                self.submit(ui, msg);
+                self.submit(ui.ctx(), msg);
                 return;
             }
         }
@@ -753,11 +765,11 @@ impl PluginPanel {
             });
         }
         if let Some(msg) = next {
-            self.submit(ui, msg)
+            self.submit(ui.ctx(), msg)
         } else if let Some(at) = self.wake {
             let delay = at.saturating_duration_since(std::time::Instant::now());
             if delay.is_zero() {
-                self.submit(ui, Message::Wake)
+                self.submit(ui.ctx(), Message::Wake)
             } else {
                 ui.ctx().request_repaint_after(delay)
             }

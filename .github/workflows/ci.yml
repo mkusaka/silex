@@ -103,6 +103,8 @@ jobs:
           cargo +stable build --locked --manifest-path sdk/Cargo.toml --target wasm32-unknown-unknown --examples --release
           cargo +stable test --locked --lib plugin::tests::sdk_stream_round_trip -- --ignored --exact
           cargo +stable test --locked --lib plugin::sdk_store::sdk_store_round_trip -- --ignored --exact
+          cargo +stable test --locked --lib plugin::sdk_choices::sdk_choices_round_trip -- --ignored --exact
+          cargo +stable test --locked --bin silex plugin_panel::keyboard_test::choices_keyboard_round_trip -- --ignored --exact
           cp sdk/target/wasm32-unknown-unknown/release/examples/smoke.wasm sdk/smoke/plugin.wasm
           cargo +stable run --locked --no-default-features -- plugin run sdk/smoke hello
       - if: runner.os == 'Linux'

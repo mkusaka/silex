@@ -720,6 +720,9 @@ impl Panel {
         if self.arguments_tick(ctx, enter, esc) || self.quicklink_tick(ctx, enter, esc) {
             return;
         }
+        if esc && self.app.mode == "plugin" && self.plugin.back(ctx) {
+            return;
+        }
         if esc && self.app.mode == "ai-model" && self.services.return_chat(&mut self.app) {
             return;
         }

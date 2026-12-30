@@ -45,6 +45,34 @@ color. The installer includes the icon in its receipt and accepts upgrades
 from verified older bundles without an icon. The running app can override
 the Dock tile without modifying the signed bundle.
 
+## Workflow scheduling
+
+Package jobs share a concurrency group only when the workflow, ref,
+event and host match. Active jobs finish, with the newest pending push
+retained per platform. A slow macOS queue cannot hold the other two
+platforms in a workflow-wide group. Manual uploads have a separate
+group from push validation. All three platforms still build from source
+and run their native checks.
+
+The following completed runs provide a baseline in seconds. Each cell
+shows the interval from the build step start to the first Silex compiler
+line, then the total time from that same start to Cargo's release finish.
+These rounded intervals include dependency work and exclude runner waits.
+
+| Run | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| [52592290870](https://github.com/mkusaka/silex/actions/runs/52592290870) | 107 / 207 | 69 / 138 | 168 / 331 |
+| [52702933082](https://github.com/mkusaka/silex/actions/runs/52702933082) | 84 / 164 | 68 / 143 | 108 / 210 |
+| [52707178327](https://github.com/mkusaka/silex/actions/runs/52707178327) | 113 / 226 | 109 / 202 | 134 / 258 |
+
+In the second run the first macOS log line appeared over 16 minutes
+after the first Windows line. Four subsequent package runs, including
+[52772999946](https://github.com/mkusaka/silex/actions/runs/52772999946),
+were cancelled without recorded build steps. A dependency cache would
+only address a portion of the measured build time. Keep clean builds
+while evaluating the scheduling change. Runner availability still
+determines when a queued job starts.
+
 ## Per-user archive installation
 
 The ZIPs, tar archive and macOS disk image include a standalone

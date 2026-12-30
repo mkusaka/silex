@@ -64,6 +64,19 @@ def check(system, root):
     if system == "Windows":
         refuses(lambda: install.destination(home, system, root / "other account"))
         refuses(lambda: install.destination(home, system, home / ".." / "outside"))
+    # A managed archive owns no shell entries, even when a user has
+    # deliberately chosen names matching those of the distribution packages.
+    shell_files = {}
+    if system == "Linux":
+        for relative in (".local/bin/silex",
+                         ".local/share/applications/io.github.mkusaka.silex.desktop",
+                         ".local/share/icons/hicolor/512x512/apps/silex.png",
+                         ".config/autostart/io.github.mkusaka.silex.desktop",
+                         ".config/mimeapps.list"):
+            path = home / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shell_files[path] = f"owned by user: {relative}".encode()
+            path.write_bytes(shell_files[path])
     target.mkdir(parents=True)
     refuses(lambda: run("install"))
     refuses(lambda: run("uninstall"))
@@ -186,6 +199,8 @@ def check(system, root):
     run("install")
     run("uninstall")
     require(sentinel.read_bytes() == b"preserve", "Profile changed across reinstall")
+    require(all(path.read_bytes() == data for path, data in shell_files.items()),
+            "Archive lifecycle changed an unrelated Linux shell entry")
 
 
 def main():

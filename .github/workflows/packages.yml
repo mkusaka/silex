@@ -20,14 +20,16 @@ on:
       - 'packaging/linux/**'
       - 'packaging/macos/**'
       - 'Cargo.lock'
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   build:
     timeout-minutes: 360
+    # Each platform finishes its current checks and keeps the newest pending push.
+    # A push must never cancel a manual artifact build.
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ matrix.os }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:

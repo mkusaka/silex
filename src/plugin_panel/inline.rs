@@ -50,6 +50,27 @@ struct Provider {
     panel: PluginPanel,
 }
 
+fn widget_label(meta: &Value) -> String {
+    let title = field(meta, "title");
+    let error = field(meta, "error");
+    let value = field(meta, "value");
+    let detail = field(meta, "detail");
+    let (summary, trail) = if meta["loading"] == true {
+        ("Loading…", "")
+    } else if !error.is_empty() {
+        (error, "")
+    } else if !value.is_empty() {
+        (value, detail)
+    } else {
+        (detail, "")
+    };
+    [title, summary, trail]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("  ·  ")
+}
+
 impl Provider {
     fn tick(&mut self, ui: &egui::Ui, app: &Launcher, query: &str, now: Instant) {
         let panel = &mut self.panel;
@@ -169,22 +190,25 @@ impl RootPlugins {
             }
             let meta = &guest.view["metadata"];
             if empty && guest.view["view"] == "widget" {
-                let title = field(meta, "title");
-                let summary = ["value", "detail", "error"]
-                    .map(|k| field(meta, k))
-                    .join(" ");
                 let cmd = field(meta, "command");
-                if !cmd.is_empty()
-                    && ui
-                        .button(format!("{title}  ·  {}", summary.trim()))
-                        .clicked()
-                {
+                let clicked = ui
+                    .horizontal(|ui| {
+                        let (slot, _) =
+                            ui.allocate_exact_size(egui::vec2(28., 28.), egui::Sense::hover());
+                        detail::tile(ui.painter(), slot, meta, ui.visuals().hyperlink_color);
+                        if cmd.is_empty() {
+                            ui.label(widget_label(meta));
+                            false
+                        } else {
+                            ui.button(widget_label(meta)).clicked()
+                        }
+                    })
+                    .inner;
+                if clicked {
                     let key = format!("ext:{}/{}", field(&guest.view, "slug"), cmd);
                     panel.open_arg(app, &key, field(meta, "arg").to_string());
                     let _ = app.set_mode("plugin");
                     return true;
-                } else if cmd.is_empty() {
-                    ui.label(format!("{title}  ·  {}", summary.trim()));
                 }
                 continue;
             }
@@ -255,6 +279,17 @@ impl RootPlugins {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn widget_loading_and_errors_replace_old_values() {
+        let mut card = serde_json::json!({"title":"News","value":"Story","detail":"42 pts"});
+        assert_eq!(widget_label(&card), "News  ·  Story  ·  42 pts");
+        card["error"] = "Offline".into();
+        assert_eq!(widget_label(&card), "News  ·  Offline");
+        card["loading"] = true.into();
+        assert_eq!(widget_label(&card), "News  ·  Loading…");
+        let detail_only = serde_json::json!({"title":"News","detail":"Empty"});
+        assert_eq!(widget_label(&detail_only), "News  ·  Empty");
+    }
     #[test]
     fn crossing_regular_boundary_and_fallback_activation() {
         let mut p = RootPlugins::default();

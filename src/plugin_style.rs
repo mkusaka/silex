@@ -29,6 +29,7 @@ pub(super) fn tint(name: &str) -> Option<&'static str> {
 pub(super) struct Style {
     icon: Option<String>,
     tint: Option<&'static str>,
+    title: Option<String>,
 }
 
 impl Style {
@@ -40,6 +41,26 @@ impl Style {
                 .map(str::to_owned)
                 .or_else(|| self.icon.clone()),
             tint: field("tint").and_then(tint).or(self.tint),
+            title: field("title")
+                .map(super::sanitized)
+                .filter(|title| !title.is_empty())
+                .or_else(|| self.title.clone()),
+        }
+    }
+    pub fn widget(&self, metadata: &mut Json, guest_icon: Option<&str>) {
+        if metadata["title"].as_str().is_none_or(str::is_empty)
+            && let Some(title) = &self.title
+        {
+            metadata["title"] = json!(title);
+        }
+        metadata["icon"] = json!(
+            guest_icon
+                .and_then(icon)
+                .or(self.icon.as_deref())
+                .unwrap_or("puzzlepiece.extension.fill")
+        );
+        if let Some(tint) = self.tint {
+            metadata["tint"] = json!(tint);
         }
     }
     pub fn apply(&self, rows: &mut [Json]) {

@@ -152,7 +152,7 @@ fn tint(name: &str, accent: Color32) -> Color32 {
 }
 
 // No asset loader is involved. Unrecognized symbols get a geometric extension tile.
-fn tile(p: &egui::Painter, slot: Rect, row: &Value, accent: Color32) {
+pub(super) fn tile(p: &egui::Painter, slot: Rect, row: &Value, accent: Color32) {
     let c = slot.center();
     let ink = tint(field(row, "tint"), accent);
     let stroke = Stroke::new(1.5_f32, ink);

@@ -31,8 +31,24 @@ with no host permissions.
 | Callback | Contract |
 | --- | --- |
 | `init(&Context) -> Result` | Initialize guest state. Use `context.trigger()?` to distinguish a command, widget or inline invocation |
-| `update(view::Event<'_>) -> Result<view::Change>` | Apply a query, selection, action, form edit, submission, back, refresh, end-of-list or HTTP event. Return `Redraw` when the view changes |
-| `render() -> Result<view::View>` | Return a list, grid, form, detail, inline result or empty view. Host service calls are disabled during rendering |
+| `update(view::Event<'_>) -> Result<view::Change>` | Handle input, lifecycle updates, timers and host responses. Return `Redraw` when the view changes |
+| `render() -> Result<view::View>` | Return a list, grid, form, detail, inline result, widget card or empty view. Host service calls are disabled during rendering |
+
+The SDK decodes all event and trigger tags in the v0.1.3 codec. A
+decoder test shows that a guest can handle a frame when it arrives.
+It does not establish that every host produces that frame. For example,
+the SDK recognizes scheduled, alarm and notification triggers, while
+the Silex manifest loader launches commands, inline providers and widgets.
+
+Use `View::Widget(WidgetCard { .. })` for a root widget. A loading
+card shows “Loading…” even if its previous value remains in the frame.
+An error takes precedence over a value and its detail. With no value,
+the detail stands alone. An empty card title falls back to the widget
+title and then the plugin title. Icons must match the local catalog.
+Unknown names fall back to the manifest icon or the extension tile.
+The desktop draws a subset of catalog symbols and uses a generic tile
+for the others. A nonempty command opens that plugin command with
+the card argument when the user clicks the card.
 
 A list contains sections of rows with stable IDs. Host filtering matches
 words against the row title, subtitle, accessory, section and keywords.
@@ -212,13 +228,30 @@ cargo test --locked --lib plugin::sdk_store::sdk_store_round_trip -- --ignored -
 cargo test --locked --lib plugin::tests::sdk_stream_round_trip -- --ignored --exact
 ```
 
-The choices test checks selection, details, Back, a cancelled edit and
-the switch to a grid on submission. The store test uses a disposable
-home, installs the compiled guest and
-checks initial denial, grant, persistence across launches, revocation
-and restoration. It verifies that the persisted bytes remain unchanged
-during reads and after revocation. The stream test replays synthetic
-responses without a live HTTP request.
+### Local verification scope
+
+| Check | Observed result | Scope |
+| --- | --- | --- |
+| SDK unit tests | 22 passed | Synthetic ABI frames, malformed inputs, view encoding and launch dispatch |
+| SDK Clippy | Passed with warnings denied | All SDK targets |
+| Release build | Five modules built | Smoke, stream, store, choices and timer for `wasm32-unknown-unknown` |
+| Switchblade v0.1.3 validator | Both accepted | Fresh timer and choices modules, covering implicit and explicit initialization |
+| Standalone Silex host tests | 32 passed, none skipped | Plugin module, four compiled SDK guests and four pinned upstream guest fixtures |
+
+The standalone run compiled the plugin host and its submodules with
+Ohm and mold. It reused cached Silex library helpers and exercised the
+current installation and removal code in isolated temporary homes.
+It covered selection, Back, cancelling a form edit, switching to a grid,
+timer cancellation and continuation, storage denial, grant, revocation,
+reset and restoration. The stream test replayed synthetic responses.
+The upstream fixture test used coin-flip, UUID, Hacker News and GitHub
+without contacting live services.
+
+That snapshot included the initial Suspend cleanup behavior, the
+environment defaults and reduced motion flag, and one-use trap history.
+Later changes to Resume and paste receipts need separate coverage. The
+standalone results do not measure desktop rendering, native clipboard
+delivery or the full application build.
 
 ## Paste receipts
 
@@ -238,7 +271,7 @@ and reject stale replies. Native application support depends on the
 
 When a foreground guest traps inside `plugin_init`, `plugin_update` or
 `plugin_view`, the next launch from the same panel can inspect
-`Context::last_trap`. The host sends the failing stage (`init`, `update` or
+`context.decode()?.last_trap`. The host sends the failing stage (`init`, `update` or
 `view`), fuel consumed by that call and Unix time in milliseconds. A retry
 must match the installation directory, lifecycle generation and build
 fingerprint. This single-use record lives in memory. The guest never receives

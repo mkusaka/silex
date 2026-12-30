@@ -1828,9 +1828,13 @@ impl Session {
         {
             metadata["wake_ms"] = json!(ms);
         }
+        let mut widget_icon = None;
         for _ in 0..pairs(&mut d)? {
             match d.str().map_err(|_| invalid())? {
                 "t" => view = Some(d.str().map_err(|_| invalid())?),
+                "ic" if d.datatype().ok() == Some(minicbor::data::Type::String) => {
+                    widget_icon = Some(d.str().map_err(|_| invalid())?);
+                }
                 "sd" => metadata["split"] = json!(d.bool().map_err(|_| invalid())?),
                 "fb" => metadata["fallback"] = json!(d.bool().map_err(|_| invalid())?),
                 "pb" => metadata["pin_bottom"] = json!(d.bool().map_err(|_| invalid())?),
@@ -1890,6 +1894,8 @@ impl Session {
         }
         if matches!(view, "list" | "grid") {
             self.style.apply(&mut items);
+        } else if view == "widget" {
+            self.style.widget(&mut metadata, widget_icon);
         }
         Ok(
             json!({"slug":self.slug,"view":view,"items":items,"metadata":metadata,"previews":store.data().effects,
@@ -2752,6 +2758,32 @@ mode="no-view"
         fs::remove_dir_all(home).unwrap();
     }
 
+    #[test]
+    fn widget_uses_local_icons_and_manifest_fallbacks_in_any_map_order() {
+        let guest = GUEST
+            .replace(
+                r#"(data (i32.const 0) "\a1\61t\64none")"#,
+                r#"(data (i32.const 1024) "\a2\62ic\69newspaper\61t\66widget")"#,
+            )
+            .replace(
+                "i32.const 0 i32.const 8 call $write",
+                "i32.const 1024 i32.const 23 call $write",
+            );
+        let manifest = SAMPLE.replace("slug=", "icon='globe'\ntitle='News'\ntint='yellow'\nslug=");
+        let result = run(&guest, &manifest).unwrap();
+        assert_eq!(result["metadata"]["icon"], "newspaper");
+        assert_eq!(result["metadata"]["tint"], "amber");
+        assert_eq!(result["metadata"]["title"], "News");
+        let invalid = guest.replace("newspaper", "bad/path!");
+        assert_eq!(
+            run(&invalid, &manifest).unwrap()["metadata"]["icon"],
+            "globe"
+        );
+        assert_eq!(
+            run(&invalid, SAMPLE).unwrap()["metadata"]["icon"],
+            "puzzlepiece.extension.fill"
+        );
+    }
     #[test]
     fn icon_tiles_accept_catalog_names_and_discard_external_references() {
         let mut items = vec![];

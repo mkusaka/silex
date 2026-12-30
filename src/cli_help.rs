@@ -30,6 +30,8 @@ commands:
 
 Use --socket PATH to control a running session. Add --demo before ctl for synthetic data.";
 
+const SOCKET: &str = "silex: --socket needs a value (try --help)";
+const SCREENSHOT: &str = "usage: silex screenshot <path.png>";
 const ENDPOINT: &str = "usage: silex ctl opencode-url [get | set <url> | <url> | reset]";
 const IMPORT: &str = "usage: silex [ctl] import <path> [--format auto|raycast|alfred|espanso|csv|macos-plist|textexpander|json] [--dry-run]";
 const SNIPPETS: &str =
@@ -98,7 +100,9 @@ fn check_control(args: &[String]) -> Result<(), String> {
 pub fn is_usage_error(message: &str) -> bool {
     matches!(
         message,
-        IMPORT
+        SOCKET
+            | SCREENSHOT
+            | IMPORT
             | SNIPPETS
             | QUICKLINKS
             | ENDPOINT
@@ -115,6 +119,12 @@ fn help(arg: &str) -> bool {
 }
 
 pub fn topic(ctl: bool, args: &[String]) -> Result<Option<String>, String> {
+    if args == ["--socket"] || args == ["mcp", "--socket"] {
+        return Err(SOCKET.into());
+    }
+    if args == ["screenshot"] {
+        return Err(SCREENSHOT.into());
+    }
     if ctl && args.first().is_none_or(|first| help(first)) {
         return Ok(Some(CONTROL.into()));
     }

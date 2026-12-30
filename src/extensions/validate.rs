@@ -428,12 +428,14 @@ pub fn cli(args: &[String]) -> Option<Result<Report, String>> {
     if !matches!(name.as_str(), "ext" | "extensions") || verb != "validate" {
         return None;
     }
-    let mut paths = tail.iter().filter(|s| s.as_str() != "--json");
-    match (paths.next(), paths.next()) {
-        (Some(path), None) if !path.is_empty() && !path.starts_with("--") => Some(Ok(report(
-            Path::new(path),
-            tail.iter().any(|s| s == "--json"),
-        ))),
-        _ => Some(Err(USAGE.into())),
+    let Some(path) = tail.iter().find(|s| !s.starts_with("--")) else {
+        return Some(Err(USAGE.into()));
+    };
+    if path.is_empty() {
+        return Some(Err(USAGE.into()));
     }
+    Some(Ok(report(
+        Path::new(path),
+        tail.iter().any(|s| s == "--json"),
+    )))
 }

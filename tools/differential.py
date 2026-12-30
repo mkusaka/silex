@@ -661,4 +661,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 mismatches += 1
         if baseline == candidate:
             print(f"All {len(candidate)} {name} steps matched")
-    sys.exit(bool(mismatches or changed))
+    if mismatches or changed:
+        sys.exit(1)
+    subprocess.run([sys.executable, "-B", Path(__file__).with_name("raw_control_differential.py"),
+                    *sys.argv[1:]], check=True)

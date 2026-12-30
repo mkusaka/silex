@@ -57,6 +57,13 @@ fn configuration(
 /// Socket and MCP callers keep their session-specific visibility and state.
 pub fn offline(home: &std::path::Path, args: &[String]) -> Option<Result<Value, String>> {
     let (cmd, rest) = args.split_first()?;
+    #[cfg(any(unix, windows))]
+    if cmd.trim_start().starts_with('{') {
+        if !rest.is_empty() {
+            return Some(Err("expected a single JSON request".into()));
+        }
+        return Some(offline_object(home, cmd));
+    }
     let config = home.join("config");
     if cmd == "commands" && (rest.is_empty() || rest == ["--json"]) {
         return Some(Ok(offline::discovery::describe()));
@@ -87,6 +94,23 @@ pub fn offline(home: &std::path::Path, args: &[String]) -> Option<Result<Value, 
         ));
     }
     None
+}
+
+/// A raw offline request must never fall through to desktop command dispatch.
+#[cfg(any(unix, windows))]
+fn offline_object(home: &std::path::Path, raw: &str) -> Result<Value, String> {
+    let args = socket::decode_object(raw).map_err(|error| match error.as_str() {
+        "invalid request" => "invalid json request".to_owned(),
+        _ => error,
+    })?;
+    let (cmd, fields) = args.split_first().ok_or("missing operation")?;
+    if matches!(cmd.as_str(), "status" | "commands" | "search")
+        || typed(cmd, fields)
+        || collection(cmd)
+    {
+        return offline(home, &args).ok_or("unsupported offline request")?;
+    }
+    Err("unsupported offline request".into())
 }
 
 fn query(args: &[String], default: usize) -> Result<(String, usize), String> {

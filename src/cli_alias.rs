@@ -64,10 +64,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         "active-tab" => return Err(TAB.into()),
         "quicklinks" if rest.first().is_some_and(|op| op == "save-tab") => save_tab(&rest[1..])?,
         "logs" => logs(rest)?,
-        "inspect" if rest.first().is_some_and(|flag| flag == "--mode") => {
-            let [_, mode] = rest else {
-                return Err(INSPECT.into());
+        "inspect" => {
+            let Some(index) = rest.iter().position(|flag| flag == "--mode") else {
+                return Ok(());
             };
+            let mode = rest.get(index + 1).ok_or(INSPECT)?;
             if mode.trim().is_empty() {
                 return Err(INSPECT.into());
             }

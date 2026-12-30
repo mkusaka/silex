@@ -136,6 +136,85 @@ fn read_only_control_aliases_preserve_json_output_and_order() {
 }
 
 #[test]
+fn missing_socket_screenshot_and_inspect_values_stop_before_dispatch() {
+    let home = Home::new();
+    for args in [
+        &["--socket"][..],
+        &["mcp", "--socket"],
+        &["screenshot"],
+        &["inspect", "ignored", "--mode"],
+        &["inspect", "ignored", "--mode", " "],
+    ] {
+        let out = home.run(true, args);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(out.stdout.is_empty() && !out.stderr.is_empty());
+    }
+    assert_eq!(home.run(false, &["mcp", "--socket"]).status.code(), Some(2));
+    assert_eq!(fs::read_dir(&home.0).unwrap().count(), 0);
+}
+
+#[test]
+fn trailing_list_arguments_do_not_become_operations() {
+    let home = Home::new();
+    for collection in ["quicklinks", "snippets"] {
+        let expected = home.run(true, &[collection, "list"]);
+        let out = home.run(true, &[collection, "list", "remove", "ignored"]);
+        assert!(expected.status.success() && out.status.success());
+        assert_eq!(out.stdout, expected.stdout);
+    }
+    for verb in ["icons", "list"] {
+        let expected = home.run(false, &["ext", verb, "--demo", "--json"]);
+        let out = home.run(
+            true,
+            &["extensions", verb, "other", "--json", "--demo", "--json"],
+        );
+        assert!(expected.status.success() && out.status.success());
+        assert_eq!(out.stdout, expected.stdout);
+    }
+    assert!(!home.0.join("config").exists());
+}
+
+#[test]
+#[cfg(any(unix, windows))]
+fn offline_object_reads_match_named_commands_and_never_launch_actions() {
+    let home = Home::new();
+    for (request, args) in [
+        (r#"{"op":"state"}"#, &["status"][..]),
+        (r#"{"op":"commands"}"#, &["commands"]),
+        (
+            r#"{"op":"search","query":"weather","limit":1}"#,
+            &["search", "weather", "--limit", "1"],
+        ),
+        (
+            r#"{"op":"config.get","key":"accent"}"#,
+            &["config", "get", "accent"],
+        ),
+        (r#"{"op":"config.list"}"#, &["config", "list", "--json"]),
+        (r#"{"op":"snippets.list"}"#, &["snippets", "list"]),
+        (r#"{"op":"quicklinks.list"}"#, &["quicklinks", "list"]),
+    ] {
+        let expected = home.run(true, args);
+        let out = home.run(true, &[request]);
+        assert!(
+            expected.status.success() && out.status.success(),
+            "{request}"
+        );
+        assert_eq!(out.stdout, expected.stdout);
+    }
+    for request in [r#"{"op":"#, r#"{"op":"show"}"#, r#"{"op":"dev.set"}"#] {
+        let out = home.run(true, &[request]);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stderr.is_empty());
+        let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(reply["ok"], false);
+        if request.ends_with(':') {
+            assert_eq!(reply["error"], "invalid json request");
+        }
+    }
+    assert!(!home.0.join("config").exists());
+}
+
+#[test]
 fn endpoint_aliases_share_validation_and_never_echo_rejected_values() {
     let home = Home::new();
     let endpoint = "https://example.invalid/service";
@@ -181,4 +260,92 @@ fn endpoint_aliases_share_validation_and_never_echo_rejected_values() {
         }
         assert!(home.run(ctl, &["opencode-url", "reset"]).status.success());
     }
+}
+
+#[test]
+#[cfg(any(unix, windows))]
+fn offline_json_mutations_are_typed_and_share_the_named_stores() {
+    use serde_json::json;
+    let home = Home::new();
+    let request = |payload: Value| {
+        let out = home.run(true, &[&payload.to_string()]);
+        assert!(out.status.success() && out.stderr.is_empty());
+        let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(reply["ok"], true);
+        reply["data"].clone()
+    };
+    let read = |args: &[&str]| {
+        let out = home.run(true, args);
+        assert!(out.status.success());
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["data"].clone()
+    };
+    let initial = read(&["config", "get", "window_gaps"]);
+    request(json!({"op":"config.set","key":"window_gaps","value":9}));
+    assert_eq!(read(&["config", "get", "window_gaps"])["value"], 9);
+    request(json!({"op":"config.reset","key":"window_gaps"}));
+    assert_eq!(read(&["config", "get", "window_gaps"]), initial);
+
+    let snippets = read(&["snippets", "list"]);
+    let item = request(
+        json!({"op":"snippets.add","name":"Sample","keyword":";sample","content":"two\nlines"}),
+    );
+    assert_eq!(item["content"], "two\nlines");
+    assert!(
+        read(&["snippets", "list"])
+            .as_array()
+            .unwrap()
+            .contains(&item)
+    );
+    request(json!({"op":"snippets.remove","keyword":";sample"}));
+    assert_eq!(read(&["snippets", "list"]), snippets);
+
+    let links = read(&["quicklinks", "list"]);
+    request(
+        json!({"op":"quicklinks.add","keyword":"sample","name":"Example","url":"https://example.invalid/"}),
+    );
+    let renamed = request(
+        json!({"op":"quicklinks.add","orig_keyword":"sample","keyword":"sample2","url":"https://example.invalid/new"}),
+    );
+    assert_eq!(renamed["name"], "Example");
+    assert!(
+        read(&["quicklinks", "list"])
+            .as_array()
+            .unwrap()
+            .contains(&renamed)
+    );
+    request(json!({"op":"quicklinks.remove","keyword":"sample2"}));
+    assert_eq!(read(&["quicklinks", "list"]), links);
+}
+
+#[test]
+#[cfg(any(unix, windows))]
+fn invalid_or_demo_json_does_not_write_a_profile() {
+    let home = Home::new();
+    let change = r#"{"op":"config.set","key":"window_gaps","value":10}"#;
+    for args in [
+        &[change, "--dry-run"][..],
+        &[r#"{"op":"config.set","key":"window_gaps","value":{}}"#],
+        &[r#"{"op":"config.reset","key":"accent","all":true}"#],
+        &[r#"{"op":"snippets.add","name":"Sample","content":false}"#],
+        &[r#"{"op":"quicklinks.remove","keyword":"sample","extra":1}"#],
+        &[r#"{"op":"import","path":"invalid"}"#],
+        &[r#"{"op":"active_tab"}"#],
+        &[r#"{"op":"quicklinks.save_tab"}"#],
+    ] {
+        let out = home.run(true, args);
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()["ok"],
+            false
+        );
+    }
+    for request in [
+        change,
+        r#"{"op":"snippets.add","name":"Sample","content":"sample"}"#,
+        r#"{"op":"quicklinks.add","keyword":"sample","url":"https://example.invalid/"}"#,
+    ] {
+        let out = home.run(false, &["--demo", "ctl", request]);
+        assert!(!out.status.success());
+    }
+    assert_eq!(fs::read_dir(&home.0).unwrap().count(), 0);
 }

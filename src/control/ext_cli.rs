@@ -4,20 +4,20 @@ use serde_json::{Value, json};
 
 const NAMES: &str = include_str!("../extensions/icons.txt");
 
+fn format(args: &[String]) -> Option<bool> {
+    let [command, op, flags @ ..] = args else {
+        return None;
+    };
+    (matches!(command.as_str(), "ext" | "extensions") && op == "icons")
+        .then(|| flags.iter().any(|flag| flag == "--json"))
+}
+
 pub fn text(args: &[String]) -> Option<&'static str> {
-    match args {
-        [command, op] if matches!(command.as_str(), "ext" | "extensions") && op == "icons" => {
-            Some(NAMES)
-        }
-        _ => None,
-    }
+    (format(args) == Some(false)).then_some(NAMES)
 }
 
 pub fn icons(args: &[String]) -> Option<Value> {
-    let [command, op, flag] = args else {
-        return None;
-    };
-    if !matches!(command.as_str(), "ext" | "extensions") || op != "icons" || flag != "--json" {
+    if format(args) != Some(true) {
         return None;
     }
     let names: Vec<_> = NAMES.lines().collect();

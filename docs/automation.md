@@ -79,12 +79,44 @@ flags, matching the reference. Put `--socket PATH` before the verb to select a
 running session.
 Use `snippets list --json` or `quicklinks list --json` to request a
 control envelope explicitly. The standalone editor syntax is unchanged.
+After `ctl snippets list` or `ctl quicklinks list`, extra words are ignored.
+Missing socket and screenshot paths produce a usage error with exit status 2.
 For a running session, `mcp --socket PATH` and `ctl mcp --socket PATH`
 send standard input requests to the same socket as `--socket PATH mcp`.
 Omitting the path after this flag is an error. The object protocol accepts
 `ai_model` and `ai-model` with a get, set or reset action. Editing still
 requires a writable session. Both `ext icons --json` and `ctl extensions icons --json`
 return the count and names in the data object. Omit `--json` for newline-separated names.
+
+### Offline JSON requests
+
+On Unix and Windows, pass a single JSON object after `ctl` to use the
+same request validation as the local socket. Without a socket, the allowed
+operations are `status`, `state`, `commands`, `search`, `config.list`,
+`config.get`, `config.set`, `config.reset`, and the `list`, `add` and
+`remove` operations on `snippets` and `quicklinks`. The object form accepts
+typed setting values and cannot trigger native actions. Use named commands
+for imports and the legacy hotkey alias. A rejected JSON request returns
+an error object on standard output and exit status 1.
+
+```sh
+(
+  set -eu
+  SILEX_HOME=$(mktemp -d)
+  export SILEX_HOME
+  silex ctl '{"op":"search","query":"weather","limit":1}'
+  silex ctl '{"op":"config.set","key":"window_gaps","value":9}'
+  silex ctl '{"op":"config.get","key":"window_gaps"}'
+  silex ctl '{"op":"config.reset","key":"window_gaps"}'
+)
+```
+
+Run `python3 -B tools/raw_control_differential.py REFERENCE SILEX` with
+the pinned Linux executable and the candidate binary to compare 47 requests
+in separate temporary profiles. The check compares responses after omitting
+the app-specific version string from status replies.
+
+### Collection commands
 
 ```sh
 silex ctl snippets list

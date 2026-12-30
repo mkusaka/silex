@@ -185,6 +185,9 @@ fn run() -> Result<(), String> {
     {
         let operation = format!("{collection}.{verb}");
         args.splice(..2, [operation]);
+        if matches!(args[0].as_str(), "snippets.list" | "quicklinks.list") {
+            args.truncate(1);
+        }
     }
     if let Some(path) = start.render.take() {
         args.splice(..0, ["screenshot".into(), path]);
@@ -490,7 +493,9 @@ fn reply(result: Result<serde_json::Value, String>) -> Result<(), String> {
 fn main() -> std::process::ExitCode {
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(e) if e == silex::extensions::validate::REJECTED => std::process::ExitCode::FAILURE,
+        Err(e) if e == silex::extensions::validate::REJECTED || e == "command failed" => {
+            std::process::ExitCode::FAILURE
+        }
         Err(e)
             if e == config_cli::USAGE
                 || silex::extensions::lifecycle::is_usage_error(&e)

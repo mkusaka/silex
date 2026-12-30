@@ -78,12 +78,6 @@ pub fn list_cli(args: &[String], config: &Path, demo: bool) -> Option<Result<Str
         [] => tail,
         _ => return None,
     };
-    if !flags
-        .iter()
-        .all(|arg| matches!(arg.as_str(), "--demo" | "--json"))
-    {
-        return None;
-    }
     Some(summary(
         config,
         demo || flags.iter().any(|f| f == "--demo"),

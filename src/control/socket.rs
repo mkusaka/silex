@@ -1,5 +1,9 @@
 //! AF_UNIX only. A listener owns its endpoint and its launcher session.
 mod wire;
+
+pub(super) fn decode_object(raw: &str) -> Result<Vec<String>, String> {
+    wire::decode(raw)
+}
 use super::{Launcher, Value, read_line, wrap};
 #[cfg(unix)]
 use std::os::unix::{

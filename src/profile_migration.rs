@@ -408,6 +408,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<Value> {
     let count = settings.values.len()
         + usize::from(shortcuts.has_summon())
         + usize::from(files.contains_key(GIF_CONFIG));
+    shortcuts.resolve_snippets(&files);
     let inert = settings.inert + shortcuts.unsupported;
     if files.contains_key(rates::FIAT) || files.contains_key(rates::CRYPTO) {
         base(root, "cache")?;
@@ -917,6 +918,51 @@ mod tests {
             .unwrap();
             assert!(cli(&dst, &args).unwrap_err().contains("regular file"));
         }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn imported_snippet_hotkeys_need_opt_in_and_a_unique_exported_owner() {
+        let (dir, source, dst) = fixture();
+        fs::write(
+            source.join("config/snippets.tsv"),
+            concat!(
+                "SWITCHBLADE_SNIPPETS_V1\n",
+                ";Sig\tSignoff\tstar\tprivate-body\n",
+                ";dup\tFirst\tstar\tone\n;DUP\tSecond\tstar\ttwo\n"
+            ),
+        )
+        .unwrap();
+        fs::write(
+            source.join("config/overrides.tsv"),
+            concat!(
+                "# switchblade-overrides v2\n",
+                "H\tsnip:;sig\t0\t100\tprivate-label\n",
+                "H\tsnip:;dup\t0\t101\tignored\n",
+                "H\tsnip:;absent\t0\t109\tignored\n",
+                "H\tsnip:#ff\t0\t103\tignored\n",
+                "H\tql:g\t0\t111\tignored\n"
+            ),
+        )
+        .unwrap();
+        let mut args = vec![source.to_string_lossy().into_owned(), "--apply".into()];
+        assert!(cli(&dst, &args).unwrap()["hotkeys"].is_null());
+        assert!(!dst.join(hotkeys::ITEMS).exists());
+        cli(&dst, &["--rollback".into()]).unwrap();
+        args.pop();
+        args.push("--hotkeys".into());
+        let preview = cli(&dst, &args).unwrap();
+        assert_eq!(
+            preview["hotkeys"],
+            json!({"items":1,"summon":false,"unsupported":4,"conflicts":[]})
+        );
+        assert!(!preview.to_string().contains("private-"));
+        assert!(!dst.join(hotkeys::ITEMS).exists());
+        args.push("--apply".into());
+        cli(&dst, &args).unwrap();
+        let bindings = crate::settings::bindings::load(&dst.join("config")).unwrap();
+        assert_eq!(bindings.len(), 1);
+        assert_eq!(bindings["snippet:;Sig"], "F8");
         fs::remove_dir_all(dir).unwrap();
     }
 

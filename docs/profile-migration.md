@@ -220,8 +220,12 @@ silex migrate-profile "$SOURCE" --hotkeys --apply
 ```
 
 - H rows supply an item ID, modifier bits and a hardware code. The importer
-  ignores the display label. It supports applications and launcher views,
-  plus recognized audio and Bluetooth device keys on macOS.
+  ignores the display label. It supports applications, launcher views,
+  named snippets and recognized audio and Bluetooth device keys on macOS.
+  A snippet needs exactly one matching trigger in the exported collection.
+  Silex restores its original case. Missing, duplicate and fingerprint-only
+  owners count as unsupported. A matching destination trigger alone cannot
+  authorize an assignment. Quicklinks, scripts and extensions stay inert.
 - K rows supply the summon shortcut. Both the portable names and numeric
   codes use macOS modifier semantics. On Windows, Command maps to Ctrl and
   Control maps to Super. Letters, digits, US punctuation, Space, Return,

@@ -143,12 +143,19 @@ impl Import {
             }
         };
         if let Some(owner) = owner {
+            let snippet = owner.strip_prefix("snip:").is_some_and(|key| {
+                !key.trim().is_empty() && !key.starts_with('#') && key == key.to_lowercase()
+            });
             let owner = super::convert::target(&owner).into_owned();
             #[cfg(target_os = "macos")]
             let device = crate::native::devices::command_panel(&owner).is_some();
             #[cfg(not(target_os = "macos"))]
             let device = false;
-            if !device && !super::commands::is_view(&owner) && !owner.starts_with("app:") {
+            if !snippet
+                && !device
+                && !super::commands::is_view(&owner)
+                && !owner.starts_with("app:")
+            {
                 self.unsupported += 1;
                 return Ok(());
             }
@@ -163,6 +170,52 @@ impl Import {
             self.summon = Some(chord)
         }
         Ok(())
+    }
+
+    /// Switchblade stores a folded keyword. Silex needs its exact spelling.
+    /// Bind only to the collection in the same export, never a coincidental
+    /// destination entry. Keep the working map bounded by the binding limit.
+    pub(super) fn resolve_snippets(&mut self, files: &Files) {
+        let mut requested = self
+            .entries
+            .keys()
+            .filter_map(|id| id.strip_prefix("snippet:"))
+            .map(|keyword| (keyword.to_owned(), None))
+            .collect::<std::collections::BTreeMap<String, Option<String>>>();
+        if requested.is_empty() {
+            return;
+        }
+        if let Some(raw) = files.get("config/snippets.tsv") {
+            for line in raw
+                .lines()
+                .skip(1)
+                .filter(|line| !line.trim_start().starts_with('#'))
+            {
+                let Some((key, _)) = line.split_once('\t') else {
+                    continue;
+                };
+                let word = unescape(key);
+                let word = word.trim();
+                if let Some(slot) = requested.get_mut(&word.to_lowercase()) {
+                    // A second matching row makes all spellings ambiguous.
+                    *slot = Some(if slot.is_none() {
+                        word.to_owned()
+                    } else {
+                        String::new()
+                    });
+                }
+            }
+        }
+        for (folded, actual) in requested {
+            let Some(chord) = self.entries.remove(&format!("snippet:{folded}")) else {
+                continue;
+            };
+            if let Some(actual) = actual.filter(|key| !key.is_empty()) {
+                self.entries.insert(format!("snippet:{actual}"), chord);
+            } else {
+                self.unsupported += 1;
+            }
+        }
     }
 
     pub fn has_summon(&self) -> bool {

@@ -58,7 +58,11 @@ pub fn pressed(app: &Launcher, key: &str) -> Option<Row> {
 }
 /// Resolve only catalog entries that are still available and visible.
 pub fn target<'a>(app: &'a Launcher, key: &str) -> Option<&'a Row> {
-    if app.profile.hidden().contains(key) {
+    // Imported overrides refer to the folded trigger, even when the source
+    // collection preserved mixed case. Never shortcut a hidden owner.
+    if app.profile.hidden().contains(key)
+        || (key.starts_with("snippet:") && app.profile.hidden().contains(&key.to_lowercase()))
+    {
         return None;
     }
     let row = app
@@ -306,6 +310,31 @@ mod tests {
         std::fs::write(&file, ";sig\tReplaced\tstar\tOther").unwrap();
         assert!(pressed(&app, id).is_none());
         std::fs::remove_dir_all(home).unwrap();
+    }
+    #[test]
+    fn imported_hidden_trigger_and_case_ambiguous_items_do_not_route() {
+        let mut app = Launcher::new(Default::default(), true);
+        let key = "snippet:;Case";
+        app.add(
+            "snippet",
+            "Word",
+            ";Case",
+            Action::Copy("first".into()),
+            ";Case",
+        );
+        assert!(dispatch(&app, key).is_some());
+        app.profile.hide("snippet:;case", true);
+        assert!(dispatch(&app, key).is_none());
+        app.profile.hide("snippet:;case", false);
+        app.add(
+            "snippet",
+            "Other",
+            ";CASE",
+            Action::Copy("second".into()),
+            ";CASE",
+        );
+        assert!(dispatch(&app, key).is_none());
+        assert!(dispatch(&app, "snippet:;CASE").is_none());
     }
     #[test]
     fn only_visible_apps_and_views_resolve() {

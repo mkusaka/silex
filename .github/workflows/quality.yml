@@ -13,6 +13,8 @@ permissions:
   contents: read
 jobs:
   fuzz:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -27,6 +29,8 @@ jobs:
             cargo +nightly fuzz run "$target" "fuzz/seeds/$target" -- -max_total_time=60 -max_len=16384
           done
   mutation:
+    permissions:
+      contents: read
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90

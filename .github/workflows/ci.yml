@@ -4,6 +4,7 @@ permissions:
   contents: read
 jobs:
   test:
+    timeout-minutes: 360
     # A queued runner for one platform must not block the next revision on others.
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-${{ matrix.os }}

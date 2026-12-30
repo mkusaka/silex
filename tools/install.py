@@ -17,6 +17,7 @@ LAYOUT = {
     "Darwin": ("Applications/Silex", "Silex.app/Contents/MacOS/silex"),
     "Windows": ("AppData/Local/Programs/Silex", "silex.exe"),
 }
+APP_ICON = "Silex.app/Contents/Resources/Silex.icns"
 PLIST = "Silex.app/Contents/Info.plist"
 RESOURCES = "Silex.app/Contents/_CodeSignature/CodeResources"
 RECEIPT = ".silex-receipt.json"
@@ -67,6 +68,9 @@ def files(root, system, *, installed):
         signatures = root / RESOURCES
         for parent in ("Silex.app", "Silex.app/Contents"):
             check(root / parent, True, owned=False)
+        # An earlier valid receipt can describe a bundle without Resources.
+        if not installed or os.path.lexists((root / APP_ICON).parent):
+            names.append(APP_ICON)
         if os.path.lexists(signatures.parent):
             check(signatures.parent, True, owned=False)
             names.append(RESOURCES)

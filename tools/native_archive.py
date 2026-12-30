@@ -8,21 +8,23 @@ import platform
 import plistlib
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
 import tomllib
 import zipfile
+import zlib
 
 if __package__:
     from .install import destination
     from .footprint import environment, measure
-    from .package import CODE_RESOURCES, PRIVACY, Signing
+    from .package import APP_ICON, CODE_RESOURCES, PRIVACY, Signing
 else:
     from install import destination
     from footprint import environment, measure
-    from package import CODE_RESOURCES, PRIVACY, Signing
+    from package import APP_ICON, CODE_RESOURCES, PRIVACY, Signing
 
 ROOT = Path(__file__).resolve().parents[1]
 EXECUTABLES = {
@@ -58,11 +60,48 @@ def verify_dist(dist, *, detached=False):
     return artifacts
 
 
+def check_bundle_icon(data):
+    """Check the ICNS directory and independently decode each unfiltered RGBA image."""
+    require(data[:8] == b"icns" + struct.pack(">I", len(data)), "Invalid icon header")
+    sizes = {b"icp4": 16, b"icp5": 32, b"icp6": 64, b"ic07": 128, b"ic08": 256,
+             b"ic09": 512, b"ic10": 1024, b"ic11": 32, b"ic12": 64, b"ic13": 256,
+             b"ic14": 512}
+    offset = 8
+    while offset < len(data):
+        tag, length = struct.unpack_from(">4sI", data, offset)
+        edge = sizes.pop(tag, None)
+        require(edge and length > 8 and offset + length <= len(data), "Bad icon entry")
+        image = data[offset + 8:offset + length]
+        offset += length
+        require(image.startswith(b"\x89PNG\r\n\x1a\n"), "Expected embedded PNG")
+        pos = 8
+        for expected in (b"IHDR", b"IDAT", b"IEND"):
+            size, kind = struct.unpack_from(">I4s", image, pos)
+            payload = image[pos + 8:pos + 8 + size]
+            checksum = struct.unpack_from(">I", image, pos + 8 + size)[0]
+            require(kind == expected and checksum == zlib.crc32(kind + payload), "Bad PNG chunk")
+            pos += size + 12
+            if kind == b"IHDR":
+                require(struct.unpack(">IIBBBBB", payload) == (edge, edge, 8, 6, 0, 0, 0),
+                        "Wrong icon dimensions or format")
+            if kind == b"IDAT":
+                pixels = zlib.decompress(payload)
+                stride = edge * 4 + 1
+                center = (edge // 2) * stride + (edge // 2) * 4 + 1
+                require(len(pixels) == stride * edge and not any(pixels[::stride])
+                        and pixels[4] == 0 and pixels[center + 3] == 255, "Wrong tile opacity")
+                if edge >= 128:
+                    require(pixels[center:center + 3] == bytes((255, 123, 105)),
+                            "Unexpected default tile color")
+        require(pos == len(image), "Unexpected bytes after PNG")
+    require(not sizes, "Missing icon representation")
+
+
 def unpack(archive, root, system, version, *, signed=False):
     exe = EXECUTABLES[system]
     expected = {exe, "README.md", "LICENSE", "install.py", "INSTALL.md"}
     if system == "Darwin":
-        expected.add(PLIST)
+        expected.update((PLIST, APP_ICON))
         if signed:
             expected.add(CODE_RESOURCES)
 
@@ -93,6 +132,8 @@ def unpack(archive, root, system, version, *, signed=False):
     require(not expected, "Incomplete archive payload")
     if system == "Darwin":
         info = plistlib.loads((root / PLIST).read_bytes())
+        require(info.get("CFBundleIconFile") == Path(APP_ICON).name, "Wrong macOS icon name")
+        check_bundle_icon((root / APP_ICON).read_bytes())
         require(info.get("CFBundleExecutable") == "silex"
                 and info.get("CFBundleShortVersionString") == version
                 and info.get("CFBundleVersion") == version

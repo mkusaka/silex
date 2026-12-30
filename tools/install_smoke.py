@@ -40,7 +40,7 @@ def check(system, root):
     binary = install.LAYOUT[system][1]
     targets = [binary, "LICENSE", "README.md", "install.py", "INSTALL.md"]
     if system == "Darwin":
-        targets.extend([install.PLIST, install.RESOURCES])
+        targets.extend([install.PLIST, install.RESOURCES, install.APP_ICON])
     for name in targets:
         path = source / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -159,6 +159,11 @@ def check(system, root):
     # Earlier managed packages had a smaller receipt and no guide.
     receipt = target / install.RECEIPT
     data = json.loads(receipt.read_bytes())
+    if system == "Darwin":
+        del data["files"][install.APP_ICON]
+        old_icon = target / install.APP_ICON
+        old_icon.unlink()
+        old_icon.parent.rmdir()
     del data["files"]["INSTALL.md"]
     (target / "INSTALL.md").unlink()
     receipt.write_bytes((json.dumps(data, sort_keys=True) + "\n").encode("ascii"))
@@ -167,6 +172,8 @@ def check(system, root):
     require((target / binary).read_bytes() == b"latest", "Upgrade did not replace payload")
     require(run("status") == "Verified installation.", "Bad upgrade receipt")
     require((target / "INSTALL.md").is_file(), "Upgrade omitted the new guide")
+    if system == "Darwin":
+        require((target / install.APP_ICON).read_bytes() == b"sample", "Upgrade omitted icon")
     require(run("recover") == "No pending upgrade.", "Unexpected recovery work")
     run("uninstall")
     require(not target.exists(), "Managed directory left behind")

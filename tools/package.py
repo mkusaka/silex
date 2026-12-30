@@ -3,6 +3,7 @@
 import argparse
 import gzip
 import hashlib
+import math
 import os
 import re
 from urllib.parse import urlsplit
@@ -10,11 +11,13 @@ from pathlib import Path
 import platform
 import plistlib
 import shutil
+import struct
 import subprocess
 import tarfile
 import tempfile
 import tomllib
 import zipfile
+import zlib
 
 
 # Only the named account's pre-existing signing material is eligible. No
@@ -138,6 +141,51 @@ class Signing:
                 raise SystemExit("Expected one valid signature from the pinned signing key")
 
 
+APP_ICON = "Silex.app/Contents/Resources/Silex.icns"
+
+
+def icon_png(edge):
+    """Render the default Vamp tile from src/shell_prefs.rs at native resolution."""
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    pixels = bytearray()
+    axis = [(i + 0.5) / edge for i in range(edge)]
+    corners = [max(abs(t - 0.5) - 0.275, 0) for t in axis]
+    for v, dy in zip(axis, corners):
+        pixels.append(0)  # PNG scanline filter
+        left = 0.22 + abs(v - 0.56) * 0.89
+        right = 0.78 - abs(v - 0.44) * 0.70
+        for u, dx in zip(axis, corners):
+            if not left <= u <= right:
+                shade = 1.42 - 0.48 * v - 0.34 * u
+                rgb = (int(104 * shade), int(9 * shade), int(49 * shade))
+            elif u < 0.6 - 0.23 * v:
+                rgb = (255, 229, 215)
+            elif v < 0.66 - 0.29 * u:
+                rgb = (255, 123, 105)
+            else:
+                rgb = (214, 45, 81)
+            pixels.extend(rgb)
+            coverage = (0.21 - math.hypot(dx, dy)) * edge + 0.5
+            pixels.append(int(255 * min(1, max(0, coverage))))
+    header = struct.pack(">IIBBBBB", edge, edge, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+
+
+def app_icon():
+    """ICNS blocks count their own headers. Retina variants share the same pixels."""
+    def block(tag, data):
+        return tag + struct.pack(">I", len(data) + 8) + data
+
+    images = {size: icon_png(size) for size in (16, 32, 64, 128, 256, 512, 1024)}
+    entries = [(b"icp4", 16), (b"icp5", 32), (b"icp6", 64), (b"ic07", 128),
+               (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024), (b"ic11", 32),
+               (b"ic12", 64), (b"ic13", 256), (b"ic14", 512)]
+    return block(b"icns", b"".join(block(tag, images[size]) for tag, size in entries))
+
+
 def stage_files(root, binary, version, system):
     """Copy only the release payload, excluding filesystem extended attributes."""
     executable = root / binary.name
@@ -147,6 +195,7 @@ def stage_files(root, binary, version, system):
         executable.parent.mkdir(parents=True)
         info = dict(
             CFBundleName="Silex",
+            CFBundleIconFile="Silex.icns",
             CFBundleDisplayName="Silex",
             CFBundleInfoDictionaryVersion="6.0",
             CFBundleDevelopmentRegion="en",
@@ -159,6 +208,8 @@ def stage_files(root, binary, version, system):
             LSMinimumSystemVersion="15.0",
             **PRIVACY,
         )
+        (root / APP_ICON).parent.mkdir()
+        (root / APP_ICON).write_bytes(app_icon())
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     shutil.copyfile(binary, executable)
     executable.chmod(0o755)

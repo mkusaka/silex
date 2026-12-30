@@ -15,6 +15,11 @@ import tempfile
 import tomllib
 import zipfile
 
+if __package__:
+    from .native_archive import check_bundle_icon
+else:
+    from native_archive import check_bundle_icon
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -82,7 +87,10 @@ runpy.run_path(script, run_name="__main__")
                 require("NSMicrophoneUsageDescription" not in info,
                         "A video-only preview should not request microphone recording")
                 exe = f"Silex.app/Contents/MacOS/{exe}"
-                expected.append(plist)
+                icon = "Silex.app/Contents/Resources/Silex.icns"
+                require(info["CFBundleIconFile"] == Path(icon).name, "Wrong bundle icon")
+                check_bundle_icon(bundle.read(icon))
+                expected.extend([plist, icon])
             expected.append(exe)
             require(sorted(bundle.namelist()) == sorted(expected), "Wrong ZIP layout")
             require(bundle.getinfo(exe).external_attr >> 16 == 0o100755, "Wrong ZIP mode")

@@ -8,7 +8,7 @@ They do not authenticate the publisher.
 | Host | Outputs | Local verification |
 | --- | --- | --- |
 | Linux | tar.gz, Debian, [RPM and AppImage](linux-formats.md) | Isolated extraction and CLI smoke test |
-| macOS | ZIP and DMG with Silex.app | Synthetic ZIP layout and plist only |
+| macOS | ZIP and DMG with Silex.app | Synthetic ZIP, plist and icon checks, mounted DMG on macOS |
 | Windows | ZIP with silex.exe and optional [setup](windows-setup.md) | Setup smoke requires a hosted Windows runner |
 
 After a native release build, run `python3 tools/package.py` from the project
@@ -30,6 +30,14 @@ Supply a native executable. The Debian package places the launcher at
 `/usr/share/doc/silex`. It resolves [runtime dependencies](deb.md) and
 includes a desktop entry offering navigation for `silex://` links.
 The optional [Linux formats](linux-formats.md) use a separate output directory.
+
+The macOS bundle includes a Finder icon generated from the default Vamp
+tile geometry in `src/shell_prefs.rs`. The ICNS contains standard and Retina
+representations from 16 through 1024 pixels. Packaging tests decode each
+embedded PNG and verify its dimensions, checksums, transparency and tile
+color. The installer includes the icon in its receipt and accepts upgrades
+from verified older bundles without an icon. The running app can override
+the Dock tile without modifying the signed bundle.
 
 ## Per-user archive installation
 

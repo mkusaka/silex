@@ -19,12 +19,12 @@ EXE = ROOT / "target/release/silex.exe"
 SILENT = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
 
 
-def run(argv, **kwargs):
+def run(argv, *, expected_exit=0, **kwargs):
     try:
         result = subprocess.run(argv, capture_output=True, timeout=150, **kwargs)
     except (OSError, subprocess.TimeoutExpired):
         raise SystemExit("Windows installer operation did not complete") from None
-    if result.returncode:
+    if result.returncode != expected_exit:
         # Inno output may contain absolute filenames. Keep logs on the runner.
         print("Installer exit code", result.returncode)
         for line in (result.stdout + result.stderr).decode(errors="replace").splitlines():
@@ -96,6 +96,31 @@ def check(condition, message):
         raise SystemExit(message)
 
 
+def check_archive_conflicts(setup, root):
+    """Exercise both managed archive states before any normal setup run."""
+    target = root / "ZIP preview" / "Silex"
+    target.mkdir(parents=True)
+    receipt = target / ".silex-receipt.json"
+    binary = target / "silex.exe"
+    receipt.write_bytes(b"archive receipt fixture")
+    binary.write_bytes(b"managed bytes")
+    command = [setup, *SILENT, "/NOICONS", "/TASKS=", f"/DIR={target}"]
+    # Inno Setup exit code 7 is refusal during Preparing to Install.
+    run(command, expected_exit=7)
+    check(set(target.iterdir()) == {receipt, binary}
+          and receipt.read_bytes() == b"archive receipt fixture"
+          and binary.read_bytes() == b"managed bytes", "Setup modified the managed archive")
+    journal = target.parent / ".silex-upgrade"
+    journal.mkdir()
+    previous = journal / "previous"
+    target.rename(previous)
+    run(command, expected_exit=7)
+    check(not target.exists() and set(journal.iterdir()) == {previous}
+          and (previous / receipt.name).read_bytes() == b"archive receipt fixture"
+          and (previous / binary.name).read_bytes() == b"managed bytes",
+          "Setup replaced an interrupted archive upgrade")
+
+
 def smoke(setup):
     if (platform.system() != "Windows" or os.environ.get("GITHUB_ACTIONS") != "true"
             or os.environ.get("SILEX_SETUP_RUNNER") != "github-hosted"):
@@ -112,6 +137,11 @@ def smoke(setup):
     check(kind in (winreg.REG_SZ, winreg.REG_EXPAND_SZ), "Unsupported runner PATH type")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
+        check_archive_conflicts(setup, root)
+        check(not any(map(key_exists, [UNINSTALL, OWNER, SCHEME]))
+              and registry_value(RUN, "Silex") is None
+              and registry_value("Environment", "Path") == original and not shortcut.exists(),
+              "Refused setup changed shell integration")
         app = root / "Silex test"
         exe = app / "silex.exe"
         uninstall = app / "uninstall/unins000.exe"

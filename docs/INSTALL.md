@@ -48,7 +48,9 @@ python3 -I -B install.py status
 Keep the extracted files until you finish. The archive installer never
 enables login startup, edits PATH, registers a service or requests
 administrator access. On Windows, Local AppData must be under the current
-user profile.
+user profile. The standalone ZIP and Windows Setup share this destination.
+Remove the existing installation through its own installer before switching
+formats there. Keep the receipt and recovery directory intact.
 
 To start automatically on macOS or Windows, open the installed launcher
 and choose **Preferences → General → Login**. Confirm the change there.

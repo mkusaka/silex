@@ -209,6 +209,23 @@ begin
   end;
 end;
 
+{ Refuse the shared ZIP destination before Inno copies or registers anything.
+  Ownership comes from the fixed marker location, never from its contents. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Folder, Receipt, Journal: String;
+begin
+  Result := '';
+  Folder := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  Receipt := AddBackslash(Folder) + '.silex-receipt.json';
+  Journal := AddBackslash(ExtractFileDir(Folder)) + '.silex-upgrade';
+  if (CompareText(ExtractFileName(Folder), 'Silex') = 0) and
+     (DirExists(Journal) or FileExists(Journal)) then
+    Result := 'An archive upgrade is pending. Use install.py recover from the verified ZIP before running Setup.'
+  else if FileExists(Receipt) or DirExists(Receipt) then
+    Result := 'This directory belongs to the ZIP installer. Use install.py upgrade or uninstall from the verified archive, or select another directory.';
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Folder, Exe: String;

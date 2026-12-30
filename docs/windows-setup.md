@@ -13,6 +13,21 @@ Silent setup never launches the application. Startup at sign-in, the
 `silex://` URL handler and adding the executable directory to the user
 PATH are separate opt-in tasks.
 
+## Switching from a managed ZIP installation
+
+The account installer in the ZIP uses the same default folder as Setup.
+Before copying files, Setup checks for the ZIP installer's receipt. It
+also checks for a pending archive upgrade next to a destination named
+`Silex`, even during the interval when that folder has moved aside.
+
+If Setup refuses, keep the receipt and any recovery directory. Follow
+the [archive recovery instructions](INSTALL.md#upgrade-recover-or-remove)
+with the trusted ZIP used for the upgrade. To switch to Setup at the same
+location, uninstall the verified ZIP installation first. To keep both,
+select a different directory and avoid conflicting startup registrations.
+When switching in the opposite direction, remove Setup through Installed
+Apps before applying the ZIP installer. Both leave user profiles intact.
+
 ## Registry ownership
 
 The installer only manages current-user values. It leaves an existing
@@ -50,8 +65,10 @@ installation or editing its entry. Start a new shell to see changes.
 
 The `--smoke` option requires a disposable GitHub-hosted Windows runner.
 It refuses to start with pre-existing Silex registrations or a Start Menu
-shortcut. Setup first runs with optional integrations and shortcuts
-disabled, then twice with the three integrations selected. Checks cover
+shortcut. The test requires Setup to refuse a synthetic managed ZIP and
+an interrupted ZIP upgrade without changing their contents or adding
+registrations. A fresh installation runs with optional integrations and
+shortcuts disabled, then twice with the three integrations selected. Checks cover
 the version in Apps and Features, payload hashes, quoted executable
 arguments, URL handler, raw PATH and its registry type, plus a demo
 search in a disposable profile. Uninstall must remove owned files and

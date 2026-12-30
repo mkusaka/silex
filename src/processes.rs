@@ -257,15 +257,19 @@ impl Processes {
             };
             self.refresh(ui.ctx());
         }
+        let fixture = if app.demo {
+            app.options.remove("_process_query")
+        } else {
+            None
+        };
         if let Some(filter) = navigation {
             self.filter = filter;
             self.selected = None;
             self.menu = false;
             self.review = None;
-        }
-        if app.demo
-            && let Some(Value::String(q)) = app.options.remove("_process_query")
-        {
+            self.menu_row = 0;
+            self.notice = None;
+        } else if let Some(Value::String(q)) = fixture {
             self.filter = q;
         }
         self.poll();
@@ -653,6 +657,31 @@ impl Processes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn navigation_cancels_a_demo_quit_review_and_selects_the_new_match() {
+        let mut app = silex::Launcher::new(Default::default(), true);
+        app.options
+            .insert("_process_query".into(), "fixture".into());
+        let ctx = egui::Context::default();
+        let mut panel = Processes::default();
+        let mut draw = |panel: &mut Processes| {
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
+            });
+        };
+        panel.navigation_filter(":5173".into());
+        draw(&mut panel);
+        draw(&mut panel);
+        assert_eq!(panel.selected, Some(5104));
+        panel.request(true);
+        assert!(panel.review.is_some());
+        panel.navigation_filter(":3000".into());
+        draw(&mut panel);
+        assert_eq!(panel.selected, Some(4821));
+        assert!(panel.review.is_none() && panel.pending.is_none() && !panel.menu);
+        assert_eq!(panel.rows.len(), 6);
+    }
+
     #[test]
     fn sorting_keeps_missing_cpu_last_and_filters_before_selection() {
         let mut state = Processes::default();

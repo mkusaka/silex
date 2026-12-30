@@ -200,6 +200,10 @@ fn contact_values(item: &Value) -> Vec<(String, &str)> {
 impl People {
     pub(crate) fn navigation_filter(&mut self, text: String) {
         self.navigation_filter = Some(text);
+        self.back = false;
+        self.return_schedule = false;
+        self.create_event = false;
+        self.meeting_request = None;
     }
 
     pub fn started_in_schedule(&self) -> bool {
@@ -609,6 +613,11 @@ impl People {
             self.query = filter;
             self.selected = 0;
             self.actions = false;
+            self.action_index = 0;
+            self.resume = None;
+            self.filter = 0;
+            self.meetings = false;
+            self.source.editing = false;
             self.focus = true;
         }
         let changed = self.source.show(ui, kind, app.demo);
@@ -708,6 +717,42 @@ impl People {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn navigation_searches_fresh_contacts_and_schedule_without_inheriting_actions() {
+        let mut app = Launcher::new(Default::default(), true);
+        let ctx = egui::Context::default();
+        let mut people = People::default();
+        let draw = |people: &mut People, app: &Launcher| {
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| people.show(ui, app));
+            });
+        };
+        for (mode, query) in [("contacts", "Ada"), ("schedule", "engineering")] {
+            app.mode = mode.into();
+            people.navigation_filter(query.into());
+            draw(&mut people, &app);
+            assert_eq!(people.query, query);
+            if mode == "contacts" {
+                assert_eq!(field(&people.rows[0], "name"), "Ada Example");
+            }
+            people.actions = true;
+            people.meetings = true;
+            people.create_event = true;
+            people.filter = 2;
+            people.meeting_request = Some(true);
+            people.source.editing = true;
+            people.navigation_filter("no-match-6938".into());
+            draw(&mut people, &app);
+            draw(&mut people, &app);
+            assert!(people.rows.is_empty());
+            assert_eq!(people.query, "no-match-6938");
+            assert!(!people.meetings && !people.create_event && !people.actions);
+            assert!(people.meeting_request.is_none() && people.opening_contact.is_none());
+            assert!(!people.source.editing && people.source.pending.is_none());
+            assert_eq!((people.filter, people.selected), (0, 0));
+        }
+    }
+
     #[test]
     fn no_external_activation_in_demo() {
         let row = serde_json::json!({"meeting":{"url":"https://meet.google.com/example"}});

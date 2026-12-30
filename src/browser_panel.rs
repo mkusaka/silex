@@ -215,6 +215,25 @@ impl BrowserPanel {
             }
         }
         self.poll(ui.ctx());
+        // Consume the capture fixture even if an explicit link takes priority.
+        // Stage the filter before a layout or tab editor can return early.
+        let fixture = if self.demo {
+            app.options.remove("_browser_query")
+        } else {
+            None
+        };
+        if let Some(filter) = navigation {
+            self.search = filter;
+            self.selected = 0;
+            self.confirm = None;
+            self.actions = false;
+            self.action_index = 0;
+            self.layouts.cancel_review();
+            self.focus = true;
+        } else if let Some(serde_json::Value::String(q)) = fixture {
+            self.search = q;
+            self.selected = 0;
+        }
         if self.mode == "windows" && (self.demo || cfg!(target_os = "macos")) {
             if !self.layouts.visible
                 && self.job.is_none()
@@ -232,18 +251,6 @@ impl BrowserPanel {
                 self.focus = !self.layouts.visible;
                 return;
             }
-        }
-        if let Some(filter) = navigation {
-            self.search = filter;
-            self.selected = 0;
-            self.confirm = None;
-            self.focus = true;
-        }
-        if self.demo
-            && let Some(serde_json::Value::String(q)) = app.options.remove("_browser_query")
-        {
-            self.search = q;
-            self.selected = 0;
         }
         if self.mode != "save-tab" && self.loaded && self.edit.is_none() {
             self.browse(ui, app);
@@ -1001,6 +1008,33 @@ mod tests {
         );
         assert_eq!(tab_host(""), "");
         assert_eq!(tab_host("file:///example"), "");
+    }
+
+    #[test]
+    fn navigation_replaces_filters_and_cancels_actions_without_opening_items() {
+        let mut app = Launcher::new(Default::default(), true);
+        let mut panel = BrowserPanel::default();
+        for mode in ["tabs", "menus", "windows"] {
+            app.mode = mode.into();
+            app.options
+                .insert("_browser_query".into(), "fixture".into());
+            panel.navigation_filter("incoming".into());
+            frame(&mut panel, &mut app);
+            frame(&mut panel, &mut app);
+            assert_eq!(panel.search, "incoming");
+            panel.actions = true;
+            panel.confirm = Some("close");
+            panel.navigation_filter("different".into());
+            frame(&mut panel, &mut app);
+            assert_eq!(panel.search, "different");
+            assert!(panel.job.is_none() && panel.confirm.is_none() && !panel.actions);
+            assert_eq!(panel.selected, 0);
+        }
+        panel.layouts.visible = true;
+        panel.navigation_filter("Terminal".into());
+        frame(&mut panel, &mut app);
+        assert_eq!(panel.search, "Terminal");
+        assert!(panel.job.is_none());
     }
 
     #[test]

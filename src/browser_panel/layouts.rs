@@ -112,6 +112,10 @@ impl Panel {
         self.select_suggestion = true;
     }
 
+    pub(super) fn cancel_review(&mut self) {
+        self.review = None;
+    }
+
     pub(super) fn back(&mut self) {
         if self.pending.is_none() && self.review.take().is_none() {
             self.visible = false;

@@ -205,6 +205,8 @@ impl CalcHistory {
         self.selected = 0;
         self.actions = false;
         self.confirm = false;
+        self.cursor = 0;
+        self.notice.clear();
     }
 
     fn reload(&mut self, app: &Launcher) {
@@ -730,6 +732,33 @@ mod tests {
         assert!(panel.notice.contains("changed"));
         assert_eq!(load(&root).unwrap().len(), 2);
         fs::remove_dir_all(app.home).unwrap();
+    }
+
+    #[test]
+    fn navigation_resets_history_selection_without_confirming_a_clear() {
+        let app = Launcher::new(Default::default(), true);
+        let ctx = egui::Context::default();
+        let mut panel = CalcHistory::default();
+        let draw = |panel: &mut CalcHistory| {
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &app));
+            });
+        };
+        panel.navigation_filter("BTC".into());
+        draw(&mut panel);
+        draw(&mut panel);
+        assert_eq!(panel.visible(), [0]);
+        let count = panel.items.len();
+        panel.confirm = true;
+        panel.actions = true;
+        panel.selected = 4;
+        panel.cursor = 4;
+        panel.navigation_filter("250".into());
+        draw(&mut panel);
+        assert_eq!(panel.visible(), [1]);
+        assert_eq!(panel.items.len(), count);
+        assert!(!panel.confirm && !panel.actions);
+        assert_eq!((panel.selected, panel.cursor), (0, 0));
     }
 
     #[test]

@@ -66,6 +66,11 @@ fn list(config: &Path, mode: &str, demo: bool) -> Result<Vec<Entry>, String> {
 }
 impl Editor {
     pub(crate) fn navigation_filter(&mut self, text: String) {
+        // Clipboard drafts must be released when leaving that view. Reset
+        // them before retain_for can discard the new collection filter.
+        if self.from_clipboard {
+            *self = Self::default();
+        }
         self.navigation_filter = Some(text);
     }
 
@@ -462,18 +467,24 @@ impl Editor {
         {
             self.load(app);
         }
+        // A navigation filter wins over a capture fixture. Clear any
+        // pending confirmation, but preserve a same-collection draft and
+        // return to the filtered list when the user dismisses the form.
+        let fixture = if self.demo {
+            app.options.remove("_collection_query")
+        } else {
+            None
+        };
         if let Some(filter) = navigation {
             self.filter = filter;
             self.first = 0;
             self.selected = 0;
             self.actions = false;
-        }
-        // The capture driver hands the query off once. Never restore a
-        // cleared search on repaint or carry it into another collection.
-        if self.demo
-            && let Some(value) = app.options.remove("_collection_query")
-            && let Some(query) = value.as_str()
-        {
+            self.confirm = None;
+            self.from_root = false;
+            self.focus = true;
+            self.menu_index = 0;
+        } else if let Some(serde_json::Value::String(query)) = fixture {
             self.filter = query.chars().take(1024).collect();
             self.first = 0;
             self.selected = 0;
@@ -507,6 +518,41 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn navigation_keeps_collection_search_under_drafts_and_drops_old_reviews() {
+        let mut app = Launcher::new(Default::default(), true);
+        let mut editor = Editor::default();
+        let ctx = egui::Context::default();
+        let show = |editor: &mut Editor, app: &mut Launcher| {
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| editor.show(ui, app));
+            });
+        };
+        app.mode = "clipboard".into();
+        editor.stage_clipboard_text(&app, "temporary demo text".into());
+        for mode in ["snippets", "quicklinks"] {
+            app.mode = mode.into();
+            app.options
+                .insert("_collection_query".into(), "fixture".into());
+            editor.navigation_filter("incoming".into());
+            editor.retain_for(&app, true);
+            show(&mut editor, &mut app);
+            show(&mut editor, &mut app);
+            assert_eq!(editor.filter, "incoming");
+            assert!(!editor.clipboard_active() && editor.draft.is_none());
+            editor.begin(None);
+            editor.draft.as_mut().unwrap().1 = "Unsaved demo title".into();
+            editor.confirm = Some(false);
+            editor.from_root = true;
+            editor.navigation_filter("different".into());
+            show(&mut editor, &mut app);
+            assert_eq!(editor.draft.as_ref().unwrap().1, "Unsaved demo title");
+            assert!(editor.confirm.is_none() && !editor.actions);
+            assert!(editor.back());
+            assert_eq!(editor.filter, "different");
+        }
+    }
+
     #[test]
     fn root_edit_requires_the_saved_template_and_keeps_demo_read_only() {
         let mut app = Launcher::new(Default::default(), true);

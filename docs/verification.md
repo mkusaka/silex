@@ -226,3 +226,20 @@ The earlier 2ae8b601 executable produced 54 distinct overview captures and
 capture errors. These probes detect empty screens and accidental reuse
 of views. They do not imply that Silex pixels match Switchblade pixels.
 Repeat them after changes to typography, the launcher catalog or rendering.
+
+### Linux runner replay at 5852db6b
+
+The [Linux job](https://github.com/mkusaka/silex/actions/runs/52733564654/job/163208899770)
+passed the default desktop suite (420 library tests and 370 binary tests),
+the CLI-only configuration and separate integration suites. The runner
+also exercised the Unix daemon lifecycle and both X11 round trips. The
+reference comparisons covered 750 ordered result lists, 114 receipts
+across 18 explanations, nine saved-profile cases, 24 tool input schemas,
+223 settings operations, 36 profile migrations and the 294 import steps
+above. The mutation and packaging steps completed in the same job.
+
+This result is specific to the Linux job. Windows on this revision
+passed the native shortcut conflict regression but failed on the checkout
+line endings of the glass preset fixture. The LF attribute at `2cb00e8a`
+preserves the source bytes under Git's automatic CRLF conversion. Further
+desktop, CLI and accessibility changes need a new integrated run.

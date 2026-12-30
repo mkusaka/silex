@@ -72,6 +72,7 @@ impl Editor {
             self.clipboard_active() && app.mode == "clipboard" && self.demo == app.demo && visible
         } else {
             matches!(app.mode.as_str(), "snippets" | "quicklinks")
+                || (self.save_page && app.mode == "save-tab")
         };
         if !keep {
             *self = Self::default();

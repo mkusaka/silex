@@ -15,7 +15,7 @@ silex quicklinks expand search 'a+b / café'
 silex quicklinks remove search
 ```
 
-### Collection views
+## Collection views
 
 In the desktop Quicklinks list, an exact keyword comes first, followed by
 literal matches in the keyword, name or URL in original order. Snippets
@@ -27,9 +27,31 @@ end. The Actions menu has its own selection.
 
 Editing a snippet selects the title. New Quicklinks start on the keyword,
 and existing links start at the end of the URL. Tab and Shift+Tab cycle
-among the three fields. Enter or Ctrl+S (Cmd+S on macOS) opens save review.
+among the fields. Enter or Ctrl+S (Cmd+S on macOS) opens save review.
 Use Shift+Enter or Alt+Enter to add a line in snippet content. Confirm the
 save with the button. Clipboard drafts stay in the originating view.
+
+### Saving a browser page and choosing an application
+
+From Quicklinks, press Ctrl+S on Windows or Cmd+S on macOS to open
+**Save Current Page as Quicklink**. Choose **Load** to request the current
+browser page. Review the full URL and save explicitly. Back returns to the
+previous filter. Linux users can create a link manually with Ctrl+N.
+
+In the editor, **Open with** lists a snapshot of the launcher application
+catalog. The checked application appears below **System Default**. Filter by
+name or initials, use the arrow keys, and press Enter to choose. Escape
+cancels the picker. Reselecting the checked application preserves its saved
+name. Saving checks whether another writer changed that preference.
+
+At activation a browser preference must still resolve to a catalog entry.
+A missing or ambiguous entry falls back to the default browser. macOS uses
+an application bundle and Linux uses a desktop entry through GIO. Windows
+recognizes common installed browsers through their catalog shortcuts and
+uses an unambiguous browser executable. It never passes a URL to a shortcut
+file. These paths still require verification with installed browsers.
+
+## Command output
 
 Each list row is a JSON array containing keyword, title and raw template. Expand prints the resolved text or URL. For a Quicklink the first value after the keyword is the query. Additional values take the form `Name=value`. The CLI never opens a browser as part of expansion.
 

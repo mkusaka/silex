@@ -526,7 +526,13 @@ impl Panel {
                     self.notice = "Demo · launch disabled".into();
                     return;
                 }
-                if let Err(e) = silex::platform::open(target) {
+                let opened = if row.kind == "quicklink" {
+                    let keyword = row.key.strip_prefix("ql:").unwrap_or(&row.detail);
+                    silex::productivity::editor::browser::open(&self.app, keyword, target)
+                } else {
+                    silex::platform::open(target)
+                };
+                if let Err(e) = opened {
                     self.notice = e;
                     return;
                 }
@@ -569,6 +575,7 @@ impl Panel {
             "clipboard" if self.editor.clipboard_active() => self.editor.back(),
             "clipboard" => self.deck.back(),
             "history" => self.calc_history.back(),
+            "save-tab" => self.editor.return_from_page(&mut self.app),
             "schedule" => self.people.dismiss_actions(),
             "create-event" if self.people.started_in_schedule() => {
                 let _ = self.app.set_mode("schedule");

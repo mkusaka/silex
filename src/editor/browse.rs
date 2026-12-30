@@ -7,6 +7,7 @@ use egui::{Align2, Color32, FontId, Key, Modifiers, Painter, Pos2, Rect, Sense, 
 enum Action {
     New,
     Refresh,
+    SavePage,
     Edit,
     Copy,
     Activate,
@@ -181,6 +182,7 @@ impl Editor {
         let needs_input = ["{query}", "{argument", "{selection", "{clipboard"]
             .iter()
             .any(|tag| item.2.contains(tag));
+        let keyword = item.0.clone();
         self.begin(Some(item));
         if needs_input {
             self.notice = "Enter the template values before using this item.".into();
@@ -188,7 +190,7 @@ impl Editor {
         }
         let value = self.expanded(&app.home.join("config"));
         self.back();
-        self.finish(value, action == Action::Copy, ctx, app);
+        self.finish(value, action == Action::Copy, ctx, app, &keyword);
     }
 
     fn finish(
@@ -197,6 +199,7 @@ impl Editor {
         copy: bool,
         ctx: &egui::Context,
         app: &Launcher,
+        keyword: &str,
     ) {
         let link = self.mode == "quicklinks";
         self.notice = match value {
@@ -205,7 +208,8 @@ impl Editor {
                 ctx.copy_text(value);
                 "Copied".into()
             }
-            Ok(url) if link => silex::platform::open(&url).map_or_else(|e| e, |_| "Opened".into()),
+            Ok(url) if link => productivity::editor::browser::open(app, keyword, &url)
+                .map_or_else(|e| e, |_| "Opened".into()),
             Ok(text) => crate::clipboard_os::paste_back(ctx, app, &text)
                 .map_or_else(|e| e, |_| "Switch to the target within 3 seconds".into()),
         };
@@ -248,7 +252,7 @@ impl Editor {
                 &prompt.values,
             ) {
                 Ok(value) => {
-                    self.finish(Ok(value), copy, ui.ctx(), app);
+                    self.finish(Ok(value), copy, ui.ctx(), app, &prompt.original.0);
                     self.focus = true;
                     return;
                 }
@@ -307,6 +311,10 @@ impl Editor {
             return;
         }
         let key = |mods, k| ui.input_mut(|i| i.consume_key(mods, k));
+        if link && !self.actions && key(Modifiers::COMMAND, Key::S) {
+            self.start_page(app);
+            return;
+        }
         let step = Step::filtered_list(ui.ctx(), !self.filter.is_empty());
         let mut action = if key(Modifiers::COMMAND, Key::K) {
             Some(Action::Menu)
@@ -635,11 +643,15 @@ impl Editor {
                     if link { "New Quicklink" } else { "New Snippet" },
                     Action::New,
                 ),
+                ("Save Current Page", Action::SavePage),
                 ("Refresh", Action::Refresh),
             ];
             let options: Vec<_> = choices
                 .into_iter()
                 .filter(|&(_, kind)| {
+                    if kind == Action::SavePage {
+                        return self.page_supported();
+                    }
                     if selected.is_none() {
                         return matches!(kind, Action::New | Action::Refresh);
                     }
@@ -672,7 +684,9 @@ impl Editor {
                 }
             }
         }
-        if let Some(action) = action {
+        if action == Some(Action::SavePage) {
+            self.start_page(app);
+        } else if let Some(action) = action {
             self.perform(action, selected.cloned(), app, ui.ctx());
         }
     }

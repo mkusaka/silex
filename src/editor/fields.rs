@@ -8,6 +8,7 @@ use eframe::egui::{
 const KEY: usize = 0;
 const NAME: usize = 1;
 const BODY: usize = 2;
+const APP: usize = 3;
 
 pub(super) fn route(
     ui: &Ui,
@@ -16,14 +17,15 @@ pub(super) fn route(
     creating: bool,
     first: bool,
     values: [&str; 3],
-) -> ([Id; 3], bool) {
-    let ids = ["entry-keyword", "entry-title", "entry-body"].map(|id| ui.id().with(id));
+) -> ([Id; 4], bool) {
+    let ids =
+        ["entry-keyword", "entry-title", "entry-body", "entry-app"].map(|id| ui.id().with(id));
     if !edit {
         return (ids, false);
     }
     if first {
         // An earlier item must not be reachable through Undo.
-        for (index, id) in ids.iter().enumerate() {
+        for (index, id) in ids.iter().take(values.len()).enumerate() {
             let end = CCursor::new(values[index].chars().count());
             let mut state = egui::text_edit::TextEditState::default();
             state.cursor.set_char_range(Some(if !link && index == NAME {
@@ -67,6 +69,7 @@ pub(super) fn route(
                 return true;
             };
             let backwards = match key {
+                Key::Enter if active == APP && !m.command => return true,
                 Key::Enter if m.shift || m.alt => {
                     if !link && active == BODY {
                         *event = Event::Text("\n".into());
@@ -86,18 +89,22 @@ pub(super) fn route(
                 Key::ArrowUp | Key::ArrowDown if link || active != BODY => *key == Key::ArrowUp,
                 _ => return true,
             };
-            let order = if link {
-                [KEY, NAME, BODY]
+            let order: &[usize] = if link {
+                &[KEY, NAME, BODY, APP]
             } else {
-                [NAME, KEY, BODY]
+                &[NAME, KEY, BODY]
             };
-            let i = order.iter().position(|&n| n == active).unwrap();
-            next = Some(order[(i + if backwards { 2 } else { 1 }) % 3]);
+            let i = order.iter().position(|&n| n == active).unwrap_or(0);
+            next = Some(order[(i + if backwards { order.len() - 1 } else { 1 }) % order.len()]);
             false
         });
     });
     if let Some(field) = next {
         let id = ids[field];
+        if field == APP {
+            ui.memory_mut(|m| m.request_focus(id));
+            return (ids, save);
+        }
         let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
         state
             .cursor

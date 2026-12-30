@@ -1,5 +1,6 @@
 //! Compare the exact selected row under the collection lock before saving.
 use super::*;
+pub mod browser;
 
 pub(super) fn read_collection(path: &Path) -> Result<String, String> {
     match path.symlink_metadata() {
@@ -49,8 +50,30 @@ pub fn commit(
     original: Option<&Entry>,
     draft: Option<&Entry>,
 ) -> Result<(), String> {
+    commit_with_browser(config, mode, original, draft, None)
+}
+
+/// A picker edit carries the previously displayed application as a revision
+/// check. Other callers retain the existing application and symbol verbatim.
+pub fn commit_with_browser(
+    config: &Path,
+    mode: &str,
+    original: Option<&Entry>,
+    draft: Option<&Entry>,
+    browser: Option<(&str, &str)>,
+) -> Result<(), String> {
     let _lock = lock(config)?;
     let (raw, rows) = snapshot(config, mode, original)?;
+    if let Some((previous, selected)) = browser {
+        if mode != "quicklinks" || !browser::valid(selected) {
+            return Err("Invalid Quicklink application".into());
+        }
+        if let Some((keyword, _, _)) = original
+            && browser::from_records(&raw, keyword) != previous
+        {
+            return Err("Quicklink application changed. Reopen the editor.".into());
+        }
+    }
     let links = mode == "quicklinks";
     let updated = if let Some((key, title, body)) = draft {
         let key = key.trim();
@@ -80,7 +103,9 @@ pub fn commit(
                 title,
                 body,
                 prior["symbol"].as_str().unwrap_or_default(),
-                prior["app"].as_str().unwrap_or_default(),
+                browser
+                    .map(|(_, app)| app)
+                    .unwrap_or_else(|| prior["app"].as_str().unwrap_or_default()),
                 old,
             )?
         } else {
@@ -89,7 +114,7 @@ pub fn commit(
                 links,
                 key,
                 Some((title, body)),
-                None,
+                browser.map(|(_, app)| ("globe", app)),
                 original.filter(|_| !links),
             )?
         }
@@ -200,6 +225,44 @@ mod tests {
             raw.replace("\tOther\tstar\tText\r\n", "")
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn app_choice_checks_the_rendered_preference_and_preserves_the_symbol() {
+        let dir =
+            std::env::temp_dir().join(format!("silex-link-picker-{}", getrandom::u64().unwrap()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("quicklinks.tsv");
+        let row = (
+            "guide".into(),
+            "Docs".into(),
+            "https://example.test/".into(),
+        );
+        let raw = "guide\tDocs\thttps://example.test/\tbook\tBrowser\n";
+        fs::write(&path, raw).unwrap();
+        assert_eq!(browser::saved(&dir, "GUIDE").unwrap(), "Browser");
+        let change = |prior: &str, selected: &str| {
+            commit_with_browser(
+                &dir,
+                "quicklinks",
+                Some(&row),
+                Some(&row),
+                Some((prior, selected)),
+            )
+        };
+        assert!(change("Other", "Orbit").is_err());
+        assert!(change("Browser", "X\tY").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+        change("Browser", "Orbit").unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            raw.replace("Browser", "Orbit")
+        );
+        assert!(change("Browser", "").is_err());
+        change("Orbit", "").unwrap();
+        assert_eq!(browser::saved(&dir, "guide").unwrap(), "");
+        assert!(fs::read_to_string(&path).unwrap().contains("\tbook"));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

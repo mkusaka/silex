@@ -2,6 +2,7 @@
 pub(crate) mod arguments;
 mod browse;
 mod fields;
+mod picker;
 mod search;
 mod snippet;
 use eframe::egui;
@@ -17,6 +18,8 @@ pub struct Editor {
     picker: bool,
     hover: bool,
     browser: String,
+    apps: picker::Picker,
+    save_page: bool,
     entries: Vec<Entry>,
     filter: String,
     selected: usize,
@@ -153,6 +156,9 @@ impl Editor {
                     self.begin(self.entries.iter().find(|e| e.0 == "docs").cloned());
                     self.browser = "Safari".into();
                     self.picker = card.starts_with("quicklink-apps");
+                    if self.picker {
+                        self.apps.start(app, &self.browser);
+                    }
                     self.hover = card.ends_with("-hover");
                 }
                 _ => {}
@@ -171,6 +177,7 @@ impl Editor {
         } else if self.picker {
             self.picker = false;
             self.hover = false;
+            self.apps.close();
             return true;
         } else if self.draft.take().is_some() {
             self.original = None;
@@ -191,6 +198,8 @@ impl Editor {
     fn begin(&mut self, row: Option<Entry>) {
         self.actions = false;
         self.focus_form = true;
+        self.browser.clear();
+        self.apps = Default::default();
         self.draft = Some(row.clone().unwrap_or_default());
         self.original = row;
         self.confirm = None;
@@ -203,11 +212,16 @@ impl Editor {
             return Err("Editing disabled in demo".into());
         }
         let draft = self.draft.as_ref().ok_or("No item selected")?;
-        productivity::editor::commit(
+        productivity::editor::commit_with_browser(
             config,
             &self.mode,
             self.original.as_ref(),
             (!remove).then_some(draft),
+            if self.mode == "quicklinks" {
+                self.apps.revision(&self.browser)
+            } else {
+                None
+            },
         )
     }
     fn expanded(&self, config: &Path) -> Result<String, String> {
@@ -241,46 +255,21 @@ impl Editor {
             self.back();
             return;
         }
-        if self.demo && link && self.picker {
-            ui.heading("Open with");
-            ui.weak("Choose an app for this demo quicklink");
-            for (index, name) in [
-                "Default browser",
-                "Safari",
-                "Brave Browser",
-                "Firefox",
-                "Google Chrome",
-                "Microsoft Edge",
-            ]
-            .iter()
-            .enumerate()
+        if link {
+            if let Err(reason) = self
+                .apps
+                .load(app, self.original.as_ref(), &mut self.browser)
             {
-                let selected = self.browser == *name;
-                let text = if selected {
-                    format!("✓  {name}")
-                } else {
-                    (*name).into()
-                };
-                let button = egui::Button::selectable(selected, text);
-                let response = ui.add_sized([ui.available_width(), 30.], button);
-                if response.hovered() || (self.hover && index == 3) {
-                    let fill = ui.visuals().strong_text_color().gamma_multiply(0.08);
-                    ui.painter().rect_filled(response.rect, 7., fill);
-                    ui.painter().text(
-                        response.rect.right_center() - egui::vec2(10., 0.),
-                        egui::Align2::RIGHT_CENTER,
-                        "↵",
-                        egui::FontId::proportional(14.),
-                        ui.visuals().strong_text_color(),
-                    );
-                }
-                if response.clicked() {
-                    self.browser = (*name).into();
+                ui.label(reason);
+                return;
+            }
+            if self.picker {
+                if self.apps.draw(ui, &mut self.browser, self.hover) {
                     self.picker = false;
                     self.hover = false;
                 }
+                return;
             }
-            return;
         }
         if let Some(remove) = self.confirm {
             ui.label(if remove {
@@ -384,17 +373,17 @@ impl Editor {
                 .desired_rows(if link { 2 } else { 4 }),
         );
         if link {
-            if self.demo && !self.browser.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.label("Open with");
-                    if ui.button(&self.browser).clicked() {
-                        self.picker = true;
-                    }
-                    if creating {
-                        ui.weak("From Brave Browser");
-                    }
-                });
-            }
+            ui.horizontal(|ui| {
+                ui.label("Open with");
+                if self.apps.button(ui, ids[3], &self.browser) {
+                    self.apps.start(app, &self.browser);
+                    self.picker = true;
+                    ui.ctx().request_repaint();
+                }
+                if self.demo && creating {
+                    ui.weak("From Brave Browser");
+                }
+            });
             ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .hint_text("Query for {query}")
@@ -410,7 +399,10 @@ impl Editor {
                     .hint_text("Template values, one name=value per line"),
             );
         }
-        let ready = !self.demo && !creating && self.draft == self.original;
+        let ready = !self.demo
+            && !creating
+            && self.draft == self.original
+            && !self.apps.changed(&self.browser);
         ui.horizontal_wrapped(|ui| {
             if ui.add_enabled(edit, egui::Button::new("Save")).clicked() || save {
                 self.confirm = Some(false);
@@ -437,10 +429,13 @@ impl Editor {
                 }
             }
             if link && ui.add_enabled(ready, egui::Button::new("Open")).clicked() {
-                self.notice = match self
-                    .expanded(&config)
-                    .and_then(|url| silex::platform::open(&url))
-                {
+                self.notice = match self.expanded(&config).and_then(|url| {
+                    productivity::editor::browser::open(
+                        app,
+                        &self.original.as_ref().unwrap().0,
+                        &url,
+                    )
+                }) {
                     Ok(()) => "Opened".into(),
                     Err(e) => e,
                 };

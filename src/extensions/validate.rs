@@ -80,6 +80,43 @@ fn fields(node: &Value, pos: &Position, command: bool, issues: &mut Vec<Json>) {
                 &format!("unknown key '{}' in {scope}", key_label(key)),
             ));
         }
+        if command && matches!(key.as_str(), "arg" | "argument") && field.as_str().is_none() {
+            issues.push(diagnostic(
+                line,
+                "ext.manifest.type_mismatch",
+                &format!("'{key}' must be a string"),
+            ));
+        }
+        if matches!(key.as_str(), "keywords" | "legacy_ids")
+            && !field
+                .as_array()
+                .is_some_and(|values| values.iter().all(|v| v.as_str().is_some()))
+        {
+            issues.push(diagnostic(
+                line,
+                "ext.manifest.type_mismatch",
+                &format!("'{key}' must be an array of strings"),
+            ));
+        }
+        if command
+            && key == "mode"
+            && let Some(mode) = field.as_str()
+            && !matches!(
+                mode,
+                "compact"
+                    | "silent"
+                    | "full_output"
+                    | "fullOutput"
+                    | "full-output"
+                    | "paste"
+                    | "result"
+                    | "view"
+                    | "no-view"
+                    | "inline"
+            )
+        {
+            issues.push(diagnostic(line,"ext.manifest.invalid_mode",&format!("unsupported mode '{}' (expected compact|silent|full_output|paste|result|view|no-view|inline)",key_label(mode))));
+        }
         if matches!(key.as_str(), "icon" | "symbol")
             && let Some(icon) = field.as_str().map(str::trim)
             && !icon.is_empty()
@@ -103,7 +140,14 @@ fn fields(node: &Value, pos: &Position, command: bool, issues: &mut Vec<Json>) {
             issues.push(diagnostic(
                 line,
                 "ext.manifest.invalid_tint",
-                "invalid tint",
+                &if command {
+                    format!(
+                        "invalid command tint '{}'",
+                        key_label(field.as_str().unwrap_or_default())
+                    )
+                } else {
+                    "invalid tint".to_owned()
+                },
             ));
         }
         if command && matches!(key.as_str(), "shell" | "sh" | "bash") {
@@ -113,6 +157,58 @@ fn fields(node: &Value, pos: &Position, command: bool, issues: &mut Vec<Json>) {
                 "pass direct arguments in argv",
             ));
         }
+    }
+}
+
+fn check_argument_and_url(row: &Value, line: usize, tag: &str, issues: &mut Vec<Json>) {
+    match argument(row) {
+        Err(e)
+            if matches!(
+                e.as_str(),
+                "multiple command arguments" | "at most one command argument"
+            ) =>
+        {
+            issues.push(diagnostic(
+                line,
+                "ext.manifest.too_many_args",
+                &format!("Tier 0 command '{tag}' supports at most 1 inline Root argument"),
+            ));
+        }
+        Err(e) if e == "invalid argument name" => {
+            let name = row
+                .get("arguments")
+                .or_else(|| row.get("args"))
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(|a| a.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let message = if matches!(name, "selection" | "clipboard") {
+                "reserved argument name".to_owned()
+            } else {
+                format!(
+                    "argument name '{}' must match [a-z0-9][a-z0-9_-]*",
+                    key_label(name)
+                )
+            };
+            issues.push(diagnostic(line, "ext.manifest.invalid_arg_name", &message));
+        }
+        Ok(arg)
+            if row
+                .get("url")
+                .or_else(|| row.get("open"))
+                .and_then(Value::as_str)
+                .is_some_and(|url| {
+                    !url.trim().is_empty() && template(url.trim(), arg).is_err()
+                }) =>
+        {
+            issues.push(diagnostic(
+                line,
+                "ext.manifest.unsafe_url",
+                &format!("command '{tag}' has invalid or disallowed URL scheme"),
+            ));
+        }
+        _ => {}
     }
 }
 
@@ -150,11 +246,7 @@ pub(super) fn check(raw: &str, issues: &mut Vec<Json>) -> Option<(String, usize)
             &format!("unsupported schema = {n} (expected schema = 1 or 2)"),
         )),
     }
-    let id = root
-        .get("slug")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim();
+    let id = manifest_slug(&root).unwrap_or_default();
     if id.is_empty() {
         issues.push(diagnostic(
             1,
@@ -188,11 +280,7 @@ pub(super) fn check(raw: &str, issues: &mut Vec<Json>) -> Option<(String, usize)
         let pos = headers.next().unwrap_or(&fallback);
         let line = pos.header.max(1);
         fields(row, pos, true, issues);
-        let name = ["name", "id", "slug"]
-            .iter()
-            .find_map(|key| row.get(*key).and_then(Value::as_str))
-            .unwrap_or_default()
-            .trim();
+        let name = command_name(row).unwrap_or_default();
         let tag = key_label(name);
         if name.is_empty() {
             issues.push(diagnostic(
@@ -204,7 +292,7 @@ pub(super) fn check(raw: &str, issues: &mut Vec<Json>) -> Option<(String, usize)
             issues.push(diagnostic(
                 line,
                 "ext.manifest.invalid_cmd_name",
-                "invalid command name",
+                &format!("command name '{tag}' must match [a-z0-9][a-z0-9_-]*"),
             ))
         } else if !names.insert(name) {
             issues.push(diagnostic(
@@ -224,9 +312,17 @@ pub(super) fn check(raw: &str, issues: &mut Vec<Json>) -> Option<(String, usize)
                 &format!("command '{tag}' is missing 'title'"),
             ));
         }
+        if schema == Some(1) {
+            check_argument_and_url(row, line, tag, issues);
+        }
         let count = ["url", "open", "argv", "command", "applescript", "prompt"]
             .iter()
-            .filter(|k| row.get(**k).is_some())
+            .filter_map(|k| row.get(*k))
+            .filter(|field| match field {
+                Value::String(s) => !s.trim().is_empty(),
+                Value::Array(args) => !args.is_empty(),
+                _ => true,
+            })
             .count();
         if count == 0 && schema == Some(1) {
             issues.push(diagnostic(

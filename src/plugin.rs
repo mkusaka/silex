@@ -61,7 +61,9 @@ impl Pack {
                 .unwrap_or_default()
                 .to_owned()
         };
-        let slug = text("slug");
+        let slug = crate::extensions::manifest_slug(&m)
+            .unwrap_or_default()
+            .to_owned();
         let version = text("version");
         let wasm = text("wasm");
         if !id(&slug)
@@ -93,9 +95,7 @@ impl Pack {
         let mut commands = Vec::new();
         if let Some(list) = m.get("commands") {
             for c in list.as_array().ok_or("expected command array")? {
-                let name = c
-                    .get("name")
-                    .and_then(Value::as_str)
+                let name = crate::extensions::command_name(c)
                     .filter(|s| id(s))
                     .ok_or("invalid command name")?;
                 let mode = c.get("mode").and_then(Value::as_str).unwrap_or("view");
@@ -1964,7 +1964,7 @@ pub(crate) fn catalog(home: &Path) -> Vec<(String, String, String)> {
                 .flatten()
                 .take(128)
             {
-                let Some(name) = row.get("name").and_then(toml::Value::as_str) else {
+                let Some(name) = crate::extensions::command_name(row) else {
                     continue;
                 };
                 let title = sanitized(

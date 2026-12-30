@@ -420,6 +420,24 @@ def extension_validation(binary, root):
         guest + '[[widgets]]\nname = "sample"\ntitle = "Sample"\nrefresh_s = 10\n',
         guest + '[[widgets]]\nname = "sample"\ntitle = "Sample"\nrefresh_s = 60\n',
     ]
+    cases += [
+        base.replace("slug =", "id =").replace('title = "Synthetic"', 'name = "Alias"')
+            .replace('name = "check"', 'slug = "check"'),
+        base.replace("url =", 'argument = "Term"\nopen ='),
+        base + 'arg = "Term"\nargument = "Other"\n',
+        base + 'argument = ""\n',
+        base + '[[commands.arguments]]\nname = "query"\nrequired = false\ntitle = "Term"\n',
+        base + '[[commands.arguments]]\nname = "Invalid"\nrequired = true\n',
+        base + '[[commands.arguments]]\nname = "one"\n[[commands.arguments]]\nname = "two"\n',
+        base + 'argument = 22\n',
+        base + 'keywords = "sample"\n',
+        base + 'mode = "unsupported"\n',
+        base + 'tint = "pink"\n',
+        base.replace("https://example.invalid/", "file:///fixture"),
+        base.split("url =")[0] + 'argv = []\n',
+        base.split("url =")[0] + 'command = ["printf", "sample"]\n',
+        guest.replace("slug =", "id =").replace('name = "check"', 'id = "check"'),
+    ]
     manifest = root / "switchblade.toml"
     results = []
     for source in cases:

@@ -58,12 +58,39 @@ fn label<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("expected nonempty {key}"))
 }
 
-fn argument(c: &Value) -> Result<Option<&str>, String> {
-    if c.get("arg").is_some() {
-        if c.get("arguments").or_else(|| c.get("args")).is_some() {
-            return Err("multiple command arguments".into());
+pub(crate) fn manifest_slug(doc: &Value) -> Option<&str> {
+    doc.get("slug")
+        .or_else(|| doc.get("id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+}
+
+pub(crate) fn command_name(row: &Value) -> Option<&str> {
+    ["name", "id", "slug"]
+        .into_iter()
+        .find_map(|key| row.get(key))
+        .and_then(Value::as_str)
+        .map(str::trim)
+}
+
+fn shorthand(c: &Value) -> Result<Option<&str>, String> {
+    let mut placeholder = None;
+    for key in ["arg", "argument"] {
+        if let Some(field) = c.get(key) {
+            let text = field.as_str().ok_or("expected string argument")?.trim();
+            if !text.is_empty() {
+                if placeholder.is_some() || c.get("arguments").or_else(|| c.get("args")).is_some() {
+                    return Err("multiple command arguments".into());
+                }
+                placeholder = Some(label(c, key)?);
+            }
         }
-        label(c, "arg")?;
+    }
+    Ok(placeholder)
+}
+
+fn argument(c: &Value) -> Result<Option<&str>, String> {
+    if shorthand(c)?.is_some() {
         return Ok(Some("arg"));
     }
     let Some(args) = c.get("arguments").or_else(|| c.get("args")) else {
@@ -121,12 +148,14 @@ fn parse(raw: &str) -> Result<Pack, String> {
     if m.get("schema").and_then(Value::as_integer) != Some(1) {
         return Err("expected schema = 1".into());
     }
-    let id = label(&m, "slug")?;
+    let id = manifest_slug(&m).ok_or("expected nonempty slug")?;
     if !slug(id) {
         return Err("invalid extension slug".into());
     }
     let title = if m.get("title").is_some() {
         label(&m, "title")?
+    } else if m.get("name").is_some() {
+        label(&m, "name")?
     } else {
         id
     };
@@ -164,13 +193,7 @@ fn parse(raw: &str) -> Result<Pack, String> {
         {
             return Err("expected direct argv".into());
         }
-        let name = label(
-            c,
-            ["name", "id", "slug"]
-                .into_iter()
-                .find(|k| c.get(*k).is_some())
-                .unwrap_or("name"),
-        )?;
+        let name = command_name(c).ok_or("expected nonempty name")?;
         if !slug(name) || !names.insert(name) {
             return Err("invalid or duplicate command name".into());
         }
@@ -225,13 +248,18 @@ fn parse(raw: &str) -> Result<Pack, String> {
             .and_then(Value::as_array)
             .and_then(|args| args.first());
         let optional = arg_spec
-            .and_then(|a| a.get("optional"))
-            .and_then(Value::as_bool)
+            .and_then(|a| {
+                a.get("optional")
+                    .and_then(Value::as_bool)
+                    .or_else(|| a.get("required").and_then(Value::as_bool).map(|b| !b))
+            })
             .unwrap_or_default();
         let placeholder = arg_spec
-            .and_then(|a| a.get("placeholder"))
-            .or_else(|| c.get("arg"))
+            .and_then(|a| a.get("placeholder").or_else(|| a.get("title")))
             .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or(shorthand(c)?)
             .unwrap_or("Argument");
         let mut parts = Vec::new();
         let link = match target {
@@ -535,6 +563,40 @@ placeholder="Topic"
         assert!(parse(&PACK.replace("url=", "argv=['echo']\nurl=")).is_err());
         assert!(parse(&PACK.replace("schema=1", "schema=2")).is_err());
     }
+    #[test]
+    fn command_aliases_preserve_identity_and_argument_semantics() {
+        let source = PACK
+            .replace("slug=", "id=")
+            .replace("title=\"Documentation\"", "name=\"Documentation\"")
+            .replace("name=\"find\"", "slug=\"find\"")
+            .replace("url=", "open=")
+            .replace("placeholder=", "title=");
+        let pack = parse(&format!("{source}required=false\n")).unwrap();
+        assert_eq!(
+            (pack.slug.as_str(), pack.title.as_str()),
+            ("docs", "Documentation")
+        );
+        let cmd = &pack.commands[0];
+        assert_eq!(cmd.name, "find");
+        assert_eq!(cmd.argument.as_deref(), Some("q"));
+        assert_eq!(cmd.placeholder, "Topic");
+        assert!(cmd.optional);
+        let short = source
+            .split("[[commands.arguments]]")
+            .next()
+            .unwrap()
+            .replace("{q}", "{arg}");
+        let pack = parse(&format!("{short}argument='Search phrase'\n")).unwrap();
+        assert_eq!(pack.commands[0].argument.as_deref(), Some("arg"));
+        assert_eq!(pack.commands[0].placeholder, "Search phrase");
+        assert_eq!(
+            pack.commands[0].link.as_deref(),
+            Some("https://example.org/?q={query}")
+        );
+        assert!(!pack.commands[0].optional);
+        assert!(parse(&format!("{short}arg='One'\nargument='Two'")).is_err());
+    }
+
     #[test]
     fn install_and_inspect() {
         let root = std::env::temp_dir().join(format!("silex-pack-test-{}", std::process::id()));

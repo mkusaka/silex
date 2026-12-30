@@ -83,6 +83,11 @@ budgets must be 16 to 64 MiB and widgets need a refresh interval of at least
 rejections can use the generic
 `ext.manifest.invalid` code.
 
+Manifest aliases include `id` for the pack slug, `name` for its title, and
+`id` or `slug` for a command name. For one inline argument, `argument` and
+`arg` both take a placeholder string. An argument table can use `title` for
+its placeholder and `required = false` for an optional argument.
+
 Validation checks manifest declarations without installing anything or
 loading guest code. Use `silex plugin validate DIR` to check a compiled
 WebAssembly module. Installation still verifies the binary.

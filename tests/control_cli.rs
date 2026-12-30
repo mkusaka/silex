@@ -81,15 +81,18 @@ fn offline_counts_and_unexpanded_templates_survive_restarts() {
     assert_eq!(link["data"]["takes_query"], true);
     assert_eq!(link["data"]["builtin"], false);
     assert_eq!(h.call(&["quicklinks", "list"])["data"][10], link["data"]);
+    let missing = h.output(&[
+        "quicklinks",
+        "add",
+        "bad",
+        "https://example.invalid",
+        "--app",
+    ]);
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(missing.stdout.is_empty());
     assert_eq!(
-        h.call(&[
-            "quicklinks",
-            "add",
-            "bad",
-            "https://example.invalid",
-            "--app"
-        ])["ok"],
-        false
+        String::from_utf8_lossy(&missing.stderr).trim(),
+        "silex: --app needs a value"
     );
     assert_eq!(
         h.call(&["quicklinks", "remove", "gh"])["data"]["removed"],

@@ -1,19 +1,80 @@
 //! Deterministic panel motion. The audit runs the same input and paint path as the window.
 mod glide;
+mod sections;
 use super::{Launcher, Panel, egui};
 use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct State {
     rows: HashMap<String, Position>,
+    headings: [sections::Section; 2],
+    heading_top: f32,
+    list_top: f32,
     alpha: Option<(f64, f32)>,
 }
 struct Position {
     glide: glide::Glide,
     painted: egui::Rect,
+    relative_y: f32,
+    lift: sections::Lift,
 }
 impl State {
-    pub(super) fn retain_pins(&mut self, pins: &[String]) {
-        self.rows.retain(|k, _| pins.contains(k));
+    pub(super) fn reset_list(&mut self) {
+        self.rows.clear();
+        self.headings = Default::default();
+    }
+
+    pub(super) fn list_start(&mut self, ui: &egui::Ui) {
+        self.list_top = ui.cursor().top();
+    }
+
+    pub(super) fn header(&mut self, ui: &mut egui::Ui, rows: &[super::Row], pins: usize) {
+        self.rows
+            .retain(|key, _| rows.iter().any(|row| &row.key == key));
+        let slot = header_slot(ui);
+        self.heading_top = slot.top();
+        self.heading(ui, 0, (pins > 0).then_some(0.), 0.);
+        if pins == 0 || pins == rows.len() {
+            self.heading(ui, 1, (pins == 0).then_some(0.), 0.);
+        }
+    }
+
+    pub(super) fn suggestions(&mut self, ui: &mut egui::Ui) {
+        let slot = header_slot(ui);
+        // Scroll movement is immediate. Only the layout change creates a spring.
+        let scroll = (ui.clip_rect().top() - self.list_top).max(0.);
+        self.heading(ui, 1, Some(slot.top() + scroll - self.heading_top), scroll);
+    }
+
+    fn heading(&mut self, ui: &egui::Ui, index: usize, target: Option<f32>, scroll: f32) {
+        let now = ui.input(|i| i.time);
+        let Some((y, alpha, moving)) =
+            self.headings[index].sample(target, now, ui.style().animation_time <= 0.)
+        else {
+            return;
+        };
+        if moving {
+            ui.ctx().request_repaint();
+        }
+        let mut clip = ui.clip_rect();
+        if moving && scroll.abs() < 1. {
+            clip.min.y = self.heading_top;
+        }
+        let text = if index == 0 {
+            "  Pinned"
+        } else {
+            "  Suggestions"
+        };
+        let ink = egui::Color32::from_rgb(154, 166, 188).gamma_multiply(alpha);
+        ui.ctx()
+            .layer_painter(ui.layer_id())
+            .with_clip_rect(clip)
+            .text(
+                egui::pos2(ui.min_rect().left(), self.heading_top + y - scroll),
+                egui::Align2::LEFT_TOP,
+                text,
+                egui::FontId::proportional(13.),
+                ink,
+            );
     }
     pub(super) fn opacity(&mut self, ctx: &egui::Context, open: bool) -> f32 {
         let now = ctx.input(|i| i.time);
@@ -34,30 +95,38 @@ impl State {
         ctx: &egui::Context,
         key: &str,
         r: &egui::Response,
-    ) -> egui::Rect {
+    ) -> (egui::Rect, bool, f32) {
         let now = ctx.input(|i| i.time);
-        let y = r.rect.top();
-        let p = self.rows.entry(key.to_owned()).or_insert(Position {
+        let reduced = ctx.style().animation_time <= 0.;
+        let y = r.rect.top() - self.list_top;
+        let p = self.rows.entry(key.to_owned()).or_insert_with(|| Position {
             glide: glide::Glide::at(y),
             painted: r.rect,
+            relative_y: y,
+            lift: Default::default(),
         });
         let drag = r
             .dragged()
             .then(|| r.total_drag_delta().unwrap_or_default().y);
-        let (offset, moving) = p.glide.place(
-            now,
-            p.painted.top(),
-            y,
-            drag,
-            ctx.style().animation_time <= 0.,
-        );
+        let (offset, moving) = p.glide.place(now, p.relative_y, y, drag, reduced);
         p.painted = r.rect.translate(egui::vec2(0., offset));
-        if moving {
+        p.relative_y = y + offset;
+        let lift = p.lift.sample(r.dragged(), now, reduced);
+        if moving || (lift > 0. && !r.dragged()) {
             ctx.request_repaint();
         }
-        p.painted
+        (p.painted, moving, lift)
     }
 }
+
+fn header_slot(ui: &mut egui::Ui) -> egui::Rect {
+    ui.add_visible(
+        false,
+        egui::Label::new(egui::RichText::new("  Suggestions").size(13.)),
+    )
+    .rect
+}
+
 impl Panel {
     pub(super) fn reorder(&mut self, from: usize, to: usize) -> Result<(), String> {
         let a = &self.rows.get(from).ok_or("Missing source")?.key;

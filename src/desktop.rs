@@ -4,7 +4,7 @@ mod bridge;
 #[cfg(feature = "capture")]
 pub mod capture;
 pub(crate) mod demo_edit;
-mod fonts;
+pub(crate) mod fonts;
 mod inspect_keys;
 mod layout;
 mod mode_keys;
@@ -251,7 +251,6 @@ impl Panel {
         self.quicklink_stage = None;
         self.arguments = None;
         self.root_plugins.reset_selection();
-        self.motion.retain_pins(self.app.profile.pins());
         #[cfg(all(target_os = "macos", feature = "hotkeys"))]
         {
             self.dialog = Default::default();
@@ -1281,26 +1280,32 @@ impl Panel {
                     })
                     .count();
                 ui.add_space(4.);
-                ui.label(
-                    RichText::new(
-                        if self.rows.first().is_some_and(|row| {
-                            matches!(
-                                row.kind,
-                                "calculator" | "convert" | "datetime" | "color" | "transform"
-                            )
-                        }) {
-                            "  Answer"
-                        } else if pinned > 0 {
-                            "  Pinned"
-                        } else if self.query.is_empty() {
-                            "  Suggestions"
-                        } else {
-                            "Results"
-                        },
-                    )
-                    .size(13.)
-                    .color(Color32::from_rgb(154, 166, 188)),
-                );
+                let animate_list = self.app.mode == "root" && self.query.is_empty();
+                if animate_list {
+                    self.motion.header(ui, &self.rows, pinned);
+                } else {
+                    self.motion.reset_list();
+                    ui.label(
+                        RichText::new(
+                            if self.rows.first().is_some_and(|row| {
+                                matches!(
+                                    row.kind,
+                                    "calculator" | "convert" | "datetime" | "color" | "transform"
+                                )
+                            }) {
+                                "  Answer"
+                            } else if pinned > 0 {
+                                "  Pinned"
+                            } else if self.query.is_empty() {
+                                "  Suggestions"
+                            } else {
+                                "Results"
+                            },
+                        )
+                        .size(13.)
+                        .color(Color32::from_rgb(154, 166, 188)),
+                    );
+                }
                 ui.add_space(2.);
                 if self.app.mode == "root"
                     && self.root_plugins.show(
@@ -1367,14 +1372,19 @@ impl Panel {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.;
+                        self.motion.list_start(ui);
                         for (i, row) in self.rows.iter().enumerate() {
                             if pinned > 0 && i == pinned {
                                 ui.add_space(15.);
-                                ui.label(
-                                    RichText::new("  Suggestions")
-                                        .size(13.)
-                                        .color(Color32::from_rgb(154, 166, 188)),
-                                );
+                                if animate_list {
+                                    self.motion.suggestions(ui);
+                                } else {
+                                    ui.label(
+                                        RichText::new("  Suggestions")
+                                            .size(13.)
+                                            .color(Color32::from_rgb(154, 166, 188)),
+                                    );
+                                }
                                 ui.add_space(3.);
                             }
                             let selected = i == self.selected && !self.root_plugins.focused();
@@ -1395,18 +1405,22 @@ impl Panel {
                                     None
                                 }
                             };
-                            let response = results::row(
+                            let row_view = results::row(
                                 ui,
                                 row,
                                 selected,
                                 types && !held && chord.is_none(),
                                 self.app.demo,
                                 &self.query,
-                                (i < pinned).then_some(&mut self.motion),
+                                animate_list.then_some((&mut self.motion, i < pinned)),
                             );
+                            let response = &row_view.response;
                             self.result_page.row(i, response.rect, ui.clip_rect());
                             if !held && let Some(chord) = chord {
-                                results::binding(ui, response.rect, chord);
+                                results::binding(ui, &row_view, chord);
+                            }
+                            if i < pinned && response.drag_started() {
+                                self.selected = i;
                             }
                             if i < pinned
                                 && response.drag_stopped()
@@ -1421,8 +1435,8 @@ impl Panel {
                                 }
                             }
                             if held && i < 9 {
-                                ui.painter().text(
-                                    response.rect.right_center() - egui::vec2(14., 0.),
+                                row_view.painter.text(
+                                    row_view.painted.right_center() - egui::vec2(14., 0.),
                                     egui::Align2::RIGHT_CENTER,
                                     format!("Ctrl {}", i + 1),
                                     egui::FontId::proportional(13.),

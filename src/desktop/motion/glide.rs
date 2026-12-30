@@ -42,20 +42,27 @@ impl Glide {
         if distance == 0. {
             return (0., false);
         }
-        // Reference Spring.smooth: 240 ms, zero bounce. Solve the critically
-        // damped step from rest at the frame timestamp, independent of refresh rate.
-        let t = (now - self.start).max(0.) as f32;
-        let omega = std::f32::consts::TAU / 0.24;
-        let phase = omega * t;
-        let decay = (-phase).exp();
-        let offset = distance * (1. + phase) * decay;
-        let speed = distance.abs() * omega * phase * decay;
-        if t > 0.8 || (offset.abs() < 0.25 && speed < 8.) {
+        let f = factor(now - self.start, distance.abs());
+        if f == 0. {
             *self = Self::at(slot);
-            (0., false)
-        } else {
-            ((offset * 2.).round() / 2., true)
         }
+        ((distance * f * 2.).round() / 2., f > 0.)
+    }
+}
+
+// Reference Spring.smooth: 240 ms, zero bounce. Solve the critically
+// damped step from rest at the frame timestamp, independent of refresh rate.
+pub(super) fn factor(elapsed: f64, distance: f32) -> f32 {
+    let t = elapsed.max(0.) as f32;
+    let omega = std::f32::consts::TAU / 0.24;
+    let phase = omega * t;
+    let decay = (-phase).exp();
+    let f = (1. + phase) * decay;
+    let speed = distance * omega * phase * decay;
+    if t > 0.8 || (f * distance < 0.25 && speed < 8.) {
+        0.
+    } else {
+        f
     }
 }
 

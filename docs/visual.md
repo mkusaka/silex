@@ -380,3 +380,19 @@ changed fraction was 2.31% for discount. The largest were dictionary
 (7.23%), clipboard (7.14%), tabs (6.99%), widgets (6.61%) and AI (6.36%).
 Root measured 4.82%. The separate shader smoke test checks the stripe
 bounds and rejects malformed WGSL. It does not measure Metal compatibility.
+
+### Dictionary typography and pinned rows
+
+In the paired Linux render, the bundled sans serif face displaced the
+syllables and changed the width of the examples. The dictionary now tries
+a bold serif headword and an italic serif example face. It positions
+syllables using the measured headword. These font families inherit the UI
+fallbacks without changing the default UI font. Missing system faces
+retain the proportional headword and synthesized italics.
+
+During a pin reorder the row and its section label track their previous
+paint positions relative to the scroll area. The drag layer is clipped to
+the list. Drop slots stay fixed while painted positions move. A headless
+pointer trace covers press, movement, release and settling. The shadow
+approximates the native material. The interaction trace does not establish
+pixel equality or native frame pacing.

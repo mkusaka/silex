@@ -184,8 +184,17 @@ impl ServicesPanel {
                 .x
                 / scale
         };
-        label(19., 78., 27., &entry.word, Color32::from_gray(246));
-        let syllable_x = (width(&entry.word, 27.) + 31.).max(162.);
+        let heading = crate::desktop::fonts::dictionary_font(ui.ctx(), true, 24. * scale)
+            .unwrap_or_else(|| FontId::proportional(27. * scale));
+        let example_font = crate::desktop::fonts::dictionary_font(ui.ctx(), false, 13. * scale);
+        let word = painter.text(
+            point(19., 78.),
+            Align2::LEFT_CENTER,
+            &entry.word,
+            heading,
+            Color32::from_gray(246),
+        );
+        let syllable_x = (word.width() / scale + 31.).max(162.);
         label(syllable_x, 81., 13.5, &entry.syllables, dim);
         label(
             (syllable_x + width(&entry.syllables, 13.5) + 10.).max(249.),
@@ -292,7 +301,20 @@ impl ServicesPanel {
                     } else {
                         label(x, y, 14.5, meaning, fg);
                     }
-                    styled(x, y + 21., &[(&format!("“{example}”"), 13.8, dim, true)]);
+                    if !example.is_empty() {
+                        let quoted = format!("“{example}”");
+                        if let Some(font) = &example_font {
+                            painter.text(
+                                point(x, y + 21.),
+                                Align2::LEFT_CENTER,
+                                quoted,
+                                font.clone(),
+                                dim,
+                            );
+                        } else {
+                            styled(x, y + 21., &[(&quoted, 13.8, dim, true)]);
+                        }
+                    }
                 }
                 if !entry.derivatives.is_empty() {
                     label(19., 365., 12., "DERIVATIVES", dim);

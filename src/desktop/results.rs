@@ -209,6 +209,12 @@ fn badge(p: &egui::Painter, c: Pos2, row: &Row) {
         tone,
     );
 }
+pub(super) struct RowView {
+    pub response: egui::Response,
+    pub painted: egui::Rect,
+    pub painter: egui::Painter,
+}
+
 pub(super) fn row(
     ui: &mut egui::Ui,
     row: &Row,
@@ -216,8 +222,8 @@ pub(super) fn row(
     types: bool,
     demo: bool,
     query: &str,
-    motion: Option<&mut super::motion::State>,
-) -> egui::Response {
+    motion: Option<(&mut super::motion::State, bool)>,
+) -> RowView {
     let equation = row.kind == "calculator" && !query.is_empty() && ui.available_width() > 480.;
     let answer = matches!(row.kind, "calculator" | "convert" | "datetime" | "color");
     let (rect, response) = ui.allocate_exact_size(
@@ -231,24 +237,52 @@ pub(super) fn row(
                 40.
             },
         ),
-        if motion.is_some() {
+        if matches!(motion, Some((_, true))) {
             egui::Sense::click_and_drag()
         } else {
             egui::Sense::click()
         },
     );
-    let rect = if let Some(motion) = motion {
+    let (rect, moving, lift) = if let Some((motion, _)) = motion {
         motion.place(ui.ctx(), &row.key, &response)
     } else {
-        rect
+        (rect, false, 0.)
+    };
+    let raised = lift > 0. || (selected && moving);
+    let selected = selected || lift > 0.;
+    let hovered = response.hovered();
+    let view = RowView {
+        response,
+        painted: rect,
+        painter: if raised {
+            // Keep the lifted row above all list content but below the action menu.
+            ui.ctx()
+                .layer_painter(egui::LayerId::new(
+                    egui::Order::Middle,
+                    ui.id().with("pin-glide"),
+                ))
+                .with_clip_rect(ui.clip_rect())
+        } else {
+            ui.painter().clone()
+        },
     };
     if !ui.is_rect_visible(rect) {
-        return response;
+        return view;
     }
-    let p = ui.painter();
+    let p = &view.painter;
     let light = !ui.visuals().dark_mode;
     let center = rect.center();
-    if selected || response.hovered() {
+    if lift > 0. {
+        for depth in 1..=4 {
+            let d = depth as f32 * lift;
+            p.rect_filled(
+                rect.expand(d).translate(vec2(0., d)),
+                9.,
+                Color32::from_black_alpha((14. * lift) as u8),
+            );
+        }
+    }
+    if selected || hovered {
         p.rect_filled(
             rect,
             8.,
@@ -259,6 +293,14 @@ pub(super) fn row(
             } else {
                 Color32::from_rgb(28, 28, 30)
             },
+        );
+    }
+    if lift > 0. {
+        p.rect_stroke(
+            rect,
+            8.,
+            Stroke::new(1.0_f32, MINT.gamma_multiply(0.6 * lift)),
+            egui::StrokeKind::Inside,
         );
     }
     let label = match row.kind {
@@ -305,7 +347,7 @@ pub(super) fn row(
             FontId::proportional(25.),
             SUB,
         );
-        return response;
+        return view;
     }
     if answer {
         p.with_clip_rect(clip).text(
@@ -342,7 +384,7 @@ pub(super) fn row(
         );
     }
     if !types && !answer {
-        return response;
+        return view;
     }
     p.text(
         egui::pos2(rect.right() - 14., center.y),
@@ -351,7 +393,7 @@ pub(super) fn row(
         FontId::proportional(13.),
         if selected { MINT } else { SUB },
     );
-    response
+    view
 }
 
 /// A suffix is valid only on a byte boundary of the displayed title.
@@ -375,11 +417,12 @@ fn suffix_respects_unicode_boundaries_and_case() {
 }
 
 /// Keep the shortcut display in the same order as the registered chord.
-pub(super) fn binding(ui: &egui::Ui, rect: egui::Rect, chord: &str) {
+pub(super) fn binding(ui: &egui::Ui, view: &RowView, chord: &str) {
+    let rect = view.painted;
     if !ui.is_rect_visible(rect) || rect.width() < 320. {
         return;
     }
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let painter = view.painter.with_clip_rect(rect.intersect(ui.clip_rect()));
     let mut x = rect.right() - 8.;
     let ink = ui.visuals().strong_text_color();
     for part in chord.rsplit('+') {
@@ -480,4 +523,58 @@ pub(super) fn fade_list(ui: &egui::Ui, rect: egui::Rect, fill: Color32) {
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(2, 1, 3);
     ui.painter().add(mesh);
+}
+
+#[test]
+fn dragged_row_and_binding_share_a_clipped_layer_above_results() {
+    let ctx = egui::Context::default();
+    let row = Row {
+        key: "app:fixture".into(),
+        title: "Fixture".into(),
+        kind: "app",
+        detail: String::new(),
+        action: silex::Action::Open(String::new()),
+    };
+    let mut state = super::motion::State::default();
+    let mut paint = |time: f64, events| {
+        let mut sample = None;
+        let input = egui::RawInput {
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                state.list_start(ui);
+                let view = self::row(ui, &row, true, false, true, "", Some((&mut state, true)));
+                binding(ui, &view, "Alt+T");
+                assert_eq!(view.painter.clip_rect(), ui.clip_rect());
+                sample = Some((
+                    view.response.rect,
+                    view.painted,
+                    view.painter.layer_id().order,
+                ));
+            });
+        });
+        sample.unwrap()
+    };
+    let (original, _, base) = paint(0., vec![]);
+    let down = original.center();
+    let moved = down + vec2(0., 24.);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    paint(
+        0.01,
+        vec![egui::Event::PointerMoved(down), button(down, true)],
+    );
+    let (hit, shown, layer) = paint(0.02, vec![egui::Event::PointerMoved(moved)]);
+    assert_eq!(hit, original);
+    assert_eq!(shown, original.translate(vec2(0., 24.)));
+    assert_eq!(layer, egui::Order::Middle);
+    assert_eq!(paint(0.03, vec![button(moved, false)]).2, layer);
+    assert_eq!(paint(0.5, vec![]), (original, original, base));
 }

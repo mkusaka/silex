@@ -28,7 +28,7 @@ without claiming the device, permissions or operating system were tested.
 | `MediaNext` | `command:next-track` | All | playerctl MPRIS | Music or Spotify | Shell app command | [media](../src/media.rs) |
 | `MediaPrev` | `command:previous-track` | All | playerctl MPRIS | Music or Spotify | Shell app command | [media](../src/media.rs) |
 | `MediaCopyTrack` | `command:copy-now-playing` | All | playerctl metadata | Music or Spotify | Media session | [native](../src/native.rs) |
-| `PickColor` | `command:pick-color` | All | Zenity | System color dialog | Windows Forms | [native](../src/native.rs) |
+| `PickColor` | `command:pick-color` | All | Hyprpicker, xcolor, Zenity, KDialog, KColorChooser or Gpick | System color dialog | Windows Forms | [native](../src/native.rs) |
 | `OpenGlassSettings` | `command:glass` | MacAndWindows | Compositor-dependent tint and opacity | Compositor-dependent tint and opacity | Compositor-dependent tint and opacity | [studio](../src/desktop/studio.rs) |
 | `OpenWidgets` | `command:widgets` | All | Local widget strip and actions | Local widget strip and actions | Local widget strip and actions | [widgets](../src/widgets.rs) |
 | `SleepDisplays` | `command:sleep-displays` | MacAndWindows | X11 xset | pmset | Monitor power message | [native](../src/native.rs) |

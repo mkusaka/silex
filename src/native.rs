@@ -1,6 +1,7 @@
 //! Native desktop actions. Listing commands performs no I/O.
 //! Only an explicit desktop action can enter the confirmed dispatch path.
 pub mod application;
+mod color_picker;
 #[path = "native/devices.rs"]
 pub mod devices;
 pub mod front_mac;
@@ -112,7 +113,10 @@ fn linux(key: &str) -> Result<Command> {
             .next()
             .ok_or(UNAVAILABLE)?,
         "mic-mute" => cmd("wpctl", &["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]),
-        "pick-color" => cmd("zenity", &["--color-selection", "--title=Pick Color"]),
+        "pick-color" => color_picker::candidates("", false, false, false)
+            .into_iter()
+            .next()
+            .ok_or(UNAVAILABLE)?,
         "sleep-displays" => cmd("xset", &["dpms", "force", "off"]),
         "lock-screen" => cmd("loginctl", &["lock-session"]),
         "screen-saver" => cmd("xdg-screensaver", &["activate"]),
@@ -288,11 +292,39 @@ fn execute(command: Command, input: Option<&[u8]>, read: bool, timeout: u64) -> 
 }
 
 pub(crate) fn execute_bounded<const LIMIT: u64>(
-    mut command: Command,
+    command: Command,
     input: Option<&[u8]>,
     read: bool,
     timeout: u64,
 ) -> Result<String> {
+    provider::<LIMIT>(command, input, read, timeout).map_err(ProviderError::message)
+}
+
+// Pickers can distinguish a missing helper from a cancelled dialog. Other
+// providers retain the existing error messages and never retry automatically.
+enum ProviderError {
+    Missing(String),
+    Exit(Option<i32>),
+    Failure(String),
+}
+
+impl ProviderError {
+    fn message(self) -> String {
+        match self {
+            Self::Missing(message) | Self::Failure(message) => message,
+            Self::Exit(_) => {
+                "Action cancelled or unavailable. Check permissions and desktop services.".into()
+            }
+        }
+    }
+}
+
+fn provider<const LIMIT: u64>(
+    mut command: Command,
+    input: Option<&[u8]>,
+    read: bool,
+    timeout: u64,
+) -> std::result::Result<String, ProviderError> {
     let mut child = command
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -302,11 +334,16 @@ pub(crate) fn execute_bounded<const LIMIT: u64>(
         .stdout(if read { Stdio::piped() } else { Stdio::null() })
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| {
-            format!(
+        .map_err(|error| {
+            let message = format!(
                 "Could not start {}",
                 command.get_program().to_string_lossy()
-            )
+            );
+            if error.kind() == std::io::ErrorKind::NotFound {
+                ProviderError::Missing(message)
+            } else {
+                ProviderError::Failure(message)
+            }
         })?;
     let receiver = child.stdout.take().map(|output| {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -325,25 +362,24 @@ pub(crate) fn execute_bounded<const LIMIT: u64>(
     {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("Failed to provide clipboard input".into());
+        return Err(ProviderError::Failure(
+            "Failed to provide clipboard input".into(),
+        ));
     }
     let start = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(code)) if code.success() => break,
-            Ok(Some(_)) => {
-                return Err(
-                    "Action cancelled or unavailable. Check permissions and desktop services."
-                        .into(),
-                );
-            }
+            Ok(Some(status)) => return Err(ProviderError::Exit(status.code())),
             Ok(None) if start.elapsed() < Duration::from_secs(timeout) => {
                 thread::sleep(Duration::from_millis(20))
             }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("Desktop service timed out or disconnected".into());
+                return Err(ProviderError::Failure(
+                    "Desktop service timed out or disconnected".into(),
+                ));
             }
         }
     }
@@ -351,7 +387,7 @@ pub(crate) fn execute_bounded<const LIMIT: u64>(
         rx.recv_timeout(Duration::from_secs(1))
             .ok()
             .flatten()
-            .ok_or_else(|| "Missing or invalid response".into())
+            .ok_or_else(|| ProviderError::Failure("Missing or invalid response".into()))
     } else {
         Ok(String::new())
     }
@@ -699,6 +735,7 @@ fn dispatch(os: &str, key: &str) -> Result<String> {
         "copy-now-playing" => playing(crate::media::snapshot()?),
         "eject-all" if os == "macos" => eject_status(&execute(plan(os, key)?, None, true, 30)?),
         "dismiss-notifications" if os == "macos" => dismissal_status(&read(plan(os, key)?)?),
+        "pick-color" if os == "linux" => color_picker::pick(),
         "pick-color" => color(os, &execute(plan(os, key)?, None, true, 120)?),
         "dark-mode" | "hidden-files" if os == "linux" => {
             let (schema, name, enabled, disabled) = if key == "dark-mode" {

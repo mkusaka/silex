@@ -70,7 +70,7 @@ The first column contains the exact keys registered in [native](../src/native.rs
 | `camera` | FFmpeg V4L2 | FFmpeg AVFoundation | FFmpeg DirectShow | Direct |
 | `mic-mute` | wpctl | Input gain with per-device restore | Windows Core Audio via PowerShell | Direct |
 | `copy-now-playing` | playerctl metadata | Music or Spotify | Media session | Direct |
-| `pick-color` | Zenity | System color dialog | Windows Forms | Direct |
+| `pick-color` | Hyprpicker, xcolor, Zenity, KDialog, KColorChooser or Gpick | System color dialog | Windows Forms | Direct |
 | `sleep-displays` | X11 xset | pmset | Monitor power message | Direct |
 | `screen-saver` | xdg-screensaver | ScreenSaverEngine | Screen saver message | Direct |
 | `lock-screen` | loginctl | System Events shortcut | LockWorkStation | Direct |

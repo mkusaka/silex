@@ -74,7 +74,7 @@ records and callbacks.
 | Next Input Device, Next Output Device | pactl, excluding output monitors | SwitchAudioSource | Windows Core Audio via PowerShell |
 | Toggle Microphone Mute | wpctl | Input gain with per-device restore | Windows Core Audio via PowerShell |
 | Copy Now Playing | playerctl | Running Music or Spotify | Windows media session |
-| Pick Color | Zenity | System color dialog | Windows Forms color dialog |
+| Pick Color | Hyprpicker, xcolor, Zenity, KDialog, KColorChooser or Gpick | System color dialog | Windows Forms color dialog |
 | Lock Screen, Start Screen Saver | loginctl, xdg-screensaver | System Events, ScreenSaverEngine | Workstation lock, system command |
 | Sleep Displays | xset on X11 | pmset | System command |
 | Toggle Dark Mode | GNOME color scheme | Appearance preferences | App and system theme settings |
@@ -99,6 +99,21 @@ clipboard receives these results only after a successful selection.
 Opening a desktop application reports when the launch was requested. The
 launcher leaves the external app running until the user closes it.
 Short-lived provider commands still have a timeout.
+
+On Linux, [Pick Color](../src/native/color_picker.rs) follows the desktop
+session. Hyprpicker comes first on Wayland when the current Hyprland
+instance has a local socket. X11 uses xcolor first when Wayland is
+absent. GNOME, Unity, Pantheon and Budgie prefer Zenity before KDialog
+and KColorChooser. Other desktops reverse that preference. Gpick is the
+last choice. All six tools are optional.
+
+Missing programs and failed backends can fall through to the next choice.
+Exit code 1 cancels a dialog, while Hyprpicker uses that status for a
+failed attempt. A timeout, permission error, empty successful response or
+invalid color stops the request. The launcher accepts up to 128 bytes of
+color output per helper and accepts RGB or GTK RGBA values, discarding
+opacity. Synthetic tests cover socket and session selection, fixed
+arguments, cancellation and fallback without accessing a display.
 
 Keep Awake toggles a dedicated child process. A pipe closes when the
 launcher exits, allowing the child to release its request. Availability of

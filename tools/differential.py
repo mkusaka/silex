@@ -329,6 +329,31 @@ def discovery(binary, root):
     return manifest, [call(*args) for args in cases]
 
 
+def usage_contracts(binary, root):
+    root.mkdir(parents=True)
+    env = environment(root)
+    link = ("quicklinks", "add", "fixture", "https://example.invalid/")
+    cases = [
+        (), ("help",), ("-h",), ("--help",), ("config", "--help"),
+        ("opencode-url", "help"), ("import", "--help"), ("ai-model", "--help"),
+        ("snippets", "--help"), ("quicklinks", "--help"),
+        ("opencode-url", "set"), ("opencode-url", "reset", "other"),
+        ("mode", "--reveal"), ("inspect", "--mode"),
+        ("snippets", "add", "fixture"), ("snippets", "remove"), ("quicklinks", "remove"),
+        (*link, "--name", "--symbol"), (*link, "--app"), (*link, "--symbol", " "),
+        (*link, "--unsupported"), ("import",), ("import", "--format="),
+        ("import", "--dry-run"), ("import", "first", "second"),
+        ("import", "fixture", "--format", "unknown"), ("import", "--unexpected"),
+    ]
+    results = []
+    for args in cases:
+        run = subprocess.run([binary, "ctl", *args], env=env, capture_output=True, timeout=15)
+        # Both applications identify themselves in help and error messages.
+        # Compare exit status and the separate stdout/stderr contracts.
+        results.append((run.returncode, bool(run.stdout), bool(run.stderr)))
+    return results
+
+
 def extension_listing(binary, root):
     root.mkdir(parents=True)
     env = environment(root)
@@ -495,7 +520,7 @@ with tempfile.TemporaryDirectory() as tmp:
     if baseline == candidate:
         print(f"All {len(candidate)} configuration steps and 43 settings matched")
     for name, check in [("CLI collection", collections), ("MCP collection", collection_mcp),
-                        ("demo extension listing", extension_listing)]:
+                        ("demo extension listing", extension_listing), ("CLI usage", usage_contracts)]:
         baseline, candidate = [check(binary, Path(tmp)/f"{check.__name__}-{i}")
                                for i, binary in enumerate(sys.argv[1:])]
         for index, (left, right) in enumerate(zip(baseline, candidate, strict=True)):

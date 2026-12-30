@@ -6,6 +6,11 @@ mod detect;
 #[path = "plan.rs"]
 mod plan;
 
+/// Validate the argument grammar before contacting a control socket or reading an export.
+pub fn check_control_args(args: &[String]) -> Result<(), String> {
+    options(args).map(|_| ())
+}
+
 fn options(args: &[String]) -> Res<(&Path, String, bool)> {
     let mut path = None;
     let mut format = None;
@@ -28,7 +33,9 @@ fn options(args: &[String]) -> Res<(&Path, String, bool)> {
                 }
                 format = Some(value);
             }
-            file if !file.starts_with('-') && path.is_none() => path = Some(Path::new(file)),
+            file if !file.is_empty() && !file.starts_with('-') && path.is_none() => {
+                path = Some(Path::new(file))
+            }
             _ => return Err("expected ctl import FILE [--format FORMAT] [--dry-run]".into()),
         }
     }

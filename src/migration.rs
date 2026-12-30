@@ -8,6 +8,7 @@ mod control;
 mod diagnostics;
 #[path = "migration/templates.rs"]
 mod templates;
+pub use control::check_control_args;
 pub(crate) use control::import;
 use std::{collections::HashSet, fs, io::Read, path::Path};
 

@@ -36,8 +36,78 @@ const SNIPPETS: &str =
     "usage: silex snippets list | add <keyword> <name> <content> | remove <keyword>";
 const QUICKLINKS: &str = "usage: silex quicklinks list | add <keyword> <url> [--name N] [--symbol S] [--app A] | remove <keyword> | save-tab [--keyword K] [--name N]";
 
+const IMPORT_VALUE: &str = "silex: --format needs a value";
+const IMPORT_UNKNOWN: &str = "silex: unknown import format (see silex ctl import --help)";
+const NAME: &str = "silex: --name needs a value";
+const SYMBOL: &str = "silex: --symbol needs a value";
+const APP: &str = "silex: --app needs a value";
+
+// Empty metadata can mean "clear" in MCP. A named CLI option always needs a value.
+fn check_options(options: &[String]) -> Result<(), String> {
+    let mut original = false;
+    for pair in options.chunks(2) {
+        let error = match pair[0].as_str() {
+            "--name" => NAME,
+            "--symbol" => SYMBOL,
+            "--app" => APP,
+            "--orig-keyword" if !original => {
+                original = true;
+                QUICKLINKS
+            }
+            _ => return Err(QUICKLINKS.into()),
+        };
+        if pair
+            .get(1)
+            .is_none_or(|value| value.trim().is_empty() || value.starts_with("--"))
+        {
+            return Err(error.into());
+        }
+    }
+    Ok(())
+}
+
+fn check_control(args: &[String]) -> Result<(), String> {
+    let Some((command, tail)) = args.split_first() else {
+        return Ok(());
+    };
+    if matches!(tail, [flag] if help(flag)) {
+        return Ok(());
+    }
+    match command.as_str() {
+        "import" => silex::migration::check_control_args(tail).map_err(|e| match e.as_str() {
+            "missing format" => IMPORT_VALUE.into(),
+            "unknown import format" => IMPORT_UNKNOWN.into(),
+            _ => IMPORT.into(),
+        }),
+        "quicklinks" | "snippets" => {
+            let links = command == "quicklinks";
+            match tail {
+                [] => Ok(()),
+                [op, ..] if op == "list" => Ok(()),
+                [op, _] if op == "remove" => Ok(()),
+                [op, _, _, options @ ..] if links && op == "add" => check_options(options),
+                [op, ..] if links && op == "save-tab" => Ok(()),
+                [op, _, _, _, ..] if !links && op == "add" => Ok(()),
+                _ => Err(if links { QUICKLINKS } else { SNIPPETS }.into()),
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
 pub fn is_usage_error(message: &str) -> bool {
-    matches!(message, IMPORT | SNIPPETS | QUICKLINKS | ENDPOINT)
+    matches!(
+        message,
+        IMPORT
+            | SNIPPETS
+            | QUICKLINKS
+            | ENDPOINT
+            | IMPORT_VALUE
+            | IMPORT_UNKNOWN
+            | NAME
+            | SYMBOL
+            | APP
+    )
 }
 
 fn help(arg: &str) -> bool {
@@ -47,6 +117,9 @@ fn help(arg: &str) -> bool {
 pub fn topic(ctl: bool, args: &[String]) -> Result<Option<String>, String> {
     if ctl && args.first().is_none_or(|first| help(first)) {
         return Ok(Some(CONTROL.into()));
+    }
+    if ctl {
+        check_control(args)?;
     }
     if let [verb, tail @ ..] = args
         && verb == "opencode-url"

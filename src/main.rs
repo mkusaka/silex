@@ -169,13 +169,6 @@ fn run() -> Result<(), String> {
         && matches!(collection.as_str(), "quicklinks" | "snippets")
         && matches!(verb.as_str(), "list" | "add" | "remove")
     {
-        // CLI options require values. MCP can intentionally clear saved metadata.
-        if collection == "quicklinks"
-            && verb == "add"
-            && args.iter().skip(5).step_by(2).any(|s| s.trim().is_empty())
-        {
-            return reply(Err("missing quicklink option value".into()));
-        }
         let operation = format!("{collection}.{verb}");
         args.splice(..2, [operation]);
     }

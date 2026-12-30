@@ -39,7 +39,12 @@ Run `silex ctl`, `silex ctl help` or `silex ctl --help` for command help.
 The `config`, `import`, `opencode-url` and `ai-model` topics accept `help`,
 `-h` and `--help`. Help is local even when a socket is specified. The short
 usage messages for `snippets` and `quicklinks` go to standard error with
-exit status 2, matching the reference.
+exit status 2, matching the reference. Invalid control syntax for imports,
+quicklinks and snippets follows this convention even with an explicit socket.
+The CLI omits unrecognized flags and values from diagnostics. Valid requests
+that fail during processing, such as a missing import file, still produce a
+JSON error with exit status 1. MCP may intentionally clear metadata with an
+empty string. Named quicklink options on the CLI require a nonempty value.
 
 Session commands accept `inspect --mode MODE`, `mode MODE --reveal`,
 `run COMMAND --reveal`, `toast MESSAGE --reveal` and

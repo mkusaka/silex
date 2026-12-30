@@ -345,10 +345,9 @@ fn import_preview_is_read_only_and_plain_control_appends_both_collections() {
     assert_eq!(preview["data"]["skipped"], 1);
     assert!(!preview.to_string().contains("Hello"));
     assert!(!h.0.join("config").exists());
-    assert_eq!(
-        h.call(&["import", path, "--apply", "--dry-run"])["ok"],
-        false
-    );
+    let conflicting = h.output(&["import", path, "--apply", "--dry-run"]);
+    assert_eq!(conflicting.status.code(), Some(2));
+    assert!(conflicting.stdout.is_empty());
     assert!(!h.0.join("config").exists());
     let applied = h.call(&["import", path]);
     assert_eq!(applied["data"]["dry_run"], false);
@@ -447,9 +446,12 @@ fn plain_options_need_values_and_last_metadata_wins() {
     let url = "https://example.invalid/";
     for flag in ["--app", "--symbol", "--name"] {
         for value in ["", "  "] {
+            let output = h.output(&["quicklinks", "add", "guide", url, flag, value]);
+            assert_eq!(output.status.code(), Some(2));
+            assert!(output.stdout.is_empty());
             assert_eq!(
-                h.call(&["quicklinks", "add", "guide", url, flag, value])["ok"],
-                false
+                String::from_utf8(output.stderr).unwrap().trim(),
+                format!("silex: {flag} needs a value")
             );
         }
     }
@@ -608,4 +610,47 @@ fn command_aliases_reuse_demo_and_keep_profile_read_only() {
         true
     );
     assert_eq!(fs::read_dir(&h.0).unwrap().count(), 0);
+}
+
+#[test]
+fn invalid_control_syntax_exits_before_transport_and_omits_input_values() {
+    let h = Home::new();
+    let marker = format!("fixture-{}", getrandom::u64().unwrap());
+    let url = "https://example.invalid/";
+    for args in [
+        &["import", "--format"][..],
+        &["import", "--format="],
+        &["import", "sample", "--format", &marker],
+        &["import", "sample", &marker],
+        &["import", "--dry-run"],
+        &["quicklinks", "add", "guide", url, "--name", "--symbol"],
+        &["quicklinks", "add", "guide", url, &marker],
+        &["quicklinks", "add", "guide", url, "--app"],
+        &["quicklinks", "remove"],
+        &["snippets", "add", &marker],
+        &["snippets", "remove"],
+        &["--socket", "absent", "import", "--format="],
+        &[
+            "--socket",
+            "absent",
+            "quicklinks",
+            "add",
+            "guide",
+            url,
+            "--app",
+        ],
+    ] {
+        let output = h.output(args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(!output.stderr.is_empty());
+        assert!(!String::from_utf8_lossy(&output.stderr).contains(&marker));
+    }
+    assert!(!h.0.join("config").exists());
+    let missing = h.output(&["import", "missing.csv", "--dry-run"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&missing.stdout).unwrap()["ok"],
+        false
+    );
 }

@@ -78,6 +78,30 @@ fn path(config: &Path) -> std::path::PathBuf {
 pub fn overrides(config: &Path) -> Result<Values, String> {
     decode(&read(&path(config))?)
 }
+
+/// The desktop shell and Settings editor share one validated profile write.
+pub const SHELL_KEYS: [&str; 4] = ["dock_icon", "menu_bar_icon", "app_icon", "app_icon_thread"];
+
+pub fn save_shell(config: &Path, previous: [Value; 4], next: [Value; 4]) -> Result<(), String> {
+    edit(&path(config), |raw| {
+        let mut values = decode(raw)?;
+        for ((key, old), new) in SHELL_KEYS.into_iter().zip(previous).zip(next) {
+            let default = &writable_spec(key)?["default"];
+            // A first write can also migrate the in-memory legacy shell.tsv.
+            if !raw.trim().is_empty() && values.get(key).unwrap_or(default) != &old {
+                return Err("Shell preferences changed. Reopen Silex before editing.".into());
+            }
+            let value = validate(key, new)?;
+            if &value == default {
+                values.remove(key);
+            } else {
+                values.insert(key.to_owned(), value);
+            }
+        }
+        serde_json::to_string_pretty(&values).map_err(|e| e.to_string())
+    })
+    .map(|_| ())
+}
 /// Desktop selection can reference an existing slot. Do not extend the
 /// public set-json enum or accept migration aliases as user slot names.
 pub fn save_glass_preset(home: &Path, name: &str) -> Result<(), String> {

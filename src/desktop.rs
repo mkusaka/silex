@@ -97,7 +97,7 @@ fn run(
                 p.app.options.insert("_shader_desktop".into(), true.into());
             }
             p.screen_share.sync(&cc.egui_ctx, &p.app);
-            p.shell.start(&cc.egui_ctx, &p.app);
+            p.shell.start(&cc.egui_ctx, &mut p.app);
             #[cfg(feature = "hotkeys")]
             if !p.app.demo && std::env::var_os("SILEX_NO_HOTKEY").is_none() {
                 match crate::hotkeys::Shortcut::register(
@@ -198,17 +198,20 @@ impl Panel {
         #[cfg(feature = "hotkeys")]
         if let Some(shortcut) = &mut self.shortcut {
             self.preferences.active_summon(shortcut.active_id());
-            self.preferences
-                .show_with_summon(ui, &mut self.app, |app, spec| {
-                    shortcut.set_summon(app, spec)
-                });
+            self.preferences.show_with_summon(
+                ui,
+                &mut self.app,
+                Some(&mut self.shell),
+                |app, spec| shortcut.set_summon(app, spec),
+            );
             self.preferences.apply_item_edits(|saved| {
                 ui.ctx().request_repaint();
                 shortcut.sync_items(&self.app, saved)
             });
             return;
         }
-        self.preferences.show(ui, &mut self.app);
+        self.preferences
+            .show(ui, &mut self.app, Some(&mut self.shell));
     }
 
     fn new(app: Launcher) -> Self {
@@ -1022,7 +1025,7 @@ impl Panel {
                         self.deck.show(ui, &self.app);
                         self.clipboard_draft(ui.ctx());
                     } else if self.app.mode == "shell" {
-                        self.shell.show(ui, &self.app);
+                        self.shell.show(ui, &mut self.app);
                     } else if self.app.mode == "plugin" {
                         if self.app.demo && self.app.options.contains_key("_speed_demo") {
                             self.plugin.speed_demo(ui, &mut self.app);
@@ -1562,7 +1565,7 @@ impl eframe::App for Panel {
             bridge.poll(ctx, self);
             self.bridge = Some(bridge);
         }
-        if let Some(mode) = self.shell.poll(ctx, &self.app)
+        if let Some(mode) = self.shell.poll(ctx, &mut self.app)
             && self.app.set_mode(mode).is_ok()
         {
             self.query.clear();

@@ -128,8 +128,13 @@ impl Preferences {
         self.report(result, if app.demo { "Preview updated" } else { "Saved" });
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
-        self.show_with_summon(ui, app, |app, spec| {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &mut Launcher,
+        shell: Option<&mut crate::shell_prefs::ShellPrefs>,
+    ) {
+        self.show_with_summon(ui, app, shell, |app, spec| {
             persist(app, &["hotkey", spec]).map(|()| "Saved · restart to apply".to_owned())
         });
     }
@@ -138,6 +143,7 @@ impl Preferences {
         &mut self,
         ui: &mut egui::Ui,
         app: &mut Launcher,
+        shell: Option<&mut crate::shell_prefs::ShellPrefs>,
         apply: impl FnOnce(&mut Launcher, &str) -> Result<String, String>,
     ) {
         self.init_settings(app);
@@ -150,7 +156,7 @@ impl Preferences {
             return;
         }
         if self.page == Page::Option {
-            self.option(ui, app);
+            self.option(ui, app, shell);
             return;
         }
         if self.page == Page::Bindings {
@@ -553,7 +559,8 @@ mod tests {
                 ..Default::default()
             };
             self.ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| self.panel.show(ui, &mut self.app));
+                egui::CentralPanel::default()
+                    .show(ctx, |ui| self.panel.show(ui, &mut self.app, None));
             })
         }
         fn click(&mut self, label: &str) {
@@ -899,7 +906,7 @@ mod tests {
             },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    f.panel.show_with_summon(ui, &mut f.app, |_, spec| {
+                    f.panel.show_with_summon(ui, &mut f.app, None, |_, spec| {
                         calls.push(spec.to_owned());
                         Err("Shortcut unavailable".into())
                     });
@@ -953,8 +960,9 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        f.panel
-                            .show_with_summon(ui, &mut f.app, |_, _| panic!("unexpected reset"));
+                        f.panel.show_with_summon(ui, &mut f.app, None, |_, _| {
+                            panic!("unexpected reset")
+                        });
                     });
                 },
             );

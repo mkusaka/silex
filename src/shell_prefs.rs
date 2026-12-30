@@ -1,5 +1,6 @@
 //! Live desktop appearance, plus an opt-in Spotlight shortcut repair.
 mod studio;
+mod sync;
 #[cfg(any(target_os = "macos", windows, test))]
 mod tray;
 use eframe::egui::{self, IconData, ViewportCommand};
@@ -82,21 +83,14 @@ struct Profile {
 }
 impl Profile {
     fn load(app: &Launcher) -> Self {
-        if app.demo {
-            return Self {
-                thread: app
-                    .options
-                    .get("app_icon_thread")
-                    .is_some_and(|v| v == true),
-                ..Self::default()
-            };
-        }
-        let config = app.home.join("config");
-        if !config.join("control-settings.json").exists()
-            && let Ok(text) = fs::read_to_string(config.join("shell.tsv"))
-            && let Some(legacy) = Self::parse(&text)
-        {
-            return legacy;
+        if !app.demo {
+            let config = app.home.join("config");
+            if !config.join("control-settings.json").exists()
+                && let Ok(text) = fs::read_to_string(config.join("shell.tsv"))
+                && let Some(legacy) = Self::parse(&text)
+            {
+                return legacy;
+            }
         }
         let enabled = |key: &str| app.options.get(key).is_some_and(|v| v == true);
         Self {
@@ -127,37 +121,6 @@ impl Profile {
             menu: menu.parse().ok()?,
             thread: false,
         })
-    }
-    fn save(self, home: &Path, previous: Self) -> Result<(), String> {
-        let dir = home.join("config");
-        let old = if dir.join("control-settings.json").exists() {
-            previous
-        } else {
-            Self::default()
-        };
-        for (key, value, changed) in [
-            ("dock_icon", self.dock.to_string(), self.dock != old.dock),
-            (
-                "menu_bar_icon",
-                self.menu.to_string(),
-                self.menu != old.menu,
-            ),
-            (
-                "app_icon",
-                self.style.label().to_ascii_lowercase(),
-                self.style != old.style,
-            ),
-            (
-                "app_icon_thread",
-                self.thread.to_string(),
-                self.thread != old.thread,
-            ),
-        ] {
-            if changed || previous != old {
-                silex::settings::registry::command(&dir, false, "set", &[key.into(), value])?;
-            }
-        }
-        Ok(())
     }
 }
 
@@ -207,7 +170,7 @@ impl ShellPrefs {
         let _ = end;
     }
 
-    pub fn poll(&mut self, ctx: &egui::Context, app: &Launcher) -> Option<&'static str> {
+    pub fn poll(&mut self, ctx: &egui::Context, app: &mut Launcher) -> Option<&'static str> {
         #[cfg(any(target_os = "macos", windows))]
         {
             use std::sync::mpsc::TryRecvError;
@@ -233,7 +196,7 @@ impl ShellPrefs {
                 Ok(Action::Hide) => {
                     if let Err(e) = self.apply(
                         ctx,
-                        &app.home,
+                        app,
                         Profile {
                             menu: false,
                             ..self.profile
@@ -256,12 +219,15 @@ impl ShellPrefs {
         None
     }
 
-    pub fn start(&mut self, ctx: &egui::Context, app: &Launcher) {
+    pub fn start(&mut self, ctx: &egui::Context, app: &mut Launcher) {
         self.profile = Profile::load(app);
+        self.profile.publish(app);
         if app.demo {
             return;
         }
-        self.icon(ctx);
+        if let Err(e) = Self::icon(ctx, self.profile) {
+            self.message = e;
+        }
         if self.profile.menu
             && let Err(e) = self.set_menu(ctx, true)
         {
@@ -281,13 +247,12 @@ impl ShellPrefs {
         self.message.clear();
     }
 
-    fn icon(&mut self, ctx: &egui::Context) {
-        let icon = self.profile.style.icon(self.profile.thread);
+    fn icon(ctx: &egui::Context, profile: Profile) -> Result<(), String> {
+        let icon = profile.style.icon(profile.thread);
         #[cfg(target_os = "macos")]
-        if let Err(e) = platform::tile(&icon) {
-            self.message = e
-        }
+        platform::tile(&icon)?;
         ctx.send_viewport_cmd(ViewportCommand::Icon(Some(icon.into())));
+        Ok(())
     }
 
     fn set_menu(&mut self, ctx: &egui::Context, enabled: bool) -> Result<(), String> {
@@ -313,41 +278,11 @@ impl ShellPrefs {
         }
     }
 
-    fn apply(&mut self, ctx: &egui::Context, home: &Path, next: Profile) -> Result<(), String> {
-        let old = self.profile;
-        if next.menu != old.menu {
-            self.set_menu(ctx, next.menu)?
-        }
-        #[cfg(target_os = "macos")]
-        if next.dock != old.dock {
-            platform::dock(next.dock)?
-        }
-        if let Err(e) = next.save(home, old) {
-            if next.menu != old.menu {
-                let _ = self.set_menu(ctx, old.menu);
-            }
-            #[cfg(target_os = "macos")]
-            if next.dock != old.dock {
-                let _ = platform::dock(old.dock);
-            }
-            return Err(e);
-        }
-        self.profile = next;
-        self.message = "Saved.".into();
-        if next.thread != old.thread {
-            self.previews.clear();
-        }
-        if next.style != old.style || next.thread != old.thread || (next.dock && !old.dock) {
-            self.icon(ctx)
-        }
-        Ok(())
-    }
-
     pub(crate) fn showing_icon_picker(&self) -> bool {
         matches!(self.key.as_str(), "" | "app-icon")
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, app: &Launcher) {
+    pub fn show(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
         if self.showing_icon_picker() {
             self.picker(ui, app);
             return;
@@ -396,7 +331,7 @@ impl ShellPrefs {
         });
         if !app.demo
             && next != self.profile
-            && let Err(e) = self.apply(ui.ctx(), &app.home, next)
+            && let Err(e) = self.apply(ui.ctx(), app, next)
         {
             self.message = e;
         }

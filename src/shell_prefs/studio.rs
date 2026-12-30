@@ -25,7 +25,7 @@ impl ShellPrefs {
         }
     }
 
-    pub(super) fn picker(&mut self, ui: &mut Ui, app: &Launcher) {
+    pub(super) fn picker(&mut self, ui: &mut Ui, app: &mut Launcher) {
         // Offscreen captures skip ShellPrefs::start. Initialize the preview
         // from synthetic flags only, never the host's desktop profile.
         if self.key.is_empty() {
@@ -206,10 +206,7 @@ impl ShellPrefs {
             }
         }
         if next != self.profile {
-            if app.demo {
-                self.profile = next;
-                self.previews.clear();
-            } else if let Err(message) = self.apply(ui.ctx(), &app.home, next) {
+            if let Err(message) = self.apply(ui.ctx(), app, next) {
                 self.message = message;
             }
             ui.ctx().request_repaint();
@@ -238,7 +235,7 @@ fn finish_shortcuts_wrap_and_thread_is_independent() {
     startup.apply(&mut app).unwrap();
     assert_eq!(app.mode, "shell");
     let mut shell = ShellPrefs::default();
-    let render = |shell: &mut ShellPrefs, key: Key, modifiers: egui::Modifiers| {
+    let mut render = |shell: &mut ShellPrefs, key: Key, modifiers: egui::Modifiers| {
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(750., 460.))),
             modifiers,
@@ -253,7 +250,7 @@ fn finish_shortcuts_wrap_and_thread_is_independent() {
         };
         let _ = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                shell.show(ui, &app);
+                shell.show(ui, &mut app);
             });
         });
     };
@@ -274,5 +271,7 @@ fn finish_shortcuts_wrap_and_thread_is_independent() {
     render(&mut shell, Key::Enter, egui::Modifiers::NONE);
     assert!(shell.profile.thread);
     assert!(!shell.dismiss_actions());
+    assert_eq!(app.options["app_icon_thread"], true);
+    assert!(!app.options.contains_key("app_icon"));
     assert!(!home.exists());
 }

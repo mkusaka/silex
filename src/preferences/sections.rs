@@ -697,7 +697,7 @@ impl Preferences {
                 if let Some(new) = selected {
                     self.nav.key.clone_from(key);
                     self.nav.draft = new;
-                    let result = self.store(app, false);
+                    let result = self.store(app, false, None);
                     self.report(result, if app.demo { "Preview updated" } else { "Saved" });
                     *value = summary(key, &current(app, key));
                 }
@@ -1071,7 +1071,12 @@ fn editor(
     }
 }
 impl Preferences {
-    fn store(&mut self, app: &mut Launcher, reset: bool) -> Result<(), String> {
+    fn store(
+        &mut self,
+        app: &mut Launcher,
+        reset: bool,
+        shell: Option<(&egui::Context, &mut crate::shell_prefs::ShellPrefs)>,
+    ) -> Result<(), String> {
         let key = &self.nav.key;
         let spec = specs(key).ok_or("Unknown setting")?;
         if key == "glass.preset" && !app.demo {
@@ -1094,6 +1099,13 @@ impl Preferences {
                 self.nav.draft.clone()
             },
         )?;
+        if let Some((ctx, shell)) = shell
+            && registry::SHELL_KEYS.contains(&key.as_str())
+        {
+            let result = shell.set_option(ctx, app, key, &value);
+            self.nav.draft = current(app, key);
+            return result;
+        }
         let mut warning = None;
         if !app.demo {
             let args = [key.to_owned(), value.to_string()];
@@ -1116,7 +1128,12 @@ impl Preferences {
         }
         Ok(())
     }
-    pub(super) fn option(&mut self, ui: &mut egui::Ui, app: &mut Launcher) {
+    pub(super) fn option(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &mut Launcher,
+        shell: Option<&mut crate::shell_prefs::ShellPrefs>,
+    ) {
         let Some(spec) = specs(&self.nav.key) else {
             return;
         };
@@ -1165,14 +1182,16 @@ impl Preferences {
             let save = ui.button("Save").clicked();
             let reset = ui.button("Restore default").clicked();
             if save || reset {
-                let result = self.store(app, reset);
+                let result = self.store(app, reset, shell.map(|host| (ui.ctx(), host)));
                 self.report(
                     result,
                     if app.demo {
                         "Preview updated"
                     } else if self.nav.key == "screen_share_private" {
                         "Saved · verify in your capture tool"
-                    } else if self.nav.key.starts_with("clipboard.") {
+                    } else if self.nav.key.starts_with("clipboard.")
+                        || registry::SHELL_KEYS.contains(&self.nav.key.as_str())
+                    {
                         "Saved"
                     } else if self.nav.key.starts_with("hyperkey.") {
                         "Saved · remap inactive"
@@ -1309,7 +1328,7 @@ mod navigation_tests {
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, app));
+                egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, app, None));
             },
         );
     }
@@ -1341,7 +1360,7 @@ mod navigation_tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app));
+                    egui::CentralPanel::default().show(ctx, |ui| panel.show(ui, &mut app, None));
                 },
             );
             (panel.nav.row, panel.nav.needle.clone())
@@ -1500,6 +1519,32 @@ mod navigation_tests {
         assert_eq!(entry, "last");
     }
     #[test]
+    fn app_icon_editor_validates_and_resets_the_shared_preview() {
+        let ctx = Context::default();
+        let mut panel = Preferences::default();
+        let mut shell = crate::shell_prefs::ShellPrefs::default();
+        let mut app = Launcher::new(Default::default(), true);
+        panel.edit(&app, "app_icon");
+        panel.nav.draft = json!("velvet");
+        panel
+            .store(&mut app, false, Some((&ctx, &mut shell)))
+            .unwrap();
+        assert_eq!(app.options["app_icon"], "velvet");
+        panel.nav.draft = json!("invalid");
+        assert!(
+            panel
+                .store(&mut app, false, Some((&ctx, &mut shell)))
+                .is_err()
+        );
+        assert_eq!(app.options["app_icon"], "velvet");
+        panel
+            .store(&mut app, true, Some((&ctx, &mut shell)))
+            .unwrap();
+        assert_eq!(panel.nav.draft, "vamp");
+        assert!(!app.options.contains_key("app_icon"));
+    }
+
+    #[test]
     fn ignored_backspace_and_enter_edit_the_draft_until_explicit_save() {
         let ctx = Context::default();
         let mut panel = Preferences::default();
@@ -1530,7 +1575,7 @@ mod navigation_tests {
         );
         assert_eq!(panel.nav.draft, json!(["first", "i:^token"]));
         assert_eq!(app.options.get(key), original.as_ref());
-        panel.store(&mut app, false).unwrap();
+        panel.store(&mut app, false, None).unwrap();
         assert_eq!(app.options[key], json!(["first", "i:^token"]));
     }
 }

@@ -89,6 +89,19 @@ intent. Importing or editing it does not register an app. Windows stores
 the choice after a verified change and reports a separate profile write
 failure if the operating system already accepted the change.
 
+## Desktop icons
+
+**Menu Bar Icon** (the system tray on Windows), **Dock Icon** on macOS,
+**App Icon** and **App Icon Thread** apply to the running launcher when
+saved. The corresponding commands and the tray's hide action update the
+same Settings values. A demo updates the icon preview in memory.
+
+The editor validates the four values and writes the group under the profile
+lock. If a native change fails, a concurrent edit changed the saved group
+or the profile write fails, Silex attempts to undo the completed native
+steps in reverse order. If restoring a step fails, restart to reapply the
+saved settings. External profile edits are read at startup.
+
 ## Screen sharing
 
 On macOS and Windows, open **General → Hide from Screen Share** or the same

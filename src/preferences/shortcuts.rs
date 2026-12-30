@@ -473,9 +473,9 @@ impl ItemShortcuts {
         terms: &[&str],
     ) -> Vec<(String, String, String)> {
         // Resolve owners against the whole assignment list before filtering.
-        let mut owners = std::collections::HashMap::new();
+        let mut owners: std::collections::HashMap<_, Vec<_>> = Default::default();
         for (key, binding) in &self.saved {
-            owners.entry(binding).or_insert_with(Vec::new).push(key);
+            owners.entry(binding).or_default().push(key);
         }
         let mut rows = Vec::new();
         for (key, binding) in &self.saved {

@@ -1,6 +1,6 @@
 //! Native summon actions. The portable registry editor remains reachable
 //! separately from these native chords to avoid translating Windows twice.
-use super::{Launcher, Page, Preferences, egui};
+use super::{Launcher, Preferences, egui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
@@ -195,7 +195,7 @@ mod tests {
                 app.demo = true;
             }
             assert_eq!(applied, keys);
-            assert!(panel.page == Page::Option);
+            assert!(panel.page == super::super::Page::Option);
             assert_eq!(panel.nav.key, "summon_hotkey");
         }
     }

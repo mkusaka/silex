@@ -408,6 +408,19 @@ impl Launcher {
             action,
         });
     }
+    /// Select a visible built-in by stable ID without searching user content.
+    pub fn staged_command(&self, url: &str) -> Option<Row> {
+        let id = links::desktop_stage(url)?;
+        let key = profile_migration::command_target(id)?;
+        if self.profile.hidden().contains(key) {
+            return None;
+        }
+        self.rows
+            .iter()
+            .find(|row| row.key == key && row.kind == "command")
+            .cloned()
+    }
+
     pub fn set_mode(&mut self, mode: &str) -> Result<(), String> {
         if !matches!(
             mode,

@@ -3,6 +3,10 @@ pub mod calculation;
 #[cfg(test)]
 mod command_actions;
 mod commands;
+
+pub(crate) fn command_target(id: &str) -> Option<&'static str> {
+    commands::target(id)
+}
 pub(crate) use commands::command_keywords;
 mod convert;
 mod hotkeys;

@@ -440,6 +440,17 @@ fn run() -> Result<(), String> {
     if let [link] = args.as_slice()
         && link.contains("://")
     {
+        if silex::links::desktop_stage(link).is_some() {
+            app.set_mode("root")?;
+            if app.staged_command(link).is_none() {
+                return Err("command unavailable".into());
+            }
+            app.options
+                .insert("_incoming_navigation".into(), true.into());
+            app.options
+                .insert("_stage_link".into(), link.as_str().into());
+            return desktop::show(app, String::new());
+        }
         let target = silex::links::navigation(link)?;
         silex::control::enter_navigation(&mut app, &target)?;
         if let Some(tab) = target.settings_tab {

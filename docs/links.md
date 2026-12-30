@@ -90,7 +90,12 @@ cancels pending login review and shortcut capture.
   in the [reference catalog](../src/control/offline/discovery.tsv).
   Omit the `cmd:` prefix, as in `silex://command/emoji`. These URLs accept
   no parameters. Opening `create_snippet` starts a draft if the editor is
-  idle. It never saves it. Plugin, uninstall and executable routes are
+  idle. It never saves it.
+- A direct desktop link can also select one of the 31 actions marked
+  `stage`. The root panel shows only the visible built-in with the
+  matching ID. No search, alias or plugin can replace it. The user must
+  activate the row separately. Normal confirmations still apply.
+  Control requests reject these links. Plugin, uninstall and immediate execution routes are
   blocked. Clipboard and Paste Deck require a direct desktop link. The reference discovery catalog
   describes upstream policy and grants no Silex execution permissions.
 - Debian and RPM install a desktop entry for `silex://`. The AppImage
@@ -99,5 +104,5 @@ cancels pending login review and shortcut capture.
   task. Neither platform takes over the reference scheme.
 - The managed archive installer registers no shell handler. A bare URL
   starts a desktop process without forwarding it to a running instance.
-  The macOS bundle has no native Apple Event URL receiver. Use explicit
-  CLI navigation or a desktop control socket there.
+  The macOS bundle includes an optional [link receiver](packaging.md#macos-link-receiver).
+  Explicit CLI navigation and desktop sockets work without enrollment.

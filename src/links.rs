@@ -57,7 +57,7 @@ fn decode(value: &str) -> Result<String, String> {
     Ok(text)
 }
 
-pub fn navigation(input: &str) -> Result<Navigation, String> {
+fn split(input: &str) -> Result<(String, &str), String> {
     if input.len() > 4096 || input.bytes().any(|b| b <= b' ' || b == 127) || input.contains('#') {
         return Err("invalid link".into());
     }
@@ -70,6 +70,65 @@ pub fn navigation(input: &str) -> Result<Navigation, String> {
         .strip_suffix('/')
         .unwrap_or(route)
         .to_ascii_lowercase();
+    Ok((route, args))
+}
+
+/// Only a direct desktop launch can select an action for later review.
+/// Return a catalog identifier, never a query assembled from user input.
+pub fn desktop_stage(input: &str) -> Option<&'static str> {
+    let (route, args) = split(input).ok()?;
+    if !args.is_empty() {
+        return None;
+    }
+    let name = route.strip_prefix("command/")?;
+    include_str!("control/offline/discovery.tsv")
+        .lines()
+        .find_map(|line| {
+            let mut fields = line.split('\t');
+            if fields.nth(1)? != "action" {
+                return None;
+            }
+            let id = fields.next()?;
+            (fields.next()? == "stage" && id.strip_prefix("cmd:")? == name).then_some(id)
+        })
+}
+
+#[test]
+fn stage_is_not_a_control_command() {
+    let mut count = 0;
+    for line in include_str!("control/offline/discovery.tsv").lines() {
+        let mut fields = line.split('\t');
+        if fields.nth(1) != Some("action") {
+            continue;
+        }
+        let id = fields.next().unwrap();
+        let url = format!(
+            "SILEX://COMMAND/{}/",
+            id.strip_prefix("cmd:").unwrap().to_uppercase()
+        );
+        if fields.next() == Some("stage") {
+            assert_eq!(desktop_stage(&url), Some(id));
+            assert!(navigation(&url).is_err());
+            assert!(desktop_stage(&format!("{url}?q=go")).is_none());
+            count += 1;
+        } else {
+            assert_eq!(desktop_stage(&url), None);
+        }
+    }
+    assert_eq!(count, 31);
+    for url in [
+        "other://command/restart",
+        "silex://command/restart#go",
+        "silex://command/restart/sub",
+        "silex://command/%72estart",
+        "silex://command/unknown",
+    ] {
+        assert_eq!(desktop_stage(url), None);
+    }
+}
+
+pub fn navigation(input: &str) -> Result<Navigation, String> {
+    let (route, args) = split(input)?;
     if let Some(id) = route.strip_prefix("command/") {
         if !args.is_empty() {
             return Err("navigation commands do not take parameters".into());

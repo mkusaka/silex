@@ -305,6 +305,16 @@ impl Panel {
         self.navigation_device = None;
         self.query.clear();
         self.app.options.remove("_overlay");
+        if let Some(link) = self.app.options.remove("_stage_link") {
+            self.refresh();
+            self.rows = link
+                .as_str()
+                .and_then(|url| self.app.staged_command(url))
+                .into_iter()
+                .collect();
+            self.title_masks = vec![0; self.rows.len()];
+            return;
+        }
         if let Some(shortcut) = self.app.options.remove("_navigation_shortcut") {
             match (self.app.mode.as_str(), shortcut.as_str()) {
                 ("snippets", Some("new-snippet")) if !self.editor.editing() => {
@@ -1865,6 +1875,25 @@ mod tests {
         assert!(panel.inspection.is_none());
         assert_eq!(panel.query, "0 9 * * 1-5");
     }
+    #[test]
+    fn stage_selects_one_builtin_without_activation() {
+        let mut panel = Panel::new(Launcher::new(Default::default(), true));
+        for (id, key) in [("restart", "restart"), ("quit", "quit")] {
+            panel.app.options.insert(
+                "_stage_link".into(),
+                format!("switchblade://command/{id}").into(),
+            );
+            panel.apply_navigation_query(String::new());
+            assert!(panel.navigation_pending);
+            assert!(panel.query.is_empty());
+            assert_eq!(panel.rows.len(), 1);
+            assert_eq!(panel.rows[panel.selected].key, format!("command:{key}"));
+            assert!(!panel.app.options.contains_key("_stage_link"));
+        }
+        panel.apply_navigation_query("abc".into());
+        assert_eq!(panel.query, "abc");
+    }
+
     #[test]
     fn inspector_navigation_copies_the_field_without_running_a_result() {
         let ctx = egui::Context::default();

@@ -128,12 +128,14 @@ fn handoff(root: &Path, r: &manifest::Release, format: &str) -> Result<String> {
         getrandom::u64().map_err(|_| "Cannot name archive handoff")?
     );
     let dir = root.join(&name);
-    let mut builder = fs::DirBuilder::new();
+    let builder = fs::DirBuilder::new();
     #[cfg(unix)]
-    {
+    let builder = {
         use std::os::unix::fs::DirBuilderExt;
+        let mut builder = builder;
         builder.mode(0o700);
-    }
+        builder
+    };
     builder
         .create(&dir)
         .map_err(|_| "Cannot create private archive directory")?;
